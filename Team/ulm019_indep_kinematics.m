@@ -39,6 +39,18 @@ g = G.LO - G.LO(3)/ka(3)*ka;              % steering axis meets the ground
 R.ScrubWC = G.WC(2) - g(2);               % + = axis meets ground inboard of wheel-centre plane
 R.Trail   = g(1) - G.WC(1);               % + = axis meets ground ahead of wheel centre
 
+%% Static roll-centre height (front view, design position)
+% Instant centre = meeting point of the two wishbone lines projected on the y-z plane
+% (inboard axis mid-point -> ball joint); roll centre = where the line from the contact
+% patch to the instant centre crosses the car centreline (y = 0).
+cpId = [ax '03'];
+if isfield(p, cpId), cpY = p.(cpId)(2); else, cpY = G.WC(2); end
+Lin = (G.LF + G.LR)/2;   Uin = (G.UF + G.UR)/2;
+IC  = isect2([Lin(2) Lin(3)], [G.LO(2) G.LO(3)], [Uin(2) Uin(3)], [G.UO(2) G.UO(3)]);
+RCp = isect2([cpY 0], IC, [0 0], [0 1]);
+R.RCheight = RCp(2);                       % mm above ground
+R.IC_yz    = IC;                           % mm
+
 %% Heave sweep
 s0 = pose(G, 0);
 R.StaticCamber = s0.cam;
@@ -84,6 +96,13 @@ s.z   = WC(3);
 s.cam = -asind(sa(3));                                     % - = top in
 s.toe = atan2d(sa(1), sa(2));                              % + = toe-in
 s.dl  = norm(DR - G.DC);                                   % damper eye-to-eye
+end
+
+function X = isect2(p1, p2, p3, p4)
+% Intersection of line p1->p2 with line p3->p4 (2-D points)
+d1 = p2 - p1;  d2 = p4 - p3;
+s  = [d1(:) -d2(:)] \ (p3(:) - p1(:));
+X  = p1 + s(1)*d1;
 end
 
 function x = newton1(f, x)
