@@ -21,7 +21,8 @@ for i = 1:numel(lines)
     end
 end
 need = {'FNOMIN','PCY1','PDY1','PDY2','PDY3','PEY1','PEY2','PEY3','PEY4','PKY1','PKY2','PKY3', ...
-        'PHY1','PHY2','PHY3','PVY1','PVY2','PVY3','PVY4'};
+        'PHY1','PHY2','PVY1','PVY2','PVY3','PVY4'};
+if isfield(T,'FITTYP') && T.FITTYP >= 61, need = [need {'PKY4','PKY6','PKY7'}]; else, need = [need {'PHY3'}]; end
 miss = need(~isfield(T, need));
 if ~isempty(miss)
     error('ulm019_read_tir: %s is missing %s', tirFile, strjoin(miss, ', '));
