@@ -523,7 +523,7 @@ hubLatOffset = (simlog_pyTire(1)-strAxisPt_des(2))*1000;
 % Longitudinal offset between intersection of steering axis with
 % plane parallel to ground at wheel center height
 
-hubLongOffset = (simlog_pxTire(1)-strAxisPt_des(1))*1000;
+hubLongOffset = (strAxisPt_des(1)-simlog_pxTire(1))*1000; % FIX: + = steer axis forward of WC (matches its label); was reversed, which corrupted Caster Trail
 
 %% Find Caster Trail
 % Longitudinal offset between intersection of steering axis with ground
