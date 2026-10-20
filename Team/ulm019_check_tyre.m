@@ -18,8 +18,7 @@ tyreDir = fullfile(root,'Team','Tyres');
 c16  = fullfile(tyreDir,'C16_CONTINENTAL_FORMULASTUDENT_205_470_R13_80kPa.tir');
 base = fullfile(root,'Libraries','Vehicle','Tire','Data_TIR','fsae190_50R10.tir');
 out  = fullfile(tyreDir,'ULM019_C16_MF62_track.tir');
-sc   = struct('LMUY',0.77,'LEY',0.55,'LCY',0.98,'LGAY',0.8, ...      % same as the ARB decision
-              'LMUX',0.72,'LXAL',1.36,'LYKA',1.30,'LS',1.5);          % Continental, operating temp.
+sc   = ulm019_tyre_scaling();                 % Continental, operating temperature (as the ARB decision)
 
 %% 1. Convert
 info = ulm019_make_c16_mf62(c16, base, out, sc);

@@ -62,6 +62,9 @@ sn = pose(G, thAt(-10));
 R.BumpCamber  = (sp.cam - sn.cam)/0.020;        % deg/m
 R.BumpSteer   = (sp.toe - sn.toe)/0.020;        % deg/m, + = toe-in in bump
 R.MotionRatio = -(sp.dl - sn.dl)/20;            % damper/wheel
+R.RockerRate  = (sp.b - sn.b)/0.020;            % rocker rotation, rad per m of wheel travel (sign: about PIV-PV2)
+R.RockerAxis  = G.rax/norm(G.rax);              % unit vector PV2 -> PIV
+R.RockerPivot = G.PIV;                          % mm
 dzs = -20:5:20;
 R.curve_dz = dzs;  R.curve_cam = zeros(size(dzs));  R.curve_toe = R.curve_cam;  R.curve_damper = R.curve_cam;
 for k = 1:numel(dzs)
@@ -96,6 +99,7 @@ s.z   = WC(3);
 s.cam = -asind(sa(3));                                     % - = top in
 s.toe = atan2d(sa(1), sa(2));                              % + = toe-in
 s.dl  = norm(DR - G.DC);                                   % damper eye-to-eye
+s.b   = b;                                                 % rocker angle (rad) from design
 end
 
 function X = isect2(p1, p2, p3, p4)

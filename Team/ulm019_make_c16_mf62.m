@@ -7,7 +7,8 @@ function info = ulm019_make_c16_mf62(c16File, baseFile, outFile, sc)
 %   outFile   MF 6.2 file to write (keep it out of Git: derived from confidential data)
 %   sc        Continental track scaling (e.g. LMUY 0.77, LEY 0.55, LCY 0.98, LGAY 0.8,
 %             LMUX 0.72, LXAL 1.36, LYKA 1.30, LS 1.5); optional tyreMass [kg], tyreIxx,
-%             tyreIyy [kg*m^2] for the tyre body (defaults 4.0 / 0.075 / 0.14, tyre only)
+%             tyreIyy [kg*m^2]: the rotating wheel Simscape puts at the wheel centre (tyre + rim;
+%             defaults 8.5 kg = rim 4.0 + tyre 4.5 from the input sheet, 0.14 / 0.26 kg*m^2)
 %
 %   Conversion (both files use the TYDEX/ISO W-axis convention, so no sign changes; the C16 was
 %   measured as a RIGHT tyre, so TYRESIDE stays 'Right' and Simscape mirrors it on the left side
@@ -43,7 +44,7 @@ vals = { ...
  'FITTYP',62; 'LONGVL',C.LONGVL; 'VXLOW',1;
  'UNLOADED_RADIUS',R0; 'WIDTH',C.WIDTH; 'RIM_RADIUS',C.RIM_RADIUS; 'RIM_WIDTH',C.RIM_WIDTH; 'ASPECT_RATIO',C.ASPECT_RATIO;
  'INFLPRES',80000; 'NOMPRES',80000;
- 'MASS',fld(sc,'tyreMass',4.0); 'IXX',fld(sc,'tyreIxx',0.075); 'IYY',fld(sc,'tyreIyy',0.14);
+ 'MASS',fld(sc,'tyreMass',8.5); 'IXX',fld(sc,'tyreIxx',0.14); 'IYY',fld(sc,'tyreIyy',0.26);
  'BELT_MASS',3.0; 'BELT_IXX',0.06; 'BELT_IYY',0.11;
  % --- vertical: linear 88.37 N/mm, effective rolling radius from C16
  'FNOMIN',Fz0; 'VERTICAL_STIFFNESS',C.VERTICAL_STIFFNESS; 'VERTICAL_DAMPING',C.VERTICAL_DAMPING;
