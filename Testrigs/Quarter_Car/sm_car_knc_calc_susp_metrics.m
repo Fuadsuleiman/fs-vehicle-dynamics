@@ -666,7 +666,7 @@ indTravelRebound = find(simlog_fBumpstop(indRebound)<-0.1,1);
 
 if(~isempty(indTravelBump))
     % pz when Jounce/Bump endstop force is non-zero - start height
-    zBump     = simlog_pzTire(indBump(indTravelBump))-simlog_pzTire(1);
+    zBump     = (simlog_pzTire(indBump(indTravelBump))-simlog_pzTire(1))*1000; % mm. FIX: was reported in m under an "mm" label
 else
     % Bump stop not reached
     zBump = nan;
@@ -674,7 +674,7 @@ end
 
 if(~isempty(indTravelRebound))
     % pz when Rebound endstop force is non-zero - start height
-    zRebound  = simlog_pzTire(indRebound(indTravelRebound))-simlog_pzTire(1);
+    zRebound  = (simlog_pzTire(indRebound(indTravelRebound))-simlog_pzTire(1))*1000; % mm. FIX: was reported in m under an "mm" label
 else
     % Rebound stop not reached
     zRebound = nan;
