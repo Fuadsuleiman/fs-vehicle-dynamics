@@ -815,8 +815,7 @@ if(~isempty(simlog_pzTireROsrt) && ((max(simlog_pzTireROsrt)-min(simlog_pzTireRO
     rollStiffness = (fzp2deg-fzn2deg)*(simlog_pyTire(1))/(AngleForRollTest*2); % N*m/deg
 
     %% Roll Stiffness (Total)
-    rollStiffnessTotal = 1/(1/rollStiffness + 1/(tireK*(simlog_pyTire(1))/(AngleForRollTest*2))); % N/mm
-
+    rollStiffnessTotal = 1/(1/rollStiffness + 1/(tireK*(2*pzRoll)*(simlog_pyTire(1))/(AngleForRollTest*2))); % N*m/deg. FIX: tyre term used stiffness*y instead of force*y
 else
     % No data for right side means quarter-car test
     % Return not-a-number for roll metrics
