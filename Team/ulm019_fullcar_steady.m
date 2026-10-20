@@ -9,7 +9,7 @@
 %   1. the bars in the 3D car give the stiffness we asked for at the wheels, and
 %   2. the full multibody car confirms the steady-state model the decision was based on.
 % Springs, dampers, tyres, geometry and mass are identical in every run; torque vectoring off.
-% Takes about 5 minutes per setting.
+% Takes about 5 minutes per setting. Speed builds from 6 m/s to the target over the first lap.
 %   run(fullfile(currentProject().RootFolder,'Team','ulm019_fullcar_steady.m'))
 
 %% Settings
@@ -36,20 +36,33 @@ for i = 1:nS
     setup = struct('barF',setups{i,2},'barR',setups{i,3});
     [~, Car, B] = ulm019_fullcar_prepare(mdl, 'Skidpad', setup, struct('torqueVectoring',false));
     Maneuver = evalin('base','Maneuver');
-    vx = Maneuver.Trajectory.vx.Value;
-    vx(vx > vx(1)) = vTarget;                     % same entry, then constant speed
+    dTr = Maneuver.Trajectory.xTrajectory.Value;  % distance along the course of each point
+    vx  = Maneuver.Trajectory.vx.Value;           % template: 1 m/s start, 6 m/s on the circle
+    lap1 = dTr >= 50;                             % enter at the template's 6 m/s, then build
+    vx(lap1) = interp1([50 95], [vx(find(lap1,1)) vTarget], min(dTr(lap1), 95));    % speed over lap 1
     Maneuver.Trajectory.vx.Value = vx;
     Maneuver.xMax.Value = window(2) + 3;          % stop after the second right-hand lap
     assignin('base','Maneuver',Maneuver);
-    set_param(mdl,'StopTime','60');
+    set_param(mdl,'StopTime','45');
     fprintf('\n%s (bar k = %.1f / %.1f N*m/deg at the bar): simulating at %.2f m/s...\n', ...
             setups{i,1}, B.bar(1).k_bar_Nmdeg, B.bar(2).k_bar_Nmdeg, vTarget);
     t0  = tic;
     out = sim(mdl, 'ReturnWorkspaceOutputs', 'on');
     fprintf('Done in %.0f s of computer time.\n', toc(t0));
     Mc{i} = steadyWindow(out, window, straight);
-    fprintf('Measured over %.0f-%.0f m: %.3f g, roll %.2f deg, front load transfer %.1f %%\n', ...
-            window, Mc{i}.ay, Mc{i}.roll, Mc{i}.lltd);
+    if Mc{i}.ok
+        fprintf('Measured over %.0f-%.0f m: %.3f g, roll %.2f deg, front load transfer %.1f %%\n', ...
+                window(1), window(2), Mc{i}.ay, Mc{i}.roll, Mc{i}.lltd);
+    else
+        fprintf(2, '%s\n', Mc{i}.msg);
+        try
+            sm_car_plot3maneuver(Maneuver, out.logsout_sm_car);   % template's path / speed plots
+        catch
+        end
+        fprintf(2, 'Stopping here (the other settings would fail the same way). Send Claude the output and figures.\n');
+        for j = i+1:nS, Mc{j} = Mc{i}; end
+        break
+    end
 end
 M = [Mc{:}];
 close_system(mdl, 0);
@@ -58,7 +71,11 @@ close_system(mdl, 0);
 Setup   = string(setups(:,1));
 BarF    = cell2mat(setups(:,2));  BarR = cell2mat(setups(:,3));
 ay      = [M.ay]';
-S       = ulm019_roll_model(P, BarF, BarR, ay);
+S = struct('rollGrad',NaN(nS,1),'LLTDf',NaN(nS,1),'dWF',NaN(nS,1),'dWR',NaN(nS,1));
+for i = 1:nS                                       % model at the lateral acceleration each run reached
+    Si = ulm019_roll_model(P, BarF(i), BarR(i), ay(i));
+    S.rollGrad(i) = Si.rollGrad;  S.LLTDf(i) = Si.LLTDf;  S.dWF(i) = Si.dWF;  S.dWR(i) = Si.dWR;
+end
 Roll3D  = [M.roll]'./ay;                  RollModel = S.rollGrad(:);
 LLTD3D  = [M.lltd]';                      LLTDModel = S.LLTDf(:);
 dWF3D   = [M.dWF]'./ay;                   dWFModel  = S.dWF(:);
@@ -112,8 +129,13 @@ t  = unique(t);
 d  = resample1(db.Reference.dist, t);
 sel = d >= window(1) & d <= window(2);
 st  = d >= straight(1) & d <= straight(2);
+m = struct('ok',true,'msg',"",'v',NaN,'ay',NaN,'roll',NaN,'dWF',NaN,'dWR',NaN,'lltd',NaN,'steer',NaN);
 if nnz(sel) < 10
-    error('The car did not reach %.0f-%.0f m along the course (it stopped at %.0f m).', window, max(d));
+    vEnd = hypot(vb.World.vx.Data(end), vb.World.vy.Data(end));
+    m.ok  = false;
+    m.msg = sprintf(['Run ended at t = %.1f s, %.0f m along the course, speed %.1f m/s - before the ' ...
+                     'measuring lap (%.0f-%.0f m). See the path figure.'], t(end), max(d), vEnd, window(1), window(2));
+    return
 end
 sq  = @(ts) resample1(ts, t);
 v   = hypot(sq(vb.World.vx), sq(vb.World.vy));

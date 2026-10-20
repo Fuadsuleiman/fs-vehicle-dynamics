@@ -107,6 +107,13 @@ for a = 1:2
     [inv, invName] = addPart(inv, invName, mRocker, xa, mean([P(id.PIV); P(id.ROCK); P(id.DR)]), "rocker");
 end
 St = Vehicle.Chassis.SuspA1.Steer;
+% Steering sense: ULM019's rack and tie rods sit BEHIND the front axle (template: in front).
+% With the template's pinion position the car would steer the wrong way, so the pinion goes
+% to the other side of the rack (mirrored about the rack axis) - as on the real car.
+r = St.Rack.sMount.Value;  pn = St.Pinion.sMount.Value;
+if Car.pts_mm.F11(1) < 0 && St.Rack.sMount.Value(1) < 0
+    St.Pinion.sMount.Value = [2*r(1) - pn(1), pn(2), 2*r(3) - pn(3)];
+end
 St.Rack.m.Value = 1.2;  St.Wheel.m.Value = 1.0;  St.Shaft_Upper.m.Value = 0.2;
 St.Shaft_Lower.m.Value = 0.2;  St.Pinion.m.Value = 0.05;
 Vehicle.Chassis.SuspA1.Steer = St;

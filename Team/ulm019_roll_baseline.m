@@ -83,7 +83,8 @@ M = ulm019_roll_model(P, KA, KB, ayTarget);
 figure('Name','ULM019 - front and rear bar combinations');
 subplot(1,2,1); [c,h] = contour(KA, KB, M.LLTDf, 30:2:60, 'ShowText','on'); grid on;
 xlabel('Front bar (N*m/deg)'); ylabel('Rear bar (N*m/deg)'); title('Front share of load transfer (%)');
-subplot(1,2,2); [c,h] = contour(KA, KB, M.rollGrad, 0.30:0.05:0.60, 'ShowText','on'); grid on;
+lv = floor(min(M.rollGrad(:))*50)/50 : 0.02 : ceil(max(M.rollGrad(:))*50)/50;   % levels from the data
+subplot(1,2,2); [c,h] = contour(KA, KB, M.rollGrad, lv, 'ShowText','on'); grid on;
 xlabel('Front bar (N*m/deg)'); ylabel('Rear bar (N*m/deg)'); title('Roll gradient (deg/g)');
 
 %% 5. The alternative: softer springs + bars that restore today's roll and balance
@@ -120,8 +121,9 @@ Base = table(RF.RCheight, RR.RCheight, B0.KF, B0.KR, B0.rollGrad, B0.LLTDf, fron
 writetable(Base, fullfile(resDir,'roll_baseline_today.csv'));
 writetable(Opt,  fullfile(resDir,'roll_softer_springs_options.csv'));
 fprintf('Saved roll_baseline_today.csv and roll_softer_springs_options.csv to %s\n', resDir);
-fprintf(['\nLimits of this step: steady state only; static roll centres; CG height estimated;\n' ...
-         'no tyre data yet, so load-transfer share is a balance INDICATOR, not grip or lap time.\n\n']);
+fprintf(['\nLimits of this step: steady state only; static roll centres; CG height estimated.\n' ...
+         'Roll model v2 (rigid chassis) matches the 3D multibody car to ~1.5 points of front load\n' ...
+         'transfer; the 3D car rolls ~20 %% more. Grip effects: ulm019_arb_decision.m.\n\n']);
 
 function e = matchErr(x, Q, B0, ay)
 % Error between a bar pair's roll/balance and today's car (normalised)

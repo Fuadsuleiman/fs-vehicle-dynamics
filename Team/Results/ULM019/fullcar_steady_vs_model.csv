@@ -1,0 +1,4 @@
+Setup,BarF,BarR,LatAcc_g,Roll3D_degpg,RollModel_degpg,FrontLT3D_pct,FrontLTModel_pct,dWF3D_Npg,dWFModel_Npg,dWR3D_Npg,dWRModel_Npg,SteerWheel_deg
+No bar (today),0,0,0.876,0.982,0.675,49.7,46.8,415,369,420,420,33.3
+Front bar 1150,1150,0,0.874,0.805,0.532,57.2,52.9,476,417,357,371,33.6
+Front bar 1850,1850,0,0.872,0.763,0.498,58.9,54.4,490,428,342,359,33.6
