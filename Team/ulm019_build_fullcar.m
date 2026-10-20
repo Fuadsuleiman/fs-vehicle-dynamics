@@ -133,6 +133,10 @@ for a = 1:2
     Bar = Vehicle.Chassis.(ax(a)).AntiRollBar;
     Bar.sSuspension.Value = port;   Bar.sOutboard.Value = tip;
     Bar.sInboard.Value    = inb;    Bar.sMount.Value    = mnt;
+    % Drop-link universal joint: the template turns its joint frames about y by qUniversal, and
+    % both joint axes must be square to the link or the rocker locks (template default 90 deg
+    % suits its fore-aft link; ULM019's link is vertical -> 0 deg).
+    Bar.qUniversal.Value = mod(atan2d(u(1), u(3)), 180);
     Bar.k.Value = target(a)/gain;                 % N*m/deg, torsion of the whole bar
     Bar.d.Value = 0.005*Bar.k.Value;              % light structural damping (5 ms)
     Bar.m.Value = mBarSet;

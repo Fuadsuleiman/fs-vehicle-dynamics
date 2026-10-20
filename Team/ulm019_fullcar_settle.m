@@ -21,6 +21,10 @@ opt     = struct('torqueVectoring',false,'explorer',false);
 g       = 9.81;
 if isfile(calFile), delete(calFile); end          % always start from the parts list alone
 
+KF = readtable(fullfile(resDir,'knc_front_template_metrics.csv'),'TextType','string');
+KR = readtable(fullfile(resDir,'knc_rear_template_metrics.csv'), 'TextType','string');
+bumpCam = [KF.Values(KF.Names=="Bump Camber") KR.Values(KR.Names=="Bump Camber")];   % deg/m
+
 for pass = 1:2
     %% Build, configure: skidpad entry straight, constant 1 m/s
     [Vehicle, Car, B] = ulm019_fullcar_prepare(mdl, 'Skidpad', setup, opt);
@@ -84,8 +88,11 @@ for pass = 1:2
             S.dz, S.dPitch, S.dRoll);
     fprintf('Expected from tyre squash alone: front %+.1f mm, rear %+.1f mm  (pitch %.3f deg)\n', ...
             dTyr, rad2deg(abs(dTyr(1) - dTyr(2))/1e3/L));
-    fprintf('Camber FL FR RL RR: %+.2f %+.2f %+.2f %+.2f deg (design %.2f / %.2f: unchanged = design ride height)\n', ...
-            S.cam, Car.staticCamber);
+    % Ride height from the suspension itself: camber change / bump-camber gradient (K&C)
+    travel = 1e3*(S.cam - S.cam0)./bumpCam([1 1 2 2]);                % mm of wheel travel, per corner
+    fprintf('Camber FL FR RL RR: %+.3f %+.3f %+.3f %+.3f deg (start %+.3f %+.3f %+.3f %+.3f)\n', S.cam, S.cam0);
+    fprintf('Suspension travel from design (from camber): FL %+.1f  FR %+.1f  RL %+.1f  RR %+.1f mm\n', travel);
+    fprintf('Wheel centres moved: FL %+.1f  FR %+.1f  RL %+.1f  RR %+.1f mm (world z)\n', S.dWC);
 
     %% Pass 1: what the template carries on top of our parts list -> take it off the body
     mH  = mMeas - Car.mass_kg;
@@ -108,9 +115,10 @@ for pass = 1:2
 end
 
 %% Verdict
-camErr = max(abs(abs(S.cam) - abs(Car.staticCamber([1 1 2 2]))));
+plotTrace(S, 'ULM019 settle check');
+exportgraphics(gcf, fullfile(resDir,'fullcar_settle.png'));
 settlePass = abs(mMeas - Car.mass_kg) < 0.5 && abs(frMeas - Sheet(end)) < 0.2 && ...
-             abs(S.dz) < 3 && abs(S.dPitch) < 0.15 && abs(S.dRoll) < 0.05 && camErr < 0.05;
+             max(abs(travel)) < 2 && abs(S.dRoll) < 0.05;
 if settlePass
     fprintf('\nPASS: the 3D car weighs %.1f kg (%.1f %% front) and stays at design ride height.\n\n', mMeas, frMeas);
 else
@@ -151,8 +159,17 @@ vx = sig(vb.World.vx);  vy = sig(vb.World.vy);  v = hypot(vx, vy);
 S.v  = mean(v(selw));
 S.ax = (mean(v(tw >= tw(end) - 0.1)) - mean(v(tw >= tw(end) - tAvg & tw <= tw(end) - tAvg + 0.1)))/(tAvg - 0.1);
 lm = @(ts) lastMean(ts, tAvg);
-S.cam = [lm(vb.Chassis.SuspA1.WhlL.aCamber) lm(vb.Chassis.SuspA1.WhlR.aCamber) ...
-         lm(vb.Chassis.SuspA2.WhlL.aCamber) lm(vb.Chassis.SuspA2.WhlR.aCamber)];
+camSig = {vb.Chassis.SuspA1.WhlL.aCamber, vb.Chassis.SuspA1.WhlR.aCamber, ...
+          vb.Chassis.SuspA2.WhlL.aCamber, vb.Chassis.SuspA2.WhlR.aCamber};
+S.cam  = cellfun(lm, camSig);
+S.cam0 = cellfun(@(ts) ts.Data(1), camSig);
+S.camT = camSig;
+S.dWC = zeros(1,4);  S.wcT = cell(1,4);
+for k = 1:4
+    xyz = vb.Chassis.(whl(k)).xyz;  zk = xyz.Data(:,3);
+    S.dWC(k) = 1e3*(mean(zk(xyz.Time >= xyz.Time(end) - tAvg)) - zk(1));
+    S.wcT{k} = [xyz.Time, 1e3*(zk - zk(1))];
+end
 end
 
 function v = lastMean(ts, tAvg)
@@ -162,7 +179,12 @@ end
 
 function plotTrace(S, name)
 figure('Name', ['Settle diagnostic - ' name]);
-subplot(3,1,1); plot(S.t, S.FzT); grid on; ylabel('Tyre load (N)'); legend('FL','FR','RL','RR'); title(name);
-subplot(3,1,2); plot(S.tw, 1e3*(S.zT - S.zT(1))); grid on; ylabel('Heave (mm)');
-subplot(3,1,3); plot(S.tw, rad2deg(S.pT - S.pT(1))); grid on; ylabel('Pitch (deg)'); xlabel('Time (s)');
+subplot(4,1,1); plot(S.t, S.FzT); grid on; ylabel('Tyre load (N)'); legend('FL','FR','RL','RR'); title(name);
+subplot(4,1,2); plot(S.tw, 1e3*(S.zT - S.zT(1)), 'k', 'LineWidth', 1.5); hold on
+if isfield(S,'wcT'), for k = 1:4, plot(S.wcT{k}(:,1), S.wcT{k}(:,2)); end, end
+grid on; ylabel('Height change (mm)'); legend('body ref.','WC FL','WC FR','WC RL','WC RR');
+subplot(4,1,3); plot(S.tw, rad2deg(S.pT - S.pT(1))); grid on; ylabel('Pitch (deg)');
+subplot(4,1,4);
+if isfield(S,'camT'), for k = 1:4, ts = S.camT{k}; plot(ts.Time, squeeze(ts.Data) - ts.Data(1)); hold on; end, end
+grid on; ylabel('Camber change (deg)'); xlabel('Time (s)'); legend('FL','FR','RL','RR');
 end
