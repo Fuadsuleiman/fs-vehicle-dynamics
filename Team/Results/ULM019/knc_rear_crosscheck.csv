@@ -1,10 +1,10 @@
 Metric,Unit,Simscape,Independent,Difference,Verdict
-Static camber (input),deg,-1.5976,-1.6,0.0024,AGREE
-Static toe (input),deg,0.0584,0.06,-0.0016,AGREE
+Static camber (input),deg,-1.6,-1.6,-0,AGREE
+Static toe (input),deg,0.06,0.06,0,AGREE
 KPI,deg,1.9122,1.835,0.0772,AGREE
 Caster,deg,-3.8922,-3.9784,0.0862,AGREE
-Scrub radius,mm,34.3108,34.6264,-0.3156,AGREE
-Caster trail,mm,-26.3139,-26.7182,0.4042,AGREE
-Bump camber,deg/m,-23.9168,-23.9269,0.0101,AGREE
-Bump steer,deg/m,15.5207,15.5127,0.008,AGREE
-Motion ratio (damper/wheel),-,0.9753,0.9756,-0.0002,AGREE
+Scrub radius,mm,34.4961,34.8042,-0.3081,AGREE
+Caster trail,mm,-25.9363,-26.3322,0.3958,AGREE
+Bump camber,deg/m,-23.9258,-23.9269,0.0011,AGREE
+Bump steer,deg/m,15.5157,15.5127,0.003,AGREE
+Motion ratio (damper/wheel),-,0.9756,0.9756,0,AGREE

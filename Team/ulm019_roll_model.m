@@ -46,8 +46,12 @@ S.rollGradSusp = (phiSuspF + phiSuspR)/2;
 phiTyreF = S.dWF.*P.tF./P.KtF;                      % deg/g of axle roll on the tyres
 phiTyreR = S.dWR.*P.tR./P.KtR;
 
-% Outside-wheel camber vs ground at ay: static + tyre roll + suspension roll x (1 + camber change vs body)
-S.camOutF = P.cam0F + ay*(phiTyreF + phiSuspF.*(1 + P.camBodyF));
-S.camOutR = P.cam0R + ay*(phiTyreR + phiSuspR.*(1 + P.camBodyR));
+% Camber vs ground at ay (car convention: - = top towards the car centreline).
+% Outside wheel: static + roll; inside wheel: static - roll (it rolls the other way relative to the car).
+S.camRollF = phiTyreF + phiSuspF.*(1 + P.camBodyF);   % deg camber change per g
+S.camRollR = phiTyreR + phiSuspR.*(1 + P.camBodyR);
+S.camOutF = P.cam0F + ay*S.camRollF;   S.camInF = P.cam0F - ay*S.camRollF;
+S.camOutR = P.cam0R + ay*S.camRollR;   S.camInR = P.cam0R - ay*S.camRollR;
+S.phiSuspF = phiSuspF;  S.phiSuspR = phiSuspR;  S.phiTyreF = phiTyreF;  S.phiTyreR = phiTyreR;
 S.rollAt  = ay*S.rollGrad;                          % deg body roll at ay
 end

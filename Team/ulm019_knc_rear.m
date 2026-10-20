@@ -163,6 +163,7 @@ St.Rack.sMount.Value   = rk;
 St.Pinion.sMount.Value = St.Pinion.sMount.Value + d;
 St.Wheel.sMount.Value  = St.Wheel.sMount.Value  + d;
 V.Chassis.SuspA1.Steer = St;
+V.Chassis.TireA1.tirFile.Value       = V.Chassis.TireA2.tirFile.Value;   % rear tyre radius
 V.Chassis.Spring.Axle1.K.Value        = V.Chassis.Spring.Axle2.K.Value;
 V.Chassis.Spring.Axle1.xPreload.Value = V.Chassis.Spring.Axle2.xPreload.Value;
 end
