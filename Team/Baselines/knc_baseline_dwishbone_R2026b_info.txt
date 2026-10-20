@@ -1,5 +1,5 @@
 release=R2026b
-commit=b1776443
-date=20-Oct-2026 12:25:21
+commit=a5b993de
+date=20-Oct-2026 12:52:27
 model=testrig_quarter_car_doublewishbone
 metrics=48

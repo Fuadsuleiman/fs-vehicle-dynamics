@@ -7,9 +7,9 @@ Camber Change per Toe Change,-0.134204075571083,deg/deg
 Bump Steer,1.47054921653356,deg/m
 Bump Camber,-52.2909698176482,deg/m
 Bump Caster,33.0256797384839,deg/m
-Caster Trail,48.4308801342739,mm
+Caster Trail,14.1730740361988,mm
 Scrub Radius,23.1949270098813,mm
-Hub Long Offset,17.1289030490375,mm
+Hub Long Offset,-17.1289030490375,mm
 Hub Lat Offset,44.2644686672474,mm
 Suspension Rate,2.80966884362137,N/mm
 Ride Rate,2.78415925776437,N/mm
