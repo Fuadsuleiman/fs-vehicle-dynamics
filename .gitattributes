@@ -1,0 +1,17 @@
+# MATLAB and Simulink files are binary: no line-ending conversion, no text merge.
+*.slx    binary
+*.slxp   binary
+*.sltx   binary
+*.slxc   binary
+*.sldd   binary
+*.mat    binary
+*.mlx    binary
+*.mlapp  binary
+*.mldatx binary
+*.mlproj binary
+*.fig    binary
+*.p      binary
+*.mex*   binary
+*.xlsx   binary
+*.png    binary
+*.pdf    binary

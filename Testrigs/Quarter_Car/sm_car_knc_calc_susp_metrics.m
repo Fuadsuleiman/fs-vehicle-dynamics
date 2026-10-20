@@ -657,7 +657,7 @@ rideRate = 1/(1/suspRate + 1/(tireK/1e3)); % N/mm
 
 %% Ride Frequency
 % Use total stiffness and 1/4 of vehicle mass
-rideFreq = sqrt(rideRate/(veh_mass/4));
+rideFreq = sqrt(rideRate*1e3/(veh_mass/4))/(2*pi); % Hz. FIX: rideRate N/mm -> N/m, and rad/s -> Hz
 
 %% Wheel Travel
 % Find indices where endstop force is non-zero
