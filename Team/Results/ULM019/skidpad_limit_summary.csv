@@ -1,0 +1,5 @@
+Setup,MaxG_3D,MaxG_model,LimitedBy_3D,LimitedBy_model,SkidpadTime_s,SteerGrad_degpg,USgrad_degpg,Roll3D_degpg,RollModel_degpg,LLTD3D_1g,LLTDModel,BodySlipLimit_deg
+Today (no bars),NaN,1.729,run failed,rear,NaN,NaN,NaN,NaN,0.829,NaN,49.2,NaN
+Front 400,NaN,1.757,run failed,rear,NaN,NaN,NaN,NaN,0.749,NaN,52.6,NaN
+Front 800 / rear 200,NaN,1.76,run failed,rear,NaN,NaN,NaN,NaN,0.674,NaN,52.5,NaN
+Front 1300 / rear 400,NaN,1.763,run failed,front,NaN,NaN,NaN,NaN,0.622,NaN,52.7,NaN
