@@ -65,6 +65,19 @@ def test_topology_variants_assemble(pushrod_doc, topology, dof):
     assert max(p.checksum for p in res.points) <= 1e-9
 
 
+def test_two_sided_sweep_reports_s_reached_of_the_half_that_stopped(blundell):
+    """Review finding (continuation.py:201): when the downward half stops, s_reached is where it stopped,
+    not the upward end. Blundell heave: the downward half leaves its branch near s = -185.9 mm."""
+    res = blundell.sweep(-300.0, 20.0, wheel_centre_z=1.0)
+    assert res.status is not Status.OK
+    assert res.s_reached == pytest.approx(res.points[0].s, abs=1e-12)
+    assert -300.0 < res.s_reached < -100.0 and f"{res.s_reached:.6g}" in res.message
+    down_only = blundell.sweep(-20.0, 0.0, wheel_centre_z=1.0)
+    assert down_only.status is Status.OK and down_only.s_reached == -20.0
+    both = blundell.sweep(-20.0, 20.0, wheel_centre_z=1.0)
+    assert both.status is Status.OK and both.s_reached == 20.0
+
+
 def test_unknown_driver_is_a_programming_error(blundell):
     with pytest.raises(ValueError):
         build_corner(blundell.hardpoints, drivers=("rack_travel",))

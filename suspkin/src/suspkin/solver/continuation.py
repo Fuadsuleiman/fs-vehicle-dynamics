@@ -184,8 +184,9 @@ def continuation(system: ConstraintSystem, q0: ArrayLike, path: ParameterPath, s
 def sweep(system: ConstraintSystem, q0: ArrayLike, path: ParameterPath, s_min: float, s_max: float,
           stops: Sequence[float] = (), options: ContinuationOptions | None = None) -> SweepResult:
     """Two-sided sweep from s = 0 (the design position): upward to s_max and, separately, downward to
-    s_min (s06 Algorithm C step 9). Points are returned in increasing s; the status is the first
-    non-OK status of the two halves (downward first)."""
+    s_min (s06 Algorithm C step 9). Points are returned in increasing s; the status, message and
+    ``s_reached`` are those of the first non-OK half (downward first). When both halves are OK,
+    ``s_reached`` is the upward end (s_max), or s_min when there is no upward half."""
     up = continuation(system, q0, path, s_max, 0.0, [x for x in stops if x >= 0], options) if s_max > 0 else None
     dn = continuation(system, q0, path, s_min, 0.0, [x for x in stops if x <= 0], options) if s_min < 0 else None
     pts: list[SweepPoint] = []
@@ -198,7 +199,7 @@ def sweep(system: ConstraintSystem, q0: ArrayLike, path: ParameterPath, s_min: f
         return continuation(system, q0, path, 0.0, 0.0, stops, options)
     bad = [r for r in halves if r.status is not Status.OK]
     first = bad[0] if bad else halves[0]
-    s_reached = up.s_reached if up is not None else 0.0
+    s_reached = first.s_reached if bad else halves[-1].s_reached
     return SweepResult(first.status, pts, s_reached, halves[0].kappa0, first.message, first.last_attempt)
 
 
