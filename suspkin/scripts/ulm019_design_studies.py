@@ -173,6 +173,10 @@ def main() -> None:
               f"{f(base['ratio'], 3)} to {f(sa1['ratio'], 3)} (A1).",
               f"- A2 (20° margin) needs {f(sa2['maxmove'])} mm and toggles at "
               f"{'no point up to −45 mm' if not math.isfinite(sa2['toggle']) else f(sa2['toggle'], 2) + ' mm'}.",
+              f"- μ falls steeply just before the toggle: μ ≥ 10° at 30 mm leaves only "
+              f"{f(-sa1['toggle'] - 30.0)} mm of rack before toggle (A1), 20° leaves {f(-sa2['toggle'] - 30.0)} mm "
+              "(A2). Choose μ_min from the rack-stop tolerance and the compliance the team wants to allow, not from "
+              "the angle alone.",
               f"- A3 (F11 only) needs {f(sa3['maxmove'])} mm on the steering arm; status {a3.status.value}.",
               "- Check before adopting: the inner-wheel lock angle at 30 mm rack and tyre/rim clearance to the moved "
               "F11 are not modelled; the Setup sheet's 28° inner-lock estimate already disagrees with the geometry "
