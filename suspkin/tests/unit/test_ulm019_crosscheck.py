@@ -47,6 +47,23 @@ def test_team_ground_plane():
     assert h["front"] == pytest.approx(224.35) and h["rear"] == pytest.approx(224.55)
 
 
+def test_simscape_scrub_and_trail_split_into_hub_fit_and_850219():
+    """Review verdict (d): the Simscape - team scrub and trail differences are the circle-fit hub offset plus
+    the SAE 850219 angle estimate x h, and the front scrub difference is almost all hub fit."""
+    from suspkin.crosscheck import team_ground_z, ulm019_models
+    M = ulm019_models(os.path.join(ROOT, "data"))
+    zg = team_ground_z(M["front"]["file"], M["rear"]["file"])
+    info = {ax: cc.axle_rows(ax, M, zg)[1] for ax in ("front", "rear")}
+    for ax in ("front", "rear"):
+        for key in ("scrub_split", "trail_split"):
+            total, hub, est = info[ax][key]
+            assert hub + est == pytest.approx(total, abs=1e-9), (ax, key)
+    total, hub, est = info["front"]["scrub_split"]
+    assert abs(hub) > 0.95 * abs(total) and abs(est) < 1e-3
+    total, hub, est = info["rear"]["scrub_split"]
+    assert abs(est) > 0.95 * abs(total)
+
+
 def test_matlab_agreement_same_definitions(rows):
     for r in rows:
         if r["team_matlab"] is None:

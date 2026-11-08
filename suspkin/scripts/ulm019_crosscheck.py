@@ -107,20 +107,34 @@ def axle_rows(ax: str, M: dict, zg: dict) -> tuple[list[dict], dict]:
             f"rebuilt on suspkin's exact kinematics gives {f(emv)} deg with the wheel-centre height held and "
             f"{f(ecv)} deg with the contact point held, against Simscape {f(sim[name])} deg. The estimate's "
             f"method error ({f(d, 3)} deg here) is the whole Simscape-MATLAB difference.")
+    # Simscape - team scrub = (circle-fit hub offset - r_h) - (tan KPI_850219 - tan KPI_ball-joint) x h
+    d_hub = S["Hub Lat Offset"] - w0.spindle_offset_mm
+    d_850 = -(math.tan(math.radians(sim["KPI"])) - math.tan(math.radians(tm.kpi_deg))) * h
+    d_scrub = sim["Scrub radius"] - tm.scrub_wc_mm
+    info["scrub_split"] = (d_scrub, d_hub, d_850)
+    # Simscape - team trail = (circle-fit hub long. offset - x_h) + (tan caster_850219 - tan caster_ball-joint) x h
+    t_hub = S["Hub Long Offset"] - w0.hub_offset_x_mm
+    t_850 = (math.tan(math.radians(sim["Caster"])) - math.tan(math.radians(tm.caster_deg))) * h
+    info["trail_split"] = (sim["Caster trail"] - tm.trail_wc_mm, t_hub, t_850)
     add("Scrub radius", "mm", sim["Scrub radius"], mat["Scrub radius"], tm.scrub_wc_mm, w0.scrub_radius_mm,
         em.scrub_mm, "AGREE (MATLAB); DIFFER: Simscape method (explained)", emu_cp=ec.scrub_mm, why=
         f"Team definition: y_WC - y_G at the wheel-centre plane, G on the team ground {f(dg, 2)} mm above suspkin's "
         f"(one ground for both axles, the mean of WC height - Setup loaded radius, so an effective radius of "
         f"{f(h, 2)} mm here; suspkin uses the CAD tyre bottom). Simscape: circle-fit hub offset "
         f"{f(em.hub_lat_offset_mm)} mm (suspkin rebuild; Simscape {f(S['Hub Lat Offset'])}) minus tan(KPI estimate) "
-        f"x {f(info['h'], 2)} mm. The s02 value at the disc contact point on the CAD ground is "
+        f"x {f(info['h'], 2)} mm. Of the Simscape - team difference of {f(d_scrub, 4)} mm, {f(d_hub, 4)} mm comes "
+        f"from the circle-fit hub offset (against the s02 spindle offset) and {f(d_850, 4)} mm from the SAE 850219 "
+        f"KPI estimate. The s02 value at the disc contact point on the CAD ground is "
         f"{f(w0.scrub_radius_mm)} mm: +{f(w0.contact_point[1] - w0.wheel_centre[1], 2)} mm from the scrub plane "
         f"(contact point P vs wheel-centre plane, camber x R_L) and -{f(dg * math.tan(math.radians(w0.kpi_deg)), 3)} "
         f"mm from the ground height.")
     add("Caster trail", "mm", sim["Caster trail"], mat["Caster trail"], tm.trail_wc_mm, w0.trail_mm, em.trail_mm,
         "AGREE (MATLAB); DIFFER: Simscape method (explained)", emu_cp=ec.trail_mm, why=
         f"Team definition x_G - x_WC on the team ground. Simscape: hub longitudinal offset + tan(caster estimate) x "
-        f"h; rebuilt {f(em.trail_mm)} mm (wheel centre held) / {f(ec.trail_mm)} mm (contact point held). s02 trail "
+        f"h; rebuilt {f(em.trail_mm)} mm (wheel centre held) / {f(ec.trail_mm)} mm (contact point held). Of the "
+        f"Simscape - team difference of {f(info['trail_split'][0], 4)} mm, {f(info['trail_split'][1], 4)} mm comes "
+        f"from the circle-fit hub offset and {f(info['trail_split'][2], 4)} mm from the SAE 850219 caster estimate. "
+        f"s02 trail "
         f"at P on the CAD ground: {f(w0.trail_mm)} mm (+{f(dg * math.tan(math.radians(w0.caster_deg)), 3)} mm from "
         f"the ground height, {f(w0.contact_point[0] - w0.wheel_centre[0], 3)} mm from x_P - x_WC).")
     r = p0.wheel().rates
@@ -375,8 +389,13 @@ decimals; Simscape against its rebuilt method 1e-3° / 5e-3 mm. `tests/unit/test
   1e-3 or better. **Caster, KPI, scrub, trail, hub offsets and bump caster do not**, by up to
   {f(max(abs(r['suspkin_minus_simscape']) for r in rows if r['metric'] in ('Caster', 'KPI')), 3)} deg and
   {f(max(abs(r['suspkin_minus_simscape']) for r in rows if r['metric'] in ('Scrub radius', 'Caster trail')), 2)} mm.
-  That is a **method difference in the Simscape post-processing, not a kinematic error**: the SAE 850219
-  estimate from camber-versus-toe in a steer test is not the steering-axis angle, and rebuilding it on
+  That is a **method difference in the Simscape steer-test post-processing, not a kinematic error**: the
+  SAE 850219 estimate from camber-versus-toe in a steer test is not the steering-axis angle, and the hub
+  offsets in scrub and trail come from a circle fit of the wheel-centre path, not the spin axis. The front
+  scrub difference ({f(F['scrub_split'][0], 3)} mm) comes almost entirely from the circle-fit hub offset
+  ({f(F['scrub_split'][1], 4)} mm), not from 850219 ({f(F['scrub_split'][2], 4)} mm); for caster, KPI, the rear
+  scrub ({f(info['rear']['scrub_split'][2], 4)} of {f(info['rear']['scrub_split'][0], 4)} mm) and the trails (front
+  {f(F['trail_split'][2], 4)} of {f(F['trail_split'][0], 4)} mm) the angle estimate dominates. Rebuilding both steps on
   suspkin's kinematics reproduces Simscape to
   {f(max(abs(r['simscape_minus_method']) for r in rows if r['metric'] in ('Caster', 'KPI')), 5)} deg and
   {f(max(abs(r['simscape_minus_method']) for r in rows if r['metric'] in ('Scrub radius', 'Caster trail', 'Hub lateral offset', 'Hub longitudinal offset')), 4)} mm. The geometric values (ball-joint line) are the s02 definitions
@@ -392,9 +411,10 @@ decimals; Simscape against its rebuilt method 1e-3° / 5e-3 mm. `tests/unit/test
    bump steer is therefore for a different static toe; the effect is small here (front bump steer
    {f(F['tm'].bump_steer_deg_per_m, 4)} vs {f(F['tc'].bump_steer_deg_per_m, 4)} deg/m) but the "Independent"
    static rows only echo the Setup sheet and test nothing.
-2. **Simscape caster/KPI/scrub/trail are estimator outputs.** Rear KPI 1.912° vs the ball-joint line 1.835°;
+2. **Simscape caster/KPI/scrub/trail are steer-test estimates.** Rear KPI 1.912° vs the ball-joint line 1.835°;
    rear caster −3.892° vs −3.978°; the rear corner is not steered at all, the rig's fictitious rack at R10 only
-   feeds this estimate. Quote the geometric values.
+   feeds this estimate. Scrub and trail add the circle-fit hub offsets, which carry the front scrub difference.
+   Quote the geometric values.
 3. **Template post-processing.** "WC Recession Long (+Backwards)" and "WC Recession Lat (+In)" carry the
    opposite sign to their values (the values are dx/dz forward-positive and dy/dz outboard-positive); "Bump
    Caster (+Caster Decrease)" is + for a caster increase. In `sm_car_knc_calc_susp_metrics.m` the toe of the
