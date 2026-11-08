@@ -235,7 +235,7 @@ def summary(M: dict) -> dict:
         cfg = AntiConfig(hf.vehicle_value("cg_height_mm"), hf.vehicle_value("wheelbase_mm"),
                          drive_front_fraction=0.0)
         anti = anti_outputs(ax, tw.velocity_at(w.contact_point), tw.v_ref, cfg)
-        out[ax] = dict(table=t, roll0=r0, roll2=r2, hrc=hrc, anti=anti, ok=t.ok)
+        out[ax] = dict(table=t, roll0=r0, roll2=r2, hrc=hrc, anti=anti, ok=t.ok, travel=damper_travel(model, hf))
     m = M["front"]["model"]
     hf = M["front"]["file"]
     L, c = hf.vehicle_value("wheelbase_mm"), hf.vehicle_value("c_factor_mm_per_rev")
@@ -244,6 +244,20 @@ def summary(M: dict) -> dict:
     out["rack_limit"] = (lim.status.value, lim.points[0].s if lim.points else float("nan"),
                          float(-steer_state(m, lim.points[0].s, 0.0).toe_left_deg) if lim.points else float("nan"))
     return out
+
+
+def damper_travel(model, hf) -> tuple[float, float]:  # noqa: ANN001
+    """Wheel-centre travel (mm) at which the damper reaches the Setup sheet's bump / rebound travel."""
+    from scipy.optimize import brentq
+
+    from suspkin.outputs.motion import motion_outputs
+    bump, reb = hf.vehicle["damper_travel_mm"]["value"]
+    d0 = motion_outputs(model, model.q0).damper_length_mm
+
+    def comp(z):  # noqa: ANN001, ANN202
+        return d0 - motion_outputs(model, solve_pose(model, wheel_centre_z=z).q).damper_length_mm
+    return brentq(lambda z: comp(z) - bump, 0.0, 60.0, xtol=1e-9), brentq(lambda z: comp(z) + reb, -60.0, 0.0,
+                                                                          xtol=1e-9)
 
 
 def md_table(rows: list[dict], cols: list[tuple[str, str]], d: int = 4) -> str:
@@ -394,6 +408,13 @@ decimals; Simscape against its rebuilt method 1e-3° / 5e-3 mm. `tests/unit/test
 6. **Ackermann sign.** The hardpoints give pro-Ackermann ({f(s[10.0].ackermann_pct, 0)} % at 10 mm rack,
    s04 definition) although F11's note calls the arm "NEG (negative-Ackermann)". Worth confirming in CAD.
 7. **Input pedigree.** R01 (rear wheel centre) has Source "CAD" but its note says X is an estimate.
+8. **Damper travel.** With the Setup sheet's damper travel (35.4 mm bump / 21.6 mm rebound from static, an
+   estimate) the exact kinematics reach the damper's rebound limit at wheel travel
+   {f(sm['front']['travel'][1], 1)} mm (front) and {f(sm['rear']['travel'][1], 1)} mm (rear) and its bump limit at
+   +{f(sm['front']['travel'][0], 1)} / +{f(sm['rear']['travel'][0], 1)} mm: total wheel travel
+   {f(sm['front']['travel'][0] - sm['front']['travel'][1], 1)} / {f(sm['rear']['travel'][0] - sm['rear']['travel'][1], 1)} mm
+   against the 50 mm of FS rule T2.5.1 that the team's script checks with a constant MR. suspkin sweeps mark
+   rows beyond these limits with placard C.
 
 ## suspkin results for ULM019 (s02–s05, design position unless stated)
 

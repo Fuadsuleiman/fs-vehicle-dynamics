@@ -157,6 +157,13 @@ decimals; Simscape against its rebuilt method 1e-3° / 5e-3 mm. `tests/unit/test
 6. **Ackermann sign.** The hardpoints give pro-Ackermann (85 % at 10 mm rack,
    s04 definition) although F11's note calls the arm "NEG (negative-Ackermann)". Worth confirming in CAD.
 7. **Input pedigree.** R01 (rear wheel centre) has Source "CAD" but its note says X is an estimate.
+8. **Damper travel.** With the Setup sheet's damper travel (35.4 mm bump / 21.6 mm rebound from static, an
+   estimate) the exact kinematics reach the damper's rebound limit at wheel travel
+   -20.6 mm (front) and -22.8 mm (rear) and its bump limit at
+   +33.3 / +35.4 mm: total wheel travel
+   53.9 / 58.1 mm
+   against the 50 mm of FS rule T2.5.1 that the team's script checks with a constant MR. suspkin sweeps mark
+   rows beyond these limits with placard C.
 
 ## suspkin results for ULM019 (s02–s05, design position unless stated)
 

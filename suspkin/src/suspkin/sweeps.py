@@ -183,9 +183,9 @@ def _follow(model: CornerModel, q0: Arr, driver: str, values: Iterable[float], b
         for v in targets:
             pt = res.at(v)
             if pt is not None:
-                out[v] = (pt.q, Status.OK, list(pt.warnings))
+                out[v] = (pt.q, Status.OK, [f"D {w}" for w in pt.warnings])
             else:
-                out[v] = (None, res.status, [f"{res.status.value}: {res.message}"])
+                out[v] = (None, res.status, [f"D {res.status.value}: {res.message}"])
     return out
 
 
@@ -235,6 +235,30 @@ def _motion_columns(pose: Pose, c: dict[str, float]) -> None:
     c["pushrod_length_mm"] = mo.pushrod_length_mm
 
 
+def _damper_limits(hf: HardpointFile | None) -> tuple[float, float] | None:
+    """(bump, rebound) damper travel from static, mm, from the file's vehicle block (``damper_travel_mm``)."""
+    if hf is None:
+        return None
+    v = hf.vehicle.get("damper_travel_mm")
+    v = v.get("value") if isinstance(v, dict) else v
+    if isinstance(v, (list, tuple)) and len(v) == 2:
+        return float(v[0]), float(v[1])
+    return None
+
+
+def _travel_placard(c: dict[str, float], model: CornerModel, limits: tuple[float, float] | None) -> list[str]:
+    """s11 placard C (limits of operation): the damper is beyond its stated bump or rebound travel."""
+    if limits is None or not math.isfinite(c.get("damper_length_mm", math.nan)):
+        return []
+    d0 = model.system.state(model.q0).sc("s_d")
+    comp = d0 - c["damper_length_mm"]
+    if comp > limits[0]:
+        return [f"C damper compressed {comp:.1f} mm, beyond the stated bump travel {limits[0]:g} mm"]
+    if -comp > limits[1]:
+        return [f"C damper extended {-comp:.1f} mm, beyond the stated rebound travel {limits[1]:g} mm"]
+    return []
+
+
 def _anti_config(hf: HardpointFile | None, anti: AntiConfig | None | bool) -> AntiConfig | None:
     if isinstance(anti, AntiConfig):
         return anti
@@ -258,7 +282,8 @@ def sweep(corner: Any, bump: Sequence[float] | None = (-30.0, 30.0, 1.0), steer:
     anti : an ``AntiConfig``; None builds one from the file's vehicle block (CG height, wheelbase, shares
         unknown, brakes outboard, rear drive outboard = hub motors); False disables the anti columns.
 
-    Returns a ``SweepTable`` (rows ordered by rack, then bump). Rack-dependent columns: toe per mm of rack;
+    Returns a ``SweepTable`` (rows ordered by rack, then bump). ``placards`` carry the s11 codes: D for a
+    solver failure or condition-number placard, C when the damper is beyond the file's stated travel. Rack-dependent columns: toe per mm of rack;
     for a symmetric steer grid also δ_L, δ_R, Ackermann % and steering ratio (s04, axle of mirrored
     template). The kinematic RC columns (symmetric heave) are filled on the zero-rack rows.
     Never raises on a solver failure (s12): failed points carry the status and NaN outputs.
@@ -297,7 +322,9 @@ def sweep(corner: Any, bump: Sequence[float] | None = (-30.0, 30.0, 1.0), steer:
                                                                            np.array([0, 0, 1.0]),
                                                                            anti_cfg).assumptions),
             "conventions": "ISO 8855 (x fwd, y left, z up), left-wheel template, toe-in +, camber - top in, "
-                           "MR = damper compression / wheel-centre bump"}
+                           "MR = damper compression / wheel-centre bump",
+            "placards": "s11 codes: C = outside the limits of operation (damper travel), D = solver warning or "
+                        "failure (status, condition number)"}
     return _assemble(model, racks, bumps, states, poses, anti_cfg, axle, hf, meta)
 
 
@@ -307,6 +334,7 @@ def _assemble(model: CornerModel, racks: list[float], bumps: list[float], states
     rows: list[dict[str, float]] = []
     status: list[Status] = []
     plac: list[str] = []
+    travel_limits = _damper_limits(hf)
     L = hf.vehicle_value("wheelbase_mm") if hf else None
     cfac = hf.vehicle_value("c_factor_mm_per_rev") if hf else None
     for r in racks:
@@ -315,12 +343,13 @@ def _assemble(model: CornerModel, racks: list[float], bumps: list[float], states
             q, st, warn = states[(z, r)]
             pose = poses.get((z, r))
             if pose is not None and not pose.ok:
-                st, warn = pose.status, warn + [pose.message]
+                st, warn = pose.status, warn + [f"D {pose.status.value}: {pose.message}"]
             if pose is not None and pose.ok:
                 c.update(iterations=float(pose.iterations), residual_inf_mm=float(pose.residual_inf),
                          cond_scaled=float(pose.cond_scaled))
                 _wheel_columns(pose, c, anti, axle)
                 _motion_columns(pose, c)
+                warn = warn + _travel_placard(c, model, travel_limits)
                 if r == 0.0:
                     h = heave_roll_centre(model, z, pose)
                     c["krc_y_mm"], c["krc_z_mm"] = h.krc.y, h.krc.z
