@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping
@@ -174,7 +175,6 @@ def read_suspension_sheet(path: str | Path) -> SuspensionSheet:
     Item, Value, Unit, Source, Notes. Rows whose ID is not F## / R## (titles, the EX example) are skipped.
     Raises ``FileNotFoundError`` or ``KeyError`` (missing sheet) at this user-facing boundary.
     """
-    import re
 
     import openpyxl
 
