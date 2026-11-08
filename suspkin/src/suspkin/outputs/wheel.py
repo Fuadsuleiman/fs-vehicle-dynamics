@@ -208,6 +208,8 @@ def wheel_outputs(model: CornerModel, q: ArrayLike, qd: ArrayLike | None = None,
     ident = max(abs(r_h - (r_s + hgt * math.tan(kpi) + float((C - P) @ yh))),
                 abs(t_m - (x_h + hgt * math.tan(caster) + float((C - P) @ xh))))
     sd = X.sc("s_d") if "s_d" in S.scalars else None
+    if not np.all(np.isfinite(np.asarray(q, dtype=float))):
+        st = Status.INPUT_OUT_OF_RANGE              # NaN/inf coordinates: the outputs are NaN, never OK (s12)
     out = WheelOutputs(
         wheel_centre=C.copy(), spin_axis=a, contact_point=P, contact_point_locked=Pk.copy(),
         camber_deg=gam * DEG, toe_deg=toe * DEG, steer_deg=-toe * DEG, caster_deg=caster * DEG, kpi_deg=kpi * DEG,

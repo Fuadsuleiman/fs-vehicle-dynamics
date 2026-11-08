@@ -483,3 +483,11 @@ def test_failed_pose_wheel_outputs_are_not_labelled_ok(bl):
     nan_pose = solve_pose(bl, wheel_centre_z=float("nan"))
     assert not nan_pose.ok and nan_pose.wheel().status is not Status.OK
 
+
+
+def test_wheel_outputs_flag_non_finite_coordinates(bl):
+    """Review regression (NaN propagation): NaN coordinates give NaN outputs, so the status must say so."""
+    q = bl.q0.copy()
+    q[0] = math.nan
+    assert wheel_outputs(bl, q).status is Status.INPUT_OUT_OF_RANGE
+    assert wheel_outputs(bl, bl.q0).status is Status.OK
