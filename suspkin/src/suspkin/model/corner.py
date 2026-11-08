@@ -176,6 +176,30 @@ def _on_body(point: str, body: str, P: dict[str, Arr], basis_cond: dict[str, flo
     return FormL(point, foot, e, bj, al, label=f"{point} on {body} (Form L)")
 
 
+_POINT_DRIVERS = {"wheel_centre_z": "WC", "contact_point_z": "CP", "lower_ball_joint_z": "LBJ"}
+
+
+def _driver(name: str, P: dict[str, Arr], s_d0: float) -> tuple[Constraint, float]:
+    """Driver row and its design value (s06 driver table): point heights, rack travel, damper length."""
+    pn = driver_param(name)
+    if name in _POINT_DRIVERS:
+        pt = _POINT_DRIVERS[name]
+        return PointDriver(pt, EZ, pn, label=f"driver z_{pt}"), float(P[pt][2])
+    if name == "rack_travel":
+        return ScalarDriver("rack", pn, label="driver rack travel"), 0.0
+    return ScalarDriver("s_d", pn, label="driver damper length"), s_d0
+
+
+def _check_drivers(drivers: tuple[str, ...], rack: bool, has_damper: bool) -> None:
+    for d in drivers:
+        if d not in DRIVERS:
+            raise ValueError(f"unknown driver '{d}'; choose from {sorted(DRIVERS)}")
+        if d == "rack_travel" and not rack:
+            raise ValueError("rack_travel driver needs topology.steering = rack")
+        if d == "damper_length" and not has_damper:
+            raise ValueError("damper_length driver needs a damper")
+
+
 def build_corner(hp: CornerHardpoints, drivers: Sequence[str] | None = None) -> CornerModel:
     """Build the s06 point-coordinate corner for validated hardpoints.
 
@@ -193,13 +217,7 @@ def build_corner(hp: CornerHardpoints, drivers: Sequence[str] | None = None) -> 
     if drivers is None:
         drivers = ("wheel_centre_z", "rack_travel") if rack else ("wheel_centre_z",)
     drivers = tuple(drivers)
-    for d in drivers:
-        if d not in DRIVERS:
-            raise ValueError(f"unknown driver '{d}'; choose from {sorted(DRIVERS)}")
-        if d == "rack_travel" and not rack:
-            raise ValueError("rack_travel driver needs topology.steering = rack")
-        if d == "damper_length" and top.damper_on is None:
-            raise ValueError("damper_length driver needs a damper")
+    _check_drivers(drivers, rack, top.damper_on is not None)
     # spin axis, contact point, loaded radius (s02 symbols)
     a = P["SP"] - P["WC"]
     a = a / np.linalg.norm(a)
@@ -252,23 +270,9 @@ def build_corner(hp: CornerHardpoints, drivers: Sequence[str] | None = None) -> 
         cons.append(MixedDistance("DC", "RD", "s_d", s_d0, label="damper length"))
     design: dict[str, float] = {}
     for d in drivers:
-        pn = driver_param(d)
-        if d == "wheel_centre_z":
-            cons.append(PointDriver("WC", EZ, pn, label="driver z_WC"))
-            design[d] = float(P["WC"][2])
-        elif d == "contact_point_z":
-            cons.append(PointDriver("CP", EZ, pn, label="driver z_CP"))
-            design[d] = float(P["CP"][2])
-        elif d == "lower_ball_joint_z":
-            cons.append(PointDriver("LBJ", EZ, pn, label="driver z_LBJ"))
-            design[d] = float(P["LBJ"][2])
-        elif d == "rack_travel":
-            cons.append(ScalarDriver("rack", pn, label="driver rack travel"))
-            design[d] = 0.0
-        elif d == "damper_length":
-            cons.append(ScalarDriver("s_d", pn, label="driver damper length"))
-            design[d] = s_d0
-        params[pn] = design[d]
+        con, design[d] = _driver(d, P, s_d0)
+        cons.append(con)
+        params[driver_param(d)] = design[d]
     signature = [("UF", "UBJ", "UR", "LBJ"), ("LF", "LBJ", "LR", "UBJ"), ("LBJ", "TRO", "UBJ", "TRI")]
     if top.rod is not None:
         signature.append(("RA1", "PI", "RA2", "PO"))

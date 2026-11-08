@@ -273,6 +273,49 @@ def disc_contact_point(C: Arr, a: Arr, radius: float, n: Arr | None = None) -> A
     return C + radius * u / np.linalg.norm(u)
 
 
+def _parse_points(raw: Mapping[str, Any], cid: str, issues: list[Issue]) -> dict[str, Arr]:
+    pts: dict[str, Arr] = {}
+    for k, v in raw.items():
+        if k not in POINT_NAMES:
+            issues.append(Issue(Status.INPUT_OUT_OF_RANGE, f"corner {cid}: unknown point '{k}' "
+                                                           f"(allowed: {', '.join(POINT_NAMES)}; put others "
+                                                           "under extra_points)"))
+            continue
+        a = _finite_vec(v)
+        if a is None:
+            issues.append(Issue(Status.INPUT_OUT_OF_RANGE, f"corner {cid}: point {k} must be a list of 3 numbers"))
+        elif not np.all(np.isfinite(a)):
+            issues.append(Issue(Status.INPUT_OUT_OF_RANGE, f"corner {cid}: point {k} has a non-finite value {v}"))
+        else:
+            pts[str(k)] = a
+    return pts
+
+
+def _parse_extra(raw: Mapping[str, Any], cid: str, issues: list[Issue]) -> dict[str, Arr]:
+    extra: dict[str, Arr] = {}
+    for k, v in raw.items():
+        a = _finite_vec(v)
+        if a is None or not np.all(np.isfinite(a)):
+            issues.append(Issue(Status.INPUT_OUT_OF_RANGE, f"corner {cid}: extra point {k} is not a finite 3-vector"))
+        else:
+            extra[str(k)] = a
+    return extra
+
+
+def _parse_radius(wheel: Any, has_cp: bool, cid: str, issues: list[Issue]) -> float | None:
+    R_L = wheel.get("loaded_radius") if isinstance(wheel, Mapping) else None
+    if R_L is not None:
+        try:
+            R_L = float(R_L)
+        except (TypeError, ValueError):
+            R_L = float("nan")
+        if not math.isfinite(R_L) or R_L <= 0.0:
+            issues.append(Issue(Status.INPUT_OUT_OF_RANGE, f"corner {cid}: wheel.loaded_radius must be finite and > 0"))
+    if R_L is None and not has_cp:
+        issues.append(Issue(Status.INPUT_OUT_OF_RANGE, f"corner {cid}: give wheel.loaded_radius or point CP"))
+    return R_L
+
+
 def validate_corner_dict(block: Mapping[str, Any], conventions: Mapping[str, Any]) -> tuple[
         list[Issue], CornerHardpoints | None]:
     """Validate one corner block of a hardpoint file. Returns (issues, corner or None)."""
@@ -288,43 +331,14 @@ def validate_corner_dict(block: Mapping[str, Any], conventions: Mapping[str, Any
     if not isinstance(raw, Mapping):
         issues.append(Issue(Status.INPUT_OUT_OF_RANGE, f"corner {cid}: points block missing"))
         return issues, None
-    pts: dict[str, Arr] = {}
-    for k, v in raw.items():
-        if k not in POINT_NAMES:
-            issues.append(Issue(Status.INPUT_OUT_OF_RANGE, f"corner {cid}: unknown point '{k}' "
-                                                           f"(allowed: {', '.join(POINT_NAMES)}; put others "
-                                                           "under extra_points)"))
-            continue
-        a = _finite_vec(v)
-        if a is None:
-            issues.append(Issue(Status.INPUT_OUT_OF_RANGE, f"corner {cid}: point {k} must be a list of 3 numbers"))
-        elif not np.all(np.isfinite(a)):
-            issues.append(Issue(Status.INPUT_OUT_OF_RANGE, f"corner {cid}: point {k} has a non-finite value {v}"))
-        else:
-            pts[str(k)] = a
-    extra: dict[str, Arr] = {}
-    for k, v in (block.get("extra_points") or {}).items():
-        a = _finite_vec(v)
-        if a is None or not np.all(np.isfinite(a)):
-            issues.append(Issue(Status.INPUT_OUT_OF_RANGE, f"corner {cid}: extra point {k} is not a finite 3-vector"))
-        else:
-            extra[str(k)] = a
+    pts = _parse_points(raw, cid, issues)
+    extra = _parse_extra(block.get("extra_points") or {}, cid, issues)
     if top is not None:
         missing = [k for k in required_points(top) if k not in raw]
         if missing:
             issues.append(Issue(Status.INPUT_OUT_OF_RANGE, f"corner {cid}: missing points {missing} for this topology "
                                                            f"({', '.join(POINT_NAMES[m] for m in missing)})"))
-    wheel = block.get("wheel") or {}
-    R_L = wheel.get("loaded_radius") if isinstance(wheel, Mapping) else None
-    if R_L is not None:
-        try:
-            R_L = float(R_L)
-        except (TypeError, ValueError):
-            R_L = float("nan")
-        if not math.isfinite(R_L) or R_L <= 0.0:
-            issues.append(Issue(Status.INPUT_OUT_OF_RANGE, f"corner {cid}: wheel.loaded_radius must be finite and > 0"))
-    if R_L is None and "CP" not in raw:
-        issues.append(Issue(Status.INPUT_OUT_OF_RANGE, f"corner {cid}: give wheel.loaded_radius or point CP"))
+    R_L = _parse_radius(block.get("wheel") or {}, "CP" in raw, cid, issues)
     align = block.get("alignment") or {}
     cam, toe = align.get("camber_deg"), align.get("toe_deg")
     for name, val in (("camber_deg", cam), ("toe_deg", toe)):

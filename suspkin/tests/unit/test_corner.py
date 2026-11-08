@@ -11,7 +11,7 @@ from suspkin.solver.constraints import Distance
 from suspkin.solver.oracle import corner_oracle
 from suspkin.solver.rank import redundant_rows
 from suspkin.solver.system import ConstraintSystem
-from suspkin.solver.velocity import factorise, velocity
+from suspkin.solver.velocity import velocity
 from suspkin.status import Status
 
 

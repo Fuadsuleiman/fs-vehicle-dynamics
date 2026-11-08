@@ -17,7 +17,7 @@ from numpy.typing import ArrayLike, NDArray
 from suspkin.solver.newton import NewtonOptions, NewtonResult, solve_position
 from suspkin.solver.paths import ParameterPath
 from suspkin.solver.system import ConstraintSystem
-from suspkin.solver.velocity import acceleration, factorise
+from suspkin.solver.velocity import factorise
 from suspkin.status import Status
 
 Arr = NDArray[np.float64]
