@@ -110,7 +110,8 @@ def axle_rows(ax: str, M: dict, zg: dict) -> tuple[list[dict], dict]:
     add("Scrub radius", "mm", sim["Scrub radius"], mat["Scrub radius"], tm.scrub_wc_mm, w0.scrub_radius_mm,
         em.scrub_mm, "AGREE (MATLAB); DIFFER: Simscape method (explained)", emu_cp=ec.scrub_mm, why=
         f"Team definition: y_WC - y_G at the wheel-centre plane, G on the team ground {f(dg, 2)} mm above suspkin's "
-        f"(loaded-radius estimate instead of the CAD tyre bottom). Simscape: circle-fit hub offset "
+        f"(one ground for both axles, the mean of WC height - Setup loaded radius, so an effective radius of "
+        f"{f(h, 2)} mm here; suspkin uses the CAD tyre bottom). Simscape: circle-fit hub offset "
         f"{f(em.hub_lat_offset_mm)} mm (suspkin rebuild; Simscape {f(S['Hub Lat Offset'])}) minus tan(KPI estimate) "
         f"x {f(info['h'], 2)} mm. The s02 value at the disc contact point on the CAD ground is "
         f"{f(w0.scrub_radius_mm)} mm: +{f(w0.contact_point[1] - w0.wheel_centre[1], 2)} mm from the scrub plane "
@@ -335,9 +336,11 @@ The three tools agree only when they compute the same quantity, so suspkin is ev
 definition, read from its code:
 
 - **suspkin (team def.)** reproduces `ulm019_indep_kinematics.m`: ball-joint steering axis; scrub and trail
-  measured from the **wheel-centre plane** on the **team's ground plane**, which `ulm019_build_vehicle.m` puts
-  {f(zg['front'], 2)} mm (front) and {f(zg['rear'], 2)} mm (rear) above suspkin's ground (it uses the Setup
-  loaded-radius estimates 225.5 / 223.4 mm, suspkin uses the CAD tyre-bottom points F03 / R03, as BUILD asks);
+  measured from the **wheel-centre plane** on the **team's ground plane**. `ulm019_build_vehicle.m` uses one
+  ground for both axles, the mean over the two axles of (wheel-centre height − Setup loaded radius); that puts it
+  {f(zg['front'], 2)} mm (front) and {f(zg['rear'], 2)} mm (rear) above suspkin's ground, the CAD tyre-bottom points
+  F03 / R03 (as BUILD asks), so the team's effective rig radii are {f(info['front']['h'], 2)} /
+  {f(info['rear']['h'], 2)} mm, not the per-axle Setup radii;
   bump camber and steer and MR as central differences over ±10 mm of wheel-centre travel. Static alignment is
   the Setup sheet's (the same as Simscape's `Upright.aCamber/aToe`).
 - **Simscape method on suspkin** rebuilds the template's post-processing (`sm_car_knc_calc_susp_metrics.m`) on
@@ -397,8 +400,10 @@ decimals; Simscape against its rebuilt method 1e-3° / 5e-3 mm. `tests/unit/test
    Caster (+Caster Decrease)" is + for a caster increase. In `sm_car_knc_calc_susp_metrics.m` the toe of the
    steer-test samples is rebuilt as |toe − q| ± q instead of being read from the log, which loses the sign of
    the sampling error and adds noise to caster, KPI and bump caster.
-4. **Ground plane.** The team's K&C ground is a loaded-radius estimate {f(zg['front'], 2)} / {f(zg['rear'], 2)} mm
-   above the CAD tyre bottom; scrub and trail move by {f(F['dg'] * math.tan(math.radians(F['w0'].kpi_deg)), 2)} /
+4. **Ground plane.** The team's K&C ground is one plane for both axles, the mean of (wheel-centre height −
+   Setup loaded radius), {f(zg['front'], 2)} mm (front) / {f(zg['rear'], 2)} mm (rear) above the CAD tyre bottom, so
+   the effective radii are {f(info['front']['h'], 2)} / {f(info['rear']['h'], 2)} mm rather than the Setup's
+   per-axle loaded radii; scrub and trail move by {f(F['dg'] * math.tan(math.radians(F['w0'].kpi_deg)), 2)} /
    {f(F['dg'] * math.tan(math.radians(F['w0'].caster_deg)), 2)} mm (front) with it. State the ground with every
    scrub and trail value.
 5. **Steering travel.** The front inner wheel's tie rod and steering arm reach toggle at rack travel

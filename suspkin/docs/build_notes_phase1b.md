@@ -97,8 +97,9 @@ to covered).
 Problems in the team's material: front toe input differs between Simscape (−0.27°) and the MATLAB solver
 (−0.493° from F02); the MATLAB "Independent" static camber/toe rows copy the input; Simscape caster/KPI/scrub/
 trail are estimator values (and the template rebuilds sample toes as |toe − q| ± q); template labels for
-recession and bump caster have the wrong sign; the K&C ground is a loaded-radius estimate 10.85 / 10.60 mm
-above the CAD tyre bottom; the inner front tie rod reaches toggle at rack −27.9 mm, inside the ±30 mm estimate;
+recession and bump caster have the wrong sign; the K&C ground is one plane for both axles, the mean of
+(wheel-centre height − loaded radius), 10.85 / 10.60 mm above the CAD tyre bottom (effective radii
+224.35 / 224.55 mm; corrected after the phase-1 review); the inner front tie rod reaches toggle at rack −27.9 mm, inside the ±30 mm estimate;
 the hardpoints give pro-Ackermann (85 % at 10 mm rack from straight-ahead) though F11's note says
 "negative-Ackermann" arm; the stated damper travel limits wheel travel to −20.6 / +33.3 mm front and
 −22.8 / +35.4 mm rear; R01's Source column says CAD for an estimate.

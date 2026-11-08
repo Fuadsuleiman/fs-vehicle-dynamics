@@ -13,9 +13,11 @@ The three tools agree only when they compute the same quantity, so suspkin is ev
 definition, read from its code:
 
 - **suspkin (team def.)** reproduces `ulm019_indep_kinematics.m`: ball-joint steering axis; scrub and trail
-  measured from the **wheel-centre plane** on the **team's ground plane**, which `ulm019_build_vehicle.m` puts
-  10.85 mm (front) and 10.60 mm (rear) above suspkin's ground (it uses the Setup
-  loaded-radius estimates 225.5 / 223.4 mm, suspkin uses the CAD tyre-bottom points F03 / R03, as BUILD asks);
+  measured from the **wheel-centre plane** on the **team's ground plane**. `ulm019_build_vehicle.m` uses one
+  ground for both axles, the mean over the two axles of (wheel-centre height − Setup loaded radius); that puts it
+  10.85 mm (front) and 10.60 mm (rear) above suspkin's ground, the CAD tyre-bottom points
+  F03 / R03 (as BUILD asks), so the team's effective rig radii are 224.35 /
+  224.55 mm, not the per-axle Setup radii;
   bump camber and steer and MR as central differences over ±10 mm of wheel-centre travel. Static alignment is
   the Setup sheet's (the same as Simscape's `Upright.aCamber/aToe`).
 - **Simscape method on suspkin** rebuilds the template's post-processing (`sm_car_knc_calc_susp_metrics.m`) on
@@ -80,7 +82,7 @@ decimals; Simscape against its rebuilt method 1e-3° / 5e-3 mm. `tests/unit/test
 - **front Static toe (input).** As camber. The CAD spin axis F02 gives -0.4930 deg (the 0.22 deg CAD steer offset the Setup notes describe): the independent MATLAB solver runs with this toe while Simscape runs with -0.27 deg.
 - **front KPI.** suspkin and MATLAB both use the ball-joint line LBJ-UBJ (s02 projected angle). Simscape estimates it by SAE 850219 from camber and toe at toe +-1 deg (absolute) in its steer test; that procedure rebuilt on suspkin's exact kinematics gives 1.1925 deg with the wheel-centre height held and 1.1925 deg with the contact point held, against Simscape 1.1925 deg. The estimate's method error (0.000 deg here) is the whole Simscape-MATLAB difference.
 - **front Caster.** suspkin and MATLAB both use the ball-joint line LBJ-UBJ (s02 projected angle). Simscape estimates it by SAE 850219 from camber and toe at toe +-1 deg (absolute) in its steer test; that procedure rebuilt on suspkin's exact kinematics gives 3.3455 deg with the wheel-centre height held and 3.3403 deg with the contact point held, against Simscape 3.3455 deg. The estimate's method error (-0.031 deg here) is the whole Simscape-MATLAB difference.
-- **front Scrub radius.** Team definition: y_WC - y_G at the wheel-centre plane, G on the team ground 10.85 mm above suspkin's (loaded-radius estimate instead of the CAD tyre bottom). Simscape: circle-fit hub offset 39.4658 mm (suspkin rebuild; Simscape 39.4687) minus tan(KPI estimate) x 224.35 mm. The s02 value at the disc contact point on the CAD ground is 42.4058 mm: +7.68 mm from the scrub plane (contact point P vs wheel-centre plane, camber x R_L) and -0.226 mm from the ground height.
+- **front Scrub radius.** Team definition: y_WC - y_G at the wheel-centre plane, G on the team ground 10.85 mm above suspkin's (one ground for both axles, the mean of WC height - Setup loaded radius, so an effective radius of 224.35 mm here; suspkin uses the CAD tyre bottom). Simscape: circle-fit hub offset 39.4658 mm (suspkin rebuild; Simscape 39.4687) minus tan(KPI estimate) x 224.35 mm. The s02 value at the disc contact point on the CAD ground is 42.4058 mm: +7.68 mm from the scrub plane (contact point P vs wheel-centre plane, camber x R_L) and -0.226 mm from the ground height.
 - **front Caster trail.** Team definition x_G - x_WC on the team ground. Simscape: hub longitudinal offset + tan(caster estimate) x h; rebuilt 13.4675 mm (wheel centre held) / 13.4472 mm (contact point held). s02 trail at P on the CAD ground: 14.2649 mm (+0.640 mm from the ground height, -0.036 mm from x_P - x_WC).
 - **front Bump camber.** Central difference over +-10 mm of wheel-centre z as both tools do. With the Setup alignment (Simscape's) suspkin gives -11.8243; with the CAD spin axis F02 (MATLAB's) -11.8241 deg/m: the Simscape-MATLAB difference is the static-toe input. The exact derivative at design (s02) is -11.8236 deg/m; the window adds the cubic term.
 - **front Bump steer.** Central difference over +-10 mm of wheel-centre z as both tools do. With the Setup alignment (Simscape's) suspkin gives 4.8512; with the CAD spin axis F02 (MATLAB's) 4.8497 deg/m: the Simscape-MATLAB difference is the static-toe input. The exact derivative at design (s02) is 4.8304 deg/m; the window adds the cubic term.
@@ -97,7 +99,7 @@ decimals; Simscape against its rebuilt method 1e-3° / 5e-3 mm. `tests/unit/test
 - **rear Static toe (input).** As camber. The CAD spin axis R02 gives 0.0573 deg.
 - **rear KPI.** suspkin and MATLAB both use the ball-joint line LBJ-UBJ (s02 projected angle). Simscape estimates it by SAE 850219 from camber and toe at toe +-1 deg (absolute) in its steer test; that procedure rebuilt on suspkin's exact kinematics gives 1.9122 deg with the wheel-centre height held and 1.9228 deg with the contact point held, against Simscape 1.9122 deg. The estimate's method error (0.077 deg here) is the whole Simscape-MATLAB difference.
 - **rear Caster.** suspkin and MATLAB both use the ball-joint line LBJ-UBJ (s02 projected angle). Simscape estimates it by SAE 850219 from camber and toe at toe +-1 deg (absolute) in its steer test; that procedure rebuilt on suspkin's exact kinematics gives -3.8922 deg with the wheel-centre height held and -3.8811 deg with the contact point held, against Simscape -3.8922 deg. The estimate's method error (0.086 deg here) is the whole Simscape-MATLAB difference.
-- **rear Scrub radius.** Team definition: y_WC - y_G at the wheel-centre plane, G on the team ground 10.60 mm above suspkin's (loaded-radius estimate instead of the CAD tyre bottom). Simscape: circle-fit hub offset 41.9929 mm (suspkin rebuild; Simscape 41.9929) minus tan(KPI estimate) x 224.55 mm. The s02 value at the disc contact point on the CAD ground is 41.0329 mm: +6.57 mm from the scrub plane (contact point P vs wheel-centre plane, camber x R_L) and -0.340 mm from the ground height.
+- **rear Scrub radius.** Team definition: y_WC - y_G at the wheel-centre plane, G on the team ground 10.60 mm above suspkin's (one ground for both axles, the mean of WC height - Setup loaded radius, so an effective radius of 224.55 mm here; suspkin uses the CAD tyre bottom). Simscape: circle-fit hub offset 41.9929 mm (suspkin rebuild; Simscape 41.9929) minus tan(KPI estimate) x 224.55 mm. The s02 value at the disc contact point on the CAD ground is 41.0329 mm: +6.57 mm from the scrub plane (contact point P vs wheel-centre plane, camber x R_L) and -0.340 mm from the ground height.
 - **rear Caster trail.** Team definition x_G - x_WC on the team ground. Simscape: hub longitudinal offset + tan(caster estimate) x h; rebuilt -25.9361 mm (wheel centre held) / -25.8864 mm (contact point held). s02 trail at P on the CAD ground: -27.0762 mm (+-0.737 mm from the ground height, 0.007 mm from x_P - x_WC).
 - **rear Bump camber.** Central difference over +-10 mm of wheel-centre z as both tools do. With the Setup alignment (Simscape's) suspkin gives -23.9258; with the CAD spin axis R02 (MATLAB's) -23.9269 deg/m: the Simscape-MATLAB difference is the static-toe input. The exact derivative at design (s02) is -23.9044 deg/m; the window adds the cubic term.
 - **rear Bump steer.** Central difference over +-10 mm of wheel-centre z as both tools do. With the Setup alignment (Simscape's) suspkin gives 15.5157; with the CAD spin axis R02 (MATLAB's) 15.5127 deg/m: the Simscape-MATLAB difference is the static-toe input. The exact derivative at design (s02) is 15.5022 deg/m; the window adds the cubic term.
@@ -146,8 +148,10 @@ decimals; Simscape against its rebuilt method 1e-3° / 5e-3 mm. `tests/unit/test
    Caster (+Caster Decrease)" is + for a caster increase. In `sm_car_knc_calc_susp_metrics.m` the toe of the
    steer-test samples is rebuilt as |toe − q| ± q instead of being read from the log, which loses the sign of
    the sampling error and adds noise to caster, KPI and bump caster.
-4. **Ground plane.** The team's K&C ground is a loaded-radius estimate 10.85 / 10.60 mm
-   above the CAD tyre bottom; scrub and trail move by 0.23 /
+4. **Ground plane.** The team's K&C ground is one plane for both axles, the mean of (wheel-centre height −
+   Setup loaded radius), 10.85 mm (front) / 10.60 mm (rear) above the CAD tyre bottom, so
+   the effective radii are 224.35 / 224.55 mm rather than the Setup's
+   per-axle loaded radii; scrub and trail move by 0.23 /
    0.64 mm (front) with it. State the ground with every
    scrub and trail value.
 5. **Steering travel.** The front inner wheel's tie rod and steering arm reach toggle at rack travel

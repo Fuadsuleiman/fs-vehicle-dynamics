@@ -40,6 +40,11 @@ def test_team_ground_plane():
     zg = team_ground_z(load_hardpoints(os.path.join(ROOT, "data", "ulm019_front.yaml")),
                        load_hardpoints(os.path.join(ROOT, "data", "ulm019_rear.yaml")))
     assert zg["front"] == pytest.approx(10.85) and zg["rear"] == pytest.approx(10.60)
+    # Review verdict (f): one averaged ground, so the effective rig radii are 224.35 / 224.55 mm
+    M = cc.ulm019_models(os.path.join(ROOT, "data"))
+    zg = team_ground_z(M["front"]["file"], M["rear"]["file"])
+    h = {ax: cc.axle_rows(ax, M, zg)[1]["h"] for ax in ("front", "rear")}
+    assert h["front"] == pytest.approx(224.35) and h["rear"] == pytest.approx(224.55)
 
 
 def test_matlab_agreement_same_definitions(rows):
