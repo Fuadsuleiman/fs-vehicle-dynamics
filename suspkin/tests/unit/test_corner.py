@@ -78,6 +78,14 @@ def test_two_sided_sweep_reports_s_reached_of_the_half_that_stopped(blundell):
     assert both.status is Status.OK and both.s_reached == 20.0
 
 
+def test_zero_length_sweep_returns_one_point(blundell):
+    """Review finding (continuation.py:137): s_end == s_start made a zero step and a duplicate point."""
+    for res in (blundell.sweep(0.0, 0.0, wheel_centre_z=1.0),
+                continuation(blundell.system, blundell.q0, blundell.path(wheel_centre_z=1.0), 0.0, 0.0)):
+        assert res.status is Status.OK and len(res.points) == 1 and res.points[0].s == 0.0
+        assert res.points[0].is_stop and res.s_reached == 0.0
+
+
 def test_unknown_driver_is_a_programming_error(blundell):
     with pytest.raises(ValueError):
         build_corner(blundell.hardpoints, drivers=("rack_travel",))

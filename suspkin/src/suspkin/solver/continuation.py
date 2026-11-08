@@ -117,14 +117,15 @@ def continuation(system: ConstraintSystem, q0: ArrayLike, path: ParameterPath, s
     """
     o = options or ContinuationOptions()
     sgn = 1.0 if s_end >= s_start else -1.0
-    targets = sorted({float(x) for x in stops if sgn * (x - s_start) > 0 and sgn * (s_end - x) >= 0}
-                     | {float(s_end)}, key=lambda x: sgn * x)
+    targets = sorted({float(x) for x in list(stops) + [s_end] if sgn * (x - s_start) > 0 and sgn * (s_end - x) >= 0},
+                     key=lambda x: sgn * x)                  # s_end == s_start: no step, a single point
     p0 = system.p(path.values(s_start))
     res0 = solve_position(system, q0, p0, o.newton)
     if not res0.ok:
         return SweepResult(res0.status, [], s_start, float("nan"), "start point did not converge", res0)
     sig0 = system.branch_signature(res0.q)
-    pt0, qdd = _make_point(system, path, s_start, res0.q, res0, 0.0, any(abs(t - s_start) < 1e-12 for t in stops))
+    pt0, qdd = _make_point(system, path, s_start, res0.q, res0, 0.0,
+                           any(abs(t - s_start) < 1e-12 for t in list(stops) + ([s_end] if not targets else [])))
     kappa0 = res0.cond_scaled
     points = [pt0]
     s, q, qd, h = s_start, res0.q, pt0.qd, o.h0
