@@ -1,0 +1,25 @@
+"""Rank decisions and redundancy detection (s06 "Redundant constraints", "Linear algebra"): SVD with a
+tolerance relative to the largest singular value, and pivoted QR of Jᵀ to name the redundant rows."""
+from __future__ import annotations
+
+import numpy as np
+import scipy.linalg as sla
+from numpy.typing import ArrayLike
+
+
+def numerical_rank(J: ArrayLike, rtol: float = 1e-9) -> int:
+    """Rank of J: number of singular values above rtol · σ_max (scale-aware; scale rows first)."""
+    J = np.atleast_2d(np.asarray(J, dtype=float))
+    if J.size == 0:
+        return 0
+    s = np.linalg.svd(J, compute_uv=False)
+    return int(np.sum(s > rtol * s[0])) if s[0] > 0 else 0
+
+
+def redundant_rows(J: ArrayLike, rtol: float = 1e-9) -> list[int]:
+    """Rows of J left out of the pivot set by QR with column pivoting of Jᵀ (s06: "Pivoted QR of Jᵀ
+    leaves exactly that row out of the pivot set"). Empty when J has full row rank."""
+    J = np.atleast_2d(np.asarray(J, dtype=float))
+    r = numerical_rank(J, rtol)
+    _, _, piv = sla.qr(J.T, pivoting=True, mode="economic")
+    return sorted(int(i) for i in piv[r:])
