@@ -262,6 +262,12 @@ def test_ulm019_written_file_keeps_the_cad_frame_and_rack_centre(tmp_path):
       "targets": [{"output": "toe_deg"}]}, "also a design variable"),
     ({"schema": "suspkin.design/1", "hardpoints": ULM_FRONT, "variables": {"TRI": {"x": [-1, 1]}},
       "targets": [{"output": "ackermann_pct", "rack": 0, "value": 0}]}, "rack != 0"),
+    # review phase 2: an explicit NaN / inf target was silently turned into a 'hold' target
+    ({"schema": "suspkin.design/1", "hardpoints": ULM_FRONT, "variables": {"TRI": {"z": [-1, 1]}},
+      "targets": [{"output": "toe_deg", "travel": {"wheel_centre_z": [-20]}, "value": float("nan")}]}, "finite"),
+    ({"schema": "suspkin.design/1", "hardpoints": ULM_FRONT, "variables": {"TRI": {"z": [-1, 1]}},
+      "targets": [{"output": "toe_deg", "travel": {"wheel_centre_z": [-20, 20]}, "values": [0.0, float("inf")]}]},
+     "finite"),
 ])
 def test_problem_file_errors_are_input_errors(doc, msg):
     with pytest.raises(DesignInputError, match=msg):

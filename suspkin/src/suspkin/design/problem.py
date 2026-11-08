@@ -412,13 +412,25 @@ def _targets(doc: Mapping[str, Any], hf: HardpointFile, hp: CornerHardpoints, dr
 def _target_values(e: Mapping[str, Any], qs: list[tuple[Quantity, float]], where: str, base_dir: Path,
                    hf: HardpointFile, hp: CornerHardpoints) -> list[float]:
     """Explicit 'value'/'values', 'hold' (the baseline's own values) or {reference: file} (another car's)."""
+    def finite(xs: list[Any]) -> list[float]:
+        # NaN marks a 'hold' value internally (filled from the baseline), so an explicit NaN or inf must be
+        # rejected here, or it would silently become a 'hold' target
+        try:
+            out = [float(x) for x in xs]
+        except (TypeError, ValueError) as exc:
+            raise DesignInputError(f"{where}: target values must be numbers") from exc
+        if not all(math.isfinite(x) for x in out):
+            raise DesignInputError(f"{where}: target values must be finite numbers (use values: hold for the "
+                                   "baseline's own values)")
+        return out
+
     if "value" in e:
-        return [float(e["value"])] * len(qs)
+        return finite([e["value"]]) * len(qs)
     v = e.get("values", "hold")
     if isinstance(v, list):
         if len(v) != len(qs):
             raise DesignInputError(f"{where}: {len(v)} values for {len(qs)} travel points")
-        return [float(x) for x in v]
+        return finite(v)
     if v == "hold":
         return [math.nan] * len(qs)         # filled from the baseline by the evaluator (DesignRun)
     if isinstance(v, Mapping) and "reference" in v:
