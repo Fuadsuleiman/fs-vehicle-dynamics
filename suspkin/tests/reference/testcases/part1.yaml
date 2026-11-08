@@ -1,0 +1,1439 @@
+# Verification test cases, part 1: mechanisms and suspension geometry
+# (Dixon 2009, García de Jalón & Bayo 1994, Haug 1989, Nikravesh 1988)
+#
+# Load with:   yaml.safe_load(open("testcases/part1.yaml"))["cases"]
+# Every case has: id, source, page, tests, inputs, expected, tolerance, status, notes.
+# Extra keys: group, rank (1 = most useful to the first release in its group), core (member of the
+# minimal core suite), script (verification script), reference (Python function that recomputes the
+# expected block, module.function, modules in work/tc1/), source_values (printed values kept for the
+# record; never compared).
+#
+# Tolerance rule (same as part 2): a value passes if |actual - expected| <= abs + rel*|expected|.
+#   tolerance.default applies to every expected key; tolerance.by_key overrides per key.
+#   Lists are compared element by element. Nested dicts are compared leaf by leaf, and by_key may name
+#   either the top-level key or the leaf key.
+#
+# Status: verified      = a reader or the section writer reproduced the expected values numerically
+#         reconstructed = some inputs (geometry, fit range, frame) were inferred, not printed; the
+#                         inferred inputs are stated and reproduce the printed numbers
+#         unverified    = taken from the source as printed and not reproduced
+#
+# Where the source is wrong, "expected" holds the corrected value and "source_values" the printed one.
+# Units and frames: inputs keep each book's own frame and units (inputs.frame / inputs.units).
+# Mechanism-book cases use generic right-handed planar or spatial frames with counter-clockwise angles.
+# Dixon cases keep Dixon's signs (toe-out positive for steer of the left wheel, camber positive with the
+# top outward, roll positive right side down); each Dixon case states the conversion in inputs.conventions.
+#
+# Verification: python3 work/tc1/verify_part1.py   (pytest adapter: work/tc1/test_part1.py)
+
+schema_version: 1
+verify_script: work/tc1/verify_part1.py
+
+groups:
+  G1: Linkage position and velocity kinematics (point-coordinate solver core)
+  G2: Roll centre, combined roll centre and jacking
+  G3: Anti-dive, anti-squat, anti-lift and pitch
+  G4: Steering geometry, Ackermann and frame transforms
+  G5: Motion ratio, wheel and ride rate, roll stiffness
+  G6: Nonlinear-equation solver numerics (Newton, branch, singularity, redundancy)
+  G7: Optimisation (design from target curves; LATER)
+  G8: Link loads and compliance (LATER)
+  G9: Load transfer and vehicle statics (LATER)
+  G10: Vehicle dynamics, tyre, aero, ride and integrator background (BACKGROUND)
+  G11: Geometry and linear-algebra utilities (rotations, Euler parameters, LU, splines)
+
+# Minimal core suite for the solver (run on every commit, together with part 2 TC-BLU-01, -02, -03).
+core_suite: [TC-HAU-01, TC-HAU-02, TC-HAU-03, TC-HAU-04, TC-HAU-06, TC-HAU-07, TC-NIK-02, TC-NIK-05,
+             TC-NIK-07, TC-DIX-09, TC-DIX-11, TC-DIX-07, TC-DIX-02, TC-DIX-04, TC-DIX-05]
+
+cases:
+
+# =====================================================================================
+# G1  Linkage kinematics
+# =====================================================================================
+
+- id: TC-DIX-09
+  group: G1
+  rank: 1
+  core: true
+  source: "Dixon (2009), sec. 12.10, Table 12.10.2 (2D double wishbone, numerical column)"
+  page: "book p.237-239 (PDF 255-257)"
+  tests: >
+    Position solve of a 2D double wishbone driven by lower-arm angle (circle-circle intersection with
+    branch choice), contact point carried on the upright, then quadratic fits of camber and lateral scrub
+    against contact-point rise. Checks driver handling, upright point transfer and the derivative outputs
+    (bump camber, scrub rate, i.e. kinematic RC height and migration).
+  inputs:
+    frame: "Front view of the RIGHT wheel, y outward (away from centreline), z up, ground at z = 0; m"
+    units: m, rad
+    upper_ball_joint_D: [0.6100, 0.4200]
+    lower_ball_joint_B: [0.6300, 0.1800]
+    upper_arm: {length: 0.2000, angle_deg: 8.0}    # angle positive = ball joint above inner pivot
+    lower_arm: {length: 0.3000, angle_deg: 1.0}
+    upper_inner_pivot_C: "D - 0.2 (cos 8 deg, sin 8 deg)"
+    lower_inner_pivot_A: "B - 0.3 (cos 1 deg, sin 1 deg)"
+    contact_point_E0: [0.700, 0.000]               # not printed; inferred, gives exact match
+    driver: "lower-arm rotation phi_AB about A, 21 points in [-0.005, +0.005] rad"
+    fit: "quadratic least squares of camber change and lateral contact-point shift against contact-point rise"
+    conventions: "camber = minus the counter-clockwise rotation of the upright in this right-wheel view (Dixon: positive top outward = reference sign); scrub positive = track increase"
+  expected:
+    local: {eps_BScd0: 0.0713, eps_BScd1: -1.9830, eps_BC1: -0.4896, eps_BC2: -3.1541}
+  tolerance:
+    default: {abs: 0.001}
+  status: verified
+  script: "work/dixon2/dw2d_check.py; work/tc1/cases_dixon.py::TC_DIX_09"
+  reference: cases_dixon.TC_DIX_09
+  source_values: {analytic_Table_12_8_3: {eps_BScd0: 0.0742, eps_BScd1: -2.0833, eps_BC1: -0.5091, eps_BC2: -3.4722}}
+  notes: >
+    eps_BScd0 is the lateral scrub rate (RC height = T/2 * eps_BScd0 for a symmetric car), eps_BScd1 its
+    derivative (m^-1), eps_BC1 rad/m, eps_BC2 rad/m^2. Local fit reproduces the book: 0.07126, -1.98283,
+    -0.48955, -3.15473. A fit over +-0.03 rad drifts by about 3e-4, so state the fit range. The analytic
+    column (about 6 % off) ignores the ball-joint lateral offset and is not an oracle for an exact solver.
+
+- id: TC-DIX-11
+  group: G1
+  rank: 2
+  core: true
+  source: "Dixon (2009), sec. 13.7-13.11, rigid axles 1 and 2, Tables 13.9.1-13.11.3"
+  page: "book p.260-270 (PDF 278-288)"
+  tests: >
+    3D Newton-Raphson on four link-length errors (axle surge, sway, steer, pitch) with heave and roll
+    prescribed; quadratic convergence; heave and roll coefficient fits over 11 points; kinematic RC height
+    from lateral roll scrub of the wheel bottom points. Axle 2 includes a Panhard rod (asymmetric).
+  inputs:
+    frame: "x forward, y left, z up (ISO); m"
+    units: m, rad
+    axle1:
+      body_points: {P1: [0.6, 0.3, 0.25], P2: [0.3, 0.2, 0.4], P3: [0.3, -0.2, 0.4], P4: [0.6, -0.3, 0.25]}
+      axle_points: {P5: [0.1, 0.5, 0.2], P6: [0.05, 0.07, 0.4], P7: [0.05, -0.07, 0.4], P8: [0.1, -0.5, 0.2]}
+      links: [[P1, P5], [P2, P6], [P3, P7], [P4, P8]]
+      link_lengths: [0.540833, 0.281780, 0.281780, 0.540833]
+    axle2:
+      body_points: {P1: [0.6, 0.5, 0.25], P2: [0.3, 0.0, 0.5], P3: [-0.1, -0.4, 0.35], P4: [0.6, -0.5, 0.25]}
+      axle_points: {P5: [0.1, 0.35, 0.2], P6: [0.05, 0.0, 0.5], P7: [-0.1, 0.4, 0.32], P8: [0.1, -0.35, 0.2]}
+      links: [[P1, P5], [P2, P6], [P3, P7], [P4, P8]]     # P3-P7 is the Panhard rod
+      link_lengths: [0.524404, 0.250000, 0.800562, 0.524404]
+    common: {axle_centre_P9: [0, 0, 0.3], wheel_centres: {P10: [0, 0.68, 0.3], P11: [0, -0.68, 0.3]},
+             wheel_bottom_points: "wheel centres minus 0.3 m in axle-fixed z (not printed; inferred)"}
+    pose_parameterisation: "R = Rz(steer) Rx(roll) Ry(pitch) about the axle centre; translation (surge, sway, heave)"
+    solve_case: {heave_m: 0.05, roll_deg: 6.0}
+    coefficient_fits: "11 points, heave in [-0.1, 0.1] m at zero roll, roll in [-0.1, 0.1] rad at zero heave; y = C0 + C1 x + C2 x^2"
+    conventions: "roll right-hand about +x (right side down); steer right-hand about +z"
+  expected:
+    axle1:
+      surge: 0.002335
+      sway: 0.011737
+      steer_deg: -0.922967
+      initial_total_abs_error: 0.019782
+      heave_surge: [-0.054334, 1.497510]
+      heave_sway: [0.0, 0.0]
+      heave_steer: [0.0, 0.0]
+      roll_surge: [0.0, 0.101814]
+      roll_sway: [0.095631, 0.0]
+      roll_steer: [-0.052557, 0.0]
+      roll_scrub_Y_left_C1: 0.395191
+      roll_scrub_Y_right_C1: 0.395191
+    axle2:
+      surge: 0.001558
+      sway: 0.003950
+      steer_deg: 0.811626
+      initial_total_abs_error: 0.014035
+      heave_surge: [-0.070559, 1.354386]
+      heave_sway: [0.041053, -0.751124]
+      heave_steer: [0.040367, -0.728536]
+      roll_surge: [0.000120, 0.152865]
+      roll_sway: [0.060982, 0.113727]
+      roll_steer: [0.260935, 0.108252]
+      roll_scrub_Y_left_C1: 0.360889
+      roll_scrub_Y_right_C1: 0.361160
+  tolerance:
+    default: {abs: 2.0e-6}
+    by_key:
+      initial_total_abs_error: {abs: 1.0e-6}
+  status: verified
+  script: "work/dixon2/axle_check.py; work/tc1/cases_dixon.py::TC_DIX_11"
+  reference: cases_dixon.TC_DIX_11
+  source_values:
+    axle1_pitch_deg_printed: 0.185575
+    axle2_pitch_deg_printed: 0.088394
+    pitch_fits_printed: {axle1_heave_pitch: [0.496882, 1.345168], axle1_roll_pitch_C2: 0.025374, axle2_heave_pitch: [0.403181, 0.373187], axle2_roll_pitch: [0.000138, 0.013249]}
+    axle1_error_history_printed: [1.98e-2, 9.17e-4, 1.01e-6, 1.17e-12, 2.2e-16]
+    axle2_error_history_printed: [1.40e-2, 2.39e-4, 5.19e-8, 1.9e-15, 1.1e-16]
+  notes: >
+    SOURCE ERROR (axle pitch): the printed pitch angles and pitch fits are not reproducible from the stated
+    geometry with any pitch definition tried; the book's triangle-based pitch is undefined. Pitch about the
+    wheel-centre line from the same solve is 1.622138 deg (axle 1) and 0.959508 deg (axle 2); use these only
+    as regression values for our own definition, never the printed ones. Surge, sway, steer, all
+    surge/sway/steer fits and the roll-scrub RC heights (0.395 m, 0.361 m) are reproduced to 6 digits. The
+    error history depends on the Jacobian method; test only the first value and quadratic convergence
+    (each error at most C * previous^2, reaching 1e-12 within 4 iterations).
+
+- id: TC-DIX-07
+  group: G1
+  rank: 3
+  core: true
+  source: "Dixon (2009), sec. 11.12-11.13, Table 11.13.1 (rigid arm, numerical column)"
+  page: "book p.216-222 (PDF 234-240)"
+  tests: >
+    Rotation of a wheel spin axis about an arbitrary pivot axis (trailing, semi-trailing, transverse and
+    semi-transverse arms, sloped axes, static toe and camber); steer and camber extraction with atan2;
+    quadratic fit coefficients. Checks the rotate-about-axis primitive and the angle sign conventions.
+  inputs:
+    frame: "ISO, left wheel, wheel centre at origin; m"
+    units: m, deg
+    pivot_axis_direction: "l = -cos(phi) cos(theta), m = -cos(phi) sin(theta), n = sin(phi)  (theta = axis yaw from X, 90 = pure trailing; phi = slope)"
+    pivot_axis_point: "trailing types (theta > 45): (0.45, 0, 0); transverse types: (0, -0.6, 0)  (inferred: pitch arm 0.45 m, arm radius 0.6 m, pivot at wheel-centre height)"
+    wheel_axis_static: "inward unit vector (cos g0 sin d0, -cos g0 cos d0, sin g0)"
+    cases_theta_phi_steer0_camber0_deg:
+      pure_trailing: [90, 0, 0, 0]
+      trailing_sloped: [90, 5, 0, 0]
+      pure_trailing_angles: [90, 0, 2, 2]
+      semi_trailing: [72, 0, 0, 0]
+      semi_trailing_sloped: [72, 5, 0, 0]
+      semi_trailing_angles: [72, 0, 2, 2]
+      pure_transverse: [0, 0, 0, 0]
+      transverse_sloped: [0, 5, 0, 0]
+      pure_transverse_angles: [0, 0, 2, 2]
+      semi_transverse: [15, 0, 0, 0]
+      semi_transverse_sloped: [15, 5, 0, 0]
+      semi_transverse_angles: [15, 0, 2, 2]
+    fit: "3-point quadratic through wheel-centre rise z = -0.1, 0, +0.1 m (inferred; reproduces the printed column)"
+    output_order: [eps_BS1_deg_per_dm, eps_BS2_deg_per_dm2, eps_BC1_deg_per_dm, eps_BC2_deg_per_dm2]
+    conventions: "Dixon: eps_BS positive = toe-out in bump (= reference steer angle of the left wheel; reference toe-in gain = -eps_BS); camber positive top outward (same sign as reference)"
+  expected:
+    pure_trailing: [0.0, 0.0, 0.0, 0.0]
+    trailing_sloped: [-1.114, 0.0, 0.0, 0.125]
+    pure_trailing_angles: [0.444, -0.050, -0.444, -0.050]
+    semi_trailing: [0.0, -0.465, -4.139, 0.0]
+    semi_trailing_sloped: [-1.171, -0.461, -4.139, 0.146]
+    semi_trailing_angles: [0.441, -0.510, -4.581, -0.049]
+    pure_transverse: [0.0, 0.0, -9.596, 0.0]
+    transverse_sloped: [-0.848, 0.0, -9.596, 0.0]
+    pure_transverse_angles: [-0.012, 0.029, -9.590, 0.0]
+    semi_transverse: [0.0, -0.220, -9.593, 0.0]
+    semi_transverse_sloped: [-0.878, -0.221, -9.593, 0.0]
+    semi_transverse_angles: [0.080, -0.193, -9.678, -0.002]
+  tolerance:
+    default: {abs: 0.004}
+  status: reconstructed
+  script: "work/tc1/cases_extra.py::TC_DIX_07"
+  reference: cases_extra.TC_DIX_07
+  source_values: {analytic_column: {trailing_sloped: [-1.111, 0, 0, 0.123], semi_trailing: [0, -0.444, -4.000, 0], pure_transverse: [0, 0, -9.549, 0]}}
+  notes: >
+    Pivot location, wheel radius and fit range are not printed. With the inferred inputs the largest
+    residual is 0.0026 deg/dm. Local derivatives at static (the exact solver output) differ from the fitted
+    values by up to 0.05 deg/dm for the transverse arms (exact eps_BC1 = -1/0.6 rad/m = -9.549 deg/dm):
+    fitted coefficients depend on the fit range, so always state it. Units deg/dm and deg/dm^2.
+
+- id: TC-NIK-07
+  group: G1
+  rank: 4
+  core: true
+  source: "Nikravesh (1988), sec. 5.2.1, KAP four-bar linkage output"
+  page: "p.134-137 (PDF 152-155)"
+  tests: >
+    Planar body-coordinate kinematics with a crank-angle driver: assembly from rough estimates, then
+    position, velocity and acceleration of every body and of a coupler point at two time steps.
+  inputs:
+    frame: "planar, x right, y up, angles counter-clockwise; units consistent (m)"
+    bodies: "1 ground, 2 crank, 3 coupler, 4 follower; body origins at link midpoints"
+    revolutes: [[1, 2, [0, 0], [-1, 0]], [2, 3, [1, 0], [-2, 0]], [3, 4, [2, 0], [2, 0]], [4, 1, [-2, 0], [2.5, 0]]]
+    point_of_interest: {body: 3, local: [0.5, 1.5]}
+    driver: "phi2 = 1.0472 + 6.2832 t"
+    initial_estimates: {b1: [0, 0, 0], b2: [0.5, 0.8, 1.047], b3: [2.6, 2.6, 0.5], b4: [3.5, 1.8, 1.0]}
+    times: [0.0, 0.025]
+    output_order_bodies: [x, y, phi, xdot, ydot, phidot, xddot, yddot, phiddot]
+    output_order_point: [x, y, xdot, ydot, xddot, yddot]
+  expected:
+    t0_body2: [0.500, 0.866, 1.047, -5.441, 3.142, 6.283, -19.739, -34.190, 0.000]
+    t0_body3: [2.824, 2.553, 0.423, -11.085, 6.732, 0.246, -52.441, -39.898, 15.646]
+    t0_body4: [3.574, 1.687, 1.004, -5.644, 3.590, 3.344, -32.702, -5.709, 12.264]
+    t0_pointP: [2.663, 4.126, -11.472, 6.692, -77.042, -42.500]
+    t0025_body2: [0.358, 0.934, 1.204, -5.866, 2.252, 6.283, -14.148, -36.856, 0.000]
+    t0025_body3: [2.531, 2.708, 0.434, -12.220, 5.558, 0.581, -38.613, -53.046, 11.545]
+    t0025_body4: [3.423, 1.774, 1.091, -6.354, 3.306, 3.581, -24.465, -16.189, 7.116]
+    t0025_pointP: [2.355, 4.279, -13.133, 5.455, -56.693, -55.617]
+  tolerance:
+    default: {abs: 0.0011}
+  status: verified
+  script: "work/nik1/py/kap_fourbar.py; work/tc1/cases_core.py::TC_NIK_07"
+  reference: cases_core.TC_NIK_07
+  notes: >
+    Reproduced to every printed digit. The driver uses the printed constants 1.0472 and 6.2832, not pi/3
+    and 2 pi; with exact constants the third decimal can move.
+
+- id: TC-NIK-02
+  group: G1
+  rank: 5
+  core: true
+  source: "Nikravesh (1988), Examples 3.2 and 3.4 (four-bar, coordinate partitioning and appended driver)"
+  page: "p.43-48 (PDF 61-66)"
+  tests: >
+    Stepping a crank driver through a full revolution with Newton at each step (previous solution as start),
+    then linear velocity and acceleration solves. Checks continuation and branch retention over 41 steps.
+  inputs:
+    units: m, rad, s
+    loop_equations: ["0.2 cos p1 + 0.4 cos p2 - 0.3 cos p3 - 0.35 = 0", "0.2 sin p1 + 0.4 sin p2 - 0.3 sin p3 - 0.1 = 0"]
+    driver: "p1 = 2.36 + 6.28 t, p1dot = 2 pi, p1ddot = 0"
+    steps: "dt = 0.025 s (dphi1 = 2 pi * 0.025); rows at steps 0, 1, 2, 3, 39, 40"
+    start_branch: "p2 about 0.57, p3 about 2.11 at p1 = 2.36"
+    row_order: [p1, p2, p3, p2dot, p3dot, p2ddot, p3ddot]
+  expected:
+    table:
+      - [2.36, 0.57, 2.11, 0.76, 4.09, 6.62, -5.39]
+      - [2.52, 0.59, 2.21, 0.94, 3.93, 7.21, -7.17]
+      - [2.67, 0.62, 2.31, 1.13, 3.73, 7.91, -8.97]
+      - [2.83, 0.65, 2.40, 1.33, 3.48, 8.66, -10.74]
+      - [8.49, 0.55, 2.01, 0.60, 4.20, 6.21, -3.61]
+      - [8.64, 0.57, 2.11, 0.76, 4.09, 6.62, -5.39]
+  tolerance:
+    default: {abs: 0.006}
+  status: verified
+  script: "work/nik1/py/ex32.py; work/tc1/cases_core.py::TC_NIK_02"
+  reference: cases_core.TC_NIK_02
+  source_values: {ex34_p3ddot_printed: 5.39}
+  notes: >
+    SOURCE ERROR: Example 3.4 prints p3ddot = 5.39; the correct value is -5.39 (the Example 3.2 table has
+    the sign right). Fig. 3.9 labels l3 = 3 m; the text value 0.3 m is correct. The table is printed to
+    2 decimals; exact values at p1 = 2.36: p2 0.5700, p3 2.1145, p2dot 0.7637, p3dot 4.0900,
+    p2ddot 6.6192, p3ddot -5.3867.
+
+- id: TC-HAU-01
+  group: G1
+  rank: 6
+  core: true
+  source: "Haug (1989), Example 3.6.2 (double pendulum with one end on a line)"
+  page: "p.102-104 (PDF 120-122)"
+  tests: >
+    Newton-Raphson from a given start (first step and converged position), then velocity and acceleration
+    with a time-dependent angle driver. Gold case for the Phi_q, nu and gamma assembly.
+  inputs:
+    units: generic (unit bars), rad, s
+    coordinates: [x1, y1, phi1, x2, y2, phi2]
+    constraints: ["x1 - cos phi1", "y1 - sin phi1", "x2 - cos phi1 - cos phi2", "y2 - sin phi1 - sin phi2", "y2 + 1", "phi1 - pi t/6 - 5 pi/3"]
+    time: 0.0
+    start: [0.5, -0.8660, 5.235988, 1.5, -1.0, 6.14]
+    newton_tolerance: 1.0e-4
+  expected:
+    q: [0.5, -0.8660, 5.235988, 1.4910, -1.0, 6.1488]
+    qdot: [0.4534, 0.2618, 0.5236, 0.4180, 0.0, -0.2642]
+    qddot: [-0.1371, 0.2374, 0.0, -0.2397, 0.0, -0.2490]
+    gamma: [-0.13708, 0.23743, -0.20624, 0.24678, 0.0, 0.0]
+    dq1: [0.0, 0.0, 0.0, -0.0090, 0.0, 0.0088]
+    n_iter_to_1em10: 2
+  tolerance:
+    default: {abs: 2.0e-4}
+    by_key:
+      gamma: {abs: 1.0e-5}
+      n_iter_to_1em10: {abs: 0}
+  status: verified
+  script: "work/tc1/cases_core.py::TC_HAU_01"
+  reference: cases_core.TC_HAU_01
+  source_values: {gamma_row4_printed: -0.2468, dq1_printed: [0, 0, 0, -0.0089, 0, 0.0088]}
+  notes: >
+    SOURCE ERROR: printed gamma row 4 = -0.2468; correct +0.2468 (the printed accelerations follow from
+    +0.2468). The book truncates the first Newton step (-0.008976 printed as -0.0089) and repeats the label
+    Delta q(2). Residual 3.8e-5 after one step, 1.5e-11 after two (quadratic). det Phi_q = -cos phi2.
+
+- id: TC-HAU-03
+  group: G1
+  rank: 7
+  core: true
+  source: "Haug (1989), Problem 4.5.3 on the four-bar of Example 3.5.2"
+  page: "p.88-89, 151-152 (PDF 106-107, 169-170)"
+  tests: >
+    Newton convergence from a printed start to a printed exact answer; velocity of a reference-point
+    model; checks the source formula for phi3dot.
+  inputs:
+    units: generic, rad, s
+    coordinates: [phi1, x2, y2, phi2, phi3]
+    constraints: ["x2 - 4 cos phi1 - 3 cos phi2", "y2 - 4 sin phi1 - 3 sin phi2", "4 - 4 cos phi1 - 6 cos phi2 + 6 cos phi3", "4 sin phi1 + 6 sin phi2 - 6 sin phi3", "phi1 - omega t"]
+    omega: 3.141592653589793
+    time: 0.3333333333333333
+    start: [1.0471976, 5.0, 4.0, 0.2, 0.9]
+    tolerances: {eps_e: 1.0e-5, eps_s: 1.0e-5}
+  expected:
+    q: [1.047198, 4.949490, 4.012290, 0.183762, 0.863436]
+    qdot: [3.141593, -11.216579, 8.079082, 0.608884, 2.532709]
+    residual_history: [0.1507, 2.874e-3, 1.598e-6, 0.0]
+    phi3dot_corrected_formula: 2.532709
+    phi3dot_printed_formula: 7.598126
+  tolerance:
+    default: {abs: 2.0e-6}
+    by_key:
+      residual_history: {abs: 1.0e-4, rel: 0.01}
+  status: verified
+  script: "work/tc1/cases_core.py::TC_HAU_03"
+  reference: cases_core.TC_HAU_03
+  source_values: {q_exact_printed: [1.047198, 4.94949, 4.01222, 0.18376, 0.86344], phi3dot_printed: "-2 omega sin(phi1 - phi2)/sin(phi2 - phi3)"}
+  notes: >
+    SOURCE ERRORS: (1) the printed exact y2 = 4.01222 is wrong; 4.012290 (others agree). (2) Example 3.5.2
+    prints phi3dot = -2 omega sin(phi1 - phi2)/sin(phi2 - phi3); a factor 1/3 is missing (7.598 printed form
+    vs 2.5327 correct). Residual history max|Phi| 0.15, 2.9e-3, 1.6e-6, 3.4e-13. Singular when phi2 = phi3
+    (coupler and rocker in line).
+
+- id: TC-HAU-04
+  group: G1
+  rank: 8
+  core: true
+  source: "Haug (1989), sec. 5.2 slider-crank, Tables 5.2.4-5.2.7"
+  page: "p.157-168 (PDF 175-186)"
+  tests: >
+    Assembly from a poor estimate (right branch) and from a sign-error estimate (wrong branch converges
+    silently). Branch-choice test: the solver must keep the branch of the previous step or flag a flip.
+  inputs:
+    units: generic, rad
+    geometry: {crank_AB: 2.0, rod_BC: 3.5, rod_body_origin: midpoint, slider_line: "x axis through A = (0, 0)"}
+    driver: "phi1 = pi/4 at t = 0"
+    estimates_right: {crank: [-0.5, 0, 0.5], rod: [3.0, 1.0, -0.4], slider: [5.0, 0, 0]}
+    estimates_wrong: "same but slider x = -5.0"
+    output: "per body [x, y, phi]; slider x"
+  expected:
+    right_branch: {crank: [0.0, 0.0, 0.785398], rod: [3.014995, 0.707107, -0.415952], slider_x: 4.615776}
+    wrong_branch: {crank: [0.0, 0.0, 0.785398], rod: [-0.186567, 0.707107, -2.725641], slider_x: -1.787349}
+    table525_slider_x_consistent: 4.7999
+  tolerance:
+    default: {abs: 2.0e-6}
+    by_key:
+      table525_slider_x_consistent: {abs: 5.0e-4}
+  status: verified
+  script: "work/tc1/cases_core.py::TC_HAU_04"
+  reference: cases_core.TC_HAU_04
+  source_values: {table526: {rod: [3.0152, 0.7066, -0.4158], slider_x: 4.6162}, table527: {rod: [-0.1863, 0.7080, -2.7253], slider_x: -1.7873}, table525: {crank_phi: 0.6916, rod: [3.1702, 0.6387, -0.3728], slider_x: 4.992}}
+  notes: >
+    The book's assembly is converged only to about 5e-4 (DADS tolerance); use the exact values here.
+    SOURCE ERROR: Table 5.2.5 (no driver) prints slider x = 4.992; consistency with the printed rod pose
+    requires 3.1702 + 1.75 cos 0.3728 = 4.7999. Lock-up with rod 1.9 < crank 2 at t = 0.0745 s: see TC-HAU-06.
+
+- id: TC-HAU-05
+  group: G1
+  rank: 9
+  source: "Haug (1989), sec. 5.3 four-bar, Tables 5.3.4-5.3.6"
+  page: "p.168-175 (PDF 186-193)"
+  tests: Assembly of a four-bar from a poor estimate to the exact rectangle configuration; velocities and accelerations there (derived).
+  inputs:
+    units: generic, rad, s
+    geometry: {A: [0, 0], D: [4, -1], crank: 2, coupler: 4, follower: 3}
+    driver: "phi1 = pi/2 + 2 pi t, t = 0"
+    estimates: {crank: [0.5, 0.5, 1.3], coupler: [2.1, 1.9, 0.1], follower: [4.2, 0, 1.4]}
+    angles: "phi = [crank, coupler, follower] measured counter-clockwise from +x, follower from D to C"
+  expected:
+    phi: [1.570796, 0.0, 1.570796]
+    crank_centre: [0.0, 1.0]
+    coupler_centre: [2.0, 2.0]
+    follower_centre: [4.0, 0.5]
+    phidot: [6.283185, 0.0, 4.188790]
+    phiddot: [0.0, 6.579736, 0.0]
+  tolerance:
+    default: {abs: 1.0e-5}
+  status: verified
+  script: "work/tc1/cases_core.py::TC_HAU_05"
+  reference: cases_core.TC_HAU_05
+  source_values: {table536: {b1: [0, 1.0, 1.5708], b2: [2.0, 2.0, 0.0], b3: [4.0, 0.5, 1.5708]}, table535_no_driver: {b1: [0.2009, 0.9798, 1.3693], b2: [2.4002, 1.9664, 0.0034], b3: [4.2001, 0.4866, 1.4370]}}
+  notes: Positions are printed; phidot and phiddot are derived by the section writer (not printed; book shows plots only).
+
+- id: TC-NIK-06
+  group: G1
+  rank: 10
+  source: "Nikravesh (1988), sec. 4.4.1 and 5.2.2 slider-crank in body coordinates (mm)"
+  page: "p.105-110, 137-139 (PDF 123-128, 155-157)"
+  tests: >
+    12-coordinate body model in mm and rad (mixed scales): ground, revolute, translational and driver
+    constraints; Newton from rough estimates, then velocity and acceleration. Unit-scaling test.
+  inputs:
+    units: mm, rad, s
+    coordinates: [x1, y1, phi1, x2, y2, phi2, x3, y3, phi3, x4, y4, phi4]
+    constraints: ["x1", "y1", "phi1", "x4 - x3 + 200 cos phi3", "y4 - y3 + 200 sin phi3", "x3 + 300 cos phi3 - x2 + 100 cos phi2", "y3 + 300 sin phi3 - y2 + 100 sin phi2", "x2 + 100 cos phi2 - x1", "y2 + 100 sin phi2 - y1", "(-100 cos phi4)(y1 - 100 sin phi1 - y4) - (x1 - 100 cos phi1 - x4)(-100 sin phi4)", "phi4 - phi1", "phi2 - 5.76 + 1.2 t"]
+    start: [0, 0, 0, -86.6, 50.0, 5.76, -380.5, 40.0, 0.2, -663.1, 0.0, 0.0]
+    time: 0.0
+  expected:
+    q: [0, 0, 0, -86.6232, 49.9642, 5.76, -467.1940, 39.9714, 0.201212, -663.1590, 0, 0]
+    qdot: [0, 0, 0, 59.9570, 103.9478, -1.2, 145.3569, 83.1583, 0.424353, 162.3190, 0, 0]
+    qddot: [0, 0, 0, 124.7374, -71.9484, 0, 286.9992, -57.5587, -0.256989, 312.0154, 0, 0]
+  tolerance:
+    default: {abs: 2.0e-3}
+    by_key:
+      qddot: {abs: 5.0e-3}
+  status: verified
+  script: "work/tc1/cases_core.py::TC_NIK_06 (finite-difference gamma); exact symbolic check in the section writer's scratch run"
+  reference: cases_core.TC_NIK_06
+  source_values: {fig54_slider_acceleration_t0: "about +310 mm/s^2 (plot)"}
+  notes: >
+    The book prints no numbers at t = 0, only the plot of Fig 5.4 (about +310 mm/s^2), consistent with
+    312.015. The earlier reader note (312.514) was an arithmetic slip; the exact analytic gamma gives 312.0154.
+    Converges in 3 Newton iterations from the printed estimates.
+
+- id: TC-HAU-11
+  group: G1
+  rank: 11
+  source: "Haug (1989), Tables 10.2.7, 10.3.6, 10.4.5, 12.5.9, 12.6.6 (published spatial assemblies)"
+  page: "p.396-414, 468-488 (PDF 414-432, 486-506)"
+  tests: >
+    Loose regression on printed spatial assemblies (Euler parameters): joint closure residuals, lock-up rod
+    length of the spatial slider-crank, governor closure, tie-rod length in the MacPherson/semi-trailing car.
+  inputs:
+    units: m
+    euler_parameter_rotation: "A = (2 e0^2 - 1) I + 2 (e e^T + e0 e~), parameters normalised"
+    slider_crank_10_2: {crank: {r: [0.00002, 0.09982, 0.12005], p: [0.72090, 0.69306, 0.00004, -0.00004]}, rod: {r: [0.09993, 0.05183, 0.09998], p: [0.88723, -0.21202, 0.39833, -0.09569]}, slider: {r: [0.19959, 0.00057, -0.00008], p: [1.0, 0.0, -0.00012, -0.00025]}, joints: "A: crank origin at (0, 0.1, 0.12); B: crank (0, 0.08, 0) = rod (-0.15, 0, 0); C: rod (0.15, 0, 0) on slider x axis; distance rod (0.15,0,0) to slider (1,0,0) = 1.0"}
+    four_bar_10_3: {link1: {r: [0.00016, 0.00005, -0.00027], p: [1.0, 0.00001, -0.00004, 0.00005]}, link2: {r: [-3.75300, -4.25020, 4.25530], p: [0.87944, -0.29098, -0.27410, -0.25910]}, link3: {r: [-5.75300, -8.50010, 3.25530], p: [0.60687, -0.36245, 0.36247, -0.60684]}, joints: "B: link1 (0,0,2) = link2 (0,6.1,0); C: link2 (0,-6.1,0) = link3 (0,-3.7,0); D: link3 (0,3.7,0) = ground (-4,-8.5,0)"}
+    slider_crank_geometry: {crank_radius: 0.08, crank_axis_height: 0.12, offset: 0.1}
+    governor: {arm: 0.16, arm_angle_deg: 45, coupler_attach_from_pivot: 0.08, pivot_height: 0.2, collar_height: 0.05}
+    vehicle_12_5_9: {chassis: {r: [0, 0, 0.5385], e: [-0.0065, 0.0, -0.0005]}, wheel2: {r: [0.6014, 1.1761, 0.3449], e: [-0.0022, -0.0065, -0.001]}, rack: {r: [0.0012, 1.2625, 0.1471], e: [-0.0065, 0.0, -0.0005]}, tie_rod: "wheel2 local (0.07, 0.155, -0.186) to rack local (0.305, 0, 0)"}
+    compressor_disk_10_4_5: {e0: 0.96597, e1: -0.25844}
+  expected:
+    slider_crank_10_2_max_residual_m: 0.0
+    four_bar_10_3_max_residual_m: 0.0
+    slider_crank_lockup_rod_length_m: 0.2362
+    governor_coupler_length_m: 0.10922
+    governor_ball_x_m: 0.11314
+    vehicle_tie_rod_length_m: 0.3742
+    compressor_disk_ep_norm_corrected: 1.0
+  tolerance:
+    default: {abs: 1.0e-4}
+    by_key:
+      slider_crank_10_2_max_residual_m: {abs: 2.0e-3}
+      four_bar_10_3_max_residual_m: {abs: 5.0e-3}
+      vehicle_tie_rod_length_m: {abs: 5.0e-4}
+  status: reconstructed
+  script: "work/tc1/cases_extra.py::TC_HAU_11"
+  reference: cases_extra.TC_HAU_11
+  source_values: {compressor_disk_e0_printed: 1.96597}
+  notes: >
+    Printed assemblies are converged only to about 1e-3 m (DADS tolerance, 5-digit Euler parameters), so
+    the closure tolerances are loose. SOURCE ERROR: Table 10.4.5 disk e0 = 1.96597 must be 0.96597.
+    Vehicle frame is inferred (x lateral, y forward, z up); only the tie-rod closure (0.37434 vs 0.3742)
+    confirms the reading; the lower-arm and strut data could not be closed (Table 12.5.2/12.5.3 ambiguous)
+    and are not used. Lock-up rod length = hypot(0.1, 0.12) + 0.08.
+
+- id: TC-NIK-01
+  group: G1
+  rank: 12
+  source: "Nikravesh (1988), sec. 1.3.1 slider-crank example"
+  page: "p.7-9 (PDF 25-27)"
+  tests: Two-equation loop closure, velocity by the linear system (smallest possible smoke test).
+  inputs: {a: 0.1, b: 0.2, phi_deg: 30.0, phidot: -1.0, units: "m, rad/s", loop: ["a cos phi + b cos theta - d", "a sin phi - b sin theta"]}
+  expected: {theta_deg: 14.477512, d: 0.280252, thetadot: -0.447214, ddot: 0.0723607}
+  tolerance:
+    default: {abs: 1.0e-5}
+  status: verified
+  script: "work/tc1/cases_core.py::TC_NIK_01"
+  reference: cases_core.TC_NIK_01
+  source_values: {theta_deg: 14.48, d: 0.28, thetadot: -0.45, ddot: 0.072}
+  notes: Book values are rounded; the expected block holds exact values.
+
+- id: TC-DIX-10
+  group: G1
+  rank: 13
+  source: "Dixon (2009), sec. 12.15, Table 12.15.3 (2D strut, numerical column)"
+  page: "book p.247-248 (PDF 265-266)"
+  tests: >
+    2D MacPherson strut (slider through trunnion with ball-joint offset) driven by lower-arm angle; quadratic
+    fit coefficients. Shows that the book's numerical coefficients are 3-point fits over a wide range.
+  inputs:
+    frame: "front view, right wheel, y outward, z up; m"
+    trunnion_D: [0.482, 0.710]
+    lower_ball_joint_B: [0.606, 0.196]
+    lower_arm: {length: 0.280, angle_deg: -1.0}
+    slider_angle_from_vertical_deg: 16.0      # top leaning inboard
+    contact_point_F0: [0.700, 0.0]
+    fit: "3-point quadratic at lower-arm displacement -0.3, 0, +0.3 rad (inferred; matches the print)"
+  expected:
+    fit_3pt_0p3rad: {eps_BC1: -0.499, eps_BC2: 2.075, eps_BScd0: 0.111, eps_BScd1: -4.162}
+    local: {eps_BC1: -0.5262, eps_BC2: 1.9399, eps_BScd0: 0.1197, eps_BScd1: -4.0094}
+  tolerance:
+    default: {abs: 0.0011}
+  status: reconstructed
+  script: "work/dixon2/strut2d_check.py; work/tc1/cases_dixon.py::TC_DIX_10"
+  reference: cases_dixon.TC_DIX_10
+  source_values: {analytic_LU_eq_RS: [-0.577, 2.913, 0.131, -4.713], analytic_LU_inf: [-0.577, 3.474, 0.131, -4.933]}
+  notes: >
+    Fit range is not printed; the 3-point +-0.3 rad fit reproduces the column (-0.4985, 2.0745, 0.1115,
+    -4.1624). The 'local' values are the writer's small-range derivatives and are the oracle for an exact
+    solver. The book is not consistent about fit range (Table 12.10.2 matches a small range).
+
+- id: TC-DIX-06
+  group: G1
+  rank: 14
+  source: "Dixon (2009), secs 11.4, 11.7, 11.9 worked examples (trailing, low-pivot semi-trailing, Ford swing axle)"
+  page: "book p.201-216 (PDF 219-234)"
+  tests: Closed-form single-arm bump-steer and bump-camber coefficients and unit conversion rad/m to deg/dm.
+  inputs:
+    trailing: {gamma0_rad: -0.05, delta0_rad: -0.02, R_P_m: 0.45, formulas: "eps_BS1 = gamma0/R_P, eps_BS2 = -delta0/(2 R_P^2)"}
+    low_pivot: {L_P_m: 0.450, R_L_m: 0.300, H_Ax_m: 0.150, psi_Ax_rad: 0.30, formulas: "eps_BS2 = -psi/(2 R_P^2), eps_BS1 = (R_L - H_Ax) eps_BS2"}
+    ford: {Cgamma_over_Calpha_bias: 0.15, Cgamma_over_Calpha_radial: 0.05, eps_BC1_radm: -1.7, R_S_m: 0.6, formulas: "eps_BS1 = -(Cg/Ca) eps_BC1, phi_Ax = -eps_BS1 R_S"}
+    conventions: "Dixon toe-out positive; see TC-DIX-07"
+  expected:
+    tr_eps_BS1_radm: -0.111111
+    tr_eps_BS1_degdm: -0.636620
+    tr_eps_BS2_radm2: 0.049383
+    tr_eps_BS2_degdm2: 0.028294
+    lp_eps_BS2_radm2: -0.740741
+    lp_eps_BS1_radm: -0.111111
+    lp_eps_BS1_degdm: -0.636620
+    ford_eps_BS1_bias_degdm: 1.461042
+    ford_eps_BS1_radial_degdm: 0.487014
+    ford_phiAx_bias_deg: -8.766254
+    ford_phiAx_radial_deg: -2.922085
+    ford_eps_BC1_degdm: -9.740283
+  tolerance:
+    default: {abs: 1.0e-5}
+  status: verified
+  script: "work/tc1/cases_dixon.py::TC_DIX_06"
+  reference: cases_dixon.TC_DIX_06
+  source_values: {tr: "-0.11 rad/m = -0.64 deg/dm; 0.05 (0.0494) rad/m^2 = 0.028 deg/dm^2", lp: "-0.741 rad/m^2; -0.111 rad/m = -0.64 deg/dm", ford: "+1.5 / +0.5 deg/dm; phi_Ax about -9 / -3 deg; eps_BC1 about -10 deg/dm"}
+  notes: >
+    Book values are rounded ('about'); expected holds the exact formula values. The book text calls the
+    Ford bump toe-out 'negative eps_BS1', contradicting its own toe-out-positive convention; the numbers use +.
+
+# =====================================================================================
+# G2  Roll centre
+# =====================================================================================
+
+- id: TC-DIX-05
+  group: G2
+  rank: 1
+  core: true
+  source: "Dixon (2009), sec. 8.7, 8.9, 8.10, worked examples 1 (p.191) and 2 (Table 8.10.1)"
+  page: "book p.167-174 (PDF 185-192)"
+  tests: >
+    Geometric roll centre (GRC) as the intersection of the two swing-arm lines in body coordinates, under
+    roll, single bump and double bump; lateral and vertical migration coefficients by finite difference.
+  inputs:
+    frame: "body transverse plane; B lateral positive LEFT, H up from ground at static; m"
+    model: "left contact at B = +T/2, right at -T/2; each swing-arm line rises inboard with slope eps_BScd = eps0 + eps1 z (z = that wheel's bump)"
+    roll: "z_R = +T/2 phi, z_L = -T/2 phi (positive roll = right side down)"
+    ex1: {T: 1.4, eps_BScd0: 0.14, eps_BScd1: -0.70}
+    ex2: {T: 1.46, eps_BScd0: 0.06, eps_BScd1: -0.70}
+    finite_difference_step: 1.0e-4
+  expected:
+    ex1: {H0: 0.098, eps_B1_Roll: -2.55, eps_H2_Roll: 1.2495, c_P: 0.19216}
+    ex2: {H0: 0.0438, eps_B1_Roll: -5.9495, eps_H2_Roll: 3.04019, eps_B1_SB: 4.075, eps_H1_SB: 0.2445, eps_Z1_DB: -0.511, eps_H1_DB: 0.489}
+  tolerance:
+    default: {abs: 1.0e-5, rel: 1.0e-6}
+    by_key:
+      eps_H2_Roll: {abs: 1.0e-5, rel: 1.0e-5}
+  status: verified
+  script: "work/tc1/cases_dixon.py::TC_DIX_05; work/errata/spot_checks.py"
+  reference: cases_dixon.TC_DIX_05
+  source_values: {ex1_eps_H2_Roll_printed: 1.495, ex2_eps_B1_SB_printed: 7.82, eq_8_7_13_printed: "1/(2 eps0) + T eps1/2"}
+  notes: >
+    SOURCE ERRORS: (1) eq. 8.7.12-8.7.13 and Table 8.10.1: eps_B1,SB printed (1 + T e0L e1L)/e0(R+L), symmetric
+    1/(2 e0) + T e1/2, giving 7.82 for example 2. Correct (differentiate 8.7.10): (e0(R+L) + T e0R e1L)/e0(R+L)^2,
+    symmetric 1/(2 e0) + T e1/(4 e0) = 4.075 (finite-difference intersection agrees). (2) Example 1 prints
+    eps_H2,Roll = 1.495 m/rad^2; correct 1.2495 (c_P = 0.1922 printed is consistent with 1.2495). Units:
+    eps_B1 m/rad (roll) or m/m (bump), eps_H2 m/rad^2.
+
+- id: TC-DIX-04
+  group: G2
+  rank: 2
+  core: true
+  source: "Dixon (2009), sec. 8.6 symmetric double bump example"
+  page: "book p.165-167 (PDF 183-185)"
+  tests: GRC height change relative to body and to ground in symmetric double bump (frame bookkeeping).
+  inputs: {T_m: 1.40, eps_BScd1_per_m: -0.6, z_A_m: 0.050, frame: "as TC-DIX-05", formula: "H = z_A + T/2 (eps0 + eps1 z_A)"}
+  expected: {dH_body_mm: 29.0, dZ_ground_mm: -21.0, eps_H1_DB: 0.58}
+  tolerance:
+    default: {abs: 1.0e-6}
+  status: verified
+  script: "work/tc1/cases_dixon.py::TC_DIX_04"
+  reference: cases_dixon.TC_DIX_04
+  notes: Book eq. 8.6.11 writes eps_Z1,DB where eps_H1,DB is meant (typo, no numeric effect).
+
+# =====================================================================================
+# G4  Steering geometry and frames
+# =====================================================================================
+
+- id: TC-DIX-02
+  group: G4
+  rank: 1
+  core: true
+  source: "Dixon (2009), sec. 5.11 steer camber, test numbers"
+  page: "book p.119-120 (PDF 137-138)"
+  tests: >
+    Camber change of a steered wheel from KPI and from caster, exact 3D rotation of the spin axis about the
+    steering axis versus Dixon's eq. 5.11.1 and the small-angle forms. Sign test for steer and camber.
+  inputs:
+    frame: "ISO, left wheel, spin axis inward (0, -1, 0) at zero steer and camber"
+    kpi_case: {steer_axis: "(0, -sin 1deg, cos 1deg)  (KPI 1 deg, top inboard)", caster_deg: 0}
+    caster_case: {steer_axis: "(-sin 1deg, 0, cos 1deg)  (caster 1 deg, top rearward)", kpi_deg: 0}
+    steer_deg: 30.0
+    steer_definition: "delta = atan2(l, -m) of the rotated spin axis; +30 = left turn (left wheel is the inner wheel)"
+    conventions: "camber positive = top outward (Dixon and reference agree)"
+  expected:
+    kpi_camber_change_deg_exact: 0.133991
+    kpi_camber_change_deg_rightsteer_exact: 0.133991
+    caster_camber_change_deg_exact: 0.500038
+    caster_camber_change_deg_rightsteer_exact: -0.500038
+    eq5111_kpi_deg: 0.133986
+    eq5111_caster_deg: -0.499981
+    approx_kpi_deg: 0.137078
+    approx_caster_deg: 0.523599
+  tolerance:
+    default: {abs: 2.0e-6}
+  status: verified
+  script: "work/tc1/cases_dixon.py::TC_DIX_02"
+  reference: cases_dixon.TC_DIX_02
+  source_values: {kpi: "about +0.137 deg (= 1/2 theta_KI delta^2)", caster: "about 0.52 deg (quoted 0.50)"}
+  notes: >
+    Exact: KPI gives positive camber on both steer directions; positive caster gives positive camber on the
+    inner (here left) wheel and negative on the outer. Eq. 5.11.1 returns -0.5 for the caster term at
+    delta = +30: it is written in the outer-wheel sense (Dixon's steer sign changes between chapters).
+    SOURCE ERRORS: the text says eps_SC2 depends on 1/2 theta_KC (should be theta_KI), and eq. 5.11.4 has a
+    sign(delta) factor that makes the KPI term odd in delta, contradicting 5.11.1. Never copy 5.11.2-5.11.4.
+
+- id: TC-DIX-01
+  group: G4
+  rank: 2
+  source: "Dixon (2009), sec. 5.2-5.3 kinematic turning and Ackermann rules"
+  page: "book p.100-108 (PDF 118-126)"
+  tests: Single-track kinematic turning radii and off-tracking; empirical Ackermann linkage rule.
+  inputs: {L_m: 2.8, delta_deg: 35.0, T_over_L_for_rule: 0.5, formulas: "R_f = L/sin d, R_r = L/tan d, R_OT = R_f - R_r = L^2/(R_f + R_r); theta_StA,I = 0.8 T/L; f_A = theta/theta_I"}
+  expected: {R_r: 3.998814, R_f: 4.881651, R_OT: 0.882837, R_OT_approx: 0.882837, theta_StA_ideal_rad: 0.4, f_A_slope: 2.5}
+  tolerance:
+    default: {abs: 1.0e-6}
+  status: verified
+  script: "work/tc1/cases_dixon.py::TC_DIX_01"
+  reference: cases_dixon.TC_DIX_01
+  source_values: {R_r: 4.0, R_f: 4.88, R_OT: "about 0.9"}
+  notes: Exact Ackermann (cot law) and Dixon's f_A (small-angle T L/R^2) are different measures; state which one the tool reports.
+
+- id: TC-DIX-14
+  group: G4
+  rank: 3
+  source: "Dixon (2009), sec. 6.2 measured bump-steer example (Fig 6.2.3) and sec. 7.4 roll-camber design example"
+  page: "book p.128-131, 147-149 (PDF 146-149, 165-167)"
+  tests: Bump-steer coefficients from a measured curve; bump camber needed for a target axle roll inclination.
+  inputs:
+    bump_steer: {toe_out_deg_at_75mm_bump: 0.3, quadratic_toe_in_deg_at_pm75mm: 0.5, bump_m: 0.075}
+    roll_camber: {eps_ARI: 0.5, T_m: 1.43, formula: "eps_BC = (2/T)(eps_ARI - 1)"}
+    conventions: "eps_BS positive = toe-out (Dixon); reference toe-in gain = -eps_BS; quadratic term is toe-in so its sign is negative in Dixon's convention"
+  expected: {eps_BS1_deg_per_m: 4.0, eps_BS2_deg_per_m2_magnitude: 88.889, eps_BC_for_ARI_0p5: -0.699301}
+  tolerance:
+    default: {abs: 1.0e-3}
+  status: verified
+  script: "work/tc1/cases_dixon.py::TC_DIX_03"
+  reference: cases_dixon.TC_DIX_03
+  source_values: {eps_BS1: "about +4 deg/m = 0.4 deg/dm", eps_BS2: "about -90 deg/m^2 (-0.90 deg/dm^2)", eps_BC: "about -0.7 rad/m"}
+  notes: Book attributes the linear term to a rack about 5 mm low (eq. 6.2.3) and the quadratic to a 20 mm track-rod length error (eq. 6.2.5).
+
+- id: TC-HAU-08
+  group: G4
+  rank: 4
+  source: "Haug (1989), Example 9.4.7 universal joint (eq. 9.4.20)"
+  page: "p.363-366 (PDF 381-384)"
+  tests: Cardan joint output angle from the dot-1 constraint; steering-column ratio non-linearity.
+  inputs: {theta1_deg: 30.0, break_angle_deg: 30.0, cross_arms: "input h1' = (0,-1,0) rotating with theta1 about x; output h2' = (0,0,-1), output shaft axis at the break angle in the x-y plane", formula: "tan theta1 = tan theta2 cos phi"}
+  expected: {ujoint_theta2_deg: 33.690068, ujoint_dot: 0.0}
+  tolerance:
+    default: {abs: 1.0e-6}
+  status: verified
+  script: "work/tc1/cases_core.py::TC_HAU_08"
+  reference: cases_core.TC_HAU_08
+  notes: >
+    No number is printed; the expected value is the section writer's evaluation of eq. 9.4.20 and the dot-1
+    constraint closes to machine precision. The joint locks at a 90 deg break angle.
+
+# =====================================================================================
+# G5  Motion ratio and wheel rate
+# =====================================================================================
+
+- id: TC-DIX-03
+  group: G5
+  rank: 1
+  source: "Dixon (2009), sec. 14.9 (lower ball joint ratio) and Table 14.14.1 (rising-rate wheel rate)"
+  page: "book p.284-293 (PDF 302-311)"
+  tests: Motion-ratio arithmetic; wheel rate with a varying ratio (virtual work).
+  inputs:
+    R_BS: {e_m: 0.1, eps_BC_radm: 1.0, formula: "R_B/S = 1 - e eps_BC"}
+    wheel_rate: {R_K: 0.5, F_K_kN: 8.0, K_K_kN_per_m: 128.0, dRK_dzS_per_m: 2.0, formula: "K_SK = R_K^2 K_K + F_K dR_K/dz_S; F_S = R_K F_K"}
+    conventions: "Dixon R_K = spring compression / wheel bump (= reference MR; wheel rate = k MR^2 + F dMR/dz)"
+  expected: {R_BS: 0.9, K_basic_kN_per_m: 32.0, K_rising_kN_per_m: 16.0, K_total_kN_per_m: 48.0, F_S_kN: 4.0}
+  tolerance:
+    default: {abs: 1.0e-9}
+  status: verified
+  script: "work/tc1/cases_dixon.py::TC_DIX_03"
+  reference: cases_dixon.TC_DIX_03
+  notes: The rising-rate term F_K dR_K/dz_S is the one solvers forget; it is half the basic rate here.
+
+- id: TC-NIK-10
+  group: G5
+  rank: 2
+  source: "Nikravesh (1988), Examples 9.2 and 9.3 (spring and damper between two bodies)"
+  page: "p.251-254 (PDF 269-272)"
+  tests: Spring/damper length, unit vector and length rate from body poses and velocities (the motion-ratio primitive), and the force law.
+  inputs:
+    ex92: {s1: [0.15, 0], s2: [0, 0.1], q1: [-0.1, 0.2, 0.785], q2: [0.1, 0.1, 0.262], k: 50, l0: 0.2}
+    ex93: {s2: [0.3, 0.2], s4: [-0.1, 0.1], q2: [0.4, 0.1, 1.3], q4: [-0.35, 0.2, 5.6], q2dot: [0.8, -0.6, -0.3], q4dot: [-0.5, 0.45, -0.1], k: 100, d: 25, l0: 0.9}
+    conventions: "l = P_j - P_i; tension positive: f = k (l - l0) + d ldot"
+  expected:
+    ex92_l: [0.068, -0.109]
+    ex92_len: 0.12884
+    ex92_u: [0.5277, -0.8494]
+    ex92_fs: -3.5581
+    ex93_l: [-0.652, -0.102]
+    ex93_ldot_vec: [-1.389, 1.018]
+    ex93_len: 0.66
+    ex93_lendot: 1.215
+    ex93_fs: -24.012
+    ex93_fd: 30.373
+  tolerance:
+    default: {abs: 6.0e-4}
+  status: verified
+  script: "work/tc1/cases_core.py::TC_NIK_10"
+  reference: cases_core.TC_NIK_10
+  notes: The OCR text gives k = 60 in Ex 9.2; the figure (and the printed result -3.558) uses k = 50.
+
+# =====================================================================================
+# G6  Solver numerics
+# =====================================================================================
+
+- id: TC-HAU-02
+  group: G6
+  rank: 1
+  core: true
+  source: "Haug (1989), Example 4.3.1, Tables 4.3.1-4.3.3"
+  page: "p.127-130 (PDF 145-148)"
+  tests: >
+    Newton behaviour on one equation: quadratic convergence at a regular root, linear (halving) convergence
+    at a singular root, and meandering with no solution beyond lock-up. The solver must report failure in
+    case 3, and should flag slow convergence in case 2 as a singularity symptom.
+  inputs:
+    equation: "Phi(q, t) = (q - cos t)^2 + sin^2 t - l^2, l = sqrt(2)/2, Phi_q = 2 (q - cos t)"
+    case1: {t: 0.0, q0: 2.0, iterations: 4}
+    case2: {t: 0.7853981633974483, q0: 1.0, iterations: 21}
+    case3: {t: 1.1780972450961724, q0: 1.0, iterations: 16}
+  expected:
+    case1_q: [2.0, 1.75, 1.708333, 1.707108]
+    case1_Phi: [0.5, 0.0625, 0.001736, 0.0000015]
+    case1_Phiq: [2.0, 1.5, 1.416667, 1.414216]
+    case1_root: 1.707107
+    case2_error: [0.292893, 0.146447, 0.073223, 0.036612, 0.018306, 0.009153]
+    case2_ratio: 0.5
+    case2_iters_to_1em6: 19
+    case3_q_first9: [1.0, 0.404979, -7.535093, -3.553878, -1.540691, -0.487094, 0.151038, 1.029996, 0.433246]
+    case3_min_abs_Phi: 0.354
+  tolerance:
+    default: {abs: 2.0e-6}
+    by_key:
+      case3_q_first9: {abs: 2.0e-6}
+      case3_min_abs_Phi: {abs: 2.0e-3}
+      case2_iters_to_1em6: {abs: 1}
+      case2_ratio: {abs: 1.0e-9}
+  status: verified
+  script: "work/tc1/cases_core.py::TC_HAU_02; work/tc1/cases_extra.py::TC_HAU_02"
+  reference: cases_extra.TC_HAU_02
+  source_values: {table431_Phiq_printed: [2.0, 1.5, 1.416607, 1.414216], table433_q_after_9: [-3.088236, -1.301846, -0.354640, 0.253777, 1.689582, 0.900868, 0.300630]}
+  notes: >
+    SOURCE ERROR: Table 4.3.1 prints Phi_q = 1.416607 at q = 1.708333; correct 1.416667. The meandering
+    sequence is chaotic: after 9 iterates double precision departs from the printed values (book 3rd
+    decimal), so only the first 9 are compared; the test of case 3 is non-convergence (min |Phi| about 0.354,
+    never below 0.35 in 16 iterations). Book counts about 20 iterations to 1e-6 in case 2 (19 Newton steps
+    after the start).
+
+- id: TC-NIK-05
+  group: G6
+  rank: 2
+  core: true
+  source: "Nikravesh (1988), Example 3.13 (disk on a plane, Newton-Raphson table)"
+  page: "p.69-70 (PDF 87-88)"
+  tests: Two-unknown Newton iterates from a printed start; branch selection by the start (the other root is phi2 = 210 deg).
+  inputs: {phi1_deg: 30.0, equations: ["2 cos phi2 - d + 10 cos phi1", "2 sin phi2 - 4 + 10 sin phi1"], start: [5.59, 10.0], unknowns: [phi2, d]}
+  expected:
+    iterates: [[5.59, 10.0], [5.770692, 10.429604], [5.759621, 10.392446]]
+    residuals: [[0.198683, -0.277981], [-0.026301, 0.019296], [-0.000107, 0.0000605]]
+    solution: [5.759587, 10.392305]
+  tolerance:
+    default: {abs: 2.0e-6}
+  status: verified
+  script: "work/tc1/cases_core.py::TC_NIK_05"
+  reference: cases_core.TC_NIK_05
+  source_values: {table: "it1 (5.59, 10.0, Phi 0.19, 0.29, dphi 0.19, dd 0.43); it2 (5.77, 10.43, 0.026, 0.0206, -0.0118, 0.03759); it3 (5.76, 10.3924, -0.0003, 0.00007)"}
+  notes: >
+    The printed table has rounding and sign slips (OCR also drops minus signs); compare with the exact
+    values here. Exact solution phi2 = 11 pi/6, d = 6 sqrt(3).
+
+- id: TC-HAU-06
+  group: G6
+  rank: 3
+  core: true
+  source: "Haug (1989), Ex 3.1.2, Ex 3.7.3-3.7.5, Problem 3.7.4, sec. 5.2.5"
+  page: "p.54-55, 104-117, 166-168 (PDF 72-73, 122-135, 184-186)"
+  tests: >
+    Singularity detection: the determinant of the driven Jacobian changes sign when a bifurcation is passed
+    (l = 1 slider-crank between 85 and 95 deg); lock-up (rod 1.9 < crank 2) shows velocity growing without bound.
+  inputs:
+    bifurcation_model: "Ex 3.1.2 two-body slider-crank, crank 1, coupler l = 1 along body y', q = [x1, y1, phi1, x2, y2, phi2], driver phi1 = omega t; branch phi2 = pi/2 - phi1"
+    phi1_deg: [85.0, 95.0]
+    lockup_model: "crank 2, rod 1.9, phi1 = pi/4 + 2 pi t, slider on x axis"
+  expected:
+    det_phi1_85deg: -0.087156
+    det_phi1_95deg: 0.087156
+    det_formula_minus_l_sin_phi2_85deg: -0.087156
+    lockup_time_rod19_s: 0.074459
+    xdot_ratio_0p999_to_0p9: 6.5325
+  tolerance:
+    default: {abs: 1.0e-5}
+    by_key:
+      xdot_ratio_0p999_to_0p9: {abs: 1.0e-3}
+  status: verified
+  script: "work/tc1/cases_extra.py::TC_HAU_06"
+  reference: cases_extra.TC_HAU_06
+  source_values: {lockup_time_plot_s: 0.074}
+  notes: >
+    The book gives the sign-change interval but no determinant values; they are the writer's evaluation of
+    |Phi_q| = -l sin phi2. A solver test should assert sign(det) flips and that sigma_min of Phi_q passes
+    near zero, and that |qdot| grows as lock-up approaches (ratio > 5 between 0.9 and 0.999 of t_lock).
+
+- id: TC-HAU-07
+  group: G6
+  rank: 4
+  core: true
+  source: "Haug (1989), Example 3.7.7 (three parallel links) and Example 4.6.1 (parallelogram with extra link)"
+  page: "p.110-111, 149-150 (PDF 128-129, 167-168)"
+  tests: >
+    Redundant-constraint detection by rank: consistent redundancy everywhere (rank 2 of 3; rank 4 of 5) and
+    an isolated singular configuration (flat parallelogram, deficiency 2 that becomes 1 after perturbation).
+  inputs:
+    ex377: {q: "[x, y, phi] = [cos 0.7, sin 0.7, 0]", Phi: ["x^2 + y^2 - 1", "(x + cos phi - 1)^2 + (y + sin phi)^2 - 1", "(x + 2 cos phi - 2)^2 + (y + 2 sin phi)^2 - 1"]}
+    ex461: {q_order: [phi1, x2, y2, phi2, phi3], Phi: ["x2 - cos phi1 - cos phi2", "y2 - sin phi1 - sin phi2", "x2 - cos phi3 - 1", "y2 - sin phi3", "(x2 + cos phi2 - 2)^2 + (y2 + sin phi2)^2 - 1"], configs: {deg60: [1.0472, 1.5, 0.866, 0, 1.0472], flat: [0, 2, 0, 0, 0], flat_perturbed: "phi1 = phi3 = 0.01"}}
+    rank_tolerance: "relative 1e-9 of the largest singular value (scale-aware)"
+  expected: {ex377_rank: 2, ex461_rank_60deg: 4, ex461_rank_flat: 3, ex461_rank_flat_perturbed: 4}
+  tolerance:
+    default: {abs: 0}
+  status: verified
+  script: "work/tc1/cases_core.py::TC_HAU_07"
+  reference: cases_core.TC_HAU_07
+  notes: Use SVD with a relative tolerance; the book uses full-pivot Gaussian elimination. Row 3 = 2 row 2 - row 1 identically in Ex 3.7.7.
+
+- id: TC-NIK-04
+  group: G6
+  rank: 5
+  source: "Nikravesh (1988), Example 3.1 (redundant constraints)"
+  page: "p.42 (PDF 60)"
+  tests: Rank of a 6 x 5 Jacobian with two dependent equations (Phi1 = Phi3 + Phi5, Phi2 = Phi4 + Phi6); DOF count.
+  inputs: {q_order: [l1, phi1, l2, phi2, l3], phi1: 1.0, Phi: ["6 cos p1 - l2", "6 sin p1 - l3", "l1 cos p1 - 2 cos p2", "l1 sin p1 - 2 sin p2 - l3 + 3", "2 cos p2 + (6 - l1) cos p1 - l2", "2 sin p2 + (6 - l1) sin p1 - 3"]}
+  expected: {residual_max: 0.0, rank: 4, dof: 1}
+  tolerance:
+    default: {abs: 1.0e-12}
+  status: verified
+  script: "work/tc1/cases_core.py::TC_NIK_04"
+  reference: cases_core.TC_NIK_04
+  notes: The consistent configuration is solved for l1, phi2 at phi1 = 1; any consistent point has rank 4.
+
+- id: TC-NIK-03
+  group: G6
+  rank: 6
+  source: "Nikravesh (1988), Example 3.3 (Jacobian of a two-loop mechanism)"
+  page: "p.46-47 (PDF 64-65)"
+  tests: Analytic Jacobian entry against a central finite difference; exposes the printed (2,1) entry.
+  inputs: {q_order: [phi1, phi2, phi3, phi4], q: [0.3, -0.4, 0.9, 1.2], Phi: ["2 cos p1 + 3 cos(p1 - p2) - 2 cos(p3 + p4) - 4 cos p4 - 5", "2 sin p1 + 3 sin(p1 - p2) - 2 sin(p3 + p4) - 4 sin p4 - 1"]}
+  expected: {J21_fd: 4.205200, J21_correct: 4.205200, J21_printed: 2.675515}
+  tolerance:
+    default: {abs: 1.0e-6}
+  status: verified
+  script: "work/tc1/cases_core.py::TC_NIK_03"
+  reference: cases_core.TC_NIK_03
+  notes: "SOURCE ERROR: partitioned forms (3) and (5) print the (2,1) entry as 2 cos p1 + cos(p1 - p2); correct 2 cos p1 + 3 cos(p1 - p2)."
+
+- id: TC-NIK-11
+  group: G6
+  rank: 7
+  source: "Nikravesh (1988), Example 13.1 (automatic coordinate partitioning)"
+  page: "p.342-345 (PDF 360-363)"
+  tests: Choice of independent coordinates by Gaussian elimination with column search (driver selection logic).
+  inputs:
+    q_order: [x1, y1, phi1, x2, y2, phi2, x3, y3, phi3]
+    jacobian_rows_a: [[1,0,0,0,0,0,0,0,0],[0,1,0,0,0,0,0,0,0],[0,0,1,0,0,0,0,0,0],[1,0,0,-1,0,0.25,0,0,0],[0,1,0,0,-1,0.43,0,0,0],[0,0,0,-0.5,-0.87,-0.3,0.5,0.87,0],[0,0,0,0,0,1,0,0,-1]]
+    jacobian_rows_b: [[1,0,0,0,0,0,0,0,0],[0,1,0,0,0,0,0,0,0],[0,0,1,0,0,0,0,0,0],[1,0,0,-1,0,0.45,0,0,0],[0,1,0,0,-1,-0.21,0,0,0],[0,0,0,-0.91,0.42,-0.5,0.91,-0.42,0],[0,0,0,0,0,1,0,0,-1]]
+    pivoting: "row by row, pick the unused column with the largest magnitude"
+  expected: {a_dependent_cols: [1, 2, 3, 4, 5, 8, 6], a_independent_cols: [7, 9], b_dependent_cols: [1, 2, 3, 4, 5, 6, 9], b_independent_cols: [7, 8]}
+  tolerance:
+    default: {abs: 0}
+  status: verified
+  script: "work/tc1/cases_core.py::TC_NIK_11"
+  reference: cases_core.TC_NIK_11
+  notes: Result depends on units and pivoting rule (book p.345); scale coordinates before pivot-based selection.
+
+- id: TC-DIX-12
+  group: G6
+  rank: 8
+  source: "Dixon (2009), Tables 17.12.1 and 17.13.1, sec. 17.7 (Wallis equation)"
+  page: "book p.343-356 (PDF 361-374)"
+  tests: Scalar fixed-point iteration x <- x - f(x) on a printed polynomial; Wallis cubic root.
+  inputs:
+    polynomial_C0_to_C5: [-0.213431204422253, 1.06535142457698, -0.858178364024349, 5.51778621761935, -16.4240250458009, 20.5603137932280]
+    start: 0.1
+    wallis: "x^3 - 2x - 5 = 0, iterate x = (2x + 5)^(1/3)"
+  expected:
+    fpi_iterates: [0.211396869688034, 0.209960163628131, 0.209998492473714, 0.209997479434359]
+    fpi_root: 0.20999750552608684
+    newton_root: 0.20999750552608684
+    wallis_root: 2.0945515
+    wallis_fpi: 2.0945515
+  tolerance:
+    default: {abs: 1.0e-7}
+  status: verified
+  script: "work/tc1/cases_dixon.py::TC_DIX_12"
+  reference: cases_dixon.TC_DIX_12
+  notes: >
+    SOURCE INCONSISTENCY: the 15-digit coefficients give f(printed root) = 1.8e-8; the iteration converges
+    to 0.2099974877. Tolerance 1e-7 covers it. Geometry behind the polynomial is not printed.
+
+- id: TC-HAU-10
+  group: G6
+  rank: 9
+  source: "Haug (1989), sec. 5.3.5 four-bar lock-up (follower 1.9)"
+  page: "p.174-175 (PDF 192-193)"
+  tests: Lock-up time of a four-bar (coupler and follower in line); the solver must stop with a lock-up flag near this time.
+  inputs: {crank: 2.0, coupler: 4.0, follower: 1.9, A: [0, 0], D: [4.0, 0.1], driver: "phi1 = pi/2 + 2 pi t", condition: "|B - D| = coupler + follower = 5.9"}
+  expected: {lockup_time_s: 0.19182}
+  tolerance:
+    default: {abs: 1.0e-4}
+  status: verified
+  script: "work/tc1/cases_extra.py::TC_HAU_10"
+  reference: cases_extra.TC_HAU_10
+  source_values: {lockup_time_plot_s: "about 0.18 (read from Fig 5.3.9)"}
+  notes: The book only shows a plot; the closed-form time 0.1918 s is the oracle.
+
+- id: TC-GDJ-01
+  group: G6
+  rank: 10
+  source: "García de Jalón & Bayo (1994), Examples 3.10 and 3.11 (null space of the four-bar Jacobian)"
+  page: "bk 94-96 (PDF 107-109)"
+  tests: Null-space (allowable-motion) vectors of a natural-coordinate Jacobian; velocity solution check.
+  inputs:
+    jacobian: "[[x1-xA, y1-yA, 0, 0], [x1-x2, y1-y2, x2-x1, y2-y1], [0, 0, x2-xB, y2-yB]]"
+    configuration: {A: [0, 0], B: [4, -1], crank: 2, follower: 3, phi1: 1.1, phi3: 1.9, x1y1x2y2: [0.907192, 1.782415, 3.030131, 1.838900]}
+    corrected_r: "{(y1-yA) a, -(x1-xA) a, -(y2-yB) b, (x2-xB) b}"
+    corrected_r1: "{(x2-x1)(y1-yA)/D, -(x2-x1)(x1-xA)/D, 1, 0}"
+  expected: {ex310_corrected_residual: 0.0, ex311_r1_corrected_residual: 0.0, ex311_r2_residual: 0.0, ex310_printed_residual: 4.150650, ex311_r1_printed_residual: 3.161020}
+  tolerance:
+    default: {abs: 1.0e-9}
+    by_key:
+      ex310_printed_residual: {abs: 1.0e-5}
+      ex311_r1_printed_residual: {abs: 1.0e-5}
+  status: verified
+  script: "work/tc1/cases_core.py::TC_GDJ_01; work/errata/spot_checks.py"
+  reference: cases_core.TC_GDJ_01
+  notes: >
+    SOURCE ERRORS: Ex 3.10 prints r with rows 3-4 = {(y2-yB) b, (x2-xB) b}: row 3 sign is wrong (Phi_q r != 0).
+    Ex 3.11 prints r1 = {-(x2-x1)(x1-xA)/D, (x2-x1)(y1-yA)/D, 1, 0}: the first two entries are swapped
+    in role. Residuals are max|Phi_q r| normalised by max|r| (r) or raw (r1, r2).
+
+- id: TC-DIX-15
+  group: G6
+  rank: 11
+  source: "Dixon (2009), Tables 17.13.2-17.13.6 (bump-driven solve of an unprinted double wishbone)"
+  page: "book p.354-357 (PDF 372-375)"
+  tests: Scalar outer Newton on lower-ball-joint height for a requested contact-point bump of 0.01 m.
+  inputs: {geometry: "not printed", requested_bump_m: 0.01}
+  expected: {dz3_m: 9.725305220892787e-3, slope_dz9_dz3: 1.030173754969, newton_loops: 5}
+  tolerance:
+    default: {rel: 1.0e-9}
+  status: unverified
+  script: none
+  notes: Cannot be reproduced without the geometry; kept as a plausibility value (contact rise per ball-joint rise about 1.03).
+
+# =====================================================================================
+# G7  Design from targets
+# =====================================================================================
+
+- id: TC-DIX-08
+  group: G7
+  rank: 1
+  source: "Dixon (2009), sec. 12.9, Table 12.9.1 (double-wishbone arm lengths and angles from targets)"
+  page: "book p.236-237 (PDF 254-255)"
+  tests: Inverse 2D design formulas (seed for design-from-targets); round trip against the forward Table 12.8.3.
+  inputs:
+    H_BJU_m: 0.390
+    H_BJL_m: 0.210
+    targets: {eps_BScd0: 0.100, eps_BScd1_per_m: -2.500, eps_BC1_radm: -0.700, eps_BC2_radm2: -3.000}
+  expected: {H_BJS: 0.6, H_BJM: 0.3, H_BJD: 0.18, f_BJH: 3.333333, theta_YD_deg: 7.21927, theta_YS_deg: 12.60507, theta_YU_deg: 9.91217, theta_YL_deg: 2.69290, S_YS: 8.6, S_YD: 1.08, L_YU: 0.20661, L_YL: 0.26596}
+  tolerance:
+    default: {abs: 1.0e-5}
+  status: verified
+  script: "work/tc1/cases_dixon.py::TC_DIX_08"
+  reference: cases_dixon.TC_DIX_08
+  notes: Small-angle 2D formulas; the resulting geometry must be refined by the exact solver (TC-DIX-09 shows a 6 % model error).
+
+# =====================================================================================
+# G8  Link loads, reactions and constrained dynamics (LATER)
+# =====================================================================================
+
+- id: TC-NIK-15
+  group: G8
+  rank: 1
+  source: "Nikravesh (1988), Example 9.4 (revolute reaction between two moving bodies)"
+  page: "p.257-258 (PDF 275-276)"
+  tests: Augmented system [M, Phi_q^T; Phi_q, 0] with gamma; multiplier = joint force (link-load recipe).
+  inputs: {qi: [1.58, 1.59, 0.6], qj: [3.4, 1.96, 0.2], qidot: [1.1, 0.2, -0.02], qjdot: [1.14, 0.24, 0.03], mi: 1.2, mj: 2.0, mui: 2.5, muj: 4.0, si: [0.9, 0.7], sj: [-1.3, 1.0], forces: "10 N in -x on i, +x on j, applied at the body origins; gravity -y 9.81", sign: "M qdd - Phi_q^T lambda = g"}
+  expected:
+    Phiq: [[1, 0, -1.08591, -1, 0, 0.72180], [0, 1, 0.34755, 0, -1, 1.47276]]
+    gamma: [0.0014645, -0.00021525]
+    qdd_i: [-2.571, -10.154, -3.061]
+    qdd_j: [1.543, -9.604, 1.096]
+    lam: [6.915, -0.413]
+  tolerance:
+    default: {abs: 6.0e-4}
+    by_key:
+      gamma: {abs: 1.0e-6}
+  status: verified
+  script: "work/tc1/cases_core.py::TC_NIK_15"
+  reference: cases_core.TC_NIK_15
+  notes: The printed Jacobian is rounded to 2 decimals (-1.09, 0.72, 0.35, 1.47).
+
+- id: TC-NIK-12
+  group: G8
+  rank: 2
+  source: "Nikravesh (1988), sec. 10.3.1 DAP four-bar released from rest"
+  page: "p.268-270 (PDF 286-288)"
+  tests: Accelerations and revolute reactions at t = 0 under gravity (KAP four-bar of TC-NIK-07 with masses).
+  inputs: {masses: [1.0, 2.25, 2.0], inertias: [0.3, 2.0, 1.35], q2: [0.5, 0.866, 1.047], q3: [2.824, 2.553, 0.423], q4: [3.574, 1.687, 1.004], revolutes: "as TC-NIK-07", crank_angle_fixed: 1.047, note: "printed 3-decimal poses are projected onto the constraints with the crank angle held"}
+  expected:
+    qdd_body2: [2.544, -1.470, -2.938]
+    qdd_body3: [5.183, -3.149, -0.115]
+    qdd_body4: [2.639, -1.679, -1.564]
+    lambda_rev: [[-7.242, -15.387], [-4.698, -7.046], [6.964, 7.941], [12.242, 24.202]]
+  tolerance:
+    default: {abs: 3.0e-3}
+  status: verified
+  script: "work/tc1/cases_core.py::TC_NIK_12"
+  reference: cases_core.TC_NIK_12
+  source_values: {REV1_on_body1_printed: [-7.242, 15.387]}
+  notes: >
+    lambda_rev rows are the force on the first-named body of each joint (ground for REV1). The printed REV1
+    y component +15.387 conflicts with the other three rows' convention and with statics (ground must push
+    the crank up); -15.387 is used. Likely a lost minus sign in the scan.
+
+- id: TC-NIK-16
+  group: G8
+  rank: 3
+  source: "Nikravesh (1988), Examples 9.1 and 9.2 (force vector; spring between two free bodies)"
+  page: "p.248-252 (PDF 266-270)"
+  tests: Generalized forces of a point force and of a spring; unconstrained accelerations.
+  inputs:
+    ex91: {m: 2, f: [1.2, 0.5], sP_local: [-0.2, 0.3], phi_deg: 30, r: [2.1, 1.6], pure_moment: -0.6}
+    ex92: {inputs_from: TC-NIK-10, masses: [0.2, 0.15], inertias: [0.03, 0.02], gravity: -9.81}
+  expected:
+    ex91_g: [1.2, -19.12, -0.953]
+    ex92_f1: [-1.878, 3.022]
+    ex92_n: [0.520, -0.103]
+    ex92_g1: [-1.878, 1.060, 0.520]
+    ex92_g2: [1.878, -4.494, -0.103]
+    ex92_qdd: [-9.389, 5.302, 17.326, 12.518, -29.959, -5.154]
+  tolerance:
+    default: {abs: 6.0e-3}
+  status: verified
+  script: "work/tc1/cases_extra.py::TC_NIK_16"
+  reference: cases_extra.TC_NIK_16
+  source_values: {ex91_g_printed: [1.2, -19.12, -0.95]}
+  notes: Reproduced to the printed digits.
+
+- id: TC-NIK-17
+  group: G8
+  rank: 4
+  source: "Nikravesh (1988), Example 9.5 (Example 9.2 bodies joined by a rigid link)"
+  page: "p.259-260 (PDF 277-278)"
+  tests: Distance-constraint multiplier (link force) and accelerations with one constraint.
+  inputs: {from: TC-NIK-16, link: {sQ1_local: [-0.05, -0.05], sQ2_local: [-0.03, 0.0], length: 0.175}, q1dot: [0, 1.22, 0], q2dot: [-0.71, -2.06, 0], constraint: "Phi = d^T d - l^2, d = r_Q1 - r_Q2", sign: "M qdd - Phi_q^T lambda = g"}
+  expected:
+    rQ1: [-0.100, 0.129]
+    rQ2: [0.071, 0.092]
+    jacobian_row: [-0.34210, 0.07412, -0.02419, 0.34210, -0.07412, 0.00481]
+    gamma: -22.525
+    lam: -22.1967
+    qdd: [28.5793, -2.9243, 35.2257, -38.1058, -18.9909, -10.4879]
+    fc1: [7.5936, -1.6452]
+  tolerance:
+    default: {abs: 1.0e-3}
+  status: verified
+  script: "work/tc1/cases_extra.py::TC_NIK_17"
+  reference: cases_extra.TC_NIK_17
+  source_values: {jacobian_printed: [-0.342, 0.074, 0.024, 0.342, -0.074, -0.001], lambda_printed: -22.828, qdd_printed: [29.646, -3.146, -0.929, -39.528, -18.698, -4.008], fc1_printed: [7.807, -1.689]}
+  notes: >
+    SOURCE ERROR (found while writing this section): the printed Jacobian has the wrong sign on the phi1
+    entry (+0.024, correct -0.0242) and a wrong phi2 entry (-0.001, correct +0.0048); the printed lambda and
+    accelerations follow from that Jacobian (re-solving with the printed row gives -22.827 and the printed
+    qdd). Position and gamma (-22.525) agree. Check: rotating body 1 counter-clockwise moves Q1 toward Q2,
+    so dPhi/dphi1 < 0.
+
+- id: TC-GDJ-02
+  group: G8
+  rank: 5
+  source: "García de Jalón & Bayo (1994), Example 10.5, Table 10.1 (augmented Lagrangian through a singular position)"
+  page: "bk 367-371 (PDF 383-387)"
+  tests: Augmented-Lagrangian acceleration iteration at a regular and at a singular slider-crank configuration.
+  inputs:
+    q: [x1, y1, x2]
+    M: "[[4, 0, 1], [0, 4, 0], [1, 0, 2]] / 6"
+    Q: [0, -9.81, 0]
+    Phi: ["(x1^2 + y1^2 - 1)/2", "((x2 - x1)^2 + y1^2 - 1)/2"]
+    nonsingular: {crank_rad: 0.7853981633974483, x2dot: -2.0, alpha: [1.0e+4, 1.0e+7]}
+    singular: {q: [0, 1, 0], qdot: [-1, 0, -2], alpha: 1.0e+4}
+  expected:
+    nonsingular_exact_qdd: [2.377315, -5.205742, 4.754629]
+    singular_first_y1ddot: -1.0004571514
+    singular_y1ddot_after_3_updates: -1.0
+  tolerance:
+    default: {abs: 1.0e-6}
+    by_key:
+      singular_first_y1ddot: {abs: 1.0e-9}
+      singular_y1ddot_after_3_updates: {abs: 1.0e-12}
+  status: verified
+  script: "work/tc1/cases_core.py::TC_GDJ_02"
+  reference: cases_core.TC_GDJ_02
+  source_values: {table101_errors_alpha1e4: [6.5792e-4, 4.3705e-8, 2.9206e-12, 1.6107e-14], singular_first_y1ddot_printed: -1.00047382543624272}
+  notes: >
+    SOURCE ERROR: the printed first singular solve -1.000473825 corresponds to a leading entry 2e4 + 1/3;
+    the printed matrix 2(1e4 + 1/3) = 2e4 + 2/3 with right-hand side -(2e4 + 9.81) gives -1.000457151.
+    Table 10.1: first two errors reproduce (6.5792e-4, 4.3706e-8); later ones hit round-off (about 7e-12)
+    and are machine-dependent, so they are not compared. alpha = 1e7 gives about 1e-9 at once and no
+    further gain.
+    FIXED by the verifier (2026-11-07): the alpha inputs were written 1.0e4 / 1.0e7, which PyYAML loads as
+    strings; now 1.0e+4 / 1.0e+7 (values unchanged).
+
+- id: TC-NIK-18
+  group: G9
+  rank: 1
+  source: "Nikravesh (1988), sec. 10.3.2 platform and 10.3.3 dump-truck static balance"
+  page: "p.269-277 (PDF 287-295)"
+  tests: Static balance with an artificial constraint (actuator force from a multiplier); equilibrium spring length.
+  inputs: {dump_truck: {theta_rad: 0.38, AL: 1.6, AC: 0.4, EF: 0.4, GH: 0.4, BL: 0.2, CD: 1.3, DE: 1.3, CK: 2.0, BE: 2.0, FH: 0.8, HK: 0.8, m_load: 100, note: "full joint data not transcribed"}, platform: {k_lumped: 700, l0: 0.6}}
+  expected: {dump_truck_actuator_force_N: -3916.0, dump_truck_force_components_N: [3669.213, 1368.553], platform_spring_length_m: 0.589, platform_spring_force_N: -7.805}
+  tolerance:
+    default: {rel: 0.002}
+  status: unverified
+  script: none
+  notes: Internally consistent (|(3669.2, 1368.6)| = 3916; 700 (0.58885 - 0.6) = -7.805) but not re-solved. LATER.
+
+- id: TC-HAU-14
+  group: G9
+  rank: 2
+  source: "Haug (1989), sec. 8.2 compressor and 8.3 shaper equilibria (minimum potential energy)"
+  page: "p.282-302 (PDF 300-320)"
+  tests: Equilibrium by energy minimisation with gas force (LATER).
+  inputs: {masses_kg_8_2: [200, 35, 25, 1.0], note: "gas-force law partly garbled in the scan"}
+  expected: {compressor_no_gas: {crank_phi: 4.726, rod_x: 1.4635, rod_phi: 0.6082, slider_x: 2.900}, compressor_gas: {crank_phi: 4.6004, rod_x: 1.2170, rod_phi: 0.6039}, shaper: {b2_x: 1.4998, b2_phi: 0.72292, b6_x: 1.6663}}
+  tolerance:
+    default: {abs: 1.0e-3}
+  status: unverified
+  script: none
+  notes: Not reproduced; force law and some masses are OCR-damaged.
+
+# =====================================================================================
+# G10  Background (integrators, mass properties, tyre and road arithmetic)
+# =====================================================================================
+
+- id: TC-DIX-13
+  group: G10
+  rank: 1
+  source: "Dixon (2009), Ch 2-4 worked numbers and Table 4.2.1 (tyre contact geometry)"
+  page: "book p.46, 66, 69-71, 79-80, 83-88 (PDF 64-106)"
+  tests: Contact-patch geometry from loaded radius; road-input arithmetic used for ride inputs.
+  inputs: {R_U_mm: 300, h_T_mm: {static: 14, double: 28, limit: 56}, formulas: "R_L = R_U - h_T; theta_CP = 2 acos(R_L/R_U); L_CP = 2 R_U sin(theta/2) ~ sqrt(8 R_U h_T)"}
+  expected:
+    tyre_static_R_L_mm: 286.0
+    tyre_static_theta_CP_deg: 35.146
+    tyre_static_L_CP_mm: 181.15
+    tyre_double_R_L_mm: 272.0
+    tyre_double_theta_CP_deg: 49.903
+    tyre_double_L_CP_mm: 253.11
+    tyre_limit_R_L_mm: 244.0
+    tyre_limit_theta_CP_deg: 71.154
+    tyre_limit_L_CP_mm: 349.08
+    tyre_limit_hT_for_80deg_mm: 70.187
+    omega_1p4Hz: 8.7965
+    wavelength_20ms_1p4Hz: 14.2857
+    ramp_50mm_1m_deg: 2.8624
+    V_res_10m_1p4Hz: 14.0
+    wavelength_10Hz_20ms: 2.0
+    psd_speed_factor: 5.6569
+    cos8: 0.99027
+  tolerance:
+    default: {abs: 0.01}
+  status: verified
+  script: "work/tc1/cases_extra.py::TC_DIX_13"
+  reference: cases_extra.TC_DIX_13
+  source_values: {table421: {static: [14, 286, 35, 181], double: [28, 272, 50, 253], limit: [56, 244, 80, 385]}}
+  notes: >
+    SOURCE ERROR: the limit row of Table 4.2.1 (h_T 56 mm, 80 deg, 385 mm) is inconsistent: 56 mm gives
+    71.2 deg and 349 mm; 80 deg needs h_T = 70.2 mm (and 385 mm = 600 sin 40 deg). Static and double rows agree.
+
+- id: TC-HAU-12
+  group: G10
+  rank: 2
+  source: "Haug (1989), Tables 7.4.3-7.4.5 and Example 7.4.5 (Euler, Adams-Bashforth start, Adams-Moulton)"
+  page: "p.259-275 (PDF 277-293)"
+  tests: Integrator arithmetic on xdot = x, x(0) = 1 (LATER, dynamics).
+  inputs: {ode: "xdot = x, x(0) = 1", h: 0.1}
+  expected: {euler_h0p1_x1: 2.5937424601, euler_h0p01_x1: 2.7048138294, ab_start_x1_to_x4: [1.1, 1.215, 1.342875, 1.484013], am_x1_corrected: 1.105}
+  tolerance:
+    default: {abs: 1.0e-6}
+  status: verified
+  script: "work/tc1/cases_extra.py::TC_HAU_12"
+  reference: cases_extra.TC_HAU_12
+  notes: Start uses increasing order 1, 2, 3, 4 as the book does.
+
+- id: TC-HAU-13
+  group: G10
+  rank: 3
+  source: "Haug (1989), Example 6.1.2 (composite pendulum polar inertia)"
+  page: "p.211-213 (PDF 229-231)"
+  tests: Composite-body centroid and polar moment with a hole (mass-properties utility, LATER).
+  inputs: {rod: {m: 2.8, L: 1.0}, disk: {rho: 8000, t: 0.01, R: 0.25, centre_from_O: 1.25}, hole: {R: 0.125, at_disk_centre: true}}
+  expected: {disk_mass_kg: 15.71, hole_mass_kg: 3.93, centroid_m: 1.106, J_centroid_kgm2: 1.966}
+  tolerance:
+    default: {abs: 0.006}
+  status: verified
+  script: "work/tc1/cases_extra.py::TC_HAU_13"
+  reference: cases_extra.TC_HAU_13
+  source_values: {centroid_m: 1.11, J_terms: [1.275, 0.799, -0.108]}
+  notes: The book rounds the centroid to 1.11 before the parallel-axis terms; the total is unchanged to 3 decimals.
+
+- id: TC-GDJ-03
+  group: G10
+  rank: 4
+  source: "García de Jalón & Bayo (1994), Example 4.6 (uniform bar mass matrix in natural coordinates)"
+  page: "bk 131-134 (PDF 144-147)"
+  tests: Constant mass matrix of a two-point bar (natural-coordinate dynamics, LATER).
+  inputs: {m: 1.0, L: 1.0, quadrature: "20001-point trapezoid of N^T N over the bar"}
+  expected: {M11: 0.333333, M12: 0.166667, M22: 0.333333}
+  tolerance:
+    default: {abs: 1.0e-6}
+  status: verified
+  script: "work/tc1/cases_core.py::TC_GDJ_03"
+  reference: cases_core.TC_GDJ_03
+  notes: "M = m [[1/3, 0, 1/6, 0], [0, 1/3, 0, 1/6], [1/6, 0, 1/3, 0], [0, 1/6, 0, 1/3]]."
+
+- id: TC-GDJ-04
+  group: G10
+  rank: 5
+  source: "García de Jalón & Bayo (1994), Table 5.1 (penalty/AL double pendulum), Table 7.4 (trapezoidal vs DE), Table 11.1 (45-degree bend cantilever)"
+  page: "bk 170, 258-261, 402 (PDF 183, 272-275, 418)"
+  tests: Dynamics and flexible-body benchmarks (BACKGROUND; out of scope for the kinematics release).
+  inputs: {table51: {Omega: 10, mu: 1, integrator: "DGEAR tol 1e-4"}, table74: {h: 0.001, duration_s: 20, joint_rates_rad_s: 100}, table111: {radius_cm: 100, E: 1.0e7, section: "unit square", elements: 8}}
+  expected:
+    table51_max_constraint_error: {alpha1e1: [0.07, 0.007, 0.0009], alpha1e3: [0.0007, 0.000006, 0.000006]}
+    table111_tip_xyz_cm: {f300: [22.14, 58.66, 40.65], f450: [18.23, 51.84, 49.31], f600: [15.26, 46.48, 54.54]}
+  tolerance:
+    default: {rel: 0.02}
+  status: unverified
+  script: none
+  notes: Integrator- and machine-dependent; literature spread for Table 11.1 is about 2 %. Not for the first release.
+
+# =====================================================================================
+# G11  Utilities
+# =====================================================================================
+
+- id: TC-NIK-09
+  group: G11
+  rank: 1
+  source: "Nikravesh (1988), Examples 6.1-6.3 (Euler parameters from a rotation matrix and from points)"
+  page: "p.163-166 (PDF 181-184)"
+  tests: Rotation matrix to Euler parameters (regular and 180-degree branch); body frame from three points.
+  inputs:
+    ex61_A: [[0.5449, -0.5549, 0.6285], [0.3111, 0.8299, 0.4629], [-0.7785, -0.0567, 0.6249]]
+    ex62_A: [[-0.280, -0.600, -0.749], [-0.600, -0.500, 0.625], [-0.749, 0.625, -0.220]]
+    ex63: {rA: [0.977, 1.665, 2.916], rB: [-0.573, 2.539, -0.709], r: [-0.10, 0.30, 0.25], axes: "u_xi along A - r, u_eta along B - r, u_zeta = u_xi x u_eta"}
+    sign_rule: "p and -p are the same rotation; expected values use e0 >= 0 and, for e0 = 0, the largest |e_k| taken positive"
+  expected:
+    ex61_p: [0.86598, -0.15000, 0.40619, 0.25001]
+    ex62_p: [0.0, -0.59968, 0.50040, 0.62450]
+    ex63_a_dot_b: -0.00988
+    ex63_u_zeta: [-0.92159, -0.02889, 0.38709]
+    ex63_p: [0.81053, -0.11030, -0.54261, 0.19107]
+    ex63_ptp: 1.00006
+  tolerance:
+    default: {abs: 1.0e-4}
+  status: verified
+  script: "work/nik1/py/euler_params.py; work/tc1/cases_core.py::TC_NIK_09"
+  reference: cases_core.TC_NIK_09
+  source_values: {ex61_p: [0.866, -0.15, 0.406, 0.25], ex62_p: [0, 0.6, -0.5, -0.624], ex63_u_zeta_printed: [-0.922, -0.293, 0.387], ex63_p_printed: [0.810, -0.029, -0.543, 0.191], ex63_ptp_printed: 0.988}
+  notes: >
+    SOURCE ERROR: Ex 6.3 prints u_zeta y = -0.293; the cross product gives -0.029, so the printed e1 = -0.029
+    and p^T p = 0.988 are wrong; correct p = [0.8105, -0.1103, -0.5426, 0.1911], p^T p = 1.0001 (inputs are
+    rounded to 3 decimals, hence not exactly 1). Ex 6.2 is a 180-degree rotation (e0 = 0); the printed sign
+    choice is the negative of the one here.
+
+- id: TC-NIK-08
+  group: G11
+  rank: 2
+  source: "Nikravesh (1988), Example 4.1 (point in a moving frame) and Example 2.1 (skew matrices)"
+  page: "p.25-26, 79 (PDF 43-44, 97)"
+  tests: Planar rotation of a body point; skew-symmetric cross-product identities.
+  inputs: {ex41: {r3: [1.2, 2.5], phi3: 5.67, s_local: [-1.8, 1.3]}, ex21: {a: [-2, 1, -3], b: [1, -2, 4]}}
+  expected: {sB: [-0.72396, 2.09902], rB: [0.47604, 4.59902], a_tilde_b: [-2.0, 5.0, 3.0], b_tilde_a: [2.0, -5.0, -3.0], tilde_of_atb: [[0, -3, 5], [3, 0, 2], [-5, -2, 0]]}
+  tolerance:
+    default: {abs: 1.0e-5}
+  status: verified
+  script: "work/tc1/cases_core.py::TC_NIK_08"
+  reference: cases_core.TC_NIK_08
+  source_values: {sB: [-0.72, 2.10], rB: [0.48, 4.60]}
+  notes: The book rounds to 2 decimals (and is right; an earlier reader note giving -0.7317 was an arithmetic slip).
+
+- id: TC-HAU-09
+  group: G11
+  rank: 3
+  source: "Haug (1989), Examples 9.1.4, 9.1.5 (dot, angle, cross) and 6.3.3 (Lagrange multiplier theorem)"
+  page: "p.224-226, 321-325 (PDF 242-244, 339-343)"
+  tests: Vector utilities; multiplier solve of an overdetermined consistent system.
+  inputs: {a: [1, 2, 3], b: [-1, 1, -1], ex633: {b: [1, 3, 2], A: [[-1, 0, 1], [2, 3, 1]]}}
+  expected: {dot: -2.0, angle_rad: 1.884524, cross: [-5.0, -2.0, 3.0], lagrange_lambda: [-1.0, -1.0]}
+  tolerance:
+    default: {abs: 1.0e-6}
+  status: verified
+  script: "work/tc1/cases_core.py::TC_HAU_09"
+  reference: cases_core.TC_HAU_09
+  notes: Book angle 1.88 rad (or 4.40 with the other sense); use atan2 of |a x b| and a . b in code.
+
+- id: TC-NIK-13
+  group: G11
+  rank: 4
+  source: "Nikravesh (1988), Examples 3.6-3.11 (Gauss, Gauss-Jordan, pivoting, Crout LU)"
+  page: "p.51-63 (PDF 69-81)"
+  tests: Linear solves used by every Newton, velocity and acceleration step.
+  inputs:
+    ex36: {A: [[3, 1, -1], [-1, 2, 1], [2, -3, 1]], c: [2, 6, -1]}
+    ex37: {A: [[2, -1, 1], [1, 3, -2], [-1, 1, 2]], c: [-3, 3, 5]}
+    ex38: {A: [[4, -3, 5, 2], [-3, 1, 1, -6], [5, -5, 10, 0], [2, -3, 9, -7]], c: [-1.5, 9, 2.5, 13.5]}
+    ex39: {A: [[2, -1, 1], [-1, 0, 2], [1, 4, -2]], c: [0, 5, -5]}
+    ex310: {A: [[2, 1, 3, -2], [-1, 0, -2, -1], [0, 1, 2, 3], [4, 2, 0, -1]], c: [1, 3, 0, -1]}
+    ex311: {A: [[1, 2, -1, -3], [4, 1, -1, 1], [2, -3, 0, -1], [-1, 0, 5, 2]], c: [0, 4, 11, 1]}
+  expected: {ex36: [1, 2, 3], ex37: [-1, 2, 1], ex38: [0.5, -1, -0.5, -2], ex39: [-1, 0, 2], ex310: [-2, 3, 0, -1], ex311: [2, -2, 1, -1]}
+  tolerance:
+    default: {abs: 1.0e-10}
+  status: reconstructed
+  script: "work/tc1/cases_core.py::TC_NIK_13"
+  reference: cases_core.TC_NIK_13
+  notes: Matrices were partly garbled in the OCR and rebuilt so that the printed answers hold; Crout factors of Ex 3.10 L = [[1,0,0,0],[-0.5,1,0,0],[0,2,1,0],[2,0,-2,1]], U = [[2,1,3,-2],[0,0.5,-0.5,-2],[0,0,3,7],[0,0,0,17]].
+
+- id: TC-NIK-14
+  group: G11
+  rank: 5
+  source: "Nikravesh (1988), Example 4.3 / 4.3a (cubic spline cam outline)"
+  page: "p.90-91 (PDF 108-109)"
+  tests: Spline evaluation and tangent of a polar outline (tabulated curves, LATER).
+  inputs: {segment_AB: "s1 = -6.538 th^3 + 3.230 th^2 - 2.173 th + 4.108", theta_P: 0.26, outline: "xi = s cos th, eta = s sin th; g = d(xi, eta)/d th"}
+  expected: {s: 3.6465, ds: -1.8193, d2s: -3.7393, xi: 3.5239, eta: 0.9374, g: [-2.6956, 3.0562]}
+  tolerance:
+    default: {abs: 1.2e-3}
+  status: verified
+  script: "work/tc1/cases_core.py::TC_NIK_14"
+  reference: cases_core.TC_NIK_14
+  source_values: {s: 3.646, ds: -1.819, d2s: -3.739, xi: 3.523, eta: 0.937, g: [-2.695, 3.056]}
+  notes: The printed spline is not the natural spline through the four points (natural gives s = 3.6453 at 0.26); test the polynomial as printed.
+
+- id: TC-HAU-15
+  group: G11
+  rank: 6
+  source: "Haug (1989), Example 3.4.1 (gear set line of centres)"
+  page: "p.73-75 (PDF 91-93)"
+  tests: Gear-joint angle bookkeeping (LATER, rack and pinion).
+  inputs: {R1: 1, R2: 2, theta1: 0.5235987755982988, theta2: 3.665191429188092, phi1: 0, line_of_centres: -1.5707963267948966}
+  expected: {phi2_rad: -3.141592653589793}
+  tolerance:
+    default: {abs: 1.0e-12}
+  status: verified
+  script: "work/tc1/cases_extra.py::TC_HAU_15"
+  reference: cases_extra.TC_HAU_15
+  notes: Confirmed from the page image.
