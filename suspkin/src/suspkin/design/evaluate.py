@@ -285,6 +285,9 @@ class DesignEvaluator(Problem):
     def ok(self, z: Arr) -> bool:
         return self.evaluate(z).ok
 
+    def failure_message(self, z: Arr) -> str:
+        return self.evaluate(z).message
+
     def _target_part(self, values: Arr) -> Arr:
         return self._w * (values[:len(self.targets)] - self._tvals) / self._tol
 

@@ -292,14 +292,15 @@ def _tables(res: DesignResult, ev: DesignEvaluator, mults) -> None:  # noqa: ANN
     p = res.problem
     after = res.after
     b = res.before
+    qall = [t.quantity for t in p.targets] + [c.quantity for c in p.output_constraints]
+    # baseline values one quantity at a time when the baseline evaluation failed (e.g. a toggle at full rack)
+    vbase = b.values if b is not None else np.array(_std_values(p, p.corner, qall))
     for i, t in enumerate(p.targets):
         res.targets.append(TargetRow(t.group, t.quantity.name, t.quantity.unit, t.value, t.tolerance,
-                                     float(b.values[i]) if b is not None else math.nan,
-                                     float(after.values[i]) if after is not None else math.nan))
+                                     float(vbase[i]), float(after.values[i]) if after is not None else math.nan))
     mdict = {(m.kind, m.name): m.multiplier for m in (mults or [])}
     nt = len(p.targets)
     names = iter(ev.ineq_names)
-    cb = ev.ineq(np.zeros(ev.n)) if b is not None else None
     ca = ev.ineq(ev.z_of(res.x)) if after is not None else None
     k = 0
     for i, c in enumerate(p.output_constraints + p.geometric_constraints):
@@ -309,7 +310,7 @@ def _tables(res: DesignResult, ev: DesignEvaluator, mults) -> None:  # noqa: ANN
             if lim is None:
                 continue
             nm = next(names)
-            vb = math.nan if b is None else (float(b.values[nt + i]) if isout else _dist(b.hardpoints, c.points))
+            vb = float(vbase[nt + i]) if isout else _dist(p.corner, c.points)
             va = math.nan if after is None else (float(after.values[nt + i]) if isout
                                                  else _dist(after.hardpoints, c.points))
             lam = mdict.get(("ineq", nm), 0.0)
@@ -319,7 +320,6 @@ def _tables(res: DesignResult, ev: DesignEvaluator, mults) -> None:  # noqa: ANN
                                                  c.hi if bound == "hi" else None, bool(active), lam / c.scale,
                                                  -lam / c.scale))
             k += 1
-    del cb
     for i, v in enumerate(p.variables):
         xa = float(res.x[i])
         at = "lower" if abs(xa - v.lo) <= 1e-6 * v.scale else ("upper" if abs(xa - v.hi) <= 1e-6 * v.scale else "")
@@ -352,7 +352,7 @@ def render_markdown(res: DesignResult) -> str:
     if b is not None:
         L += [f"- Method: {b.method}; optimiser message: {b.message}",
               f"- Objective f = ½‖r‖² = {b.f:.6g} (r in tolerances); KKT residual ‖∇f − Aᵀλ‖∞ = {b.kkt_residual:.3g} "
-              f"(test {1e-6 * (1 + abs(b.f)):.3g}); max violation {b.max_violation:.3g}",
+              f"(test {b.kkt_tol:.3g}); max violation {b.max_violation:.3g}",
               f"- Regularisation rho = {res.rho:g}"]
         if b.reduced_hessian_eigs is not None:
             e = b.reduced_hessian_eigs

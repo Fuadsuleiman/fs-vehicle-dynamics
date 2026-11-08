@@ -109,6 +109,10 @@ class Problem:
     def ok(self, z: Arr) -> bool:
         return True
 
+    def failure_message(self, z: Arr) -> str:
+        """Why ``ok(z)`` is False (empty when it is True)."""
+        return ""
+
     @property
     def has_constraints(self) -> bool:
         return bool(self.ineq_names) or bool(self.eq_names)
@@ -198,6 +202,7 @@ class LocalResult:
     nfev: int = 0
     njev: int = 0
     kkt_residual: float = math.nan
+    kkt_tol: float = math.nan
     max_violation: float = 0.0
     multipliers: list[Multiplier] = field(default_factory=list)
     optimiser_multipliers: dict[str, float] = field(default_factory=dict)
@@ -321,10 +326,30 @@ def reduced_hessian(p: Problem, z: Arr, mults: list[Multiplier], M: Arr, h: floa
     return np.linalg.eigvalsh(Z.T @ H @ Z), note
 
 
+def kkt_tolerance(p: Problem, z: Arr, f: float, mults: Sequence[Multiplier], M: Arr,
+                  eps_opt: float = EPS_OPT) -> float:
+    """Optimality tolerance ε_opt·max(1 + |f|, size of the terms that cancel in ∇f − Aᵀλ).
+
+    s08 states ε_opt(1 + |f|). With residuals in tolerance units ∇f = Jᵀr is a difference of large terms
+    (|J| ~ 1/tolerance), so the attainable ‖∇f − Aᵀλ‖ is ε_mach-relative to ‖|J|ᵀ|r|‖∞ and ‖|A|ᵀ|λ|‖∞, not
+    to 1 + |f|; the test is taken relative to the larger of the two (deviation D17)."""
+    size = 1.0 + abs(f)
+    if p.least_squares:
+        size = max(size, float((np.abs(p.jacobian(z)).T @ np.abs(p.residuals(z))).max(initial=0.0)))
+    if M.size and mults:
+        lam = np.abs(np.array([m.multiplier for m in mults]))
+        size = max(size, float((np.abs(M) @ lam).max(initial=0.0)))
+    return eps_opt * size
+
+
 def _clip_inside(p: Problem, z: Arr) -> Arr:
     lb = np.where(np.isfinite(p.lb), p.lb, -1e300)
     ub = np.where(np.isfinite(p.ub), p.ub, 1e300)
     return np.minimum(np.maximum(z, lb), ub)
+
+
+#: Restarts of the optimiser from its own end point while the independent KKT test fails and f still falls.
+RESTARTS = 3
 
 
 def local_solve(p: Problem, z0: Arr, method: str = "auto", max_iter: int = 200, ftol: float = 1e-12,
@@ -332,11 +357,90 @@ def local_solve(p: Problem, z0: Arr, method: str = "auto", max_iter: int = 200, 
     """One local optimisation from ``z0`` (scaled), then the independent KKT, rank and second-order checks.
 
     ``method``: 'auto' (least squares when the problem is bounds-only least squares, SLSQP otherwise), 'lsq',
-    'slsqp' or 'trust-constr'. Never raises on an evaluation failure (returns a status)."""
+    'slsqp' or 'trust-constr'. When the optimiser stops on its own criterion (SLSQP: |Δf| < ftol) but the
+    independent KKT test fails, it is restarted from its end point (fresh quasi-Newton matrix) up to
+    ``RESTARTS`` times while f still decreases. Never raises on an evaluation failure (returns a status)."""
+    r = _local_once(p, z0, method, max_iter, ftol, second_order, eps_opt, eps_feas)
+    for _ in range(RESTARTS):
+        if r.status is not DesignStatus.NOT_CONVERGED:
+            break
+        r2 = _local_once(p, r.z, method, max_iter, ftol, second_order, eps_opt, eps_feas)
+        if not (r2.f <= r.f) or r2.status in (DesignStatus.START_NOT_ASSEMBLED, DesignStatus.ASSEMBLY_FAILED):
+            break
+        r2.z0, r2.nfev, r2.njev = r.z0, r.nfev + r2.nfev, r.njev + r2.njev
+        r2.message = f"{r2.message} (after a restart)"
+        r = r2
+    if r.status is DesignStatus.NOT_CONVERGED and p.least_squares and p.has_constraints:
+        r = _gn_polish(p, r, second_order, eps_opt, eps_feas)
+    return r
+
+
+def _gn_polish(p: Problem, r: LocalResult, second_order: bool, eps_opt: float, eps_feas: float,
+               iters: int = 8) -> LocalResult:
+    """Gauss–Newton SQP on the active set found by the optimiser (s08 SQP with B = JᵀJ, Nocedal eq 18.12 with
+    the working set fixed): solve [JᵀJ Aᵀ; A 0][p; −λ] = [−Jᵀr; −c_W] for the active inequalities, the
+    equalities and the active bounds, take the step if the ℓ1 merit f + μ Σ|c_W| falls (halving up to 5 times),
+    and stop when the independent KKT test passes. Used only when SLSQP stops short of the KKT test, which
+    happens when JᵀJ spans several decades (tight target tolerances plus a small regularisation)."""
+    z = r.z.copy()
+    for _ in range(iters):
+        res, viol, mults, M, f = kkt_check(p, z)
+        if viol <= eps_feas and res <= kkt_tolerance(p, z, f, mults, M, eps_opt):
+            break
+        J, rv = p.jacobian(z), p.residuals(z)
+        c, A = p.ineq(z), p.ineq_jac(z)
+        h, Ah = p.eq(z), p.eq_jac(z)
+        rows, rhs = [], []
+        for i, ci in enumerate(c):
+            if ci <= 1e-6 or any(m.kind == "ineq" and m.name == p.ineq_names[i] and m.multiplier > 0 for m in mults):
+                rows.append(A[i])
+                rhs.append(-ci)
+        for k, hk in enumerate(h):
+            rows.append(Ah[k])
+            rhs.append(-hk)
+        lo, hi = _active_bounds(p, z)
+        for j in lo + hi:
+            rows.append(np.eye(p.n)[j])
+            rhs.append(0.0)
+        Aw = np.array(rows).reshape(len(rows), p.n)
+        H = J.T @ J
+        K = np.block([[H, Aw.T], [Aw, np.zeros((len(rows), len(rows)))]])
+        sol = np.linalg.lstsq(K, np.concatenate([-J.T @ rv, rhs]), rcond=1e-14)[0]
+        step = sol[:p.n]
+        mu = 10.0 * max([abs(m.multiplier) for m in mults] + [1.0])
+
+        def merit(zz: Arr) -> float:
+            cc, hh = p.ineq(zz), p.eq(zz)
+            return p.objective(zz) + mu * (float(np.sum(np.maximum(0.0, -cc))) + float(np.sum(np.abs(hh))))
+
+        m0, a, moved = merit(z), 1.0, False
+        for _k in range(6):
+            zt = _clip_inside(p, z + a * step)
+            if p.ok(zt) and merit(zt) <= m0:
+                z, moved = zt, True
+                break
+            a *= 0.5
+        if not moved:
+            break
+    res, viol, mults, M, f = kkt_check(p, z)
+    ktol = kkt_tolerance(p, z, f, mults, M, eps_opt)
+    if viol <= eps_feas and res <= ktol and f <= r.f + 1e-12 * max(1.0, abs(r.f)):
+        out = LocalResult(r.z0, z, f, DesignStatus.CONVERGED, f"{r.message}; Gauss-Newton SQP polish on the active set",
+                          r.method, r.nfev, r.njev, res, ktol, viol, mults, r.optimiser_multipliers)
+        out.rank = rank_report(p.jacobian(z), p.var_names)
+        if second_order:
+            out.reduced_hessian_eigs, out.reduced_hessian_note = reduced_hessian(p, z, mults, M)
+        return out
+    return r
+
+
+def _local_once(p: Problem, z0: Arr, method: str, max_iter: int, ftol: float, second_order: bool,
+                eps_opt: float, eps_feas: float) -> LocalResult:
     z0 = _clip_inside(p, np.asarray(z0, float))
     if not p.ok(z0):
+        why = p.failure_message(z0)
         return LocalResult(z0, z0, math.nan, DesignStatus.START_NOT_ASSEMBLED,
-                           "the start point cannot be evaluated (assembly failed at a travel point)", method)
+                           "the start point cannot be evaluated" + (f": {why}" if why else ""), method)
     if method == "auto":
         method = "lsq" if (p.least_squares and not p.has_constraints) else "slsqp"
     bounds = optimize.Bounds(p.lb, p.ub)
@@ -374,15 +478,16 @@ def local_solve(p: Problem, z0: Arr, method: str = "auto", max_iter: int = 200, 
             raise ValueError(f"unknown method '{method}' (auto | lsq | slsqp | trust-constr)")
     z = _clip_inside(p, np.asarray(z, float))
     if not p.ok(z):
-        return LocalResult(z0, z, math.nan, DesignStatus.ASSEMBLY_FAILED, f"{msg}; final point does not assemble",
-                           method, nfev, njev)
+        return LocalResult(z0, z, math.nan, DesignStatus.ASSEMBLY_FAILED,
+                           f"{msg}; final point does not assemble: {p.failure_message(z)}", method, nfev, njev)
     res, viol, mults, M, f = kkt_check(p, z)
     st = DesignStatus.CONVERGED
     if viol > eps_feas:
         st = DesignStatus.INFEASIBLE
-    elif res > eps_opt * (1.0 + abs(f)):
+    ktol = kkt_tolerance(p, z, f, mults, M, eps_opt)
+    if viol <= eps_feas and res > ktol:
         st = DesignStatus.NOT_CONVERGED
-    out = LocalResult(z0, z, f, st, msg, method, nfev, njev, res, viol, mults, opt_mult)
+    out = LocalResult(z0, z, f, st, msg, method, nfev, njev, res, ktol, viol, mults, opt_mult)
     if p.least_squares:
         out.rank = rank_report(p.jacobian(z), p.var_names)
     if second_order and st is not DesignStatus.INFEASIBLE:

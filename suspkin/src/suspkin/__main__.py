@@ -3,9 +3,13 @@
     python -m suspkin sweep suspkin/data/ulm019_front.yaml --bump -30 30 --step 1 --out results.csv
     python -m suspkin sweep suspkin/data/ulm019_front.yaml --bump -20 20 --step 5 --steer -20 20 --steer-step 5
     python -m suspkin import-xlsx Team/Hardpoints/FS_Car_Suspension_Input.xlsx --out-dir suspkin/data
+    python -m suspkin design problem.yaml --out result.yaml [--report result.md] [--plot [PNG]]
+    python -m suspkin tolerance suspkin/data/ulm019_front.yaml --tol tol.yaml [--mc N] [--out report.md]
 
-Exit codes: 0 success; 1 the input was rejected (hardpoint or import checks; the problems are printed);
-2 the sweep ran but at least one point did not solve (the CSV marks those rows with their status).
+Exit codes: 0 success; 1 the input was rejected (hardpoint, import, problem or tolerance file; the problems are
+printed); 2 the sweep ran but at least one point did not solve (the CSV marks those rows with their status), or
+the design run did not converge to a feasible design meeting every target (the status is printed and the best
+design found is still written), or a tolerance travel point did not solve.
 """
 from __future__ import annotations
 
@@ -40,7 +44,60 @@ def _parser() -> argparse.ArgumentParser:
     im.add_argument("--stem", default="ulm019", help="file stem: <stem>_front.yaml, <stem>_rear.yaml")
     im.add_argument("--alignment", choices=("setup", "cad"), default="setup",
                     help="static camber/toe from the Setup sheet (default) or from the CAD spin-axis points")
+    de = sub.add_parser("design", help="design hardpoints from target curves (s08)")
+    de.add_argument("problem", help="design problem YAML (schema suspkin.design/1)")
+    de.add_argument("--out", default="design_result.yaml", help="optimised hardpoint YAML (default "
+                    "design_result.yaml)")
+    de.add_argument("--report", help="markdown report (default <out>.md)")
+    de.add_argument("--multistart", type=int, help="extra Latin-hypercube starts (default from the problem file)")
+    de.add_argument("--plot", nargs="?", const="", metavar="PNG", help="plot the curve targets (default <out>.png)")
+    to = sub.add_parser("tolerance", help="tolerance stack-up of a corner (s07, intervals per s11)")
+    to.add_argument("file", help="hardpoint YAML file")
+    to.add_argument("--tol", required=True, help="tolerance YAML (schema suspkin.tolerance/1)")
+    to.add_argument("--corner", help="corner id (default: first left corner)")
+    to.add_argument("--mc", type=int, help="Monte Carlo samples (default from the file; 0 skips)")
+    to.add_argument("--out", help="markdown report (default: print)")
+    to.add_argument("--csv", help="long CSV of sensitivities and contributions")
     return ap
+
+
+def _design(a: argparse.Namespace) -> int:
+    from suspkin.design import load_problem, plot_result, run_design
+
+    res = run_design(load_problem(a.problem), multistart=a.multistart)
+    out = res.write_hardpoints(a.out)
+    rep = Path(a.report) if a.report else out.with_suffix(".md")
+    rep.write_text(res.to_markdown())
+    print(f"{res.status.value}: {res.message}")
+    print(f"hardpoints -> {out}\nreport -> {rep}")
+    for w in res.warnings:
+        print(f"warning: {w}")
+    if a.plot is not None:
+        png = plot_result(res, a.plot or str(out.with_suffix(".png")))
+        print(f"plot -> {png}" if png else "no plot (matplotlib missing or no curve targets)")
+    return 0 if res.status.ok else 2
+
+
+def _tolerance(a: argparse.Namespace) -> int:
+    import csv
+
+    from suspkin.tolerance import report_markdown, run_tolerance, stack_csv_rows
+
+    st, mc, al = run_tolerance(a.file, a.tol, a.corner, a.mc)
+    md = report_markdown(st, mc, al, title=Path(a.file).name)
+    if a.out:
+        Path(a.out).write_text(md)
+        print(f"report -> {a.out}")
+    else:
+        print(md)
+    if a.csv:
+        rows = stack_csv_rows(st)
+        with open(a.csv, "w", newline="") as fh:
+            w = csv.DictWriter(fh, fieldnames=list(rows[0]))
+            w.writeheader()
+            w.writerows(rows)
+        print(f"csv -> {a.csv}")
+    return 0 if all(s.ok for s in st.status) else 2
 
 
 def _sweep(a: argparse.Namespace) -> int:
@@ -111,11 +168,14 @@ def _import(a: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     """Entry point; returns the exit code."""
+    from suspkin.design.problem import DesignInputError
+
     a = _parser().parse_args(argv)
+    cmds = {"sweep": _sweep, "import-xlsx": _import, "design": _design, "tolerance": _tolerance}
     try:
-        return _sweep(a) if a.cmd == "sweep" else _import(a)
-    except HardpointError as exc:
-        print(exc)
+        return cmds[a.cmd](a)
+    except (HardpointError, DesignInputError) as exc:
+        print(f"input error: {exc}")
         return 1
 
 

@@ -1,0 +1,17 @@
+schema: suspkin.design/1
+name: "ULM019 study A: front tie rod clear of toggle at +-30 mm rack, bump steer held"
+hardpoints: ../data/ulm019_front.yaml
+corner: FL
+variables:                       # ASSUMPTION: +-15 mm packaging box on F10 (TRI) and F11 (TRO)
+  F10: {x: [-15, 15], y: [-15, 15], z: [-15, 15]}
+  F11: {x: [-15, 15], y: [-15, 15], z: [-15, 15]}
+targets:
+  - name: bump steer held
+    output: toe_deg
+    travel: {wheel_centre_z: {range: [-25, 25], n: 11}}
+    values: hold
+    tolerance: 0.005
+constraints:
+  - {type: toggle, rack: 30, min_angle_deg: 10}
+  - {type: assembly, travel: {wheel_centre_z: {range: [-25, 25], step: 5}}}
+options: {multistart: 0, method: slsqp, regularisation: 0.01}
