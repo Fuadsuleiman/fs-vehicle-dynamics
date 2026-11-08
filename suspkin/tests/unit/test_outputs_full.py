@@ -491,3 +491,11 @@ def test_wheel_outputs_flag_non_finite_coordinates(bl):
     q[0] = math.nan
     assert wheel_outputs(bl, q).status is Status.INPUT_OUT_OF_RANGE
     assert wheel_outputs(bl, bl.q0).status is Status.OK
+
+
+def test_non_finite_travel_is_an_input_status(bl):
+    """Review regression (s12 status codes): a NaN or inf driver target is bad input (Dixon IE 1), not a
+    singular Jacobian, and the solver must say so without iterating."""
+    for v in (math.nan, math.inf):
+        assert solve_pose(bl, wheel_centre_z=v).status is Status.INPUT_OUT_OF_RANGE
+        assert bl.solve(wheel_centre_z=v).status is Status.INPUT_OUT_OF_RANGE

@@ -274,6 +274,10 @@ def solve_position(problem: Problem, q0: ArrayLike, p: Mapping[str, float],
     hist: list[IterRecord] = []
     d_prev: float | None = None
     with np.errstate(all="ignore"):
+        bad = [k for k, v in p.items() if not np.isfinite(v)]
+        if bad or not np.all(np.isfinite(q)):                          # s12: test inputs first (Dixon IE 1)
+            return _finish(ctx, q, Status.INPUT_OUT_OF_RANGE, 0, hist,
+                           f"non-finite parameter(s) {bad}" if bad else "non-finite start coordinates")
         for k in range(o.k_max):
             q_k = q.copy()
             phi = ctx.phi(q)                                               # step 2
