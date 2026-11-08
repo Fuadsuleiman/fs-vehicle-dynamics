@@ -135,7 +135,7 @@ def test_tc_blu_02_velocities(part2_cases):
     VPz = case["inputs"]["input_velocity"]["value_mm_per_s"]
     qd = VPz * velocity(m.system, m.q0, m.p0, {"drv:contact_point_z": 1.0})
     S = m.system
-    X, V = S.state(m.q0), S._vstate(qd)
+    X, V = S.state(m.q0), S.velocity_state(qd)
     P = S.all_points(m.q0)
 
     def arm_omega(axis_a, axis_b, pt):

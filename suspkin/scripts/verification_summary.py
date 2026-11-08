@@ -41,7 +41,7 @@ print(f"  max link checksum over the sweep {max(p.checksum for p in res.points):
 
 mv = build_corner(load_hardpoints(BL).corners["FL"], drivers=("contact_point_z",))
 qd = 3366.0 * velocity(mv.system, mv.q0, mv.p0, {"drv:contact_point_z": 1.0})
-V = mv.system._vstate(qd)
+V = mv.system.velocity_state(qd)
 e2 = cases["TC-BLU-02"]["expected"]
 rel = {k: float(np.abs(V.pt(BOOK[k[2]]) - e2[k]).max() / np.abs(e2[k]).max()) for k in ("V_C", "V_D", "V_G", "V_H", "V_P")}
 print("TC-BLU-02 max |V - ADAMS| / max|V_ADAMS| per point:", {k: f"{v:.1e}" for k, v in rel.items()})

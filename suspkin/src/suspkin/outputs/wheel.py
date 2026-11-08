@@ -165,7 +165,7 @@ def wheel_outputs(model: CornerModel, q: ArrayLike, qd: ArrayLike | None = None)
         contact_locked_rise_mm=float((Pk - Pk0) @ EZ), contact_locked_fore_aft_mm=float((Pk - Pk0) @ EX),
         damper_length_mm=sd, status=st)
     if qd is not None:
-        V = S._vstate(qd)  # noqa: SLF001 - velocity accessor of the same system
+        V = S.velocity_state(qd)
         w, vC = upright_twist(X, V)
         adot = np.cross(w, a)
         vP = vC + np.cross(w, P - C)

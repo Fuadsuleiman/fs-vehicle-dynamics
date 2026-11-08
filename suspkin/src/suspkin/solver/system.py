@@ -101,7 +101,8 @@ class ConstraintSystem:
         """State accessor for coordinates q (fixed points included)."""
         return _State(np.asarray(q, dtype=float), self.fixed, self._pidx, self._sidx)
 
-    def _vstate(self, qd: ArrayLike) -> _State:
+    def velocity_state(self, qd: ArrayLike) -> _State:
+        """Accessor over a velocity (or any derivative) vector q′; fixed points have zero velocity."""
         return _State(np.asarray(qd, dtype=float), self.fixed, self._pidx, self._sidx, fixed_is_zero=True)
 
     def index(self, key: str) -> slice | int:
@@ -190,7 +191,7 @@ class ConstraintSystem:
               dp: Mapping[str, float] | None = None, ddp: Mapping[str, float] | None = None) -> Arr:
         """γ with Φ_q q″ = γ: −q̇ᵀH q̇ per row (library) − Φ_pp p′² − Φ_p p″ (Φ_qp = 0 here; s07)."""
         X = self.state(q)
-        V = self._vstate(qd)
+        V = self.velocity_state(qd)
         g = np.concatenate([c.gamma_q(X, V) for c in self.constraints])
         pd = self.pvec(dp)
         pdd = self.pvec(ddp)
