@@ -195,10 +195,17 @@ def run_design(problem: DesignProblem | str | Path, multistart: int | None = Non
     ev = DesignEvaluator(problem)
     base = ev.evaluate(np.zeros(ev.n))
     rank0 = None
-    if base.ok:
-        r0 = ev.residuals(np.zeros(ev.n))
-        ev.penalty = max(ev.penalty, 10.0 * float(np.abs(r0).max(initial=0.0)))
-        rank0 = rank_report(ev.target_jacobian(np.zeros(ev.n)), ev.var_names)
+    # the targets are never ramped, so when only a ramped constraint probe (the toggle check) fails at the start,
+    # the start residuals and the rank check are taken at the first ramp stage that assembles
+    tau0 = 1.0 if base.ok or not any(c.quantity.ramp for c in ev.ocons) else next(
+        (t for t in RAMP_START if _ok_at(ev, np.zeros(ev.n), t)), None)
+    if tau0 is not None:
+        ev.tau = tau0
+        if ev.ok(np.zeros(ev.n)):
+            r0 = ev.residuals(np.zeros(ev.n))
+            ev.penalty = max(ev.penalty, 10.0 * float(np.abs(r0[:len(ev.targets)]).max(initial=0.0)))
+            rank0 = rank_report(ev.target_jacobian(np.zeros(ev.n)), ev.var_names)
+        ev.tau = 1.0
     reg = opt.get("regularisation", "auto")
     rho = 0.0
     if isinstance(reg, (int, float)) and not isinstance(reg, bool):

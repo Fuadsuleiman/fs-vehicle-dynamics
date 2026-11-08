@@ -203,6 +203,20 @@ def test_gate_e_start_that_does_not_assemble_is_handled():
     assert min(c.value_after for c in res.constraints) >= 10.0 - 1e-6
 
 
+def test_rank_check_runs_when_only_a_ramped_constraint_fails_at_the_start():
+    """Review phase 2: with the toggle check at ±30 mm (which the start car cannot assemble) the start rank check
+    was skipped, so 'regularisation: auto' never saw a null direction. DC.y does not move toe at all."""
+    doc = yaml.safe_load(open(os.path.join(STUDIES, "ulm019_A_toggle.yaml")))
+    doc["hardpoints"] = ULM_FRONT
+    doc["targets"][0]["travel"] = {"wheel_centre_z": [-20, 0, 20]}
+    doc["variables"] = {"F11": {"x": [-15, 15], "y": [-15, 15], "z": [-15, 15]}, "DC": {"y": [-5, 5]}}
+    doc["options"] = {"multistart": 0, "regularisation": "auto"}
+    res = run_design(problem_from_dict(doc, base_dir=ROOT))
+    assert res.rank_start is not None and res.rank_start.deficient
+    assert any("DC.y" in d for d in res.rank_start.null_directions) and res.rho > 0
+    assert res.status is DesignStatus.CONVERGED
+
+
 def test_failed_assembly_gives_a_finite_penalty():
     prob = load_problem(os.path.join(STUDIES, "ulm019_A_toggle.yaml"))
     for c in prob.output_constraints:
