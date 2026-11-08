@@ -129,6 +129,7 @@ def continuation(system: ConstraintSystem, q0: ArrayLike, path: ParameterPath, s
     points = [pt0]
     s, q, qd, h = s_start, res0.q, pt0.qd, o.h0
     last_reason = ""
+    newton_failed = False
     last: NewtonResult | None = None
     while targets:
         nxt = targets[0]
@@ -150,9 +151,12 @@ def continuation(system: ConstraintSystem, q0: ArrayLike, path: ParameterPath, s
             reason = "corrector moved far from the predictor"
         if reason:                                                             # step 7
             last_reason = reason
+            newton_failed = newton_failed or reason.startswith("Newton")
             h = 0.5 * step
             if h < o.h_min:
-                st = Status.BRANCH_JUMP if reason.startswith(("branch", "corrector")) else Status.TRAVEL_LIMIT
+                # A fold: no assembly just beyond s (some attempt failed in Newton) -> TRAVEL_LIMIT; only
+                # branch rejections down to h_min -> BRANCH_JUMP (see docs/theory_deviations.md).
+                st = Status.TRAVEL_LIMIT if newton_failed else Status.BRANCH_JUMP
                 return SweepResult(st, points, s, kappa0, f"stopped at s = {s:.6g}: {last_reason}", last)
             continue
         pt, qdd_new = _make_point(system, path, s_new, res.q, res, abs(hs), hit and any(
@@ -166,6 +170,7 @@ def continuation(system: ConstraintSystem, q0: ArrayLike, path: ParameterPath, s
         elif pt.cond_scaled > o.soft_kappa_factor * kappa0:
             pt.warnings.append("SOFT_PLACARD: scaled condition number above 100 x design value")
         points.append(pt)                                                     # step 6
+        newton_failed = False
         s, q, qd, qdd = s_new, res.q, pt.qd, qdd_new
         if hit:
             targets.pop(0)

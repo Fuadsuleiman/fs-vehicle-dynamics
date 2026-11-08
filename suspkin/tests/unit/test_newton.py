@@ -61,7 +61,7 @@ def test_haug_ex431_no_solution_reported(part1_cases):
     assert plain.status is not Status.OK
     res = solve_position(pb, [1.0], {})
     assert res.status is Status.NO_SOLUTION
-    assert abs(res.q[0] - math.cos(3 * math.pi / 8)) < 1e-6   # stationary point of the merit function
+    assert abs(res.q[0] - math.cos(3 * math.pi / 8)) < 1e-4   # stationary point of the merit function
     assert res.residual_inf > 0.35
 
 

@@ -186,6 +186,7 @@ def _lm(ctx: _Ctx, q: Arr, k0: int, hist: list[IterRecord]) -> NewtonResult:
     ÷3 after a ratio above 0.75; NO_SOLUTION at a stationary point with ‖DΦ‖∞ > tol_check."""
     o, D = ctx.o, ctx.D
     lam: float | None = None
+    stalled = 0
     q = q.copy()
     for k in range(k0, o.k_max):
         r = D * ctx.phi(q)
@@ -222,6 +223,13 @@ def _lm(ctx: _Ctx, q: Arr, k0: int, hist: list[IterRecord]) -> NewtonResult:
             lam *= 4.0
         if not accepted:
             return _finish(ctx, q, Status.NO_SOLUTION, k, hist, "LM could not reduce the merit function")
+        # stationary point of f with Phi != 0 (s06 N step 11): three accepted LM steps that each reduce
+        # f by less than 1e-6 relative while ||D Phi||inf stays above tol_check
+        stalled = stalled + 1 if (ared < 1e-6 * f0 and r_inf > o.tol_check) else 0
+        if stalled >= 3:
+            hist.append(IterRecord(k, r_inf, float(np.abs(dq).max()), 1.0, "LM", q_k))
+            return _finish(ctx, q, Status.NO_SOLUTION, k + 1, hist,
+                           f"merit function stationary at ||D Phi||inf = {r_inf:.3e} mm")
         step = float(np.abs(dq).max())
         hist.append(IterRecord(k, r_inf, step, 1.0, "LM", q_k))
         r_new = float(np.abs(D * ctx.phi(q)).max())
