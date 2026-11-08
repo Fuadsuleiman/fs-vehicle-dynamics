@@ -162,8 +162,11 @@ decimals; Simscape against its rebuilt method 1e-3° / 5e-3 mm. `tests/unit/test
    scrub and trail value.
 5. **Steering travel.** The front inner wheel's tie rod and steering arm reach toggle at rack travel
    -27.91 mm (TRAVEL_LIMIT, wheel angle 54.7° just before), inside the Setup sheet's estimated
-   ±30 mm. A rack stop below about 25 mm is needed, or the tie-rod/arm geometry (TRI from STEERING.stp, which the
-   sheet notes does not line up with the placeholder rack) should be re-measured.
+   ±30 mm. The sheet's note for that estimate ("About 28 deg inner-wheel lock with the ~59 mm steering arm. Not readable from the CAD rack (placeholder part)") does not fit the geometry either: the
+   inner wheel is already at 37.9° from straight ahead at 25 mm rack, and 30 mm cannot be reached.
+   Either TRI (from STEERING.stp, which the sheet notes does not line up with the placeholder rack) or the steering
+   arm is not what the estimate assumed; re-measure them before choosing a rack stop (below about 25 mm with the
+   present points).
 6. **Ackermann sign.** The hardpoints give pro-Ackermann (85 % at 10 mm rack,
    s04 definition) although F11's note calls the arm "NEG (negative-Ackermann)". Worth confirming in CAD.
 7. **Input pedigree.** R01 (rear wheel centre) has Source "CAD" but its note says X is an estimate.

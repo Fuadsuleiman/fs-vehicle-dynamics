@@ -64,6 +64,19 @@ def test_simscape_scrub_and_trail_split_into_hub_fit_and_850219():
     assert abs(est) > 0.95 * abs(total)
 
 
+def test_setup_rack_estimate_does_not_fit_the_geometry():
+    """Review verdict (a): the Setup note "about 28 deg inner lock at 30 mm" is inconsistent with the points.
+    The inner wheel is near 37.9 deg from straight ahead at 25 mm, and the inner tie rod toggles before 30 mm."""
+    from suspkin.crosscheck import ulm019_models
+    from suspkin.outputs.steering import steer_state
+    m = ulm019_models(os.path.join(ROOT, "data"))["front"]["model"]
+    d0 = steer_state(m, 0.0).delta_left_deg
+    inner25 = abs(steer_state(m, 25.0).delta_right_deg + d0)
+    assert inner25 == pytest.approx(37.9, abs=0.05)
+    lim = m.sweep(-30.0, 0.0, path=m.path(rack_travel=1.0))
+    assert lim.status.value == "TRAVEL_LIMIT" and lim.s_reached == pytest.approx(-27.907, abs=5e-3)
+
+
 def test_matlab_agreement_same_definitions(rows):
     for r in rows:
         if r["team_matlab"] is None:

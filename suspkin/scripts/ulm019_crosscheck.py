@@ -256,6 +256,9 @@ def summary(M: dict) -> dict:
     L, c = hf.vehicle_value("wheelbase_mm"), hf.vehicle_value("c_factor_mm_per_rev")
     out["steer"] = {r: steer_state(m, r, 0.0, L, c) for r in (5.0, 10.0, 20.0, 25.0)}
     lim = m.sweep(-30.0, 0.0, path=m.path(rack_travel=1.0))
+    d0 = steer_state(m, 0.0, 0.0).delta_left_deg              # straight ahead; delta_R0 = -delta_L0
+    out["inner_25"] = abs(out["steer"][25.0].delta_right_deg + d0)    # rack +25: right wheel inner
+    out["rack_note"] = hf.vehicle["max_rack_travel_mm"].get("note", "")
     out["rack_limit"] = (lim.status.value, lim.points[0].s if lim.points else float("nan"),
                          float(-steer_state(m, lim.points[0].s, 0.0).toe_left_deg) if lim.points else float("nan"))
     return out
@@ -428,8 +431,11 @@ decimals; Simscape against its rebuilt method 1e-3° / 5e-3 mm. `tests/unit/test
    scrub and trail value.
 5. **Steering travel.** The front inner wheel's tie rod and steering arm reach toggle at rack travel
    {f(lim[1], 2)} mm ({lim[0]}, wheel angle {f(lim[2], 1)}° just before), inside the Setup sheet's estimated
-   ±30 mm. A rack stop below about 25 mm is needed, or the tie-rod/arm geometry (TRI from STEERING.stp, which the
-   sheet notes does not line up with the placeholder rack) should be re-measured.
+   ±30 mm. The sheet's note for that estimate ("{sm['rack_note']}") does not fit the geometry either: the
+   inner wheel is already at {f(sm['inner_25'], 1)}° from straight ahead at 25 mm rack, and 30 mm cannot be reached.
+   Either TRI (from STEERING.stp, which the sheet notes does not line up with the placeholder rack) or the steering
+   arm is not what the estimate assumed; re-measure them before choosing a rack stop (below about 25 mm with the
+   present points).
 6. **Ackermann sign.** The hardpoints give pro-Ackermann ({f(s[10.0].ackermann_pct, 0)} % at 10 mm rack,
    s04 definition) although F11's note calls the arm "NEG (negative-Ackermann)". Worth confirming in CAD.
 7. **Input pedigree.** R01 (rear wheel centre) has Source "CAD" but its note says X is an estimate.
