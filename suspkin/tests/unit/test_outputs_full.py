@@ -394,11 +394,26 @@ def test_ackermann_definition():
     assert 1 / math.tan(do) - 1 / math.tan(di) == pytest.approx(T / L)
     assert ackermann_percent(di, do, T, L) == pytest.approx(100.0)
     assert ackermann_percent(di, di, T, L) == pytest.approx(0.0)
-    assert ackermann_percent(-di, -do, T, L) == pytest.approx(100.0)            # right turn: right wheel inner
+    assert ackermann_percent(-do, -di, T, L) == pytest.approx(100.0)            # right turn: right wheel inner
     assert math.isnan(ackermann_percent(math.radians(0.5), 0.0, T, L))
     # Dixon s5.2 check of the cot law radii
     dk, Lw = math.radians(35.0), 2800.0
     assert Lw / math.tan(dk) == pytest.approx(3998.8, abs=1.0) and Lw / math.sin(dk) == pytest.approx(4881.7, abs=1)
+
+
+def test_ackermann_inner_wheel_is_the_turn_side_not_the_larger_angle():
+    """Review regression (s04): the inner wheel is the one on the inside of the turn (left in a left turn,
+    sign of the mean steer), so an outer wheel that steers more than the inner one (anti-Ackermann) must give
+    a negative percentage, not be relabelled as the inner wheel."""
+    L, T = 1550.0, 1200.0
+    di = math.radians(20.0)
+    do = ideal_outer_angle(di, T, L)
+    anti = 100.0 * (do - di) / (do - ideal_outer_angle(do, T, L))                # inner = do, outer = di
+    assert anti < 0.0
+    assert ackermann_percent(do, di, T, L) == pytest.approx(anti)                # left turn, outer steers more
+    assert ackermann_percent(-di, -do, T, L) == pytest.approx(anti)              # right turn, outer (left) more
+    assert ackermann_percent(-do, -di, T, L) == pytest.approx(100.0)
+    assert ackermann_percent(math.radians(10.0), math.radians(12.0), T, L) < 0.0
 
 
 def test_steer_state_symmetry_ratio_and_differences(bl_rack):

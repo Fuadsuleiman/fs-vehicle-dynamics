@@ -5,7 +5,8 @@ Rack travel s is positive toward +Y (s04). The left wheel is the template at rac
 template at rack −s, mirrored, so δ_R(s) = −δ_T(−s) = toe_T(−s) (s01: δ_R = −δ(mirrored left)). Steer
 angles are yaw sense, left turn positive, in degrees.
 
-Ackermann % (s04 rule adopted): inner wheel = the one with the larger |δ|; δ_o,ideal = atan2(L sin δ_i,
+Ackermann % (s04 rule adopted): inner wheel = the one on the inside of the turn (sign of δ_L + δ_R, so an
+anti-Ackermann axle reads negative); δ_o,ideal = atan2(L sin δ_i,
 L cos δ_i + T sin δ_i) with T = distance between the two steer-axis ground points at the current steer and L
 the wheelbase; %Ack = 100 (δ_i − δ_o)/(δ_i − δ_o,ideal) in magnitudes, reported only for |δ_i| ≥ 1°. The
 angles are measured from the straight-ahead position (s04: δ minus its value at zero rack), so static toe
@@ -39,11 +40,20 @@ def ideal_outer_angle(delta_inner: float, track: float, wheelbase: float) -> flo
 
 
 def ackermann_percent(delta_left: float, delta_right: float, track: float, wheelbase: float) -> float:
-    """s04 %Ackermann from the two yaw-sense steer angles (rad). NaN below 1° inner angle (0/0 limit)."""
-    di, do = (delta_left, delta_right) if abs(delta_left) >= abs(delta_right) else (delta_right, delta_left)
-    if abs(di) < math.radians(1.0):
+    """s04 %Ackermann from the two yaw-sense steer angles (rad, left turn positive).
+
+    The inner wheel is the one on the inside of the turn: the left wheel when the mean steer ½(δ_L + δ_R)
+    is positive (left turn), the right wheel otherwise (s04 "the left wheel is inner" for a left turn). Both
+    angles are then taken in the turn's sense, so 100 % = Ackermann, 0 = parallel steer and a negative value
+    = anti-Ackermann (outer wheel steers more; Dixon f_A < 0). NaN below 1° inner angle (0/0 limit) or when
+    the turn direction is undefined (δ_L + δ_R = 0)."""
+    turn = math.copysign(1.0, delta_left + delta_right) if delta_left + delta_right != 0.0 else 0.0
+    if turn == 0.0:
         return math.nan
-    di, do = abs(di), abs(do)
+    di, do = (delta_left, delta_right) if turn > 0 else (delta_right, delta_left)
+    di, do = turn * di, turn * do
+    if di < math.radians(1.0):
+        return math.nan
     return 100.0 * (di - do) / (di - ideal_outer_angle(di, track, wheelbase))
 
 
