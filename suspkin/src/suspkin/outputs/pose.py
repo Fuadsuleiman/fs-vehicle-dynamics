@@ -50,9 +50,15 @@ class Pose:
         return self.qd["wheel_centre_z"]
 
     def wheel(self, column: str = "wheel_centre_z", n: ArrayLike = (0.0, 0.0, 1.0)) -> WheelOutputs:
-        """s02 wheel outputs with rates along driver ``column`` (q″ included for the bump column)."""
+        """s02 wheel outputs with rates along driver ``column`` (q″ included for the bump column).
+
+        On a failed pose the outputs are evaluated at the unsolved coordinates and carry the pose's failure
+        status, never OK (s12 rule 3: no stale point is returned as if solved)."""
         qdd = self.qdd if column == "wheel_centre_z" else None
-        return wheel_outputs(self.model, self.q, self.qd.get(column), qdd, n)
+        w = wheel_outputs(self.model, self.q, self.qd.get(column), qdd, n)
+        if not self.ok:
+            w.status = self.status if self.status is not Status.OK else Status.SUBROUTINE_FAILED
+        return w
 
     def twist(self, column: str = "wheel_centre_z") -> Twist:
         """Upright twist per unit of driver ``column`` (with α for the bump column)."""

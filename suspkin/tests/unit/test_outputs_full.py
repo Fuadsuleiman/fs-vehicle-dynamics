@@ -470,3 +470,16 @@ def test_tc_dix_02_steer_camber_exact(part1_cases):
     assert math.degrees(camber(rot(a0, kpi, d))) == pytest.approx(exp["kpi_camber_change_deg_exact"], abs=tol)
     assert math.degrees(camber(rot(a0, kpi, -d))) == pytest.approx(exp["kpi_camber_change_deg_rightsteer_exact"],
                                                                    abs=tol)
+
+
+# ------------------------------------------------------------------------------------------- review regressions
+
+def test_failed_pose_wheel_outputs_are_not_labelled_ok(bl):
+    """Review regression (s12 rule 3, "never return a stale point as if solved"): a pose that could not be
+    assembled must not hand out wheel outputs with status OK computed from its unsolved coordinates."""
+    pose = solve_pose(bl, wheel_centre_z=1000.0)
+    assert not pose.ok
+    assert pose.wheel().status is pose.status
+    nan_pose = solve_pose(bl, wheel_centre_z=float("nan"))
+    assert not nan_pose.ok and nan_pose.wheel().status is not Status.OK
+
