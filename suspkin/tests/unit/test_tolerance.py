@@ -1,0 +1,165 @@
+"""Tolerance stack-up (s07, intervals per s11): interval algebra, consistency with the s07 sensitivities, exit
+gate (d) Monte Carlo against the linear stack-up on ULM019, the inverse allocation, and the CLI."""
+import csv
+import os
+
+import numpy as np
+import pytest
+import yaml
+from conftest import ROOT
+
+from suspkin.__main__ import main
+from suspkin.design import DesignInputError
+from suspkin.model import build_corner, load_hardpoints
+from suspkin.sensitivity import hardpoint_sensitivity
+from suspkin.tolerance import NONLINEAR_FLAG, allocate, monte_carlo, stack_up, tolerance_spec
+
+ULM_FRONT = os.path.join(ROOT, "data", "ulm019_front.yaml")
+ULM_REAR = os.path.join(ROOT, "data", "ulm019_rear.yaml")
+
+
+def _spec(hp, drivers, **over):
+    doc = {"schema": "suspkin.tolerance/1", "default": 1.0, "classes": {"cnc": 0.5, "welded": 1.0},
+           "points": {"LBJ": "cnc", "UBJ": "cnc", "TRO": "cnc", "WC": "cnc", "TRI": {"x": 1.0, "y": 0.5, "z": 0.5}},
+           "outputs": ["toe_deg", "camber_deg", "bump_steer_deg_per_m", "krc_height_mm", "motion_ratio"],
+           "travel": {"wheel_centre_z": [-25, 0, 25]}, "monte_carlo": {"n": 400, "seed": 7},
+           "allowed": [{"output": "toe_deg", "travel": {"wheel_centre_z": [-25, 25]}, "band": 0.1},
+                       {"output": "bump_steer_deg_per_m", "travel": {"wheel_centre_z": [0]}, "band": 2.0}]}
+    doc.update(over)
+    return tolerance_spec(doc, hp, drivers)
+
+
+@pytest.fixture(scope="module")
+def front():
+    hp = load_hardpoints(ULM_FRONT).corners["FL"]
+    m = build_corner(hp)
+    spec = _spec(hp, m.drivers)
+    return hp, spec, stack_up(hp, spec, m.drivers)
+
+
+def test_spec_tolerances_classes_and_overrides(front):
+    hp, spec, _ = front
+    t = dict(zip(spec.labels, spec.t))
+    assert t["LBJ.x"] == 0.5 and t["LF.z"] == 1.0 and t["TRI.x"] == 1.0 and t["TRI.y"] == 0.5
+    assert not any(lab.startswith(("SP.", "CP.")) for lab in spec.labels)    # construction points excluded
+
+
+def test_interval_algebra(front):
+    _, spec, st = front
+    W, R = st.worst_case, st.rss
+    assert np.allclose(W, np.abs(st.S) @ spec.t) and np.all(W >= R - 1e-15)
+    for o in spec.outputs:
+        j = st.widest(o)
+        sh = st.shares(o, j)
+        assert abs(sum(s for _, s, _, _ in sh) - 1.0) < 1e-12 and sh[0][1] >= sh[-1][1]
+
+
+def test_static_toe_and_camber_are_held_by_construction(front):
+    """Design set (s07 'Adjusters'): moving any toleranced point (WC carries SP) keeps the static alignment."""
+    _, spec, st = front
+    j = spec.travel.index((("wheel_centre_z", 0.0),))
+    for o in ("toe_deg", "camber_deg"):
+        assert st.worst_case[spec.outputs.index(o), j] < 1e-8
+
+
+def test_stack_up_uses_the_s07_sensitivities(front):
+    hp, spec, st = front
+    s = hardpoint_sensitivity(build_corner(hp), ("toe_deg", "bump_steer_deg_per_m"), points=["TRI", "LF"],
+                              wheel_centre_z=25.0)
+    j = spec.travel.index((("wheel_centre_z", 25.0),))
+    for o in ("toe_deg", "bump_steer_deg_per_m"):
+        for p in ("TRI", "LF"):
+            cols = [spec.labels.index(f"{p}.{c}") for c in "xyz"]
+            assert np.allclose(st.S[spec.outputs.index(o), j, cols], s.get(o, p), rtol=1e-7, atol=1e-9)
+
+
+@pytest.mark.parametrize("axle", ["front", "rear"])
+def test_gate_d_monte_carlo_confirms_the_linear_stack_up_on_ulm019(axle):
+    """s07 Monte Carlo check: N = 400 samples inside the tolerance box, each solved exactly. For every output
+    that the flag does not mark, the sample σ equals the linear σ (same uniform sampling) within 4 standard
+    errors σ/√(2N), the mean shift is not significant (the flag includes it), and the exact values at the two linear worst-case vertices are
+    within NONLINEAR_FLAG of ±W. The motion ratio is the output where the second-order term matters (the rocker
+    links are short): the check must flag it."""
+    hp = load_hardpoints(ULM_FRONT if axle == "front" else ULM_REAR).corners["FL" if axle == "front" else "RL"]
+    m = build_corner(hp)
+    spec = _spec(hp, m.drivers, allowed=[])
+    st = stack_up(hp, spec, m.drivers)
+    mc = monte_carlo(st)
+    assert mc.n == 400 and mc.n_failed == 0
+    W = st.worst_case
+    lo, hi = mc.observed_range
+    checked = 0
+    for i, o in enumerate(spec.outputs):
+        for j in range(len(spec.travel)):
+            if W[i, j] < 1e-8:                                  # held by construction (static toe, camber)
+                continue
+            assert lo[i, j] >= -W[i, j] * (1 + mc.nonlinearity_ratio[i, j]) - 1e-12
+            assert hi[i, j] <= W[i, j] * (1 + mc.nonlinearity_ratio[i, j]) + 1e-12
+            if mc.second_order[i, j]:
+                continue
+            checked += 1
+            assert abs(mc.sample_std[i, j] - mc.linear_std[i, j]) <= 4 * mc.std_standard_error[i, j], (o, j)
+            assert abs(mc.mean_shift[i, j]) <= max(0.1 * mc.linear_std[i, j], 3 * mc.mean_standard_error[i, j])
+            assert mc.nonlinearity_ratio[i, j] <= NONLINEAR_FLAG
+    assert checked >= 9
+    k = spec.outputs.index("motion_ratio")
+    assert mc.second_order[k].any()                          # second-order effect flagged on MR
+    for o in ("toe_deg", "camber_deg", "bump_steer_deg_per_m", "krc_height_mm"):
+        assert not mc.second_order[spec.outputs.index(o)].any(), o
+
+
+def test_allocation_meets_the_bands(front):
+    hp, spec, st = front
+    al = allocate(st)
+    assert al.balanced_status == "optimal" and al.usage_given.max() > 1.0        # the given set is too loose
+    assert al.usage_balanced.max() <= 1.0 + 1e-6 and abs(al.scale * al.usage_given.max() - 1.0) < 1e-12
+    # re-run the stack-up with the balanced per-point tolerances: every band holds
+    pts = {p: float(t) for p, t in zip(al.points, al.balanced)}
+    spec2 = _spec(hp, st.drivers, points=pts, classes={})
+    st2 = stack_up(hp, spec2, st.drivers)
+    for o, trav, band in al.rows:
+        i = spec2.outputs.index(o)
+        j = [k for k in range(len(spec2.travel)) if _lab(spec2.travel[k]) == trav][0]
+        assert st2.worst_case[i, j] <= band * (1 + 1e-6)
+    # tie-rod and lower-arm points carry bump steer: they get the tightest tolerances
+    order = [p for _, p in sorted(zip(al.balanced, al.points))]
+    assert set(order[:3]) & {"TRI", "TRO", "LBJ", "LR"}
+
+
+def _lab(k):
+    from suspkin.design import travel_label
+    return travel_label(k)
+
+
+def test_allocation_reports_an_impossible_band(front):
+    hp, spec, st = front
+    spec.allowed[0].band = 1e-4
+    al = allocate(st)
+    assert al.balanced is None and al.balanced_status.startswith("infeasible")
+    spec.allowed[0].band = 0.1
+
+
+@pytest.mark.parametrize("over,msg", [({"points": {"LBJ": "steel"}}, "class"), ({"outputs": ["nope"]}, "unknown"),
+                                      ({"default": -1}, "positive"), ({"schema": "x"}, "schema"),
+                                      ({"points": {"ZZ": 1.0}}, "not in corner")])
+def test_tolerance_file_errors(front, over, msg):
+    hp, _, st = front
+    with pytest.raises(DesignInputError, match=msg):
+        _spec(hp, st.drivers, **over)
+
+
+def test_cli_tolerance(tmp_path):
+    doc = {"schema": "suspkin.tolerance/1", "default": 1.0, "outputs": ["toe_deg", "bump_steer_deg_per_m"],
+           "travel": {"wheel_centre_z": [-25, 25]}, "monte_carlo": {"n": 5},
+           "allowed": [{"output": "toe_deg", "travel": {"wheel_centre_z": [25]}, "band": 0.1}],
+           "assumptions": ["test assumption"]}
+    f = tmp_path / "tol.yaml"
+    f.write_text(yaml.safe_dump(doc))
+    out, cs = tmp_path / "r.md", tmp_path / "r.csv"
+    assert main(["tolerance", ULM_FRONT, "--tol", str(f), "--out", str(out), "--csv", str(cs)]) == 0
+    md = out.read_text()
+    assert "test assumption" in md and "Ranked contributors" in md and "allocation" in md
+    rows = list(csv.DictReader(open(cs)))
+    assert len(rows) == 2 * 2 * 45 and {"coordinate", "sensitivity_per_mm", "worst_case"} <= set(rows[0])
+    f.write_text("schema: wrong\n")
+    assert main(["tolerance", ULM_FRONT, "--tol", str(f)]) == 1

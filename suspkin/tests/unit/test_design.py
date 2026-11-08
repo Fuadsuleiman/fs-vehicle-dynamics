@@ -295,3 +295,12 @@ def test_reference_targets_from_another_car(tmp_path):
                          "values": {"reference": "orig.yaml"}, "tolerance": 1e-3}]}
     res = run_design(problem_from_dict(prob, base_dir=tmp_path))
     assert res.status is DesignStatus.CONVERGED and abs(res.x[0] - load_hardpoints_dict(doc).corners["FL"].points["TRI"][2]) < 1e-5
+
+
+def test_toggle_angle_goes_to_zero_at_the_ulm019_toggle():
+    """D24: the transmission angle μ falls to about 0 where the rack sweep stops (−27.91 mm, phase-1 report)."""
+    from suspkin.outputs.pose import solve_pose
+    from suspkin.sensitivity import tie_rod_toggle_angle
+    m = build_corner(load_hardpoints(ULM_FRONT).corners["FL"])
+    mu = [tie_rod_toggle_angle(m, solve_pose(m, rack_travel=r).q) for r in (0.0, -25.0, -27.9)]
+    assert mu[0] > mu[1] > mu[2] and mu[2] < 1.5 and abs(mu[0] - 61.457) < 1e-3

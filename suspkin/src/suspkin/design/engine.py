@@ -252,7 +252,7 @@ def kkt_check(p: Problem, z: Arr, act_tol: float = 1e-6) -> tuple[float, float, 
     c, A = p.ineq(z), p.ineq_jac(z)
     h, Ah = p.eq(z), p.eq_jac(z)
     viol = max([0.0] + list(-c[c < 0]) + list(np.abs(h)))
-    cols, meta, lo_b, hi_b = [], [], [], []
+    cols, meta = [], []
     for i, ci in enumerate(c):
         if ci <= act_tol:
             cols.append(A[i])
@@ -379,7 +379,8 @@ def _gn_polish(p: Problem, r: LocalResult, second_order: bool, eps_opt: float, e
                iters: int = 8) -> LocalResult:
     """Gauss–Newton SQP on the active set found by the optimiser (s08 SQP with B = JᵀJ, Nocedal eq 18.12 with
     the working set fixed): solve [JᵀJ Aᵀ; A 0][p; −λ] = [−Jᵀr; −c_W] for the active inequalities, the
-    equalities and the active bounds, take the step if the ℓ1 merit f + μ Σ|c_W| falls (halving up to 5 times),
+    equalities and the active bounds, take the step if the ℓ1 merit f + μ Σ|c_W| does not rise by more than
+    1e-9 relative (round-off near the optimum; halving up to 5 times),
     and stop when the independent KKT test passes. Used only when SLSQP stops short of the KKT test, which
     happens when JᵀJ spans several decades (tight target tolerances plus a small regularisation)."""
     z = r.z.copy()
@@ -416,7 +417,7 @@ def _gn_polish(p: Problem, r: LocalResult, second_order: bool, eps_opt: float, e
         m0, a, moved = merit(z), 1.0, False
         for _k in range(6):
             zt = _clip_inside(p, z + a * step)
-            if p.ok(zt) and merit(zt) <= m0:
+            if p.ok(zt) and merit(zt) <= m0 + 1e-9 * max(1.0, abs(m0)):   # round-off slack near the optimum
                 z, moved = zt, True
                 break
             a *= 0.5

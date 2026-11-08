@@ -287,9 +287,18 @@ class MonteCarlo:
             return np.where(zero, 0.0, self.max_nonlinear / np.where(zero, 1.0, W))
 
     @property
+    def mean_standard_error(self) -> Arr:
+        """Standard error of the sample mean, σ/√N."""
+        return self.sample_std / math.sqrt(max(self.n - self.n_failed, 1))
+
+    @property
     def second_order(self) -> Arr:
-        """True where the second-order effect matters (ratio > NONLINEAR_FLAG)."""
-        return self.nonlinearity_ratio > NONLINEAR_FLAG
+        """True where the second-order effect matters: the exact model departs from the linear one by more than
+        NONLINEAR_FLAG of W (samples or vertices), or the sample mean shifts from nominal by more than 0.1 σ_lin
+        and more than 3 standard errors (s07 step 3: "a mean shift comparable with σ")."""
+        shift = (np.abs(self.mean_shift) > 0.1 * self.linear_std) & \
+            (np.abs(self.mean_shift) > 3.0 * self.mean_standard_error)
+        return (self.nonlinearity_ratio > NONLINEAR_FLAG) | shift
 
     @property
     def std_standard_error(self) -> Arr:
@@ -454,7 +463,8 @@ def report_markdown(stack: StackUp, mc: MonteCarlo | None = None, alloc: Allocat
     for o in spec.outputs:
         j = stack.widest(o)
         sh = stack.shares(o, j)[:top]
-        L.append(f"- **{o}** at {travel_label(spec.travel[j])} (W = ±{_g(stack.worst_case[spec.outputs.index(o), j])}): "
+        w = stack.worst_case[spec.outputs.index(o), j]
+        L.append(f"- **{o}** at {travel_label(spec.travel[j])} (W = ±{_g(w)}): "
                  + "; ".join(f"{p}{' (' + sid[p] + ')' if sid[p] else ''} {100 * s:.1f} % ({ax})"
                              for p, s, _, ax in sh))
     if alloc is not None and alloc.rows:

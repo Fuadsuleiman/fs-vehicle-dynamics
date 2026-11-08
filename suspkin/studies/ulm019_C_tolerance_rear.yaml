@@ -1,0 +1,32 @@
+schema: suspkin.tolerance/1
+# Study C, ULM019 rear (toe link R10/R11 in place of the rack). Every tolerance and band below is an ASSUMPTION for the team to replace.
+assumptions:
+  - "CNC-machined parts (upright ball-joint and steering-arm seats, hub, rocker eyes): +-0.5 mm per coordinate"
+  - "Welded chassis tabs and brackets (wishbone, toe-link, rocker-pivot and damper mounts; pushrod tab on the wishbone): +-1.0 mm per coordinate"
+  - "Allowed bands: bump steer, toe at +-25 mm wheel travel within +-0.1 deg; camber gain at design within +-1 deg/m"
+  - "Design parameter set (s07): a point error moves the point at ride height and the links follow; static toe and camber are reset at alignment"
+default: 1.0
+classes: {cnc: 0.5, welded: 1.0}
+points:
+  LBJ: cnc
+  UBJ: cnc
+  TRO: cnc
+  WC: cnc
+  PI: cnc
+  RD: cnc
+  LF: welded
+  LR: welded
+  UF: welded
+  UR: welded
+  TRI: welded
+  PO: welded
+  RA1: welded
+  RA2: welded
+  DC: welded
+outputs: [toe_deg, bump_steer_deg_per_m, camber_deg, bump_camber_deg_per_m, krc_height_mm, motion_ratio]
+travel: {wheel_centre_z: [-25, 0, 25]}
+monte_carlo: {n: 2000, seed: 2026}
+allowed:
+  - {output: toe_deg, travel: {wheel_centre_z: [-25, 25]}, band: 0.1}
+  - {output: bump_camber_deg_per_m, travel: {wheel_centre_z: [0]}, band: 1.0}
+allocation: {min: 0.05, max: 2.0}

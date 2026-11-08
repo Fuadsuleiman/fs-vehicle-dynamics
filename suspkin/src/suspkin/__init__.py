@@ -5,7 +5,7 @@ y left, z up), mm, N and rad inside; outputs in mm and degrees; left-wheel templ
 """
 from suspkin.status import Status
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 from suspkin.sweeps import SweepTable, sweep  # noqa: E402  (needs __version__)
 
