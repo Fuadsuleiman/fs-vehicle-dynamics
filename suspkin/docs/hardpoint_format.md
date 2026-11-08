@@ -13,7 +13,8 @@ name: Team car front axle             # free text
 source: "CAD export 2026-10-01"       # free text: where the numbers came from
 axle: front                           # optional: front | rear
 conventions:                          # required
-  frame: ISO8855                      # ISO8855 | BLUNDELL_BOOK | SAE | CREO_ULM019
+  frame: ISO8855                      # ISO8855 | BLUNDELL_BOOK | SAE | CREO_ULM019 | CAD_AXES
+  # cad_axes: {forward: "+Z", up: "+Y"}   # with CAD_AXES: the CAD axis codes pointing forward and up
   units: mm                           # mm | m | in | ft
   origin: "ground, mid-track, front axle line"   # required text: what the file's origin is
   origin_offset: [0, 0, 0]            # optional: OUR origin written in the file's frame and units
@@ -36,7 +37,20 @@ corners:                              # one corner, or two (an axle)
     alignment:                        # optional, deg: stated static values, checked against the points
       camber_deg: -1.5
       toe_deg: 0.0
+    lengths:                          # optional: user-typed lengths "I-J: value" (file units), s06 check 4
+      TRO-TRI: 340.0
+    provenance: {...}                 # optional, free-form traceability (ignored by the solver)
+vehicle:                              # optional vehicle data: key -> {value, unit, source, note}
+  wheelbase_mm: {value: 1549.8, unit: mm, source: derived}
+provenance: {...}                     # optional file-level import metadata
 ```
+
+Files written by `suspkin.io.xlsx_import` (for example `data/ulm019_front.yaml`) use `frame: CAD_AXES` with the
+numbers as typed on the team spreadsheet, record every value's Source column under `provenance`, keep the
+CAD spin-axis point as `extra_points.SP_CAD`, the tyre-bottom point as `CP_CAD` and the rack centre as
+`RACK_C`, and carry the Setup sheet's vehicle data under `vehicle`. Regenerate them with
+`python -m suspkin import-xlsx Team/Hardpoints/FS_Car_Suspension_Input.xlsx --out-dir suspkin/data`; never edit
+them by hand.
 
 `damper` uses the key `attach`, not `on`, because YAML 1.1 reads a bare `on` as the boolean `true`.
 
@@ -88,4 +102,10 @@ Warnings (kept in `CornerHardpoints.warnings`, no rejection):
 - the wheel centre is not at y > 0 on the left template.
 
 After building the model, `CornerModel.input_checks()` runs the s06 model-level checks: the design residual,
-the rank of Φ_q (REDUNDANT_CONSTRAINTS), mobility = number of drivers, and basis condition numbers.
+user-typed `lengths` against the points (check 4, INCONSISTENT_INPUT above 1e-6 mm), the rack centre
+`extra_points.RACK_C` on the rack line (check 3), the rank of Φ_q (REDUNDANT_CONSTRAINTS), mobility = number
+of drivers, basis condition numbers, and (check 7) a 0.1 mm move of every chassis point along x, y and z with
+the link lengths kept, after which the corner must still assemble.
+
+`CAD_AXES` builds R = [e_F; e_L; e_U] from the two axis codes, with e_L = e_U × e_F (a proper rotation for any
+right-handed CAD frame); `+Z` forward and `+Y` up equals `CREO_ULM019`.

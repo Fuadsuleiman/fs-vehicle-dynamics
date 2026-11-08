@@ -20,7 +20,8 @@ import yaml
 from numpy.typing import NDArray
 
 from suspkin.geometry.primitives import column_normalised_cond, foot_on_axis
-from suspkin.model.frames import FRAMES, UNITS, direction_to_reference, mirror_right_to_left, to_reference
+from suspkin.model.frames import (FRAMES, UNITS, direction_to_reference, mirror_right_to_left, rotation_from_axes,
+                                  to_reference)
 from suspkin.status import Status
 
 Arr = NDArray[np.float64]
@@ -110,6 +111,10 @@ class CornerHardpoints:
     extra_points: dict[str, Arr] = field(default_factory=dict)
     warnings: tuple[str, ...] = ()
     name: str = ""
+    #: user-typed link lengths (mm, key "I-J" of point keys); checked against the points (s06 input check 4)
+    stated_lengths: dict[str, float] = field(default_factory=dict)
+    #: free-form traceability metadata (e.g. spreadsheet IDs and Source column), not used by the solver
+    provenance: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -122,6 +127,20 @@ class HardpointFile:
     conventions: dict[str, Any]
     corners: dict[str, CornerHardpoints]
     path: str = ""
+    #: optional vehicle-level data (wheelbase, CG height, c-factor, ...): {key: {value, unit, source}}
+    vehicle: dict[str, Any] = field(default_factory=dict)
+    #: optional file-level import metadata (importer, source hash, checks run)
+    provenance: dict[str, Any] = field(default_factory=dict)
+
+    def vehicle_value(self, key: str, default: float | None = None) -> float | None:
+        """Numeric value of ``vehicle[key]`` (a bare number or a mapping with ``value``), else ``default``."""
+        v = self.vehicle.get(key)
+        if isinstance(v, Mapping):
+            v = v.get("value")
+        try:
+            return default if v is None else float(v)
+        except (TypeError, ValueError):
+            return default
 
 
 # ---------------------------------------------------------------------------- helpers
@@ -205,7 +224,28 @@ def _parse_topology(t: Any, issues: list[Issue], frame: str) -> Topology | None:
     return Topology(str(susp), str(st_type), axis, rod, on)
 
 
-def _check_conventions(conv: Any, issues: list[Issue]) -> tuple[str, str, Arr] | None:
+def _frame_of(conv: Mapping[str, Any], issues: list[Issue]) -> str | Arr | None:
+    """Frame name of ``FRAMES``, or the rotation of a ``CAD_AXES`` frame built from ``cad_axes``."""
+    frame = str(conv["frame"]).upper()
+    if frame == "CAD_AXES":
+        ax = conv.get("cad_axes")
+        if not isinstance(ax, Mapping) or "forward" not in ax or "up" not in ax:
+            issues.append(Issue(Status.INPUT_OUT_OF_RANGE, "conventions.frame CAD_AXES needs cad_axes: "
+                                                           "{forward: '+Z', up: '+Y'} (axis codes)"))
+            return None
+        try:
+            return rotation_from_axes(ax["forward"], ax["up"])
+        except ValueError as exc:
+            issues.append(Issue(Status.INPUT_OUT_OF_RANGE, f"conventions.cad_axes: {exc}"))
+            return None
+    if frame not in FRAMES:
+        issues.append(Issue(Status.INPUT_OUT_OF_RANGE, f"conventions.frame '{conv['frame']}' unknown; "
+                                                       f"use one of {sorted(FRAMES) + ['CAD_AXES']}"))
+        return None
+    return frame
+
+
+def _check_conventions(conv: Any, issues: list[Issue]) -> tuple[str | Arr, str, Arr] | None:
     if not isinstance(conv, Mapping):
         issues.append(Issue(Status.INPUT_OUT_OF_RANGE, "conventions block (frame, units, origin) is missing"))
         return None
@@ -216,10 +256,8 @@ def _check_conventions(conv: Any, issues: list[Issue]) -> tuple[str, str, Arr] |
             bad = True
     if bad:
         return None
-    frame, units = str(conv["frame"]).upper(), str(conv["units"])
-    if frame not in FRAMES:
-        issues.append(Issue(Status.INPUT_OUT_OF_RANGE, f"conventions.frame '{conv['frame']}' unknown; "
-                                                       f"use one of {sorted(FRAMES)}"))
+    frame, units = _frame_of(conv, issues), str(conv["units"])
+    if frame is None:
         bad = True
     if units not in UNITS:
         issues.append(Issue(Status.INPUT_OUT_OF_RANGE, f"conventions.units '{units}' unknown; use {sorted(UNITS)}"))
@@ -316,6 +354,28 @@ def _parse_radius(wheel: Any, has_cp: bool, cid: str, issues: list[Issue]) -> fl
     return R_L
 
 
+def _parse_lengths(raw: Any, cid: str, issues: list[Issue]) -> dict[str, float]:
+    """Optional user-typed lengths ``{"TRO-TRI": 340.0}`` (file units); keys are two point keys."""
+    out: dict[str, float] = {}
+    if not raw:
+        return out
+    if not isinstance(raw, Mapping):
+        issues.append(Issue(Status.INPUT_OUT_OF_RANGE, f"corner {cid}: lengths must be a mapping 'I-J: value'"))
+        return out
+    for k, v in raw.items():
+        ends = str(k).split("-")
+        try:
+            val = float(v)
+        except (TypeError, ValueError):
+            val = float("nan")
+        if len(ends) != 2 or any(e not in POINT_NAMES for e in ends) or not math.isfinite(val) or val <= 0:
+            issues.append(Issue(Status.INPUT_OUT_OF_RANGE, f"corner {cid}: length '{k}: {v}' must be 'I-J: positive "
+                                                           "number' with I, J point keys"))
+        else:
+            out[str(k)] = val
+    return out
+
+
 def validate_corner_dict(block: Mapping[str, Any], conventions: Mapping[str, Any]) -> tuple[
         list[Issue], CornerHardpoints | None]:
     """Validate one corner block of a hardpoint file. Returns (issues, corner or None)."""
@@ -339,6 +399,7 @@ def validate_corner_dict(block: Mapping[str, Any], conventions: Mapping[str, Any
             issues.append(Issue(Status.INPUT_OUT_OF_RANGE, f"corner {cid}: missing points {missing} for this topology "
                                                            f"({', '.join(POINT_NAMES[m] for m in missing)})"))
     R_L = _parse_radius(block.get("wheel") or {}, "CP" in raw, cid, issues)
+    lengths = _parse_lengths(block.get("lengths"), cid, issues)
     align = block.get("alignment") or {}
     cam, toe = align.get("camber_deg"), align.get("toe_deg")
     for name, val in (("camber_deg", cam), ("toe_deg", toe)):
@@ -351,6 +412,7 @@ def validate_corner_dict(block: Mapping[str, Any], conventions: Mapping[str, Any
     X = to_reference(extra, conv[0], conv[1], conv[2]) if extra else {}
     if R_L is not None:
         R_L *= units_scale
+    lengths = {k: v * units_scale for k, v in lengths.items()}
     mirrored = side == "right"
     if mirrored:
         P, X = mirror_right_to_left(P), mirror_right_to_left(X)
@@ -376,7 +438,8 @@ def validate_corner_dict(block: Mapping[str, Any], conventions: Mapping[str, Any
     corner = CornerHardpoints(corner_id=cid, side=str(side), mirrored=mirrored, points=P, topology=top,
                               loaded_radius=R_L, static_camber_deg=None if cam is None else float(cam),
                               static_toe_deg=None if toe is None else float(toe), extra_points=X,
-                              warnings=tuple(warns), name=str(block.get("name", "")))
+                              warnings=tuple(warns), name=str(block.get("name", "")), stated_lengths=lengths,
+                              provenance=dict(block.get("provenance") or {}))
     return issues, corner
 
 
@@ -414,7 +477,8 @@ def load_hardpoints_dict(doc: Any, source: str = "<dict>") -> HardpointFile:
     if issues:
         raise HardpointError(source, issues)
     return HardpointFile(name=str(doc.get("name", "")), source=str(doc.get("source", "")), axle=doc.get("axle"),
-                         conventions=dict(conv), corners=corners, path=source)
+                         conventions=dict(conv), corners=corners, path=source,
+                         vehicle=dict(doc.get("vehicle") or {}), provenance=dict(doc.get("provenance") or {}))
 
 
 def load_hardpoints(path: str | Path) -> HardpointFile:

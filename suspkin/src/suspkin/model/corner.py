@@ -126,13 +126,22 @@ class CornerModel:
         return sweep(self.system, self.q0, path or self.path(**rates), s_min, s_max, stops, options)
 
     # ------------------------------------------------------------------ checks
-    def input_checks(self) -> list[Issue]:
-        """s06 "Checks on the input hardpoints" items 2, 4, 5 on the built model (statuses, not exceptions)."""
+    def input_checks(self, perturbation: bool = True) -> list[Issue]:
+        """s06 "Checks on the input hardpoints" on the built model (statuses, not exceptions).
+
+        Item 2 (basis cond, COLLINEAR_POINTS), 3 (a rack-centre point ``extra_points["RACK_C"]`` lies on the
+        rack line through TRI, to 1e-6 mm), 4 (design residual, and user-typed ``stated_lengths`` against the
+        points, INCONSISTENT_INPUT above 1e-6 mm), 5 (rank: REDUNDANT_CONSTRAINTS; mobility equal to the
+        number of drivers) and, with ``perturbation``, 7 (each chassis point moved 0.1 mm along each axis
+        with the link lengths kept: the corner must still assemble).
+        """
         out: list[Issue] = []
         S, p = self.system, self.p0
         r = np.abs(S.row_scale(p) * S.residual(self.q0, p)).max()
         if r > 1e-6:
             out.append(Issue(Status.INCONSISTENT_INPUT, f"design residual {r:.3e} mm > 1e-6 mm"))
+        out += self._stated_length_checks()
+        out += self._axis_checks()
         rank = S.rank_kinematic(self.q0, p)
         if rank < S.m_kinematic:
             out.append(Issue(Status.REDUNDANT_CONSTRAINTS, f"rank {rank} < {S.m_kinematic} kinematic rows"))
@@ -142,6 +151,62 @@ class CornerModel:
         for name, cn in self.basis_cond.items():
             if cn > 1e3:
                 out.append(Issue(Status.COLLINEAR_POINTS, f"basis {name}: column-normalised cond {cn:.3g} > 1e3"))
+        if perturbation and not out:
+            out += self.perturbation_check()
+        return out
+
+    def _stated_length_checks(self) -> list[Issue]:
+        """s06 input check 4 for user-typed lengths: |stated − derived| ≤ 1e-6 mm, else INCONSISTENT_INPUT."""
+        out: list[Issue] = []
+        P = self.hardpoints.points
+        for key, val in self.hardpoints.stated_lengths.items():
+            i, j = key.split("-")
+            if i not in P or j not in P:
+                out.append(Issue(Status.INPUT_OUT_OF_RANGE, f"stated length {key}: point not in this corner"))
+                continue
+            derived = float(np.linalg.norm(P[j] - P[i]))
+            if abs(derived - val) > 1e-6:
+                out.append(Issue(Status.INCONSISTENT_INPUT, f"stated length {key} = {val:.6f} mm but the points give "
+                                                            f"{derived:.6f} mm (difference {val - derived:+.3e} mm); "
+                                                            "assemble by continuation on the length (s06 method 1)"))
+        return out
+
+    def _axis_checks(self) -> list[Issue]:
+        """s06 input check 3: points that must lie on an axis do (rack centre on the rack line), to 1e-6 mm."""
+        hp = self.hardpoints
+        if hp.topology.steering != "rack" or "RACK_C" not in hp.extra_points:
+            return []
+        e = hp.topology.rack_axis / np.linalg.norm(hp.topology.rack_axis)
+        d = hp.extra_points["RACK_C"] - hp.points["TRI"]
+        off = float(np.linalg.norm(d - (d @ e) * e))
+        if off > 1e-6:
+            return [Issue(Status.INCONSISTENT_INPUT, f"rack centre RACK_C is {off:.3e} mm off the rack line through "
+                                                     "TRI along the rack axis (> 1e-6 mm)")]
+        return []
+
+    def perturbation_check(self, delta: float = 0.1) -> list[Issue]:
+        """s06 input check 7: move each chassis point by ±``delta`` mm along x, y, z, keep every link length,
+        revolute radius and plane offset at its nominal value, and solve at design driver values from the
+        nominal q0. A failure means redundant constraints (Haug §5.1); reported as REDUNDANT_CONSTRAINTS."""
+        from dataclasses import replace  # local: only this check rebuilds models
+
+        out: list[Issue] = []
+        keep = {k: v for k, v in self.p0.items() if k.startswith(("L:", "R:", "h:"))}
+        for key in self.system.fixed:
+            for axis in range(3):
+                for sgn in (1.0, -1.0):
+                    pts = dict(self.hardpoints.points)
+                    pts[key] = pts[key] + sgn * delta * np.eye(3)[axis]
+                    try:
+                        m = build_corner(replace(self.hardpoints, points=pts), self.drivers)
+                    except (ValueError, np.linalg.LinAlgError, FloatingPointError):
+                        out.append(Issue(Status.REDUNDANT_CONSTRAINTS, f"{key} moved {sgn * delta:+.1f} mm in "
+                                                                       f"{'xyz'[axis]}: model could not be built"))
+                        continue
+                    res = solve_position(m.system, self.q0, {**m.p0, **keep})
+                    if not res.status.ok:
+                        msg = f"{key} moved {sgn * delta:+.1f} mm in {'xyz'[axis]}: no assembly ({res.status.value})"
+                        out.append(Issue(Status.REDUNDANT_CONSTRAINTS, msg))
         return out
 
     @property

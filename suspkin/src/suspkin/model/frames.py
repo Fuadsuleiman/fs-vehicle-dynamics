@@ -28,22 +28,63 @@ UNITS: dict[str, float] = {"mm": 1.0, "m": 1000.0, "in": 25.4, "ft": 304.8}
 
 MIRROR_Y: Arr = np.diag([1.0, -1.0, 1.0])
 
+_AXIS_CODES = {"+X": (0, 1.0), "-X": (0, -1.0), "+Y": (1, 1.0), "-Y": (1, -1.0), "+Z": (2, 1.0), "-Z": (2, -1.0)}
 
-def to_reference(points: dict[str, ArrayLike], frame: str, units: str,
+
+def rotation_from_axes(forward: str, up: str) -> Arr:
+    """Rotation R (source -> ISO 8855) from the CAD axis codes pointing forward and up, e.g. ('+Z', '+Y').
+
+    Rows of R are our x (forward), y (left) and z (up) written in source components; left = up × forward,
+    which keeps R a proper rotation (det +1) for any right-handed CAD frame (s01 "Transforms into our
+    frame"). This is the same construction as the team's ``ulm019_build_vehicle.m`` (Rot = [eF; eL; eU]).
+    Raises ``ValueError`` for an unknown code or parallel axes (a user-facing input error).
+    """
+    codes = []
+    for name, c in (("forward", forward), ("up", up)):
+        key = str(c).strip().upper()
+        if key not in _AXIS_CODES:
+            raise ValueError(f"CAD {name} axis '{c}' must be one of {sorted(_AXIS_CODES)}")
+        codes.append(_AXIS_CODES[key])
+    if codes[0][0] == codes[1][0]:
+        raise ValueError(f"CAD forward axis '{forward}' and up axis '{up}' are parallel")
+    eF, eU = np.zeros(3), np.zeros(3)
+    eF[codes[0][0]], eU[codes[1][0]] = codes[0][1], codes[1][1]
+    eL = np.cross(eU, eF)
+    return np.vstack([eF, eL, eU])
+
+
+def frame_rotation(frame: str | ArrayLike) -> Arr:
+    """R for a named frame of ``FRAMES`` or an explicit 3x3 rotation (returned as an array)."""
+    if isinstance(frame, str):
+        return FRAMES[frame]
+    return np.asarray(frame, dtype=float)
+
+
+def to_reference(points: dict[str, ArrayLike], frame: str | ArrayLike, units: str,
                  origin_offset: ArrayLike = (0.0, 0.0, 0.0)) -> dict[str, Arr]:
     """Map source points to the reference frame in mm: r = s R (r_src − o_src).
 
     ``origin_offset`` is our origin (ground, mid-track, front-axle line) in source coordinates and units.
+    ``frame`` is a name of ``FRAMES`` or an explicit rotation (e.g. from ``rotation_from_axes``).
     """
-    R = FRAMES[frame]
+    R = frame_rotation(frame)
     s = UNITS[units]
     o = np.asarray(origin_offset, dtype=float)
     return {k: s * (R @ (np.asarray(v, dtype=float) - o)) for k, v in points.items()}
 
 
-def direction_to_reference(v: ArrayLike, frame: str) -> Arr:
+def direction_to_reference(v: ArrayLike, frame: str | ArrayLike) -> Arr:
     """Map a direction (no offset, no scale) to the reference frame."""
-    return FRAMES[frame] @ np.asarray(v, dtype=float)
+    return frame_rotation(frame) @ np.asarray(v, dtype=float)
+
+
+def from_reference(points: dict[str, ArrayLike], frame: str | ArrayLike, units: str,
+                   origin_offset: ArrayLike = (0.0, 0.0, 0.0)) -> dict[str, Arr]:
+    """Inverse of ``to_reference``: r_src = Rᵀ r / s + o_src (used by importers that write source frames)."""
+    R = frame_rotation(frame)
+    s = UNITS[units]
+    o = np.asarray(origin_offset, dtype=float)
+    return {k: R.T @ (np.asarray(v, dtype=float) / s) + o for k, v in points.items()}
 
 
 def mirror_right_to_left(points: dict[str, Arr]) -> dict[str, Arr]:
