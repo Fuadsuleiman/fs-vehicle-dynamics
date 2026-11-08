@@ -16,8 +16,9 @@ from suspkin.outputs.wheel import WheelOutputs
 
 M = np.diag([1.0, -1.0, 1.0])
 
-#: rates that change sign under the mirror (yaw-sense or lateral-vehicle-frame quantities)
-_ODD_RATES = ("steer_per_mm", "contact_point_velocity_y")
+#: rates that change sign under the mirror (lateral-vehicle-frame quantities). wheel_outputs has no steer
+#: rate (toe_per_mm keeps its sign); steer_deg itself is negated below.
+_ODD_RATES = ("contact_point_velocity_y",)
 
 
 def for_side(w: WheelOutputs, side: str) -> WheelOutputs:
