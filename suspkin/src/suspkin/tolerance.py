@@ -149,8 +149,13 @@ def tolerance_spec(doc: Mapping[str, Any], hp: CornerHardpoints, drivers: Sequen
         allowed.append(AllowedBand(str(e["output"]), _travel_grid(e.get("travel"), drivers, f"allowed[{n}]"), band))
     mc = doc.get("monte_carlo") or {}
     al = doc.get("allocation") or {}
+    t_lo, t_hi = float(al.get("min", 0.05)), float(al.get("max", 2.0))
+    if not (0.0 < t_lo <= t_hi and math.isfinite(t_hi)):
+        raise DesignInputError("allocation: need 0 < min <= max (mm, finite)")
+    if int(mc.get("n", 2000)) < 0:
+        raise DesignInputError("monte_carlo: n must be >= 0 (0 skips the check)")
     return ToleranceSpec(coords, np.array(t), outs, travel, pclass, allowed, int(mc.get("n", 2000)),
-                         int(mc.get("seed", 1)), float(al.get("min", 0.05)), float(al.get("max", 2.0)),
+                         int(mc.get("seed", 1)), t_lo, t_hi,
                          [str(a) for a in doc.get("assumptions") or []], default, classes)
 
 

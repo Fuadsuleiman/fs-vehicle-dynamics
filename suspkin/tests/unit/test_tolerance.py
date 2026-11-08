@@ -141,7 +141,11 @@ def test_allocation_reports_an_impossible_band(front):
 
 @pytest.mark.parametrize("over,msg", [({"points": {"LBJ": "steel"}}, "class"), ({"outputs": ["nope"]}, "unknown"),
                                       ({"default": -1}, "positive"), ({"schema": "x"}, "schema"),
-                                      ({"points": {"ZZ": 1.0}}, "not in corner")])
+                                      ({"points": {"ZZ": 1.0}}, "not in corner"),
+                                      # review phase 2: these crashed later (log(0), negative array size)
+                                      ({"allocation": {"min": 0.0, "max": 2.0}}, "allocation"),
+                                      ({"allocation": {"min": 1.0, "max": 0.5}}, "allocation"),
+                                      ({"monte_carlo": {"n": -3}}, "monte_carlo")])
 def test_tolerance_file_errors(front, over, msg):
     hp, _, st = front
     with pytest.raises(DesignInputError, match=msg):
