@@ -424,3 +424,34 @@ def test_velocity_helper_unchanged(bl):
     from suspkin.model.corner import driver_param
     qd = velocity(bl.system, p.q, p.p, {driver_param("wheel_centre_z"): 1.0})
     assert np.abs(qd - p.bump()).max() < 1e-14
+
+
+def test_tc_dix_02_steer_camber_exact(part1_cases):
+    """TC-DIX-02: camber of a left wheel steered to delta = 30 deg (the steer of the rotated axis, as the case
+    defines it) about a fixed axis with 1 deg caster or 1 deg KPI, by the s02 formulas on the rotated outward
+    spin axis (exact; Dixon's 5.11.2-4 are not used)."""
+    from scipy.optimize import brentq
+
+    from suspkin.outputs.wheel import camber, toe_left
+    case = part1_cases["TC-DIX-02"]
+
+    def rot0(v, k, a):
+        k = k / np.linalg.norm(k)
+        return v * math.cos(a) + np.cross(k, v) * math.sin(a) + k * (k @ v) * (1 - math.cos(a))
+
+    def rot(v, k, delta):                      # rotation angle that gives steer delta = -toe_L = delta
+        ang = brentq(lambda t: -toe_left(rot0(v, k, t)) - delta, -1.5, 1.5, xtol=1e-15)
+        return rot0(v, k, ang)
+    a0 = np.array([0.0, 1.0, 0.0])
+    d = math.radians(case["inputs"]["steer_deg"])
+    one = math.radians(1.0)
+    cas = np.array([-math.sin(one), 0.0, math.cos(one)])
+    kpi = np.array([0.0, -math.sin(one), math.cos(one)])
+    exp = case["expected"]
+    tol = case["tolerance"]["default"]["abs"]
+    assert math.degrees(camber(rot(a0, cas, d))) == pytest.approx(exp["caster_camber_change_deg_exact"], abs=tol)
+    assert math.degrees(camber(rot(a0, cas, -d))) == pytest.approx(exp["caster_camber_change_deg_rightsteer_exact"],
+                                                                    abs=tol)
+    assert math.degrees(camber(rot(a0, kpi, d))) == pytest.approx(exp["kpi_camber_change_deg_exact"], abs=tol)
+    assert math.degrees(camber(rot(a0, kpi, -d))) == pytest.approx(exp["kpi_camber_change_deg_rightsteer_exact"],
+                                                                   abs=tol)

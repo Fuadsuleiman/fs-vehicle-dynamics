@@ -21,6 +21,9 @@ COVERED = {
     "TC-BLU-01": "test_blundell.py::test_tc_blu_01_positions_and_angles",
     "TC-BLU-02": "test_blundell.py::test_tc_blu_02_velocities",
     "TC-BLU-03": "test_blundell.py::test_tc_blu_03_bump_curve",
+    "TC-DIX-02": "test_outputs_full.py::test_tc_dix_02_steer_camber_exact",
+    "TC-DIX-04": "test_outputs_full.py::test_tc_dix_04_double_bump",
+    "TC-DIX-05": "test_outputs_full.py::test_tc_dix_05_roll_migration",
 }
 
 NOT_APPLICABLE = {
@@ -29,10 +32,6 @@ NOT_APPLICABLE = {
     "TC-DIX-11": "rigid axle with four links and a Panhard rod: not a double-wishbone corner",
     "TC-DIX-07": "wheel axis rotated about single pivot axes (trailing and semi-trailing arms): not a "
                  "double-wishbone corner",
-    "TC-DIX-02": "steering geometry output (camber change under steer from KPI and caster): an output case "
-                 "for the next builder (s04), not the solver core",
-    "TC-DIX-04": "roll-centre output (GRC in double bump): next builder (s03)",
-    "TC-DIX-05": "roll-centre migration in roll and single bump: next builder (s03)",
 }
 
 

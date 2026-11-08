@@ -1,0 +1,98 @@
+"""ULM019 cross-check (reports/ulm019_crosscheck.md): suspkin with the team's definitions agrees with the
+team MATLAB solver and with Simscape's own post-processing rebuilt on suspkin, within the explained
+tolerances; and the committed report CSV is current."""
+import csv
+import importlib.util
+import math
+import os
+
+import pytest
+from conftest import ROOT
+
+REPO = os.path.dirname(ROOT)
+RES = os.path.join(REPO, "Team", "Results", "ULM019")
+pytestmark = pytest.mark.skipif(not os.path.exists(os.path.join(RES, "knc_front_crosscheck.csv")),
+                                reason="team results not in this checkout")
+
+_spec = importlib.util.spec_from_file_location("ulmcc", os.path.join(ROOT, "scripts", "ulm019_crosscheck.py"))
+cc = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(cc)
+
+
+@pytest.fixture(scope="module")
+def rows():
+    from suspkin.crosscheck import team_ground_z, ulm019_models
+    M = ulm019_models(os.path.join(ROOT, "data"))
+    zg = team_ground_z(M["front"]["file"], M["rear"]["file"])
+    out = []
+    for ax in ("front", "rear"):
+        out += cc.axle_rows(ax, M, zg)[0]
+    return out
+
+
+def _unit(u):
+    return {"deg/deg": "-", "mm/mm": "-"}.get(u, u)
+
+
+def test_team_ground_plane():
+    from suspkin.crosscheck import team_ground_z
+    from suspkin.model import load_hardpoints
+    zg = team_ground_z(load_hardpoints(os.path.join(ROOT, "data", "ulm019_front.yaml")),
+                       load_hardpoints(os.path.join(ROOT, "data", "ulm019_rear.yaml")))
+    assert zg["front"] == pytest.approx(10.85) and zg["rear"] == pytest.approx(10.60)
+
+
+def test_matlab_agreement_same_definitions(rows):
+    for r in rows:
+        if r["team_matlab"] is None:
+            continue
+        if r["metric"] in ("Bump camber", "Bump steer"):
+            continue                                        # MATLAB uses the CAD spin axis: next test
+        assert abs(r["suspkin_minus_matlab"]) <= cc.TOL_MATLAB[_unit(r["unit"])], r
+
+
+def test_matlab_gradients_with_its_cad_spin_axis():
+    from suspkin.crosscheck import load_team_csv, team_ground_z, team_metrics, ulm019_models
+    M = ulm019_models(os.path.join(ROOT, "data"))
+    zg = team_ground_z(M["front"]["file"], M["rear"]["file"])
+    for ax in ("front", "rear"):
+        team = load_team_csv(os.path.join(RES, f"knc_{ax}_crosscheck.csv"))
+        tc = team_metrics(M[ax]["model_cad"], zg[ax])
+        assert tc.bump_camber_deg_per_m == pytest.approx(team["Bump camber"][1], abs=1.5e-4)
+        assert tc.bump_steer_deg_per_m == pytest.approx(team["Bump steer"][1], abs=1.5e-4)
+
+
+def test_simscape_agreement_or_method_explained(rows):
+    for r in rows:
+        if r["simscape"] is None or "noise" in r["verdict"] or "sampling" in r["verdict"]:
+            continue
+        u = _unit(r["unit"])
+        same = abs(r["suspkin_minus_simscape"]) <= max(cc.TOL.get(u, 1e-4), 1e-4 if u == "-" else 0)
+        method = r["simscape_minus_method"] is not None and abs(r["simscape_minus_method"]) <= cc.TOL_METHOD[u]
+        assert same or method, r
+        if not same:
+            assert "explained" in r["verdict"], r
+
+
+def test_bump_caster_within_toe_sampling(rows):
+    """Simscape bump caster is a difference of two estimates; the remaining gap needs < 0.005 deg of toe-sample
+    error at one of its four samples (see report)."""
+    for r in rows:
+        if r["metric"] == "Bump caster":
+            caster = next(x["suspkin"] for x in rows if x["axle"] == r["axle"] and x["metric"] == "Caster")
+            eps = abs(r["simscape_minus_method"]) * 0.02 * 2.0 / abs(caster)
+            assert eps < 5e-3, (r["axle"], eps)
+
+
+def test_report_csv_is_current(rows):
+    with open(os.path.join(ROOT, "reports", "ulm019_crosscheck.csv")) as fh:
+        saved = list(csv.DictReader(fh))
+    assert len(saved) == len(rows)
+    for s, r in zip(saved, rows):
+        assert s["metric"] == r["metric"] and s["verdict"] == r["verdict"]
+        for k in ("simscape", "team_matlab", "suspkin", "simscape_method_wc_held"):
+            if r[k] is None:
+                assert s[k] == ""
+            else:
+                assert float(s[k]) == pytest.approx(r[k], rel=1e-5, abs=1e-9), (r["metric"], k)
+                assert math.isfinite(float(s[k]))

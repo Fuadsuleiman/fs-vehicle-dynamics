@@ -7,7 +7,9 @@ angles are yaw sense, left turn positive, in degrees.
 
 Ackermann % (s04 rule adopted): inner wheel = the one with the larger |δ|; δ_o,ideal = atan2(L sin δ_i,
 L cos δ_i + T sin δ_i) with T = distance between the two steer-axis ground points at the current steer and L
-the wheelbase; %Ack = 100 (δ_i − δ_o)/(δ_i − δ_o,ideal) in magnitudes, reported only for |δ_i| ≥ 1°.
+the wheelbase; %Ack = 100 (δ_i − δ_o)/(δ_i − δ_o,ideal) in magnitudes, reported only for |δ_i| ≥ 1°. The
+angles are measured from the straight-ahead position (s04: δ minus its value at zero rack), so static toe
+does not count as Ackermann; ``ackermann_pct_absolute`` keeps the static toe in (it biases small-lock values).
 
 Steering ratio (s04, J670e 9.4.6): G = (360/c)/(dδ_m/ds) in deg/deg with c the rack travel per pinion
 revolution (mm/rev) and dδ_m/ds from the exact rack column of the velocity solution, wheel-centre heights
@@ -58,7 +60,8 @@ class SteerState:
     toe_right_deg: float
     ddelta_left_per_mm: float          # dδ_L/ds, deg per mm of rack
     ddelta_right_per_mm: float
-    ackermann_pct: float
+    ackermann_pct: float               # from straight-ahead (static toe removed)
+    ackermann_pct_absolute: float      # with the static toe included
     steer_axis_track_mm: float         # T of the cot law: distance between steer-axis ground points
     steering_ratio: float              # G = (360/c)/(dδ_m/ds), deg/deg (NaN without c)
     steering_ratio_left: float
@@ -87,17 +90,22 @@ def steer_state(model: CornerModel, rack: float, heave: float = 0.0, wheelbase: 
     pl, pr = poses or (solve_pose(model, **travel(rack)), solve_pose(model, **travel(-rack)))
     if not (pl.ok and pr.ok):
         nan = math.nan
-        return SteerState(rack, heave, *([nan] * 14), pl.status if not pl.ok else pr.status)
+        return SteerState(rack, heave, *([nan] * 15), pl.status if not pl.ok else pr.status)
     wl, wr = pl.wheel("rack_travel"), pr.wheel("rack_travel")
     dl, dr = -wl.toe_deg, wr.toe_deg                       # yaw sense: δ_L = −toe_T(s), δ_R = toe_T(−s)
     ddl = -wl.rates["toe_per_mm"]
     ddr = -wr.rates["toe_per_mm"]                           # d/ds toe_T(−s) = −toe_T′(−s)
     G_L, G_R = wl.steer_axis_ground_point, M @ wr.steer_axis_ground_point
     T = float(np.linalg.norm((G_L - G_R)[:2]))
-    ack = math.nan if wheelbase is None else ackermann_percent(math.radians(dl), math.radians(dr), T, wheelbase)
+    ack = acka = math.nan
+    if wheelbase is not None:
+        p0 = solve_pose(model, pl.q, **travel(0.0))
+        d0 = -p0.wheel().toe_deg if p0.ok else math.nan          # δ_L at zero rack; δ_R0 = −δ_L0 (mirror)
+        ack = ackermann_percent(math.radians(dl - d0), math.radians(dr + d0), T, wheelbase)
+        acka = ackermann_percent(math.radians(dl), math.radians(dr), T, wheelbase)
     k = math.nan if c_factor is None else 360.0 / c_factor
     dm = 0.5 * (ddl + ddr)
-    return SteerState(rack, heave, dl, dr, 0.5 * (dl + dr), wl.toe_deg, wr.toe_deg, ddl, ddr, ack, T,
+    return SteerState(rack, heave, dl, dr, 0.5 * (dl + dr), wl.toe_deg, wr.toe_deg, ddl, ddr, ack, acka, T,
                       k / dm, k / ddl, k / ddr, wl.camber_deg, wr.camber_deg, Status.OK)
 
 
