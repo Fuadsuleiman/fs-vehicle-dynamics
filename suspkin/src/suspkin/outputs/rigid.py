@@ -17,6 +17,8 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
+from suspkin.status import Status
+
 Arr = NDArray[np.float64]
 
 #: Upright points used for the twist; WC is the reference point C.
@@ -27,13 +29,14 @@ UPRIGHT_KEYS: tuple[str, ...] = ("WC", "LBJ", "UBJ", "TRO", "SP", "CP")
 class Twist:
     """Upright twist per unit s: angular velocity ``omega`` (rad per unit s) and the velocity ``v_ref`` of
     the reference point ``ref`` (mm per unit s). ``alpha`` and ``a_ref`` are the second derivatives when
-    q″ was given (else None)."""
+    q″ was given (else None). ``status`` is OK, or the failure of the pose it came from (all NaN then)."""
 
     ref: Arr
     omega: Arr
     v_ref: Arr
     alpha: Arr | None = None
     a_ref: Arr | None = None
+    status: Status = Status.OK
 
     def velocity_at(self, r: Arr) -> Arr:
         """Velocity of the upright-fixed point that is at r now: v = v_ref + ω × (r − ref)."""

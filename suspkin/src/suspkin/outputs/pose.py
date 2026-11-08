@@ -61,7 +61,14 @@ class Pose:
         return w
 
     def twist(self, column: str = "wheel_centre_z") -> Twist:
-        """Upright twist per unit of driver ``column`` (with α for the bump column)."""
+        """Upright twist per unit of driver ``column`` (with α for the bump column).
+
+        On a failed pose (no derivatives) the twist is all NaN and carries the pose's failure status
+        (s12 rule 3), instead of raising."""
+        if not self.ok:
+            nan = np.full(3, np.nan)
+            st = self.status if self.status is not Status.OK else Status.SUBROUTINE_FAILED
+            return Twist(nan, nan.copy(), nan.copy(), status=st)
         S = self.model.system
         A2 = S.velocity_state(self.qdd) if (column == "wheel_centre_z" and self.qdd is not None) else None
         return upright_twist(S.state(self.q), S.velocity_state(self.qd[column]), A2)

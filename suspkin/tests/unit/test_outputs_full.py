@@ -485,6 +485,15 @@ def test_failed_pose_wheel_outputs_are_not_labelled_ok(bl):
 
 
 
+def test_failed_pose_twist_is_a_status_not_a_key_error(bl):
+    """Review finding (pose.py:63): twist() on a failed pose raised KeyError (no derivatives)."""
+    pose = solve_pose(bl, wheel_centre_z=1000.0)
+    tw = pose.twist()
+    assert not pose.ok and tw.status is pose.status
+    assert np.isnan(tw.omega).all() and np.isnan(tw.v_ref).all()
+    assert solve_pose(bl, wheel_centre_z=0.0).twist().status is Status.OK
+
+
 def test_wheel_outputs_flag_non_finite_coordinates(bl):
     """Review regression (NaN propagation): NaN coordinates give NaN outputs, so the status must say so."""
     q = bl.q0.copy()
