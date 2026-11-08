@@ -1,0 +1,91 @@
+# Hardpoint file format (`suspkin.hardpoints/1`)
+
+A hardpoint file is YAML. It describes one corner, or the two corners of an axle. The loader is
+`suspkin.model.load_hardpoints(path)`. It validates the whole file and raises `HardpointError`, which lists
+every problem with its s12 status code. On success every point is in the reference frame (ISO 8855, mm)
+on the left-wheel template.
+
+Example: `data/reference/blundell_4_10_front_left.yaml`.
+
+```yaml
+schema: suspkin.hardpoints/1          # required, exact string
+name: Team car front axle             # free text
+source: "CAD export 2026-10-01"       # free text: where the numbers came from
+axle: front                           # optional: front | rear
+conventions:                          # required
+  frame: ISO8855                      # ISO8855 | BLUNDELL_BOOK | SAE | CREO_ULM019
+  units: mm                           # mm | m | in | ft
+  origin: "ground, mid-track, front axle line"   # required text: what the file's origin is
+  origin_offset: [0, 0, 0]            # optional: OUR origin written in the file's frame and units
+corners:                              # one corner, or two (an axle)
+  - id: FL
+    side: left                        # left | right
+    symmetric_partner: FR             # optional: add the mirrored partner corner
+    topology:
+      suspension: double_wishbone     # the only type in this version
+      steering: {type: rack, axis: [0, 1, 0]}      # or {type: fixed_toe_link}
+      rod: {type: pushrod, attach: upper_wishbone} # or none; attach: lower_wishbone | upper_wishbone | upright
+      damper: {attach: rocker}        # rocker | lower_wishbone | upper_wishbone | upright | none
+    points:                           # see the table below
+      LF: [x, y, z]
+      ...
+    extra_points:                     # optional: any other named points (anti-roll bar, sensors)
+      ARB_DROPLINK: [x, y, z]
+    wheel:
+      loaded_radius: 230.0            # file units; needed unless CP is given
+    alignment:                        # optional, deg: stated static values, checked against the points
+      camber_deg: -1.5
+      toe_deg: 0.0
+```
+
+`damper` uses the key `attach`, not `on`, because YAML 1.1 reads a bare `on` as the boolean `true`.
+
+## Points
+
+The keys are the symbols of s06 ("The reference corner").
+
+| Key | Meaning | Needed when |
+|---|---|---|
+| LF, LR | lower wishbone front and rear inboard pivots (chassis) | always |
+| UF, UR | upper wishbone front and rear inboard pivots (chassis) | always |
+| LBJ, UBJ | lower and upper ball joints | always |
+| TRO | tie-rod (toe-link) outer ball joint on the upright | always |
+| TRI | tie-rod inner ball joint: on the rack at rack travel 0 (rack), or on the chassis (fixed toe link) | always |
+| WC | wheel centre | always |
+| SP | a second point on the spin axis, inboard or outboard of WC | always |
+| CP | locked contact point at design | optional; default is the disc lowest point at design, from `loaded_radius` |
+| PO, PI | push/pullrod outer end (on the body named by `rod.attach`) and inner end (on the rocker) | with a rod |
+| RA1, RA2 | two points on the rocker axis (chassis) | with a rod |
+| RD, DC | damper moving end (on the body named by `damper.attach`) and chassis end | with a damper |
+
+The rocker exists exactly when a rod is given. A pushrod and a pullrod use the same equations (s06). Only
+`attach` and the point positions differ.
+
+## Frames
+
+The loader applies `r = s R (r_src − o_src)` (s01). Here `R` comes from `frame`, `s` from `units`, and
+`o_src = origin_offset`. A `side: right` corner is given in the vehicle frame (y < 0). The loader mirrors it
+with M = diag(1, −1, 1) onto the left template and sets `mirrored = True`. A `symmetric_partner` copies the
+left-template geometry with the side flipped.
+
+## Validation (rejections)
+
+| Check | Status |
+|---|---|
+| `schema`, `conventions.frame`, `conventions.units`, `conventions.origin` missing or unknown | INPUT_OUT_OF_RANGE |
+| a point the topology needs is missing; an unknown point key | INPUT_OUT_OF_RANGE |
+| a coordinate that is not a finite number (NaN, inf, text) | INPUT_OUT_OF_RANGE |
+| a link or axis shorter than 1 mm (wishbone legs and axes, upright edges, tie rod, rod, rocker axis, damper, WC–SP) | INPUT_OUT_OF_RANGE |
+| wishbone ball joint within 1 mm of its pivot axis, or column-normalised cond of the arm basis > 1e3 | COLLINEAR_POINTS |
+| LBJ, UBJ, TRO collinear (column-normalised cond > 1e3) | COLLINEAR_POINTS |
+| PI (or a rocker-mounted RD) within 1 mm of the rocker axis | COLLINEAR_POINTS |
+| spin axis nearly vertical (\|a·n\| > 0.999) | INPUT_OUT_OF_RANGE |
+| no `loaded_radius` and no CP; a non-positive or non-finite radius | INPUT_OUT_OF_RANGE |
+
+Warnings (kept in `CornerHardpoints.warnings`, no rejection):
+
+- the stated static camber or toe differs from the hardpoints by more than 0.05°;
+- the wheel centre is not at y > 0 on the left template.
+
+After building the model, `CornerModel.input_checks()` runs the s06 model-level checks: the design residual,
+the rank of Φ_q (REDUNDANT_CONSTRAINTS), mobility = number of drivers, and basis condition numbers.

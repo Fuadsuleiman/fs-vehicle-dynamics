@@ -1,0 +1,43 @@
+# Illustrative pushrod corner of the theory reference, s06 (work/s06/dw_pushrod.py). Not a real car:
+# its pushrod reaches the rocker over-centre at about +40 mm wheel-centre travel (s06 Algorithm C check).
+# Full s06 topology: double wishbone, pushrod on the lower wishbone, rocker, damper on the rocker, rack.
+schema: suspkin.hardpoints/1
+name: s06 illustrative pushrod corner
+source: "theory reference s06, work/s06/dw_pushrod.py"
+axle: front
+conventions:
+  frame: ISO8855
+  units: mm
+  origin: "ground plane, mid-track, front-axle line"
+corners:
+  - id: FL
+    side: left
+    symmetric_partner: FR
+    topology:
+      suspension: double_wishbone
+      steering: {type: rack, axis: [0, 1, 0]}
+      rod: {type: pushrod, attach: lower_wishbone}
+      damper: {attach: rocker}
+    points:
+      LF:  [120.0, 220.0, 110.0]
+      LR:  [-130.0, 230.0, 100.0]
+      UF:  [100.0, 260.0, 290.0]
+      UR:  [-120.0, 270.0, 280.0]
+      TRI: [70.0, 210.0, 140.0]
+      RA1: [-25.0, 250.0, 430.0]
+      RA2: [25.0, 252.0, 438.0]
+      DC:  [0.0, 30.0, 470.0]
+      LBJ: [0.0, 560.0, 120.0]
+      UBJ: [-10.0, 540.0, 320.0]
+      TRO: [60.0, 550.0, 150.0]
+      WC:  [0.0, 600.0, 230.0]
+      CP:  [0.0, 600.0, 0.0]
+      SP:  [0.0, 500.0, 230.0]
+      PO:  [-5.0, 520.0, 140.0]
+      PI:  [0.0, 272.0, 488.0]
+      RD:  [2.0, 212.0, 500.0]
+    wheel:
+      loaded_radius: 230.0
+    alignment:
+      camber_deg: 0.0
+      toe_deg: 0.0
