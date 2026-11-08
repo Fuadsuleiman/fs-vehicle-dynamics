@@ -20,6 +20,25 @@ def load_yaml(path):
         return yaml.safe_load(fh)
 
 
+def mirrored_pair(doc, right_id="FR", lateral_axis=1):
+    """(left, right) corner hardpoints from a one-corner document, with the right corner typed in as its own
+    block: every point mirrored in the lateral axis (index 1 for ISO y, 0 for the CAD X of the ULM019 files),
+    the rack axis left as typed (it is the same physical rack). Used for real left/right symmetry tests."""
+    from suspkin.model import load_hardpoints_dict
+
+    d = copy.deepcopy(doc)
+    left = d["corners"][0]
+    left.pop("symmetric_partner", None)
+    right = copy.deepcopy(left)
+    right.update(id=right_id, side="right")
+    for sec in ("points", "extra_points"):
+        for k, v in right.get(sec, {}).items():
+            right[sec][k] = [-c if i == lateral_axis else c for i, c in enumerate(v)]
+    d["corners"] = [left, right]
+    hf = load_hardpoints_dict(d)
+    return hf, hf.corners[left["id"]], hf.corners[right_id]
+
+
 @pytest.fixture
 def blundell_doc():
     return copy.deepcopy(load_yaml(BLUNDELL_YAML))

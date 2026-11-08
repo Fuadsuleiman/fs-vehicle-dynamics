@@ -4,12 +4,14 @@ import os
 
 import numpy as np
 import pytest
-from conftest import BLUNDELL_YAML, PUSHROD_YAML, ROOT
+from conftest import BLUNDELL_YAML, PUSHROD_YAML, ROOT, load_yaml, mirrored_pair
 
 import suspkin
 from suspkin.__main__ import main
 from suspkin.model import build_corner, load_hardpoints
 from suspkin.outputs.pose import solve_pose
+from suspkin.outputs.side import for_side
+from suspkin.outputs.steering import ackermann_percent
 from suspkin.status import Status
 from suspkin.sweeps import read_csv
 
@@ -44,10 +46,35 @@ def test_sweep_failed_points_are_statuses_not_stale():
 def test_steer_grid_symmetry_and_axle_columns():
     t = suspkin.sweep(ULM_FRONT, bump=(-10, 10, 10), steer=(-20, 20, 10))
     assert t.ok and len(t) == 15
+    # Review fix: the sweep builds the right wheel from the left template at -rack, so comparing its own
+    # columns at +-rack is a tautology. The right corner here is typed in mirrored (CAD X -> -X) and solved
+    # as its own model; angles and Ackermann are rebuilt from the two solved wheels.
+    hf, hl, hr = mirrored_pair(load_yaml(ULM_FRONT), lateral_axis=0)
+    mL, mR = build_corner(hl), build_corner(hr)
+    L = hf.vehicle_value("wheelbase_mm")
+
+    def wheels(z, r):
+        pl, pr = solve_pose(mL, wheel_centre_z=z, rack_travel=r), solve_pose(mR, wheel_centre_z=z, rack_travel=r)
+        assert pl.ok and pr.ok
+        return pl.wheel(), for_side(pr.wheel(), "right")
+
     for z in (-10.0, 0.0, 10.0):
-        a, b = t.select(bump_mm=z, rack_mm=10.0), t.select(bump_mm=z, rack_mm=-10.0)
-        assert a["delta_left_deg"][0] == pytest.approx(-b["delta_right_deg"][0], abs=1e-12)
-        assert a["ackermann_pct"][0] == pytest.approx(b["ackermann_pct"][0], abs=1e-9)
+        l0, r0 = wheels(z, 0.0)
+        ack = {}
+        for r in (10.0, -10.0):
+            row = t.select(bump_mm=z, rack_mm=r)
+            wl, wr = wheels(z, r)
+            assert row["delta_left_deg"][0] == pytest.approx(wl.steer_deg, abs=1e-9)
+            assert row["delta_right_deg"][0] == pytest.approx(wr.steer_deg, abs=1e-9)
+            T = float(np.linalg.norm((wl.steer_axis_ground_point - wr.steer_axis_ground_point)[:2]))
+            ack[r] = ackermann_percent(math.radians(wl.steer_deg - l0.steer_deg),
+                                       math.radians(wr.steer_deg - r0.steer_deg), T, L)
+            assert row["ackermann_pct"][0] == pytest.approx(ack[r], abs=1e-6)
+        lp, rp = wheels(z, 10.0)
+        lm, rm = wheels(z, -10.0)
+        assert lp.steer_deg == pytest.approx(-rm.steer_deg, abs=1e-9)    # left at +r mirrors right at -r
+        assert abs(lp.steer_deg + rp.steer_deg) > 0.5                     # the two wheels do differ
+        assert ack[10.0] == pytest.approx(ack[-10.0], abs=1e-6)           # left turn = right turn
     assert np.isnan(t.select(rack_mm=10.0)["krc_z_mm"]).all()          # KRC only on zero-rack rows
     assert np.isfinite(t.select(rack_mm=0.0)["krc_z_mm"]).all()
     with pytest.raises(ValueError):

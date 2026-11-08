@@ -8,7 +8,7 @@ import math
 
 import numpy as np
 import pytest
-from conftest import BLUNDELL_YAML, load_yaml
+from conftest import BLUNDELL_YAML, load_yaml, mirrored_pair
 
 from suspkin.model import build_corner, load_hardpoints, load_hardpoints_dict
 from suspkin.outputs.axle import heave_roll_centre, kinematic_roll_centre, roll_state
@@ -416,13 +416,37 @@ def test_ackermann_inner_wheel_is_the_turn_side_not_the_larger_angle():
     assert ackermann_percent(math.radians(10.0), math.radians(12.0), T, L) < 0.0
 
 
+def _yaw_deg(model, pose, side):
+    """Wheel yaw from the solved points alone (s01 vehicle frame, positive to the left): the angle of the
+    axle line WC - SP from straight ahead. Independent of the s02 toe formula and of steer_state."""
+    X = model.system.state(pose.q)
+    d = X.pt("WC") - X.pt("SP")
+    if side == "right":
+        d = np.array([d[0], -d[1], d[2]])              # the right corner is solved in the left template
+    sg = 1.0 if side == "left" else -1.0
+    return math.degrees(math.atan2(-sg * d[0], sg * d[1]))
+
+
 def test_steer_state_symmetry_ratio_and_differences(bl_rack):
     s0 = steer_state(bl_rack, 0.0, wheelbase=2700.0, c_factor=42.6)
     assert s0.delta_left_deg == pytest.approx(0.0, abs=1e-12) and math.isnan(s0.ackermann_pct)
+    doc = load_yaml(BLUNDELL_YAML)
+    doc["corners"][0]["topology"]["steering"] = {"type": "rack", "axis": [0, 1, 0]}
+    _, hl, hr = mirrored_pair(doc)
+    drv = ("damper_length", "rack_travel")
+    mL, mR = build_corner(hl, drivers=drv), build_corner(hr, drivers=drv)
     for rack in (8.0, -8.0):
         s = steer_state(bl_rack, rack, wheelbase=2700.0, c_factor=42.6)
-        t = steer_state(bl_rack, -rack, wheelbase=2700.0, c_factor=42.6)
-        assert s.delta_left_deg == pytest.approx(-t.delta_right_deg, abs=1e-12)  # mirror symmetry
+        # Review fix: the right wheel comes from the mirrored right corner built as its own model, and
+        # both angles from the solved points, so a wrong mirror or sign in steer_state would fail here.
+        pl, pr = solve_pose(mL, rack_travel=rack), solve_pose(mR, rack_travel=rack)
+        pr_minus = solve_pose(mR, rack_travel=-rack)
+        assert pl.ok and pr.ok and pr_minus.ok
+        assert s.delta_left_deg == pytest.approx(_yaw_deg(mL, pl, "left"), abs=1e-10)
+        assert s.delta_right_deg == pytest.approx(_yaw_deg(mR, pr, "right"), abs=1e-10)
+        # mirror symmetry, left against right: delta_L(+r) = -delta_R(-r)
+        assert _yaw_deg(mL, pl, "left") == pytest.approx(-_yaw_deg(mR, pr_minus, "right"), abs=1e-10)
+        assert abs(s.delta_left_deg - s.delta_right_deg) > 0.01      # not trivially equal (Ackermann)
         sp, sm = (steer_state(bl_rack, rack + d, wheelbase=2700.0, c_factor=42.6) for d in (0.01, -0.01))
         assert s.ddelta_left_per_mm == pytest.approx((sp.delta_left_deg - sm.delta_left_deg) / 0.02, rel=1e-6)
         assert s.ddelta_right_per_mm == pytest.approx((sp.delta_right_deg - sm.delta_right_deg) / 0.02, rel=1e-6)
