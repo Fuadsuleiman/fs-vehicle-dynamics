@@ -56,6 +56,13 @@ def test_steer_grid_symmetry_and_axle_columns():
         suspkin.sweep(BLUNDELL_YAML, bump=(10, 0, 5))
 
 
+@pytest.mark.parametrize("bad", [(math.nan, 10, 5), (0, math.inf, 5), (0, 10, math.nan)])
+def test_non_finite_sweep_range_has_a_clear_message(bad):
+    """Review finding (sweeps.py:157): a NaN range failed later with 'cannot convert float NaN to integer'."""
+    with pytest.raises(ValueError, match="finite"):
+        suspkin.sweep(BLUNDELL_YAML, bump=bad)
+
+
 def test_csv_round_trip(tmp_path):
     t = suspkin.sweep(BLUNDELL_YAML, bump=(-30, 30, 15))
     f = tmp_path / "s.csv"

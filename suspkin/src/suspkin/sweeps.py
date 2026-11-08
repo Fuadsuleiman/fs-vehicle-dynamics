@@ -155,6 +155,8 @@ def _grid(spec: Sequence[float] | None) -> list[float]:
     if spec is None:
         return [0.0]
     a, b, h = (float(x) for x in spec)
+    if not all(math.isfinite(x) for x in (a, b, h)):
+        raise ValueError(f"a sweep range must be finite numbers, got (start, stop, step) = {(a, b, h)}")
     if h <= 0 or b < a:
         raise ValueError("a sweep range is (start, stop, step) with stop >= start and step > 0")
     n = int(math.floor((b - a) / h + 1e-9))
