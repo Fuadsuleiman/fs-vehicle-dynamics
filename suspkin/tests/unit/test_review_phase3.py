@@ -229,3 +229,41 @@ def test_bad_envelope_values_are_envelope_errors(doc, tmp_path):
 
     with pytest.raises(EnvelopeError):
         envelope_from_dict({"schema": "suspkin.envelope/1", **doc}, tmp_path)
+
+
+def _cli_args(tmp_path):
+    import os
+
+    from conftest import ROOT
+
+    front = os.path.join(ROOT, "data", "ulm019_front.yaml")
+    (tmp_path / "bad.step").write_text("not a step file\n")
+    (tmp_path / "map.yaml").write_text("schema: suspkin.cadmap/1\nworkbook: missing.xlsx\n")
+    out = str(tmp_path / "o")
+    return [
+        ["clearance", front, "--bump", "5", "-5"],
+        ["clearance", front, "--bump", "0", "0", "--step", "0"],
+        ["clearance", str(tmp_path / "missing.yaml")],
+        ["export-tables", front, "--out", out, "--bump", "10", "-10"],
+        ["export-tables", front, "--out", out, "--bump", "-5", "5", "--deg", "-1"],
+        ["export-tables", front, "--out", out, "--bump", "-2", "2", "--deg", "40"],
+        ["export-tables", str(tmp_path / "missing.yaml"), "--out", out],
+        ["cad-export", str(tmp_path / "missing.yaml"), "--out", str(tmp_path / "x.step")],
+        ["cad-import", str(tmp_path / "bad.step"), "--out", str(tmp_path / "x.yaml"), "--previous", front],
+        ["cad-import", str(tmp_path / "missing.step"), "--out", str(tmp_path / "x.yaml"), "--previous", front],
+        ["cad-import", str(tmp_path / "bad.step"), "--map", str(tmp_path / "map.yaml"), "--out",
+         str(tmp_path / "x.yaml")],
+    ]
+
+
+@pytest.mark.parametrize("i", range(11))
+def test_cli_bad_input_is_an_input_error_not_a_traceback(i, tmp_path, capsys):
+    """Review #7: each of these raised ValueError / FileNotFoundError out of main() (a traceback). The CLI must
+    print an input error and return 1. (--deg 40 on 5 rows used to write a meaningless fit and return 0.)"""
+    from suspkin.__main__ import main
+
+    args = _cli_args(tmp_path)[i]
+    if args[0].startswith("cad"):
+        pytest.importorskip("OCP")
+    assert main(args) == 1
+    assert "error" in capsys.readouterr().out

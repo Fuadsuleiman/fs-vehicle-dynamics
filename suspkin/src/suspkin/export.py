@@ -71,6 +71,9 @@ def _write(path: Path, header: Sequence[str], cols: dict[str, Arr], units: dict[
 def fit_poly(x: Arr, y: Arr, deg: int, x_name: str, y_name: str) -> PolyFit:
     """Least-squares polynomial y(x) of degree ``deg`` on the finite samples."""
     m = np.isfinite(x) & np.isfinite(y)
+    if not 0 <= deg < int(np.count_nonzero(m)):
+        raise ValueError(f"fit degree {deg} needs 0 <= deg < the number of solved rows ({int(np.count_nonzero(m))}); "
+                         "widen the bump range or lower --deg")
     c = np.polynomial.polynomial.polyfit(x[m], y[m], deg)
     r = y[m] - np.polynomial.polynomial.polyval(x[m], c)
     return PolyFit(x_name, y_name, [float(v) for v in c], float(np.sqrt(np.mean(r ** 2))), float(np.max(np.abs(r))),

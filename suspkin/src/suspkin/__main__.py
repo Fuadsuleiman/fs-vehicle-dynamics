@@ -288,6 +288,11 @@ def main(argv: list[str] | None = None) -> int:
     except (HardpointError, DesignInputError, EnvelopeError, CadMapError) as exc:
         print(f"input error: {exc}")
         return 1
+    except (ValueError, OSError) as exc:
+        # a bad range, a missing or unreadable file, an unreadable STEP file: an input error, never a traceback
+        # (review phase 3 #7); solver failures are statuses, not exceptions
+        print(f"input error: {type(exc).__name__}: {exc}")
+        return 1
 
 
 if __name__ == "__main__":
