@@ -133,6 +133,20 @@ def steering_table(rows: list[tuple[str, dict, str]]) -> list[str]:
     return L
 
 
+RIM_HEADING = "## Rim clearance (phase 3)"
+
+
+def _rim_section() -> list[str]:
+    """The section 'Rim clearance (phase 3)' is written from ``scripts/ulm019_clearance_addendum.py`` (its numbers
+    come from that script, not from this one); it is carried over unchanged when this report is regenerated."""
+    if not REPORT.exists():
+        return []
+    txt = REPORT.read_text()
+    a = txt.find(RIM_HEADING)
+    b = txt.find("\n## Reproduce", a)
+    return [] if a < 0 or b < 0 else txt[a:b].rstrip("\n").split("\n") + [""]
+
+
 def main() -> None:
     hf = load_hardpoints(FRONT)
     hp0 = hf.corners["FL"]
@@ -231,8 +245,8 @@ def main() -> None:
               f"{f(base['ratio'], 3)} to {f(sa1['ratio'], 3)} (A1) and {f(sa2['ratio'], 3)} (A2).",
               "- Choose m from the rack-stop tolerance plus the rack and steering-column compliance the team allows "
               f"(m = {m1:g} and {m2:g} mm here are assumptions). The wheel steer at the stop (the inner lock) also "
-              "changes; tyre/rim clearance to the moved F11 is not modelled; the Setup sheet's 28° inner-lock "
-              "estimate already disagrees with the geometry (phase-1 report).", ""]
+              "changes; rim clearance of the moved F11 and its tie rod is in 'Rim clearance (phase 3)' below; the "
+              "Setup sheet's 28° inner-lock estimate already disagrees with the geometry (phase-1 report).", ""]
 
     # ---------------------------------------------------------------------------------------- study B
     docB = yaml.safe_load((STUDIES / "ulm019_B_ackermann.yaml").read_text())
@@ -275,8 +289,9 @@ def main() -> None:
               f"- B3 anti-Ackermann (−20 %): {sb3['moves']}; largest move {f(sb3['maxmove'])} mm. Bump steer "
               f"{f(sb3['bs'], 3)} deg/m, toggle {'none to −45 mm' if not math.isfinite(sb3['toggle']) else 'at ' + f(sb3['toggle'], 2) + ' mm'}, "
               f"steering ratio {f(sb3['ratio'], 3)}.",
-              "- Moving F11 outboard by 20–30 mm brings the outer tie-rod ball towards the rim; rim and brake clearance "
-              "are not modelled and must be checked in CAD. If the 'NEG' arm in STEERING.stp is the intended part, the "
+              "- Moving F11 outboard by 20–30 mm brings the outer tie-rod ball towards the rim; rim clearance against an "
+              "assumed 13 in rim is in 'Rim clearance (phase 3)' below; brake (caliper, disc) clearance is not "
+              "modelled and must be checked in CAD. If the 'NEG' arm in STEERING.stp is the intended part, the "
               "typed F11 may be from a different arm: re-measure before choosing an option.", ""]
 
     # ---------------------------------------------------------------------------------------- study C
@@ -296,7 +311,9 @@ def main() -> None:
         al = allocate(st)
         (OUT / f"C_tolerance_{axle}.md").write_text(report_markdown(st, mc, al, title=f"ULM019 {axle}"))
         lines += _study_c_section(axle, st, mc, al)
+    lines += _rim_section()
     lines += ["## Reproduce", "", "```", "python scripts/ulm019_design_studies.py",
+              "python scripts/ulm019_clearance_addendum.py",
               "python -m suspkin design studies/ulm019_A_toggle.yaml --out a1.yaml --plot",
               "python -m suspkin tolerance data/ulm019_front.yaml --tol studies/ulm019_C_tolerance_front.yaml", "```", ""]
     REPORT.write_text("\n".join(lines))
