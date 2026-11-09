@@ -1,4 +1,4 @@
-# tool: suspkin 0.2.0
+# tool: suspkin 0.5.0
 # input: data/ulm019_front.yaml
 # case: roll -3..3 deg
 # units: phi_deg=deg, z_mm=mm, camber_left_deg=deg, camber_right_deg=deg, ground_camber_left_deg=deg, ground_camber_right_deg=deg, toe_left_deg=deg, toe_right_deg=deg, steer_mean_deg=deg, roll_camber_left=deg/deg, roll_camber_right=deg/deg, roll_camber_ground_left=deg/deg, roll_camber_ground_right=deg/deg, roll_toe_left=deg/deg, roll_toe_right=deg/deg, roll_steer=deg/deg, krc_y_mm=mm, krc_z_mm=mm

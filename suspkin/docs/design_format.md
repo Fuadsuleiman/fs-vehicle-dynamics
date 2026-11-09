@@ -47,7 +47,7 @@ with brakes and hub motors outboard (s03), and need `vehicle: {cg_height_mm, whe
 Outputs available as targets or constraints: `camber_deg`, `toe_deg`, `caster_deg`, `kpi_deg`, `scrub_radius_mm`,
 `trail_mm`, `half_track_change_mm`, `half_track_change_wc_mm`, `wheel_recession_mm`, `spindle_offset_mm`,
 `bump_camber_deg_per_m` (camber gain), `bump_steer_deg_per_m`, `swing_arm_slope`, `krc_height_mm` (kinematic RC,
-velocity form), `krc_migration` (dZ_K/dz_W), `motion_ratio`, `dmr_dz_per_m` (rising rate), `tie_rod_toggle_angle_deg`,
+velocity form), `krc_migration` (dZ_K/dz_W), `motion_ratio`, `dmr_dz_per_m` (rising rate), `transmission_steer_link_deg`, `transmission_rod_rocker_deg`, `transmission_rod_arm_deg` (D36: μ, 90° ideal, 0° toggle), `tie_rod_toggle_angle_deg`,
 `rack_per_steer_mm_per_deg`, `steer_axis_ground_x_mm`, `steer_axis_ground_y_mm`.
 
 ### Constraints (feasible means c ≥ 0, s08)
@@ -56,7 +56,7 @@ velocity form), `krc_migration` (dZ_K/dz_W), `motion_ratio`, `dmr_dz_per_m` (ris
 |---|---|---|
 | `link_length` / `distance` | `points: [A, B]`, `min`, `max` | distance between two design-position points (mm) |
 | `min_distance` | `points`, `min` | clearance between two points |
-| `toggle` | `rack` (default 30), `min_angle_deg` (default 10), `heave`, `ramp` (default true) | the tie rod's transmission angle μ ≥ min at rack ±rack; when the rack end does not assemble at the start the check is ramped in from a smaller rack travel (D21). μ is not a rack margin: near the toggle μ ≈ k·√(rack travel to toggle), k ≈ 11 °/√mm on ULM019, so μ ≥ 10° at the stop leaves under 1 mm. To require a rack margin m beyond a stop s, put the check at `rack: s + m` with a small `min_angle_deg` (study A: 32 mm, 2°) |
+| `toggle` | `rack` (default 30), `min_angle_deg` (default: the critical transmission-angle threshold, 10° DEFAULT), `measure` (`kingpin`, default: the D24 geometric angle `tie_rod_toggle_angle_deg`; `transmission`: the velocity-based angle `transmission_steer_link_deg` of the s12 transmission-angle placard, D36; on ULM019 they agree to 0.1° from straight ahead to the toggle and to about 1° on the other lock), `heave`, `ramp` (default true) | the tie rod's transmission angle μ ≥ min at rack ±rack; when the rack end does not assemble at the start the check is ramped in from a smaller rack travel (D21). μ is not a rack margin: near the toggle μ ≈ k·√(rack travel to toggle), k ≈ 11 °/√mm on ULM019, so μ ≥ 10° at the stop leaves under 1 mm. To require a rack margin m beyond a stop s, put the check at `rack: s + m` with a small `min_angle_deg` (study A: 32 mm, 2°) |
 | `output` | `output`, `travel`/`at`, `min`, `max`, `scale` | any output bounded at the travel points |
 | `motion_ratio` | `travel`, `min`, `max` | shorthand for an MR output constraint |
 | `assembly` | `travel` | travel points that must assemble (solved at every evaluation; a failure rejects the step) |
@@ -103,3 +103,12 @@ allocation: {min: 0.05, max: 2.0}               # mm, range of suggested toleran
 worst-case interval W = Σ|S|t (headline) and RSS (labelled) of every output at every travel point, the Monte
 Carlo check (σ against the linear σ, mean shift, nonlinearity and the second-order flag), the ranked contributors,
 and for `allowed` bands a common scale factor and a balanced per-point allocation (max Σ log t).
+
+## Transmission-angle placard in the design report
+
+The comparison table lists the transmission angles (D36): the steer link at the rack limit (rack corner) or at
+design (toe link), and the rod against the rocker and against its arm at ±25 mm bump. When an angle of the
+optimised design falls below a threshold the run report adds `WARNING: TRANSMISSION_WARNING` or
+`TRANSMISSION_CRITICAL`. Thresholds: `options: {transmission_angle_warning_deg: 20, transmission_angle_critical_deg:
+10}`, else the hardpoint file's `vehicle` block, else these DEFAULTS.
+

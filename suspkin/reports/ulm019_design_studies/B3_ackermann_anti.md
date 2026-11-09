@@ -65,5 +65,9 @@
 | toe_deg @ wheel_centre_z=+25 | deg | 0.0049 | 0.0037 | -0.0012 |
 | half_track_change_mm @ wheel_centre_z=+25 | mm | 0.6218 | 0.6215 | -0.0003 |
 | ackermann_pct @ rack=+10 | % | 85.0803 | -19.9991 | -105.0794 |
-| tie_rod_toggle_angle_deg @ rack_travel=-30 | deg | NA | 73.7823 | NA |
-| tie_rod_toggle_angle_deg @ rack_travel=+30 | deg | 86.3132 | 60.0003 | -26.3129 |
+| transmission_steer_link_deg @ rack_travel=-30 | deg | NA | 73.7822 | NA |
+| transmission_steer_link_deg @ rack_travel=+30 | deg | 87.2099 | 60.1213 | -27.0886 |
+| transmission_rod_rocker_deg @ wheel_centre_z=-25 | deg | 67.1583 | 67.1583 | -0.0000 |
+| transmission_rod_rocker_deg @ wheel_centre_z=+25 | deg | 66.5586 | 66.5585 | -0.0000 |
+| transmission_rod_arm_deg @ wheel_centre_z=-25 | deg | 54.7895 | 54.7895 | -0.0000 |
+| transmission_rod_arm_deg @ wheel_centre_z=+25 | deg | 64.0153 | 64.0153 | 0.0000 |

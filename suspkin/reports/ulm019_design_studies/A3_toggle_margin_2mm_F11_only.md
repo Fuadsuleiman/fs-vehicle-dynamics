@@ -20,6 +20,7 @@
   - weakly determined direction: TRO.y +0.85, TRO.x -0.53
 - Singular values of the scaled target Jacobian at the solution: 396, 19, 0.319 (ratio 8.06e-04)
   - weakly determined direction: TRO.y +0.85, TRO.x -0.53
+- WARNING: TRANSMISSION_WARNING: transmission_steer_link_deg @ rack_travel=-30 = 16.01° after the design (warning < 20°, critical < 10° (default); 0° = toggle)
 
 ## Hardpoint moves (reference frame, mm)
 
@@ -78,5 +79,9 @@
 | toe_deg @ wheel_centre_z=+25 | deg | 0.0049 | 0.0047 | -0.0002 |
 | half_track_change_mm @ wheel_centre_z=+25 | mm | 0.6218 | 0.6217 | -0.0001 |
 | ackermann_pct @ rack=+10 | % | 85.0803 | 69.9964 | -15.0839 |
-| tie_rod_toggle_angle_deg @ rack_travel=-30 | deg | NA | 16.0417 | NA |
-| tie_rod_toggle_angle_deg @ rack_travel=+30 | deg | 86.3132 | 83.2800 | -3.0331 |
+| transmission_steer_link_deg @ rack_travel=-30 | deg | NA | 16.0095 | NA |
+| transmission_steer_link_deg @ rack_travel=+30 | deg | 87.2099 | 83.7751 | -3.4349 |
+| transmission_rod_rocker_deg @ wheel_centre_z=-25 | deg | 67.1583 | 67.1583 | -0.0000 |
+| transmission_rod_rocker_deg @ wheel_centre_z=+25 | deg | 66.5586 | 66.5586 | -0.0000 |
+| transmission_rod_arm_deg @ wheel_centre_z=-25 | deg | 54.7895 | 54.7895 | -0.0000 |
+| transmission_rod_arm_deg @ wheel_centre_z=+25 | deg | 64.0153 | 64.0153 | 0.0000 |

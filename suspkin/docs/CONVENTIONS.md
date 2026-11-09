@@ -38,6 +38,10 @@ is the authority. When the two differ, s01 wins and this page is wrong.
   upright-fixed (locked) point that coincides with P at design.
 - Angles from vectors: always atan2, never acos or asin alone.
 - Caster, KPI, scrub and trail are projected angles and distances in the vehicle side and front elevations.
+- Transmission angle μ of a two-force link (tie rod / toe link, push/pullrod; D36): the mechanism-design
+  convention, 90° ideal and 0° (or 180°) toggle, μ = atan2(|ê·v_B|, |ê × v_B|) with ê the link direction and v_B
+  the velocity of the driven point, reported folded onto [0°, 90°]. Placard thresholds (DEFAULT): warning < 20°,
+  critical < 10°.
 
 ## Source frames supported by the hardpoint loader
 

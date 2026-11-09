@@ -9,12 +9,13 @@
     python -m suspkin cad-import file.step --map names.yaml --out corner.yaml [--previous old.yaml]
     python -m suspkin cad-export corner.yaml --out points.step [--csv points.csv]
     python -m suspkin export-tables corner.yaml --out dir/
+    python -m suspkin loads corner.yaml --cases cases.yaml --out loads.csv [--envelope-rows] [--json run.json]
 
 Exit codes: 0 success; 1 the input was rejected (hardpoint, import, problem or tolerance file; the problems are
 printed); 2 the sweep ran but at least one point did not solve (the CSV marks those rows with their status), or
 the design run did not converge to a feasible design meeting every target (the status is printed and the best
 design found is still written), or a tolerance travel point did not solve, or the clearance check found a clash,
-a pair below its required clearance or an unsolved grid point.
+a pair below its required clearance or an unsolved grid point, or a load case did not solve at some pose.
 """
 from __future__ import annotations
 
@@ -95,6 +96,14 @@ def _parser() -> argparse.ArgumentParser:
     ex.add_argument("--bump", nargs=2, type=float, default=(-30.0, 30.0), metavar=("MIN", "MAX"))
     ex.add_argument("--step", type=float, default=1.0, help="bump step, mm (default 1)")
     ex.add_argument("--deg", type=int, default=3, help="polynomial degree of the logger fits (default 3)")
+    lo = sub.add_parser("loads", help="quasi-static link and pickup loads per load case (s09), FEA CSV")
+    lo.add_argument("file", help="hardpoint YAML file (one axle)")
+    lo.add_argument("--cases", required=True, help="load-case YAML (schema suspkin.loadcases/1)")
+    lo.add_argument("--out", default="loads.csv", help="output CSV (default loads.csv)")
+    lo.add_argument("--idealisation", choices=("truss", "spherical_inline", "equal"), default="truss",
+                    help="wishbone / rocker mount split written for the pickups (s09; default truss)")
+    lo.add_argument("--envelope-rows", action="store_true", help="also write every envelope pose")
+    lo.add_argument("--json", help="also write the full run as JSON")
     return ap
 
 
@@ -166,6 +175,27 @@ def _export_tables(a: argparse.Namespace) -> int:
         print(f"{k} fit: residual max {fit.max_abs:.2e} mm over {fit.x_range[0]:.2f}..{fit.x_range[1]:.2f}")
     print(CIRCULARITY_WARNING)
     return 2 if res.n_failed else 0
+
+
+def _loads(a: argparse.Namespace) -> int:
+    import json
+
+    from suspkin.forces.cases import loads_csv, run_loads_file
+
+    run, meta = run_loads_file(a.file, a.cases, a.idealisation)
+    Path(a.out).write_text(loads_csv(run, a.envelope_rows, meta))
+    if a.json:
+        Path(a.json).write_text(json.dumps(run.to_dict(), allow_nan=False))
+    print(f"{len(run.results)} solved, {len(run.failed)} failed -> {a.out}")
+    for r in run.failed:
+        print(f"failed: {r.case} {r.corner} bump {r.bump_mm:g} rack {r.rack_mm:g}: {r.loads.status.value} "
+              f"{r.loads.message}")
+    for kind in ("tension", "compression"):
+        for e in sorted(run.envelope[kind].values(), key=lambda e: -e.value)[:3]:
+            if e.value > 0:
+                print(f"max {kind}: {e.item} {e.value:.0f} N ({e.case}, {e.corner}, bump {e.bump_mm:g}, "
+                      f"rack {e.rack_mm:g})")
+    return 2 if run.failed else 0
 
 
 def _design(a: argparse.Namespace) -> int:
@@ -278,14 +308,15 @@ def main(argv: list[str] | None = None) -> int:
     from suspkin.cad.link import CadMapError
     from suspkin.clearance.scene import EnvelopeError
     from suspkin.design.problem import DesignInputError
+    from suspkin.forces.cases import LoadCaseError
 
     a = _parser().parse_args(argv)
     cmds = {"sweep": _sweep, "import-xlsx": _import, "design": _design, "tolerance": _tolerance,
             "clearance": _clearance, "cad-import": _cad_import, "cad-export": _cad_export,
-            "export-tables": _export_tables}
+            "export-tables": _export_tables, "loads": _loads}
     try:
         return cmds[a.cmd](a)
-    except (HardpointError, DesignInputError, EnvelopeError, CadMapError) as exc:
+    except (HardpointError, DesignInputError, EnvelopeError, CadMapError, LoadCaseError) as exc:
         print(f"input error: {exc}")
         return 1
     except (ValueError, OSError) as exc:

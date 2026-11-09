@@ -8,6 +8,7 @@ the acceleration equation for the bump driver (s07). Nothing is differenced.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -19,6 +20,9 @@ from suspkin.solver.continuation import ContinuationOptions, SweepPoint
 from suspkin.solver.newton import NewtonOptions
 from suspkin.solver.velocity import factorise
 from suspkin.status import Status
+
+if TYPE_CHECKING:  # pragma: no cover
+    from suspkin.outputs.transmission import TransmissionConfig, TransmissionReport
 
 Arr = NDArray[np.float64]
 
@@ -72,6 +76,17 @@ class Pose:
         S = self.model.system
         A2 = S.velocity_state(self.qdd) if (column == "wheel_centre_z" and self.qdd is not None) else None
         return upright_twist(S.state(self.q), S.velocity_state(self.qd[column]), A2)
+
+    def transmission(self, config: "TransmissionConfig | None" = None) -> "TransmissionReport":
+        """Transmission angles of the steer link and rod at this pose and their placards (``outputs.transmission``,
+        DEFAULT thresholds when ``config`` is None). On a failed pose every angle is NaN and no placard is raised."""
+        from suspkin.outputs.transmission import TransmissionReport, transmission_angles
+
+        if not self.ok:
+            rep = transmission_angles(self.model, self.model.q0, self.model.p0, None, config)
+            nan = [type(a)(a.key, a.link, a.driven, a.point, float("nan"), a.motion) for a in rep.angles]
+            return TransmissionReport(nan, rep.config)
+        return transmission_angles(self.model, self.q, self.p, self.qd, config)
 
 
 def solve_pose(model: CornerModel, q_start: ArrayLike | None = None, options: NewtonOptions | None = None,

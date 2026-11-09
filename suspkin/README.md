@@ -6,7 +6,7 @@ equations are link lengths, rigid-body conditions and drivers. From the solved p
 outputs (camber, toe, caster, KPI, scrub, trail, contact points, half-track change, recession, damper length).
 The velocity solution gives exact derivatives with respect to travel.
 
-What it covers (phases 1a, 1b, 2 and 3):
+What it covers (phases 1a, 1b, 2, 3 and forces):
 
 - hardpoint files in YAML, with a validating loader (`suspkin.model.load_hardpoints`);
 - the point-coordinate corner of s06: double wishbone, pushrod or pullrod to a rocker, damper, and rack
@@ -29,13 +29,22 @@ What it covers (phases 1a, 1b, 2 and 3):
   distances, a bump × steer sweep with per-pair minimum, location and pose, and a `min_clearance` design
   constraint); the CAD link (`suspkin.cad`, optional OpenCascade: STEP import of named hardpoints with global
   placements, fits, unit handling, the ULM019 frame conversion, import checks and a diff; STEP and CSV export);
-  lap-sim and data-logger tables (`suspkin.export`). Study B with the assumed rim: `reports/ulm019_clearance_study_b.md`.
+  lap-sim and data-logger tables (`suspkin.export`). Study B with the assumed rim: `reports/ulm019_clearance_study_b.md`;
+- **forces, structural loads (s09):** quasi-static link loads from Lagrange multipliers at any solved pose
+  (`suspkin.forces`: tyre wrench at the contact patch with brake/drive torque reacted outboard or inboard, the
+  spring and rack locked as temporary constraints, tension-positive axial force in every link, ball-joint, rocker and
+  rack loads, chassis pickup vectors in the vehicle and CAD frames under the s09 mount idealisations, minimum-norm
+  multipliers with a warning for redundant models, an equilibrium self-check and s12 placards on every solve);
+  load cases with quasi-static weight transfer from the Setup sheet (`suspkin.forces.cases`), the load envelope and
+  an FEA CSV; the force-based roll centre, jacking, a Morse & Starkey half-vehicle and Gerrard's closed forms
+  (`suspkin.forces.rollcentre`). ULM019 loads: `reports/ulm019_loads.md` (team-estimate inputs).
 
 The hardpoint YAML is the single source of truth: the solver never reads CAD.
 
 `docs/build_notes_phase1a.md`, `docs/build_notes_phase1b.md`, `docs/build_notes_phase2.md` and
-`docs/build_notes_phase3.md` describe the API and the remaining gaps; `docs/design_format.md` the design-problem and
-tolerance file formats, `docs/clearance_format.md` the clearance envelope, `docs/cad_link.md` the CAD link (and what
+`docs/build_notes_phase3.md` and `docs/build_notes_forces.md` describe the API and the remaining gaps;
+`docs/design_format.md` the design-problem and tolerance file formats, `docs/loads_format.md` the load-case file and
+the loads CSV, `docs/clearance_format.md` the clearance envelope, `docs/cad_link.md` the CAD link (and what
 the team must provide to import the real ULM019 STEP files).
 
 ## Install
@@ -92,6 +101,24 @@ python -m suspkin cad-import points.step --map names.yaml --out corner.yaml --pr
 python -m suspkin export-tables data/ulm019_front.yaml --out tables/      # lap-sim and logger CSVs
 python scripts/ulm019_clearance_study_b.py   # regenerates reports/ulm019_clearance_study_b.md (about 1 min)
 python scripts/phase3_gate_summary.py        # the phase-3 exit-gate numbers
+python -m suspkin loads data/ulm019_front.yaml --cases studies/ulm019_loads.yaml --out front_loads.csv
+python scripts/ulm019_loads_report.py        # regenerates reports/ulm019_loads.md and reports/ulm019_loads/*.csv
+python scripts/forces_gate_summary.py        # the forces gate numbers (Blundell 4.10 ADAMS loads etc.)
+```
+
+```python
+from suspkin.model import load_hardpoints, build_corner
+from suspkin.outputs.pose import solve_pose
+from suspkin.forces import corner_loads, PatchLoad, CadFrame
+
+hf = load_hardpoints("data/ulm019_front.yaml")
+model = build_corner(hf.corners["FL"])
+pose = solve_pose(model, wheel_centre_z=10.0, rack_travel=-5.0)
+r = corner_loads(model, pose.q, PatchLoad(force=(-2000.0, 800.0, 1500.0), fx_brake=-2000.0),
+                 cad=CadFrame.from_file(hf))
+print(r.status, r.placards, r.member("pushrod").axial_N)        # N, tension +
+print(r.pickup("LF").force_N, r.pickup("LF").force_cad_N)       # force on the chassis, vehicle and Creo frames
+r.to_dict()                                                     # JSON-ready
 ```
 
 ```python
@@ -131,7 +158,7 @@ Exported logger channels carry this warning, and it applies to any use of them: 
 this MR is not independent evidence for validating this model (circularity; see the s11 validation section).
 
 - Hardpoint file format: `docs/hardpoint_format.md`; design and tolerance files: `docs/design_format.md`;
-  clearance envelope: `docs/clearance_format.md`; CAD link: `docs/cad_link.md`
+  clearance envelope: `docs/clearance_format.md`; CAD link: `docs/cad_link.md`; load cases: `docs/loads_format.md`
 - API and status: `docs/build_notes_phase1a.md`, `docs/build_notes_phase1b.md`, `docs/build_notes_phase2.md`,
-  `docs/build_notes_phase3.md`
+  `docs/build_notes_phase3.md`, `docs/build_notes_forces.md`
 - Changes: `CHANGELOG.md`

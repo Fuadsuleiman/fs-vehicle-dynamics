@@ -19,6 +19,9 @@ Schema ``suspkin.design/1`` (see ``docs/design_format.md``)::
       - {type: link_length, points: [TRO, TRI], min: 300, max: 420}
       - {type: min_distance, points: [PI, DC], min: 20}
       - {type: toggle, rack: 30, min_angle_deg: 10}                     # tie rod clear of toggle at ±30 mm
+        # measure: kingpin (default, D24 geometric angle) or transmission (the velocity-based angle of the s12
+        # transmission-angle placard, outputs.transmission); min_angle_deg defaults to the critical placard
+        # threshold (10° DEFAULT)
       - {type: output, output: motion_ratio, travel: {...}, min: 0.9, max: 1.2}
       - {type: assembly, travel: {wheel_centre_z: {range: [-30, 30], step: 5}}}
       - {type: min_clearance, envelope: env.yaml, pairs: [tie_rod~rim], min: 5, travel: {rack_travel: [-25, 25]}}
@@ -39,7 +42,15 @@ import numpy as np
 import yaml
 
 from suspkin.model.hardpoints import CornerHardpoints, HardpointFile, load_hardpoints
+from suspkin.outputs.transmission import transmission_config
 from suspkin.sensitivity.hardpoints import OUTPUT_UNITS, OUTPUTS, Coord, OutputFn, coord_label
+
+#: Toggle-constraint measures: the D24 kingpin-axis angle (default, as the committed design studies) or the
+#: velocity-based transmission angle of the s12 placard (D36). Both are 0 at toggle; on ULM019 they agree to 0.1°
+#: from straight ahead to the left-lock toggle (tests) and to about 1° on the other lock, with equally accurate
+#: hardpoint gradients. The default stays 'kingpin' because the optimiser path changes with the measure (one
+#: rank-deficient test problem stops short of the KKT test with 'transmission').
+TOGGLE_MEASURES = {"transmission": "transmission_steer_link_deg", "kingpin": "tie_rod_toggle_angle_deg"}
 
 SCHEMA = "suspkin.design/1"
 
@@ -374,7 +385,7 @@ def problem_from_dict(doc: Any, base_dir: str | Path = ".", source: str = "<dict
             raise DesignInputError(f"fixed: {ref} is also a design variable")
     outputs: dict[str, OutputFn] = dict(OUTPUTS)
     targets, specs = _targets(doc, hf, hp, drivers, vehicle, outputs, base_dir)
-    ocons, gcons, assembly = _constraints(doc, hp, drivers, vehicle, outputs, rack, base_dir)
+    ocons, gcons, assembly = _constraints(doc, hp, drivers, vehicle, outputs, rack, base_dir, hf.vehicle)
     opts = {"multistart": 0, "seed": 1, "method": "auto", "regularisation": "auto", "max_iter": 200}
     opts.update(doc.get("options") or {})
     return DesignProblem(name=str(doc.get("name", Path(source).stem)), path=source, hardpoint_file=hf, corner=hp,
@@ -489,7 +500,8 @@ def _clearance_constraints(e: Mapping[str, Any], hp: CornerHardpoints, drivers: 
 
 
 def _constraints(doc: Mapping[str, Any], hp: CornerHardpoints, drivers: Sequence[str],
-                 vehicle: Mapping[str, float], outputs: dict[str, OutputFn], rack: bool, base_dir: Path = Path(".")
+                 vehicle: Mapping[str, float], outputs: dict[str, OutputFn], rack: bool, base_dir: Path = Path("."),
+                 hp_vehicle: Mapping[str, Any] | None = None
                  ) -> tuple[list[OutputConstraint], list[GeometricConstraint], list[TravelKey]]:
     ocons: list[OutputConstraint] = []
     gcons: list[GeometricConstraint] = []
@@ -516,11 +528,20 @@ def _constraints(doc: Mapping[str, Any], hp: CornerHardpoints, drivers: Sequence
             if not rack:
                 raise DesignInputError(f"{where}: toggle needs a corner with a rack")
             s = float(e.get("rack", 30.0))
-            lim = float(e.get("min_angle_deg", 10.0))
+            measure = str(e.get("measure", "kingpin"))
+            if measure not in TOGGLE_MEASURES:
+                raise DesignInputError(f"{where}: measure must be one of {sorted(TOGGLE_MEASURES)}")
+            out_name = TOGGLE_MEASURES[measure]
+            try:
+                crit = transmission_config(doc.get("options") if isinstance(doc.get("options"), Mapping) else None,
+                                           hp_vehicle).critical_deg
+            except ValueError as exc:
+                raise DesignInputError(f"{where}: {exc}") from exc
+            lim = float(e.get("min_angle_deg", crit))
             base = {} if e.get("heave") is None else {"wheel_centre_z": float(e["heave"])}
             for r in (s, -s):
                 key = travel_key({**base, "rack_travel": r})
-                q = Quantity(f"tie_rod_toggle_angle_deg @ {travel_label(key)}", [(key, "tie_rod_toggle_angle_deg")],
+                q = Quantity(f"{out_name} @ {travel_label(key)}", [(key, out_name)],
                              None, "deg", ramp=bool(e.get("ramp", True)))
                 ocons.append(OutputConstraint(q, lim, None, float(e.get("scale", 1.0)),
                                               str(e.get("name", f"toggle margin @ rack {r:+g}"))))

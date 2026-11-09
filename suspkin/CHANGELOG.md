@@ -2,6 +2,51 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
+## Unreleased (2026-11-09): transmission-angle placard (review_forces #4)
+
+- **[output definition]** `suspkin.outputs.transmission`: transmission angle μ (deg, mechanism-design convention,
+  90° ideal, 0° toggle, folded onto [0°, 90°]) of the tie rod / toe link against the steering arm and of the
+  push/pullrod against the rocker and against its arm, from the velocity solution (D36). `TransmissionConfig`
+  thresholds, DEFAULT warning < 20° and critical < 10°, set from a loads cases file `placards` block, design
+  `options`, or the hardpoint `vehicle` block. Placards TRANSMISSION_WARNING / TRANSMISSION_CRITICAL.
+- `Pose.transmission()`; sweep channels `transmission_steer_link_deg`, `transmission_rod_rocker_deg`,
+  `transmission_rod_arm_deg` and 'D' placards; `sensitivity.OUTPUTS` entries of the same names.
+- `corner_loads(..., transmission=)`: `CornerLoads.transmission_deg`, `near_toggle` (critical angle at the pose:
+  every load of the result is flagged, NEAR_TOGGLE warning); envelope entries carry `near_toggle`; loads CSV columns
+  `transmission_min_deg`, `near_toggle`.
+- Design: the `toggle` constraint can use the same angle (`measure: transmission`; default `kingpin`, D24, so the
+  committed studies are unchanged) with `min_angle_deg` defaulting to the critical threshold; the comparison table
+  lists the transmission angles and the report warns when the optimised design is below a threshold.
+
+## 0.5.0 (2026-11-09): forces (quasi-static loads for structural design)
+
+- `suspkin.forces`: `corner_loads(model, q, PatchLoad, side, reaction, arm_model, idealisation, bracket, cad)` builds
+  the 0-DOF s09 structure at a solved pose (spring/damper and rack locked as temporary constraints, wishbone legs and
+  rocker as pin-jointed trusses, pushrod or damper end on an arm braced by bracket members or, `bracket="plate"`,
+  attached by Form B) and solves Φ_qᵀλ = Q by minimum-norm least squares. `CornerLoads`: tension-positive axial
+  force of every member, ball-joint / rod-end / damper joint forces, rack force, rocker pivot resultant, chassis
+  pickup vectors in the vehicle and CAD frames under the truss, spherical + inline (ADAMS) and equal splits, per-body
+  equilibrium residuals, condition number, status (OK, SINGULAR_JACOBIAN, ACCURACY_LOST, INPUT_OUT_OF_RANGE) and
+  placards (LARGE_LOAD, SOFT/HARD_PLACARD, BRACKET_TRUSS, REDUNDANT_CONSTRAINTS with `NonUniqueLoadsWarning`);
+  `to_dict()`. Brake and drive torques reacted outboard (upright) or inboard (driveshaft); free-rolling Fx; unsprung
+  gravity and inertia at the wheel centre; right corners mirrored.
+- `suspkin.forces.cases` and `python -m suspkin loads corner.yaml --cases cases.yaml --out loads.csv`:
+  `suspkin.loadcases/1` files (`docs/loads_format.md`), vehicle data from the Setup sheet with sources, s05 weight
+  transfer, standard cases (static, 3 g bump, cornering, braking, acceleration, combined, pothole, kerb strike), the
+  deflected pose, the load envelope over cases × bump × rack with the governing case, FEA CSV with units and both
+  frames, progress callback.
+- `suspkin.forces.rollcentre`: scrub rate from link loads, the FBRC by the s09 3-D link-load route, the s03 moment
+  form and Dixon's closed form, jacking per wheel and axle, the Morse & Starkey half vehicle, Gerrard's eqs 5 (2mg),
+  12–15, 17, 20.
+- Gates: Blundell §4.10 static load case against the ADAMS column (worst 0.043 N) and TC-BLU-06 (0.01 N); virtual
+  work F_s = F·v_P/MR over travel (3.8e-15); equilibrium on random poses and wrenches (2.1e-14); multipliers against
+  re-solved virtual displacements (3.6e-10); kinematic-model cross-check of the tie-rod, pushrod, damper and rack
+  loads; redundancy warning; linearity; toggle and singular statuses; FBRC = KRC for a symmetric axle and the
+  divergence under load (Badiru); Gerrard TC-GER-01/03/04/06 and a Gerrard-matched corner
+  (`data/reference/gerrard_matched_corner.yaml`, `scripts/make_gerrard_matched_corner.py`).
+- `reports/ulm019_loads.md` and `reports/ulm019_loads/*.csv` from `scripts/ulm019_loads_report.py` and
+  `studies/ulm019_loads.yaml`; `scripts/forces_gate_summary.py`; `docs/build_notes_forces.md`; deviations D29–D34.
+
 ## 0.4.0 (2026-11-09): phase 3 (clearance, CAD link, exports)
 
 - `suspkin.clearance` and `python -m suspkin clearance`: `suspkin.envelope/1` files (link capsule diameters per

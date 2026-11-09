@@ -331,9 +331,33 @@ def standard_quantities(problem: DesignProblem) -> list[Quantity]:
         lim = float(problem.hardpoint_file.vehicle_value("max_rack_travel_mm") or 30.0)
         for r in (-lim, lim):
             k = travel_key({"rack_travel": r})
-            qs.append(Quantity(f"tie_rod_toggle_angle_deg @ {travel_label(k)}", [(k, "tie_rod_toggle_angle_deg")],
+            qs.append(Quantity(f"transmission_steer_link_deg @ {travel_label(k)}", [(k, "transmission_steer_link_deg")],
                                None, "deg"))
+    else:
+        qs.append(Quantity("transmission_steer_link_deg @ design", [((), "transmission_steer_link_deg")], None, "deg"))
+    if hp.topology.rod is not None:
+        for o in ("transmission_rod_rocker_deg", "transmission_rod_arm_deg"):
+            for z in (-25.0, 25.0):
+                k = travel_key({"wheel_centre_z": z})
+                qs.append(Quantity(f"{o} @ {travel_label(k)}", [(k, o)], None, "deg"))
     return qs
+
+
+def _transmission_warnings(problem: DesignProblem, outputs: list[tuple[str, str, float, float]]) -> list[str]:
+    """s12 transmission-angle placards on the design after optimisation (outputs.transmission thresholds from the
+    design ``options``, else the hardpoint file's vehicle block, else the DEFAULT 20° / 10°)."""
+    from suspkin.outputs.transmission import CRITICAL, WARNING, transmission_config
+
+    cfg = transmission_config(problem.options, problem.hardpoint_file.vehicle, source="configured")
+    out = []
+    for name, _, _, after in outputs:
+        if not name.startswith("transmission_"):
+            continue
+        lev = cfg.level(after)
+        if lev in ("critical", "warning"):
+            code = CRITICAL if lev == "critical" else WARNING
+            out.append(f"{code}: {name} = {after:.2f}° after the design ({cfg.label}; 0° = toggle)")
+    return out
 
 
 def _std_values(problem: DesignProblem, hp: CornerHardpoints, qs: list[Quantity]) -> list[float]:
@@ -385,6 +409,7 @@ def _tables(res: DesignResult, ev: DesignEvaluator, mults) -> None:  # noqa: ANN
     vb = _std_values(p, p.corner, qs)
     va = _std_values(p, after.hardpoints, qs) if after is not None else [math.nan] * len(qs)
     res.outputs = [(q.name, q.unit, x, y) for q, x, y in zip(qs, vb, va)]
+    res.warnings += _transmission_warnings(p, res.outputs)
 
 
 def _dist(hp: CornerHardpoints, pts: tuple[str, str]) -> float:

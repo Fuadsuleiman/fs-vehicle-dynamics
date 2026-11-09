@@ -1,0 +1,41 @@
+# ULM019 structural load cases (suspkin.loadcases/1). EVERY value here is an assumption for sizing, not a
+# measurement: the vehicle data come from the team's Setup sheet (team estimates: 380 kg with driver, CG 250 mm,
+# 45.3 % front from the estimated corner weights, 19.5 kg unsprung per corner, 61.29 N/mm springs front and
+# rear), the magnitudes below are engineering choices to be agreed by the team. Run:
+#   python -m suspkin loads data/ulm019_front.yaml --cases studies/ulm019_loads.yaml --out front_loads.csv
+schema: suspkin.loadcases/1
+axles:
+  front: ../data/ulm019_front.yaml
+  rear: ../data/ulm019_rear.yaml
+vehicle:
+  mass_kg: 380.0                 # Setup sheet: total mass with driver (team estimate)
+  cg_height_mm: 250.0            # Setup sheet: CG height (team estimate, ULM020 calculator)
+  front_weight_fraction: 0.453   # Setup sheet: front weight distribution 45.3 % (from estimated corner weights)
+  mu: 1.7                        # tyre-road friction for the limit check; team skid-pad model limit 1.73 g
+  pneumatic_trail_mm: 10.0       # aligning torque Mz = -t_p Fy; assumed, no tyre data (.tir) available
+  lateral_split: proportional    # tyre lateral force in proportion to vertical load (Gerrard)
+  longitudinal_split: proportional
+  brake_front_fraction: ideal    # no brake-bias data on the Setup sheet: brake force in proportion to axle load
+  drive_front_fraction: 0.0      # rear hub motors only
+  brake_reaction: {front: outboard, rear: outboard}   # calipers on the uprights
+  drive_reaction: {front: outboard, rear: outboard}   # hub motors: drive torque reacted on the upright
+  cla_m2: 0.0                    # Setup sheet: no aero data (CL·A = 0)
+defaults:
+  pose: deflected                # each case at the spring deflection under its own load (design = static ride)
+cases:
+  - {name: static_1g, description: "static, 1 g vertical"}
+  - {name: bump_3g, description: "3 g vertical bump, all wheels (the Setup sheet's Abaqus 3g case)", vertical_g: 3.0}
+  - {name: cornering, description: "steady cornering 1.6 g, left turn (right wheels outer)", ay_g: 1.6}
+  - {name: braking, description: "straight-line braking 1.6 g", ax_g: -1.6}
+  - {name: acceleration, description: "straight-line acceleration 1.0 g, rear hub motors", ax_g: 1.0}
+  - {name: brake_corner, description: "combined braking 1.1 g + cornering 1.1 g, left turn", ax_g: -1.1, ay_g: 1.1}
+  - {name: pothole, description: "pothole strike while braking, each wheel in turn: Fx -4.27, Fz 3.32 x static (Blundell Table 4.8 ratios)",
+     factors: {fx: -4.27, fz: 3.32}, fx_source: brake, pose: ride}   # impacts: at ride height + the envelope poses
+  - {name: kerb_strike, description: "kerb strike, each wheel in turn: Fy 2.49 x static inboard, Fz 1.11 x static (Blundell Table 4.8 ratios)",
+     factors: {fy: -2.49, fz: 1.11}, fx_source: free, pose: ride}
+placards:                        # transmission-angle placard (D36): the tool DEFAULTS, stated here; deg from toggle
+  transmission_angle_warning_deg: 20.0
+  transmission_angle_critical_deg: 10.0
+envelope:                        # every case is also solved at each of these poses (within the damper travel)
+  bump_mm: [-20, -10, 0, 10, 20, 30]
+  rack_mm: [-20, -10, 0, 10, 20]   # about the intended ~28 deg inner lock; the toggle (-27.9 mm) is studied separately
