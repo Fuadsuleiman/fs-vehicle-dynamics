@@ -48,7 +48,7 @@ def test_knapczyk_m1_compliance_a4_and_table2():
     assert np.abs(C - A4).max() < 1e-8
     assert np.linalg.matrix_rank(C, tol=1e-12 * np.abs(C).max()) == 1
     s = null_twist(np.asarray(KD["A2"]["J15"], float))
-    assert float(s @ s) / 1.0 > 0 and (np.outer(s, s) / C)[2, 2] == pytest.approx(2.03e5, rel=0.01)
+    assert (np.outer(s, s) / C)[2, 2] == pytest.approx(2.031e5, rel=2e-3)          # s09: 2.031e5 N/m
     assert np.abs(t - np.asarray(KD["table2"]["M1"])).max() < 1e-4
     sc = screw_from_twist(t, np.asarray(KD["A1"]["o_kc_mm"]) / 1e3)
     ref = KD["table3"]["M1"]
@@ -200,7 +200,7 @@ def test_unit_load_ranking_adds_up_exactly():
     spec2 = CompliantSpec(bracket_default=20_000.0)
     cc2, _ = _corner(spec=spec2)
     con2 = cc2.contributions(ld)
-    assert con2["bracket LR"] == pytest.approx(0.5 * con["bracket LR"], rel=0.05)
+    assert con2["bracket LR"] == pytest.approx(0.5 * con["bracket LR"], rel=1e-3)    # 6e-5 off: the hold row
 
 
 def test_spec_from_dict_and_errors():
