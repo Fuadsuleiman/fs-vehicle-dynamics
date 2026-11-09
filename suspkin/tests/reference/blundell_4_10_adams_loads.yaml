@@ -1,0 +1,39 @@
+# Blundell & Harty (2004) Case Study 5, sec. 4.10.4, Table 4.14: MSC.ADAMS column (N), 10 kN vertical at the
+# contact patch P, strut locked, gravity ignored. Copied from the theory notes
+# (notes/blundell_pdfcheck_p181-360.md, B5: "Table 4.14 ADAMS column (N)"), checked there against the PDF.
+# Naming: F_XYZ = force at point X on body Y from body Z; bodies 1 ground, 2 lower arm, 3 upper arm, 4 knuckle,
+# 5 tie rod, 7 strut. Mount idealisation: spherical at A and E, inline at B and F (Blundell Fig 4.74 (d)).
+# ADAMS prints about 6 significant figures; the exact solve differs from it by at most 0.043 N (F_C37z).
+source: "Blundell & Harty (2004) Table 4.14, ADAMS column, PDF p.234; theory notes blundell_pdfcheck_p181-360.md B5"
+load_N: [0.0, 0.0, 10000.0]
+adams:
+  F_A31: [645.173, 2006.950, 3412.360]
+  F_B31: [-204.112, 3022.800, 3353.270]
+  F_C37: [116.421, -349.263, -16919.800]
+  F_D34: [-557.482, -4680.490, 10154.200]
+  F_E21: [-557.482, -1453.910, 47.582]
+  F_F21: [0.0, -2787.020, 91.212]
+  F_G24: [557.482, 4240.930, -138.794]
+  F_H54: [0.0, 439.554, -15.423]
+# s09 test case (point-coordinate solve of the same case, truss idealisation and member loads)
+s09_truss:
+  F_A31: [5207.185, 2006.948, 3690.047]
+  F_B31: [-4766.123, 3022.800, 3075.578]
+  F_E21: [607.999, -1453.911, 47.583]
+  F_F21: [-1165.481, -2787.021, 91.212]
+s09_members_N:
+  N_GE: 1576.637
+  N_GF: 3022.276
+  N_CA: 24332.415
+  N_CB: 24210.614
+  N_DA: -22746.888
+  N_DB: -23996.507
+  N_CD: 38424.057
+  N_CI: -16923.847
+  N_HJ: 439.824
+s09_lateral_1000N:
+  strut_compression_N: 54.733
+  motion_ratio: 0.590882
+  scrub_rate: 0.032341
+  jacking_N: -32.341
+  frc_height_mm: 21.93
