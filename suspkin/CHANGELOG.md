@@ -14,9 +14,9 @@ Dated, newest first. Changes to an output definition are flagged **[output defin
 - `corner_loads(..., transmission=)`: `CornerLoads.transmission_deg`, `near_toggle` (critical angle at the pose:
   every load of the result is flagged, NEAR_TOGGLE warning); envelope entries carry `near_toggle`; loads CSV columns
   `transmission_min_deg`, `near_toggle`.
-- Design: the `toggle` constraint uses the same angle by default (`measure: transmission`; `kingpin` keeps D24) with
-  `min_angle_deg` defaulting to the critical threshold; the comparison table lists the transmission angles and the
-  report warns when the optimised design is below a threshold.
+- Design: the `toggle` constraint can use the same angle (`measure: transmission`; default `kingpin`, D24, so the
+  committed studies are unchanged) with `min_angle_deg` defaulting to the critical threshold; the comparison table
+  lists the transmission angles and the report warns when the optimised design is below a threshold.
 
 ## 0.5.0 (2026-11-09): forces (quasi-static loads for structural design)
 

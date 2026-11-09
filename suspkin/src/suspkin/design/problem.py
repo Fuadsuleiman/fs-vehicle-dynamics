@@ -19,8 +19,9 @@ Schema ``suspkin.design/1`` (see ``docs/design_format.md``)::
       - {type: link_length, points: [TRO, TRI], min: 300, max: 420}
       - {type: min_distance, points: [PI, DC], min: 20}
       - {type: toggle, rack: 30, min_angle_deg: 10}                     # tie rod clear of toggle at ±30 mm
-        # measure: transmission (default; the transmission angle of the s12 placard, outputs.transmission) or
-        # kingpin (D24 geometric angle); min_angle_deg defaults to the critical placard threshold (10° DEFAULT)
+        # measure: kingpin (default, D24 geometric angle) or transmission (the velocity-based angle of the s12
+        # transmission-angle placard, outputs.transmission); min_angle_deg defaults to the critical placard
+        # threshold (10° DEFAULT)
       - {type: output, output: motion_ratio, travel: {...}, min: 0.9, max: 1.2}
       - {type: assembly, travel: {wheel_centre_z: {range: [-30, 30], step: 5}}}
       - {type: min_clearance, envelope: env.yaml, pairs: [tie_rod~rim], min: 5, travel: {rack_travel: [-25, 25]}}
@@ -44,8 +45,11 @@ from suspkin.model.hardpoints import CornerHardpoints, HardpointFile, load_hardp
 from suspkin.outputs.transmission import transmission_config
 from suspkin.sensitivity.hardpoints import OUTPUT_UNITS, OUTPUTS, Coord, OutputFn, coord_label
 
-#: Toggle-constraint measures: the velocity-based transmission angle of the s12 placard (default) or the D24
-#: kingpin-axis angle. Both are 0 at toggle; they agree to 0.05° on ULM019 (tests).
+#: Toggle-constraint measures: the D24 kingpin-axis angle (default, as the committed design studies) or the
+#: velocity-based transmission angle of the s12 placard (D36). Both are 0 at toggle; on ULM019 they agree to 0.1°
+#: from straight ahead to the left-lock toggle (tests) and to about 1° on the other lock, with equally accurate
+#: hardpoint gradients. The default stays 'kingpin' because the optimiser path changes with the measure (one
+#: rank-deficient test problem stops short of the KKT test with 'transmission').
 TOGGLE_MEASURES = {"transmission": "transmission_steer_link_deg", "kingpin": "tie_rod_toggle_angle_deg"}
 
 SCHEMA = "suspkin.design/1"
@@ -524,7 +528,7 @@ def _constraints(doc: Mapping[str, Any], hp: CornerHardpoints, drivers: Sequence
             if not rack:
                 raise DesignInputError(f"{where}: toggle needs a corner with a rack")
             s = float(e.get("rack", 30.0))
-            measure = str(e.get("measure", "transmission"))
+            measure = str(e.get("measure", "kingpin"))
             if measure not in TOGGLE_MEASURES:
                 raise DesignInputError(f"{where}: measure must be one of {sorted(TOGGLE_MEASURES)}")
             out_name = TOGGLE_MEASURES[measure]

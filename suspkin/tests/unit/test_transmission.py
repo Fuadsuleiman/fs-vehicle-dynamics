@@ -229,19 +229,21 @@ def test_angles_nan_on_failed_pose(front):
     assert rep.placards == [] and all(math.isnan(a.angle_deg) for a in rep.angles)
 
 
-def test_design_toggle_constraint_uses_the_transmission_angle():
+def test_design_toggle_constraint_can_use_the_transmission_angle():
     from suspkin.design.problem import problem_from_dict
     from suspkin.sensitivity.hardpoints import OUTPUTS
 
     doc = {"schema": "suspkin.design/1", "hardpoints": FRONT, "corner": "FL",
            "variables": {"TRO": {"y": [-5, 5]}},
            "targets": [{"output": "toe_deg", "value": 0.0, "tolerance": 1.0}],
-           "constraints": [{"type": "toggle", "rack": 25}]}
+           "constraints": [{"type": "toggle", "rack": 25, "measure": "transmission"}]}
     p = problem_from_dict(doc)
     names = [c.quantity.name for c in p.output_constraints]
     assert names == ["transmission_steer_link_deg @ rack_travel=+25", "transmission_steer_link_deg @ rack_travel=-25"]
     assert all(c.lo == 10.0 for c in p.output_constraints)          # the critical DEFAULT
-    p2 = problem_from_dict({**doc, "constraints": [{"type": "toggle", "rack": 25, "measure": "kingpin"}],
+    with pytest.raises(Exception):
+        problem_from_dict({**doc, "constraints": [{"type": "toggle", "rack": 25, "measure": "nope"}]})
+    p2 = problem_from_dict({**doc, "constraints": [{"type": "toggle", "rack": 25}],
                             "options": {"transmission_angle_critical_deg": 15.0}})
     assert p2.output_constraints[0].quantity.name.startswith("tie_rod_toggle_angle_deg")
     assert p2.output_constraints[0].lo == 15.0
