@@ -24,12 +24,12 @@ static_1g,RL,rear,left,deflected,0.000,0.000,OK,,member,rocker_RD_RA1,RD-RA1,,11
 static_1g,RL,rear,left,deflected,0.000,0.000,OK,,member,rocker_RD_RA2,RD-RA2,,-0.215,,,,,,,,,,,,,rocker,
 static_1g,RL,rear,left,deflected,0.000,0.000,OK,,member,rocker_RD_PI,RD-PI,,-1359.032,,,,,,,,,,,,,rocker,
 static_1g,RL,rear,left,deflected,0.000,0.000,OK,,member,spring_damper,RD-DC,,-851.549,,,,,,,,,,,,,damper,
-static_1g,RL,rear,left,deflected,0.000,0.000,OK,,joint,lower_ball_joint,LBJ,,,-1569.830,532.740,118.470,-15.317,-209.693,12.029,,,,-209.693,12.029,-15.317,upright,lower_wishbone
-static_1g,RL,rear,left,deflected,0.000,0.000,OK,,joint,upper_ball_joint,UBJ,,,-1555.220,526.010,328.540,25.638,169.979,-841.623,,,,169.979,-841.623,25.638,upright,upper_wishbone
-static_1g,RL,rear,left,deflected,0.000,0.000,OK,,joint,toe_link_outer,TRO,,,-1634.950,525.980,328.310,-10.321,39.714,1.335,,,,39.714,1.335,-10.321,upright,toe_link
-static_1g,RL,rear,left,deflected,0.000,0.000,OK,,joint,pushrod_outer,PO,,,-1540.070,469.950,349.680,57.954,792.399,-1015.154,,,,792.399,-1015.154,57.954,upper_wishbone,pushrod
-static_1g,RL,rear,left,deflected,0.000,0.000,OK,,joint,pushrod_inner,PI,,,-1553.310,288.920,581.600,-57.954,-792.399,1015.154,,,,-792.399,1015.154,-57.954,rocker,pushrod
-static_1g,RL,rear,left,deflected,0.000,0.000,OK,,joint,spring_damper_lower,RD,,,-1555.250,239.470,615.490,-16.606,800.202,290.753,,,,800.202,290.753,-16.606,rocker,damper
+static_1g,RL,rear,left,deflected,0.000,0.000,OK,,joint,lower_ball_joint,LBJ,,,-1569.830,532.740,118.470,-15.317,-209.693,12.029,532.740,101.420,-1569.830,-209.693,12.029,-15.317,upright,lower_wishbone
+static_1g,RL,rear,left,deflected,0.000,0.000,OK,,joint,upper_ball_joint,UBJ,,,-1555.220,526.010,328.540,25.638,169.979,-841.623,526.010,311.490,-1555.220,169.979,-841.623,25.638,upright,upper_wishbone
+static_1g,RL,rear,left,deflected,0.000,0.000,OK,,joint,toe_link_outer,TRO,,,-1634.950,525.980,328.310,-10.321,39.714,1.335,525.980,311.260,-1634.950,39.714,1.335,-10.321,upright,toe_link
+static_1g,RL,rear,left,deflected,0.000,0.000,OK,,joint,pushrod_outer,PO,,,-1540.070,469.950,349.680,57.954,792.399,-1015.154,469.950,332.630,-1540.070,792.399,-1015.154,57.954,upper_wishbone,pushrod
+static_1g,RL,rear,left,deflected,0.000,0.000,OK,,joint,pushrod_inner,PI,,,-1553.310,288.920,581.600,-57.954,-792.399,1015.154,288.920,564.550,-1553.310,-792.399,1015.154,-57.954,rocker,pushrod
+static_1g,RL,rear,left,deflected,0.000,0.000,OK,,joint,spring_damper_lower,RD,,,-1555.250,239.470,615.490,-16.606,800.202,290.753,239.470,598.440,-1555.250,800.202,290.753,-16.606,rocker,damper
 static_1g,RL,rear,left,deflected,0.000,0.000,OK,,pickup,lower wishbone front pickup,LF,truss,,-1295.000,332.000,132.000,31.126,-22.735,1.532,332.000,114.950,-1295.000,-22.735,1.532,31.126,chassis,suspension
 static_1g,RL,rear,left,deflected,0.000,0.000,OK,,pickup,lower wishbone rear pickup,LR,truss,,-1554.000,300.000,132.050,-15.809,232.428,-13.562,300.000,115.000,-1554.000,232.428,-13.562,-15.809,chassis,suspension
 static_1g,RL,rear,left,deflected,0.000,0.000,OK,,pickup,upper wishbone front pickup,UF,truss,,-1295.000,345.000,301.050,113.219,43.374,-72.971,345.000,284.000,-1295.000,43.374,-72.971,113.219,chassis,suspension
@@ -53,12 +53,12 @@ static_1g,RR,rear,right,deflected,0.000,0.000,OK,,member,rocker_RD_RA1,RD-RA1,,1
 static_1g,RR,rear,right,deflected,0.000,0.000,OK,,member,rocker_RD_RA2,RD-RA2,,-0.215,,,,,,,,,,,,,rocker,
 static_1g,RR,rear,right,deflected,0.000,0.000,OK,,member,rocker_RD_PI,RD-PI,,-1359.032,,,,,,,,,,,,,rocker,
 static_1g,RR,rear,right,deflected,0.000,0.000,OK,,member,spring_damper,RD-DC,,-851.549,,,,,,,,,,,,,damper,
-static_1g,RR,rear,right,deflected,0.000,0.000,OK,,joint,lower_ball_joint,LBJ,,,-1569.830,-532.740,118.470,-15.317,209.693,12.029,,,,209.693,12.029,-15.317,upright,lower_wishbone
-static_1g,RR,rear,right,deflected,0.000,0.000,OK,,joint,upper_ball_joint,UBJ,,,-1555.220,-526.010,328.540,25.638,-169.979,-841.623,,,,-169.979,-841.623,25.638,upright,upper_wishbone
-static_1g,RR,rear,right,deflected,0.000,0.000,OK,,joint,toe_link_outer,TRO,,,-1634.950,-525.980,328.310,-10.321,-39.714,1.335,,,,-39.714,1.335,-10.321,upright,toe_link
-static_1g,RR,rear,right,deflected,0.000,0.000,OK,,joint,pushrod_outer,PO,,,-1540.070,-469.950,349.680,57.954,-792.399,-1015.154,,,,-792.399,-1015.154,57.954,upper_wishbone,pushrod
-static_1g,RR,rear,right,deflected,0.000,0.000,OK,,joint,pushrod_inner,PI,,,-1553.310,-288.920,581.600,-57.954,792.399,1015.154,,,,792.399,1015.154,-57.954,rocker,pushrod
-static_1g,RR,rear,right,deflected,0.000,0.000,OK,,joint,spring_damper_lower,RD,,,-1555.250,-239.470,615.490,-16.606,-800.202,290.753,,,,-800.202,290.753,-16.606,rocker,damper
+static_1g,RR,rear,right,deflected,0.000,0.000,OK,,joint,lower_ball_joint,LBJ,,,-1569.830,-532.740,118.470,-15.317,209.693,12.029,-532.740,101.420,-1569.830,209.693,12.029,-15.317,upright,lower_wishbone
+static_1g,RR,rear,right,deflected,0.000,0.000,OK,,joint,upper_ball_joint,UBJ,,,-1555.220,-526.010,328.540,25.638,-169.979,-841.623,-526.010,311.490,-1555.220,-169.979,-841.623,25.638,upright,upper_wishbone
+static_1g,RR,rear,right,deflected,0.000,0.000,OK,,joint,toe_link_outer,TRO,,,-1634.950,-525.980,328.310,-10.321,-39.714,1.335,-525.980,311.260,-1634.950,-39.714,1.335,-10.321,upright,toe_link
+static_1g,RR,rear,right,deflected,0.000,0.000,OK,,joint,pushrod_outer,PO,,,-1540.070,-469.950,349.680,57.954,-792.399,-1015.154,-469.950,332.630,-1540.070,-792.399,-1015.154,57.954,upper_wishbone,pushrod
+static_1g,RR,rear,right,deflected,0.000,0.000,OK,,joint,pushrod_inner,PI,,,-1553.310,-288.920,581.600,-57.954,792.399,1015.154,-288.920,564.550,-1553.310,792.399,1015.154,-57.954,rocker,pushrod
+static_1g,RR,rear,right,deflected,0.000,0.000,OK,,joint,spring_damper_lower,RD,,,-1555.250,-239.470,615.490,-16.606,-800.202,290.753,-239.470,598.440,-1555.250,-800.202,290.753,-16.606,rocker,damper
 static_1g,RR,rear,right,deflected,0.000,0.000,OK,,pickup,lower wishbone front pickup,LF,truss,,-1295.000,-332.000,132.000,31.126,22.735,1.532,-332.000,114.950,-1295.000,22.735,1.532,31.126,chassis,suspension
 static_1g,RR,rear,right,deflected,0.000,0.000,OK,,pickup,lower wishbone rear pickup,LR,truss,,-1554.000,-300.000,132.050,-15.809,-232.428,-13.562,-300.000,115.000,-1554.000,-232.428,-13.562,-15.809,chassis,suspension
 static_1g,RR,rear,right,deflected,0.000,0.000,OK,,pickup,upper wishbone front pickup,UF,truss,,-1295.000,-345.000,301.050,113.219,-43.374,-72.971,-345.000,284.000,-1295.000,-43.374,-72.971,113.219,chassis,suspension
@@ -82,12 +82,12 @@ bump_3g,RL,rear,left,deflected,26.401,0.000,OK,,member,rocker_RD_RA1,RD-RA1,,180
 bump_3g,RL,rear,left,deflected,26.401,0.000,OK,,member,rocker_RD_RA2,RD-RA2,,-0.637,,,,,,,,,,,,,rocker,
 bump_3g,RL,rear,left,deflected,26.401,0.000,OK,,member,rocker_RD_PI,RD-PI,,-3605.197,,,,,,,,,,,,,rocker,
 bump_3g,RL,rear,left,deflected,26.401,0.000,OK,,member,spring_damper,RD-DC,,-2470.563,,,,,,,,,,,,,damper,
-bump_3g,RL,rear,left,deflected,26.401,0.000,OK,,joint,lower_ball_joint,LBJ,,,-1569.832,532.795,144.654,-36.187,-679.061,-36.203,,,,-679.061,-36.203,-36.187,upright,lower_wishbone
-bump_3g,RL,rear,left,deflected,26.401,0.000,OK,,joint,upper_ball_joint,UBJ,,,-1552.910,523.509,354.453,73.550,530.489,-2472.228,,,,530.489,-2472.228,73.550,upright,upper_wishbone
-bump_3g,RL,rear,left,deflected,26.401,0.000,OK,,joint,toe_link_outer,TRO,,,-1632.636,523.994,355.123,-37.363,148.572,23.656,,,,148.572,23.656,-37.363,upright,toe_link
-bump_3g,RL,rear,left,deflected,26.401,0.000,OK,,joint,pushrod_outer,PO,,,-1538.036,465.162,368.366,200.174,2385.445,-2823.558,,,,2385.445,-2823.558,200.174,upper_wishbone,pushrod
-bump_3g,RL,rear,left,deflected,26.401,0.000,OK,,joint,pushrod_inner,PI,,,-1553.961,275.379,593.005,-200.174,-2385.445,2823.558,,,,-2385.445,2823.558,-200.174,rocker,pushrod
-bump_3g,RL,rear,left,deflected,26.401,0.000,OK,,joint,spring_damper_lower,RD,,,-1554.494,216.117,602.245,-44.261,2345.480,774.882,,,,2345.480,774.882,-44.261,rocker,damper
+bump_3g,RL,rear,left,deflected,26.401,0.000,OK,,joint,lower_ball_joint,LBJ,,,-1569.832,532.795,144.654,-36.187,-679.061,-36.203,532.795,127.604,-1569.832,-679.061,-36.203,-36.187,upright,lower_wishbone
+bump_3g,RL,rear,left,deflected,26.401,0.000,OK,,joint,upper_ball_joint,UBJ,,,-1552.910,523.509,354.453,73.550,530.489,-2472.228,523.509,337.403,-1552.910,530.489,-2472.228,73.550,upright,upper_wishbone
+bump_3g,RL,rear,left,deflected,26.401,0.000,OK,,joint,toe_link_outer,TRO,,,-1632.636,523.994,355.123,-37.363,148.572,23.656,523.994,338.073,-1632.636,148.572,23.656,-37.363,upright,toe_link
+bump_3g,RL,rear,left,deflected,26.401,0.000,OK,,joint,pushrod_outer,PO,,,-1538.036,465.162,368.366,200.174,2385.445,-2823.558,465.162,351.316,-1538.036,2385.445,-2823.558,200.174,upper_wishbone,pushrod
+bump_3g,RL,rear,left,deflected,26.401,0.000,OK,,joint,pushrod_inner,PI,,,-1553.961,275.379,593.005,-200.174,-2385.445,2823.558,275.379,575.955,-1553.961,-2385.445,2823.558,-200.174,rocker,pushrod
+bump_3g,RL,rear,left,deflected,26.401,0.000,OK,,joint,spring_damper_lower,RD,,,-1554.494,216.117,602.245,-44.261,2345.480,774.882,216.117,585.195,-1554.494,2345.480,774.882,-44.261,rocker,damper
 bump_3g,RL,rear,left,deflected,26.401,0.000,OK,,pickup,lower wishbone front pickup,LF,truss,,-1295.000,332.000,132.000,86.674,-63.325,-3.991,332.000,114.950,-1295.000,-63.325,-3.991,86.674,chassis,suspension
 bump_3g,RL,rear,left,deflected,26.401,0.000,OK,,pickup,lower wishbone rear pickup,LR,truss,,-1554.000,300.000,132.050,-50.488,742.386,40.194,300.000,115.000,-1554.000,742.386,40.194,-50.488,chassis,suspension
 bump_3g,RL,rear,left,deflected,26.401,0.000,OK,,pickup,upper wishbone front pickup,UF,truss,,-1295.000,345.000,301.050,382.398,134.227,-220.249,345.000,284.000,-1295.000,134.227,-220.249,382.398,chassis,suspension
@@ -111,12 +111,12 @@ bump_3g,RR,rear,right,deflected,26.401,0.000,OK,,member,rocker_RD_RA1,RD-RA1,,18
 bump_3g,RR,rear,right,deflected,26.401,0.000,OK,,member,rocker_RD_RA2,RD-RA2,,-0.637,,,,,,,,,,,,,rocker,
 bump_3g,RR,rear,right,deflected,26.401,0.000,OK,,member,rocker_RD_PI,RD-PI,,-3605.197,,,,,,,,,,,,,rocker,
 bump_3g,RR,rear,right,deflected,26.401,0.000,OK,,member,spring_damper,RD-DC,,-2470.563,,,,,,,,,,,,,damper,
-bump_3g,RR,rear,right,deflected,26.401,0.000,OK,,joint,lower_ball_joint,LBJ,,,-1569.832,-532.795,144.654,-36.187,679.061,-36.203,,,,679.061,-36.203,-36.187,upright,lower_wishbone
-bump_3g,RR,rear,right,deflected,26.401,0.000,OK,,joint,upper_ball_joint,UBJ,,,-1552.910,-523.509,354.453,73.550,-530.489,-2472.228,,,,-530.489,-2472.228,73.550,upright,upper_wishbone
-bump_3g,RR,rear,right,deflected,26.401,0.000,OK,,joint,toe_link_outer,TRO,,,-1632.636,-523.994,355.123,-37.363,-148.572,23.656,,,,-148.572,23.656,-37.363,upright,toe_link
-bump_3g,RR,rear,right,deflected,26.401,0.000,OK,,joint,pushrod_outer,PO,,,-1538.036,-465.162,368.366,200.174,-2385.445,-2823.558,,,,-2385.445,-2823.558,200.174,upper_wishbone,pushrod
-bump_3g,RR,rear,right,deflected,26.401,0.000,OK,,joint,pushrod_inner,PI,,,-1553.961,-275.379,593.005,-200.174,2385.445,2823.558,,,,2385.445,2823.558,-200.174,rocker,pushrod
-bump_3g,RR,rear,right,deflected,26.401,0.000,OK,,joint,spring_damper_lower,RD,,,-1554.494,-216.117,602.245,-44.261,-2345.480,774.882,,,,-2345.480,774.882,-44.261,rocker,damper
+bump_3g,RR,rear,right,deflected,26.401,0.000,OK,,joint,lower_ball_joint,LBJ,,,-1569.832,-532.795,144.654,-36.187,679.061,-36.203,-532.795,127.604,-1569.832,679.061,-36.203,-36.187,upright,lower_wishbone
+bump_3g,RR,rear,right,deflected,26.401,0.000,OK,,joint,upper_ball_joint,UBJ,,,-1552.910,-523.509,354.453,73.550,-530.489,-2472.228,-523.509,337.403,-1552.910,-530.489,-2472.228,73.550,upright,upper_wishbone
+bump_3g,RR,rear,right,deflected,26.401,0.000,OK,,joint,toe_link_outer,TRO,,,-1632.636,-523.994,355.123,-37.363,-148.572,23.656,-523.994,338.073,-1632.636,-148.572,23.656,-37.363,upright,toe_link
+bump_3g,RR,rear,right,deflected,26.401,0.000,OK,,joint,pushrod_outer,PO,,,-1538.036,-465.162,368.366,200.174,-2385.445,-2823.558,-465.162,351.316,-1538.036,-2385.445,-2823.558,200.174,upper_wishbone,pushrod
+bump_3g,RR,rear,right,deflected,26.401,0.000,OK,,joint,pushrod_inner,PI,,,-1553.961,-275.379,593.005,-200.174,2385.445,2823.558,-275.379,575.955,-1553.961,2385.445,2823.558,-200.174,rocker,pushrod
+bump_3g,RR,rear,right,deflected,26.401,0.000,OK,,joint,spring_damper_lower,RD,,,-1554.494,-216.117,602.245,-44.261,-2345.480,774.882,-216.117,585.195,-1554.494,-2345.480,774.882,-44.261,rocker,damper
 bump_3g,RR,rear,right,deflected,26.401,0.000,OK,,pickup,lower wishbone front pickup,LF,truss,,-1295.000,-332.000,132.000,86.674,63.325,-3.991,-332.000,114.950,-1295.000,63.325,-3.991,86.674,chassis,suspension
 bump_3g,RR,rear,right,deflected,26.401,0.000,OK,,pickup,lower wishbone rear pickup,LR,truss,,-1554.000,-300.000,132.050,-50.488,-742.386,40.194,-300.000,115.000,-1554.000,-742.386,40.194,-50.488,chassis,suspension
 bump_3g,RR,rear,right,deflected,26.401,0.000,OK,,pickup,upper wishbone front pickup,UF,truss,,-1295.000,-345.000,301.050,382.398,-134.227,-220.249,-345.000,284.000,-1295.000,-134.227,-220.249,382.398,chassis,suspension
@@ -140,12 +140,12 @@ cornering,RL,rear,left,deflected,-9.581,0.000,OK,,member,rocker_RD_RA1,RD-RA1,,4
 cornering,RL,rear,left,deflected,-9.581,0.000,OK,,member,rocker_RD_RA2,RD-RA2,,-0.069,,,,,,,,,,,,,rocker,
 cornering,RL,rear,left,deflected,-9.581,0.000,OK,,member,rocker_RD_PI,RD-PI,,-446.720,,,,,,,,,,,,,rocker,
 cornering,RL,rear,left,deflected,-9.581,0.000,OK,,member,spring_damper,RD-DC,,-285.330,,,,,,,,,,,,,damper,
-cornering,RL,rear,left,deflected,-9.581,0.000,OK,,joint,lower_ball_joint,LBJ,,,-1569.740,531.996,108.966,1.237,-888.105,87.661,,,,-888.105,87.661,1.237,upright,lower_wishbone
-cornering,RL,rear,left,deflected,-9.581,0.000,OK,,joint,upper_ball_joint,UBJ,,,-1555.962,526.127,319.118,23.298,481.170,-282.710,,,,481.170,-282.710,23.298,upright,upper_wishbone
-cornering,RL,rear,left,deflected,-9.581,0.000,OK,,joint,toe_link_outer,TRO,,,-1635.690,525.894,318.566,-24.535,93.142,-1.071,,,,93.142,-1.071,-24.535,upright,toe_link
-cornering,RL,rear,left,deflected,-9.581,0.000,OK,,joint,pushrod_outer,PO,,,-1540.745,471.109,342.794,17.880,260.659,-340.464,,,,260.659,-340.464,17.880,upper_wishbone,pushrod
-cornering,RL,rear,left,deflected,-9.581,0.000,OK,,joint,pushrod_inner,PI,,,-1553.015,292.235,576.434,-17.880,-260.659,340.464,,,,-260.659,340.464,-17.880,rocker,pushrod
-cornering,RL,rear,left,deflected,-9.581,0.000,OK,,joint,spring_damper_lower,RD,,,-1555.364,248.569,617.487,-5.464,268.760,95.664,,,,268.760,95.664,-5.464,rocker,damper
+cornering,RL,rear,left,deflected,-9.581,0.000,OK,,joint,lower_ball_joint,LBJ,,,-1569.740,531.996,108.966,1.237,-888.105,87.661,531.996,91.916,-1569.740,-888.105,87.661,1.237,upright,lower_wishbone
+cornering,RL,rear,left,deflected,-9.581,0.000,OK,,joint,upper_ball_joint,UBJ,,,-1555.962,526.127,319.118,23.298,481.170,-282.710,526.127,302.068,-1555.962,481.170,-282.710,23.298,upright,upper_wishbone
+cornering,RL,rear,left,deflected,-9.581,0.000,OK,,joint,toe_link_outer,TRO,,,-1635.690,525.894,318.566,-24.535,93.142,-1.071,525.894,301.516,-1635.690,93.142,-1.071,-24.535,upright,toe_link
+cornering,RL,rear,left,deflected,-9.581,0.000,OK,,joint,pushrod_outer,PO,,,-1540.745,471.109,342.794,17.880,260.659,-340.464,471.109,325.744,-1540.745,260.659,-340.464,17.880,upper_wishbone,pushrod
+cornering,RL,rear,left,deflected,-9.581,0.000,OK,,joint,pushrod_inner,PI,,,-1553.015,292.235,576.434,-17.880,-260.659,340.464,292.235,559.384,-1553.015,-260.659,340.464,-17.880,rocker,pushrod
+cornering,RL,rear,left,deflected,-9.581,0.000,OK,,joint,spring_damper_lower,RD,,,-1555.364,248.569,617.487,-5.464,268.760,95.664,248.569,600.437,-1555.364,268.760,95.664,-5.464,rocker,damper
 cornering,RL,rear,left,deflected,-9.581,0.000,OK,,pickup,lower wishbone front pickup,LF,truss,,-1295.000,332.000,132.000,62.083,-45.193,5.205,332.000,114.950,-1295.000,-45.193,5.205,62.083,chassis,suspension
 cornering,RL,rear,left,deflected,-9.581,0.000,OK,,pickup,lower wishbone rear pickup,LR,truss,,-1554.000,300.000,132.050,-63.320,933.298,-92.866,300.000,115.000,-1554.000,933.298,-92.866,-63.320,chassis,suspension
 cornering,RL,rear,left,deflected,-9.581,0.000,OK,,pickup,upper wishbone front pickup,UF,truss,,-1295.000,345.000,301.050,16.112,27.232,-22.485,345.000,284.000,-1295.000,27.232,-22.485,16.112,chassis,suspension
@@ -169,12 +169,12 @@ cornering,RR,rear,right,deflected,6.838,0.000,OK,,member,rocker_RD_RA1,RD-RA1,,1
 cornering,RR,rear,right,deflected,6.838,0.000,OK,,member,rocker_RD_RA2,RD-RA2,,-0.327,,,,,,,,,,,,,rocker,
 cornering,RR,rear,right,deflected,6.838,0.000,OK,,member,rocker_RD_PI,RD-PI,,-2017.201,,,,,,,,,,,,,rocker,
 cornering,RR,rear,right,deflected,6.838,0.000,OK,,member,spring_damper,RD-DC,,-1263.915,,,,,,,,,,,,,damper,
-cornering,RR,rear,right,deflected,6.838,0.000,OK,,joint,lower_ball_joint,LBJ,,,-1569.865,-533.034,125.253,-47.671,-3628.638,-105.165,,,,-3628.638,-105.165,-47.671,upright,lower_wishbone
-cornering,RR,rear,right,deflected,6.838,0.000,OK,,joint,upper_ball_joint,UBJ,,,-1554.659,-525.670,335.259,-74.682,816.899,-1323.943,,,,816.899,-1323.943,-74.682,upright,upper_wishbone
-cornering,RR,rear,right,deflected,6.838,0.000,OK,,joint,toe_link_outer,TRO,,,-1634.389,-525.779,335.260,122.353,475.105,-31.288,,,,475.105,-31.288,122.353,upright,toe_link
-cornering,RR,rear,right,deflected,6.838,0.000,OK,,joint,pushrod_outer,PO,,,-1539.568,-468.935,354.561,90.878,-1192.632,-1502.657,,,,-1192.632,-1502.657,90.878,upper_wishbone,pushrod
-cornering,RR,rear,right,deflected,6.838,0.000,OK,,joint,pushrod_inner,PI,,,-1553.503,-286.054,584.983,-90.878,1192.632,1502.657,,,,1192.632,1502.657,-90.878,rocker,pushrod
-cornering,RR,rear,right,deflected,6.838,0.000,OK,,joint,spring_damper_lower,RD,,,-1555.119,-233.147,613.194,-24.649,-1187.699,431.561,,,,-1187.699,431.561,-24.649,rocker,damper
+cornering,RR,rear,right,deflected,6.838,0.000,OK,,joint,lower_ball_joint,LBJ,,,-1569.865,-533.034,125.253,-47.671,-3628.638,-105.165,-533.034,108.203,-1569.865,-3628.638,-105.165,-47.671,upright,lower_wishbone
+cornering,RR,rear,right,deflected,6.838,0.000,OK,,joint,upper_ball_joint,UBJ,,,-1554.659,-525.670,335.259,-74.682,816.899,-1323.943,-525.670,318.209,-1554.659,816.899,-1323.943,-74.682,upright,upper_wishbone
+cornering,RR,rear,right,deflected,6.838,0.000,OK,,joint,toe_link_outer,TRO,,,-1634.389,-525.779,335.260,122.353,475.105,-31.288,-525.779,318.210,-1634.389,475.105,-31.288,122.353,upright,toe_link
+cornering,RR,rear,right,deflected,6.838,0.000,OK,,joint,pushrod_outer,PO,,,-1539.568,-468.935,354.561,90.878,-1192.632,-1502.657,-468.935,337.511,-1539.568,-1192.632,-1502.657,90.878,upper_wishbone,pushrod
+cornering,RR,rear,right,deflected,6.838,0.000,OK,,joint,pushrod_inner,PI,,,-1553.503,-286.054,584.983,-90.878,1192.632,1502.657,-286.054,567.933,-1553.503,1192.632,1502.657,-90.878,rocker,pushrod
+cornering,RR,rear,right,deflected,6.838,0.000,OK,,joint,spring_damper_lower,RD,,,-1555.119,-233.147,613.194,-24.649,-1187.699,431.561,-233.147,596.144,-1555.119,-1187.699,431.561,-24.649,rocker,damper
 cornering,RR,rear,right,deflected,6.838,0.000,OK,,pickup,lower wishbone front pickup,LF,truss,,-1295.000,-332.000,132.000,-209.815,-153.457,-5.150,-332.000,114.950,-1295.000,-153.457,-5.150,-209.815,chassis,suspension
 cornering,RR,rear,right,deflected,6.838,0.000,OK,,pickup,lower wishbone rear pickup,LR,truss,,-1554.000,-300.000,132.050,257.486,3782.095,110.316,-300.000,115.000,-1554.000,3782.095,110.316,257.486,chassis,suspension
 cornering,RR,rear,right,deflected,6.838,0.000,OK,,pickup,upper wishbone front pickup,UF,truss,,-1295.000,-345.000,301.050,293.515,15.394,-125.623,-345.000,284.000,-1295.000,15.394,-125.623,293.515,chassis,suspension
@@ -198,12 +198,12 @@ braking,RL,rear,left,deflected,-7.231,0.000,OK,,member,rocker_RD_RA1,RD-RA1,,590
 braking,RL,rear,left,deflected,-7.231,0.000,OK,,member,rocker_RD_RA2,RD-RA2,,-0.103,,,,,,,,,,,,,rocker,
 braking,RL,rear,left,deflected,-7.231,0.000,OK,,member,rocker_RD_PI,RD-PI,,-666.584,,,,,,,,,,,,,rocker,
 braking,RL,rear,left,deflected,-7.231,0.000,OK,,member,spring_damper,RD-DC,,-422.946,,,,,,,,,,,,,damper,
-braking,RL,rear,left,deflected,-7.231,0.000,OK,,joint,lower_ball_joint,LBJ,,,-1569.766,532.215,111.297,1205.661,-90.205,20.967,,,,-90.205,20.967,1205.661,upright,lower_wishbone
-braking,RL,rear,left,deflected,-7.231,0.000,OK,,joint,upper_ball_joint,UBJ,,,-1555.785,526.137,321.430,-571.732,-208.530,-368.028,,,,-208.530,-368.028,-571.732,upright,upper_wishbone
-braking,RL,rear,left,deflected,-7.231,0.000,OK,,joint,toe_link_outer,TRO,,,-1635.514,525.955,320.957,-78.425,298.735,-0.129,,,,298.735,-0.129,-78.425,upright,toe_link
-braking,RL,rear,left,deflected,-7.231,0.000,OK,,joint,pushrod_outer,PO,,,-1540.582,470.853,344.488,27.058,388.013,-504.622,,,,388.013,-504.622,27.058,upper_wishbone,pushrod
-braking,RL,rear,left,deflected,-7.231,0.000,OK,,joint,pushrod_inner,PI,,,-1553.090,291.497,577.746,-27.058,-388.013,504.622,,,,-388.013,504.622,-27.058,rocker,pushrod
-braking,RL,rear,left,deflected,-7.231,0.000,OK,,joint,spring_damper_lower,RD,,,-1555.343,246.313,617.127,-8.150,398.062,142.699,,,,398.062,142.699,-8.150,rocker,damper
+braking,RL,rear,left,deflected,-7.231,0.000,OK,,joint,lower_ball_joint,LBJ,,,-1569.766,532.215,111.297,1205.661,-90.205,20.967,532.215,94.247,-1569.766,-90.205,20.967,1205.661,upright,lower_wishbone
+braking,RL,rear,left,deflected,-7.231,0.000,OK,,joint,upper_ball_joint,UBJ,,,-1555.785,526.137,321.430,-571.732,-208.530,-368.028,526.137,304.380,-1555.785,-208.530,-368.028,-571.732,upright,upper_wishbone
+braking,RL,rear,left,deflected,-7.231,0.000,OK,,joint,toe_link_outer,TRO,,,-1635.514,525.955,320.957,-78.425,298.735,-0.129,525.955,303.907,-1635.514,298.735,-0.129,-78.425,upright,toe_link
+braking,RL,rear,left,deflected,-7.231,0.000,OK,,joint,pushrod_outer,PO,,,-1540.582,470.853,344.488,27.058,388.013,-504.622,470.853,327.438,-1540.582,388.013,-504.622,27.058,upper_wishbone,pushrod
+braking,RL,rear,left,deflected,-7.231,0.000,OK,,joint,pushrod_inner,PI,,,-1553.090,291.497,577.746,-27.058,-388.013,504.622,291.497,560.696,-1553.090,-388.013,504.622,-27.058,rocker,pushrod
+braking,RL,rear,left,deflected,-7.231,0.000,OK,,joint,spring_damper_lower,RD,,,-1555.343,246.313,617.127,-8.150,398.062,142.699,246.313,600.077,-1555.343,398.062,142.699,-8.150,rocker,damper
 braking,RL,rear,left,deflected,-7.231,0.000,OK,,pickup,lower wishbone front pickup,LF,truss,,-1295.000,332.000,132.000,-1261.972,919.564,-95.086,332.000,114.950,-1295.000,919.564,-95.086,-1261.972,chassis,suspension
 braking,RL,rear,left,deflected,-7.231,0.000,OK,,pickup,lower wishbone rear pickup,LR,truss,,-1554.000,300.000,132.050,56.310,-829.359,74.119,300.000,115.000,-1554.000,-829.359,74.119,56.310,chassis,suspension
 braking,RL,rear,left,deflected,-7.231,0.000,OK,,pickup,upper wishbone front pickup,UF,truss,,-1295.000,345.000,301.050,643.145,-388.858,-81.629,345.000,284.000,-1295.000,-388.858,-81.629,643.145,chassis,suspension
@@ -227,12 +227,12 @@ braking,RR,rear,right,deflected,-7.231,0.000,OK,,member,rocker_RD_RA1,RD-RA1,,59
 braking,RR,rear,right,deflected,-7.231,0.000,OK,,member,rocker_RD_RA2,RD-RA2,,-0.103,,,,,,,,,,,,,rocker,
 braking,RR,rear,right,deflected,-7.231,0.000,OK,,member,rocker_RD_PI,RD-PI,,-666.584,,,,,,,,,,,,,rocker,
 braking,RR,rear,right,deflected,-7.231,0.000,OK,,member,spring_damper,RD-DC,,-422.946,,,,,,,,,,,,,damper,
-braking,RR,rear,right,deflected,-7.231,0.000,OK,,joint,lower_ball_joint,LBJ,,,-1569.766,-532.215,111.297,1205.661,90.205,20.967,,,,90.205,20.967,1205.661,upright,lower_wishbone
-braking,RR,rear,right,deflected,-7.231,0.000,OK,,joint,upper_ball_joint,UBJ,,,-1555.785,-526.137,321.430,-571.732,208.530,-368.028,,,,208.530,-368.028,-571.732,upright,upper_wishbone
-braking,RR,rear,right,deflected,-7.231,0.000,OK,,joint,toe_link_outer,TRO,,,-1635.514,-525.955,320.957,-78.425,-298.735,-0.129,,,,-298.735,-0.129,-78.425,upright,toe_link
-braking,RR,rear,right,deflected,-7.231,0.000,OK,,joint,pushrod_outer,PO,,,-1540.582,-470.853,344.488,27.058,-388.013,-504.622,,,,-388.013,-504.622,27.058,upper_wishbone,pushrod
-braking,RR,rear,right,deflected,-7.231,0.000,OK,,joint,pushrod_inner,PI,,,-1553.090,-291.497,577.746,-27.058,388.013,504.622,,,,388.013,504.622,-27.058,rocker,pushrod
-braking,RR,rear,right,deflected,-7.231,0.000,OK,,joint,spring_damper_lower,RD,,,-1555.343,-246.313,617.127,-8.150,-398.062,142.699,,,,-398.062,142.699,-8.150,rocker,damper
+braking,RR,rear,right,deflected,-7.231,0.000,OK,,joint,lower_ball_joint,LBJ,,,-1569.766,-532.215,111.297,1205.661,90.205,20.967,-532.215,94.247,-1569.766,90.205,20.967,1205.661,upright,lower_wishbone
+braking,RR,rear,right,deflected,-7.231,0.000,OK,,joint,upper_ball_joint,UBJ,,,-1555.785,-526.137,321.430,-571.732,208.530,-368.028,-526.137,304.380,-1555.785,208.530,-368.028,-571.732,upright,upper_wishbone
+braking,RR,rear,right,deflected,-7.231,0.000,OK,,joint,toe_link_outer,TRO,,,-1635.514,-525.955,320.957,-78.425,-298.735,-0.129,-525.955,303.907,-1635.514,-298.735,-0.129,-78.425,upright,toe_link
+braking,RR,rear,right,deflected,-7.231,0.000,OK,,joint,pushrod_outer,PO,,,-1540.582,-470.853,344.488,27.058,-388.013,-504.622,-470.853,327.438,-1540.582,-388.013,-504.622,27.058,upper_wishbone,pushrod
+braking,RR,rear,right,deflected,-7.231,0.000,OK,,joint,pushrod_inner,PI,,,-1553.090,-291.497,577.746,-27.058,388.013,504.622,-291.497,560.696,-1553.090,388.013,504.622,-27.058,rocker,pushrod
+braking,RR,rear,right,deflected,-7.231,0.000,OK,,joint,spring_damper_lower,RD,,,-1555.343,-246.313,617.127,-8.150,-398.062,142.699,-246.313,600.077,-1555.343,-398.062,142.699,-8.150,rocker,damper
 braking,RR,rear,right,deflected,-7.231,0.000,OK,,pickup,lower wishbone front pickup,LF,truss,,-1295.000,-332.000,132.000,-1261.972,-919.564,-95.086,-332.000,114.950,-1295.000,-919.564,-95.086,-1261.972,chassis,suspension
 braking,RR,rear,right,deflected,-7.231,0.000,OK,,pickup,lower wishbone rear pickup,LR,truss,,-1554.000,-300.000,132.050,56.310,829.359,74.119,-300.000,115.000,-1554.000,829.359,74.119,56.310,chassis,suspension
 braking,RR,rear,right,deflected,-7.231,0.000,OK,,pickup,upper wishbone front pickup,UF,truss,,-1295.000,-345.000,301.050,643.145,388.858,-81.629,-345.000,284.000,-1295.000,388.858,-81.629,643.145,chassis,suspension
@@ -256,12 +256,12 @@ acceleration,RL,rear,left,deflected,3.432,0.000,OK,,member,rocker_RD_RA1,RD-RA1,
 acceleration,RL,rear,left,deflected,3.432,0.000,OK,,member,rocker_RD_RA2,RD-RA2,,-0.271,,,,,,,,,,,,,rocker,
 acceleration,RL,rear,left,deflected,3.432,0.000,OK,,member,rocker_RD_PI,RD-PI,,-1690.689,,,,,,,,,,,,,rocker,
 acceleration,RL,rear,left,deflected,3.432,0.000,OK,,member,spring_damper,RD-DC,,-1057.715,,,,,,,,,,,,,damper,
-acceleration,RL,rear,left,deflected,3.432,0.000,OK,,joint,lower_ball_joint,LBJ,,,-1569.851,532.912,121.875,-2867.557,-285.410,-2.431,,,,-285.410,-2.431,-2867.557,upright,lower_wishbone
-acceleration,RL,rear,left,deflected,3.432,0.000,OK,,joint,upper_ball_joint,UBJ,,,-1554.942,525.866,331.913,987.654,1086.761,-1086.598,,,,1086.761,-1086.598,987.654,upright,upper_wishbone
-acceleration,RL,rear,left,deflected,3.432,0.000,OK,,joint,toe_link_outer,TRO,,,-1634.672,525.907,331.799,207.298,-801.351,-39.896,,,,-801.351,-39.896,207.298,upright,toe_link
-acceleration,RL,rear,left,deflected,3.432,0.000,OK,,joint,pushrod_outer,PO,,,-1539.820,469.460,352.134,74.036,991.195,-1259.641,,,,991.195,-1259.641,74.036,upper_wishbone,pushrod
-acceleration,RL,rear,left,deflected,3.432,0.000,OK,,joint,pushrod_inner,PI,,,-1553.409,287.534,583.331,-74.036,-991.195,1259.641,,,,-991.195,1259.641,-74.036,rocker,pushrod
-acceleration,RL,rear,left,deflected,3.432,0.000,OK,,joint,spring_damper_lower,RD,,,-1555.189,236.277,614.430,-20.657,993.742,361.680,,,,993.742,361.680,-20.657,rocker,damper
+acceleration,RL,rear,left,deflected,3.432,0.000,OK,,joint,lower_ball_joint,LBJ,,,-1569.851,532.912,121.875,-2867.557,-285.410,-2.431,532.912,104.825,-1569.851,-285.410,-2.431,-2867.557,upright,lower_wishbone
+acceleration,RL,rear,left,deflected,3.432,0.000,OK,,joint,upper_ball_joint,UBJ,,,-1554.942,525.866,331.913,987.654,1086.761,-1086.598,525.866,314.863,-1554.942,1086.761,-1086.598,987.654,upright,upper_wishbone
+acceleration,RL,rear,left,deflected,3.432,0.000,OK,,joint,toe_link_outer,TRO,,,-1634.672,525.907,331.799,207.298,-801.351,-39.896,525.907,314.749,-1634.672,-801.351,-39.896,207.298,upright,toe_link
+acceleration,RL,rear,left,deflected,3.432,0.000,OK,,joint,pushrod_outer,PO,,,-1539.820,469.460,352.134,74.036,991.195,-1259.641,469.460,335.084,-1539.820,991.195,-1259.641,74.036,upper_wishbone,pushrod
+acceleration,RL,rear,left,deflected,3.432,0.000,OK,,joint,pushrod_inner,PI,,,-1553.409,287.534,583.331,-74.036,-991.195,1259.641,287.534,566.281,-1553.409,-991.195,1259.641,-74.036,rocker,pushrod
+acceleration,RL,rear,left,deflected,3.432,0.000,OK,,joint,spring_damper_lower,RD,,,-1555.189,236.277,614.430,-20.657,993.742,361.680,236.277,597.380,-1555.189,993.742,361.680,-20.657,rocker,damper
 acceleration,RL,rear,left,deflected,3.432,0.000,OK,,pickup,lower wishbone front pickup,LF,truss,,-1295.000,332.000,132.000,3038.116,-2220.824,111.921,332.000,114.950,-1295.000,-2220.824,111.921,3038.116,chassis,suspension
 acceleration,RL,rear,left,deflected,3.432,0.000,OK,,pickup,lower wishbone rear pickup,LR,truss,,-1554.000,300.000,132.050,-170.559,2506.234,-109.489,300.000,115.000,-1554.000,2506.234,-109.489,-170.559,chassis,suspension
 acceleration,RL,rear,left,deflected,3.432,0.000,OK,,pickup,upper wishbone front pickup,UF,truss,,-1295.000,345.000,301.050,-818.086,724.147,22.798,345.000,284.000,-1295.000,724.147,22.798,-818.086,chassis,suspension
@@ -285,12 +285,12 @@ acceleration,RR,rear,right,deflected,3.432,0.000,OK,,member,rocker_RD_RA1,RD-RA1
 acceleration,RR,rear,right,deflected,3.432,0.000,OK,,member,rocker_RD_RA2,RD-RA2,,-0.271,,,,,,,,,,,,,rocker,
 acceleration,RR,rear,right,deflected,3.432,0.000,OK,,member,rocker_RD_PI,RD-PI,,-1690.689,,,,,,,,,,,,,rocker,
 acceleration,RR,rear,right,deflected,3.432,0.000,OK,,member,spring_damper,RD-DC,,-1057.715,,,,,,,,,,,,,damper,
-acceleration,RR,rear,right,deflected,3.432,0.000,OK,,joint,lower_ball_joint,LBJ,,,-1569.851,-532.912,121.875,-2867.557,285.410,-2.431,,,,285.410,-2.431,-2867.557,upright,lower_wishbone
-acceleration,RR,rear,right,deflected,3.432,0.000,OK,,joint,upper_ball_joint,UBJ,,,-1554.942,-525.866,331.913,987.654,-1086.761,-1086.598,,,,-1086.761,-1086.598,987.654,upright,upper_wishbone
-acceleration,RR,rear,right,deflected,3.432,0.000,OK,,joint,toe_link_outer,TRO,,,-1634.672,-525.907,331.799,207.298,801.351,-39.896,,,,801.351,-39.896,207.298,upright,toe_link
-acceleration,RR,rear,right,deflected,3.432,0.000,OK,,joint,pushrod_outer,PO,,,-1539.820,-469.460,352.134,74.036,-991.195,-1259.641,,,,-991.195,-1259.641,74.036,upper_wishbone,pushrod
-acceleration,RR,rear,right,deflected,3.432,0.000,OK,,joint,pushrod_inner,PI,,,-1553.409,-287.534,583.331,-74.036,991.195,1259.641,,,,991.195,1259.641,-74.036,rocker,pushrod
-acceleration,RR,rear,right,deflected,3.432,0.000,OK,,joint,spring_damper_lower,RD,,,-1555.189,-236.277,614.430,-20.657,-993.742,361.680,,,,-993.742,361.680,-20.657,rocker,damper
+acceleration,RR,rear,right,deflected,3.432,0.000,OK,,joint,lower_ball_joint,LBJ,,,-1569.851,-532.912,121.875,-2867.557,285.410,-2.431,-532.912,104.825,-1569.851,285.410,-2.431,-2867.557,upright,lower_wishbone
+acceleration,RR,rear,right,deflected,3.432,0.000,OK,,joint,upper_ball_joint,UBJ,,,-1554.942,-525.866,331.913,987.654,-1086.761,-1086.598,-525.866,314.863,-1554.942,-1086.761,-1086.598,987.654,upright,upper_wishbone
+acceleration,RR,rear,right,deflected,3.432,0.000,OK,,joint,toe_link_outer,TRO,,,-1634.672,-525.907,331.799,207.298,801.351,-39.896,-525.907,314.749,-1634.672,801.351,-39.896,207.298,upright,toe_link
+acceleration,RR,rear,right,deflected,3.432,0.000,OK,,joint,pushrod_outer,PO,,,-1539.820,-469.460,352.134,74.036,-991.195,-1259.641,-469.460,335.084,-1539.820,-991.195,-1259.641,74.036,upper_wishbone,pushrod
+acceleration,RR,rear,right,deflected,3.432,0.000,OK,,joint,pushrod_inner,PI,,,-1553.409,-287.534,583.331,-74.036,991.195,1259.641,-287.534,566.281,-1553.409,991.195,1259.641,-74.036,rocker,pushrod
+acceleration,RR,rear,right,deflected,3.432,0.000,OK,,joint,spring_damper_lower,RD,,,-1555.189,-236.277,614.430,-20.657,-993.742,361.680,-236.277,597.380,-1555.189,-993.742,361.680,-20.657,rocker,damper
 acceleration,RR,rear,right,deflected,3.432,0.000,OK,,pickup,lower wishbone front pickup,LF,truss,,-1295.000,-332.000,132.000,3038.116,2220.824,111.921,-332.000,114.950,-1295.000,2220.824,111.921,3038.116,chassis,suspension
 acceleration,RR,rear,right,deflected,3.432,0.000,OK,,pickup,lower wishbone rear pickup,LR,truss,,-1554.000,-300.000,132.050,-170.559,-2506.234,-109.489,-300.000,115.000,-1554.000,-2506.234,-109.489,-170.559,chassis,suspension
 acceleration,RR,rear,right,deflected,3.432,0.000,OK,,pickup,upper wishbone front pickup,UF,truss,,-1295.000,-345.000,301.050,-818.086,-724.147,22.798,-345.000,284.000,-1295.000,-724.147,22.798,-818.086,chassis,suspension
@@ -314,12 +314,12 @@ brake_corner,RL,rear,left,deflected,-11.962,0.000,OK,FRICTION_LIMIT,member,rocke
 brake_corner,RL,rear,left,deflected,-11.962,0.000,OK,FRICTION_LIMIT,member,rocker_RD_RA2,RD-RA2,,-0.035,,,,,,,,,,,,,rocker,
 brake_corner,RL,rear,left,deflected,-11.962,0.000,OK,FRICTION_LIMIT,member,rocker_RD_PI,RD-PI,,-227.899,,,,,,,,,,,,,rocker,
 brake_corner,RL,rear,left,deflected,-11.962,0.000,OK,FRICTION_LIMIT,member,spring_damper,RD-DC,,-146.730,,,,,,,,,,,,,damper,
-brake_corner,RL,rear,left,deflected,-11.962,0.000,OK,FRICTION_LIMIT,joint,lower_ball_joint,LBJ,,,-1569.710,531.751,106.603,346.032,-575.762,67.291,,,,-575.762,67.291,346.032,upright,lower_wishbone
-brake_corner,RL,rear,left,deflected,-11.962,0.000,OK,FRICTION_LIMIT,joint,upper_ball_joint,UBJ,,,-1556.139,526.092,316.775,-252.841,281.593,-128.159,,,,281.593,-128.159,-252.841,upright,upper_wishbone
-brake_corner,RL,rear,left,deflected,-11.962,0.000,OK,FRICTION_LIMIT,joint,toe_link_outer,TRO,,,-1635.866,525.806,316.144,-23.969,90.676,-2.061,,,,90.676,-2.061,-23.969,upright,toe_link
-brake_corner,RL,rear,left,deflected,-11.962,0.000,OK,FRICTION_LIMIT,joint,pushrod_outer,PO,,,-1540.907,471.350,341.075,9.002,133.507,-175.100,,,,133.507,-175.100,9.002,upper_wishbone,pushrod
-brake_corner,RL,rear,left,deflected,-11.962,0.000,OK,FRICTION_LIMIT,joint,pushrod_inner,PI,,,-1552.938,292.932,575.076,-9.002,-133.507,175.100,,,,-133.507,175.100,-9.002,rocker,pushrod
-brake_corner,RL,rear,left,deflected,-11.962,0.000,OK,FRICTION_LIMIT,joint,spring_damper_lower,RD,,,-1555.380,250.870,617.765,-2.789,138.341,48.824,,,,138.341,48.824,-2.789,rocker,damper
+brake_corner,RL,rear,left,deflected,-11.962,0.000,OK,FRICTION_LIMIT,joint,lower_ball_joint,LBJ,,,-1569.710,531.751,106.603,346.032,-575.762,67.291,531.751,89.553,-1569.710,-575.762,67.291,346.032,upright,lower_wishbone
+brake_corner,RL,rear,left,deflected,-11.962,0.000,OK,FRICTION_LIMIT,joint,upper_ball_joint,UBJ,,,-1556.139,526.092,316.775,-252.841,281.593,-128.159,526.092,299.725,-1556.139,281.593,-128.159,-252.841,upright,upper_wishbone
+brake_corner,RL,rear,left,deflected,-11.962,0.000,OK,FRICTION_LIMIT,joint,toe_link_outer,TRO,,,-1635.866,525.806,316.144,-23.969,90.676,-2.061,525.806,299.094,-1635.866,90.676,-2.061,-23.969,upright,toe_link
+brake_corner,RL,rear,left,deflected,-11.962,0.000,OK,FRICTION_LIMIT,joint,pushrod_outer,PO,,,-1540.907,471.350,341.075,9.002,133.507,-175.100,471.350,324.025,-1540.907,133.507,-175.100,9.002,upper_wishbone,pushrod
+brake_corner,RL,rear,left,deflected,-11.962,0.000,OK,FRICTION_LIMIT,joint,pushrod_inner,PI,,,-1552.938,292.932,575.076,-9.002,-133.507,175.100,292.932,558.026,-1552.938,-133.507,175.100,-9.002,rocker,pushrod
+brake_corner,RL,rear,left,deflected,-11.962,0.000,OK,FRICTION_LIMIT,joint,spring_damper_lower,RD,,,-1555.380,250.870,617.765,-2.789,138.341,48.824,250.870,600.715,-1555.380,138.341,48.824,-2.789,rocker,damper
 brake_corner,RL,rear,left,deflected,-11.962,0.000,OK,FRICTION_LIMIT,pickup,lower wishbone front pickup,LF,truss,,-1295.000,332.000,132.000,-322.919,234.805,-29.853,332.000,114.950,-1295.000,234.805,-29.853,-322.919,chassis,suspension
 brake_corner,RL,rear,left,deflected,-11.962,0.000,OK,FRICTION_LIMIT,pickup,lower wishbone rear pickup,LR,truss,,-1554.000,300.000,132.050,-23.113,340.957,-37.438,300.000,115.000,-1554.000,340.957,-37.438,-23.113,chassis,suspension
 brake_corner,RL,rear,left,deflected,-11.962,0.000,OK,FRICTION_LIMIT,pickup,upper wishbone front pickup,UF,truss,,-1295.000,345.000,301.050,274.027,-170.597,-27.592,345.000,284.000,-1295.000,-170.597,-27.592,274.027,chassis,suspension
@@ -343,12 +343,12 @@ brake_corner,RR,rear,right,deflected,-0.356,0.000,OK,FRICTION_LIMIT,member,rocke
 brake_corner,RR,rear,right,deflected,-0.356,0.000,OK,FRICTION_LIMIT,member,rocker_RD_RA2,RD-RA2,,-0.210,,,,,,,,,,,,,rocker,
 brake_corner,RR,rear,right,deflected,-0.356,0.000,OK,FRICTION_LIMIT,member,rocker_RD_PI,RD-PI,,-1324.652,,,,,,,,,,,,,rocker,
 brake_corner,RR,rear,right,deflected,-0.356,0.000,OK,FRICTION_LIMIT,member,spring_damper,RD-DC,,-830.280,,,,,,,,,,,,,damper,
-brake_corner,RR,rear,right,deflected,-0.356,0.000,OK,FRICTION_LIMIT,joint,lower_ball_joint,LBJ,,,-1569.828,-532.719,118.117,1813.334,-2536.738,-137.687,,,,-2536.738,-137.687,1813.334,upright,lower_wishbone
-brake_corner,RR,rear,right,deflected,-0.356,0.000,OK,FRICTION_LIMIT,joint,upper_ball_joint,UBJ,,,-1555.248,-526.022,328.190,-734.219,1124.915,-801.038,,,,1124.915,-801.038,-734.219,upright,upper_wishbone
-brake_corner,RR,rear,right,deflected,-0.356,0.000,OK,FRICTION_LIMIT,joint,toe_link_outer,TRO,,,-1634.978,-525.984,327.948,-53.784,-206.853,6.607,,,,-206.853,6.607,-53.784,upright,toe_link
-brake_corner,RR,rear,right,deflected,-0.356,0.000,OK,FRICTION_LIMIT,joint,pushrod_outer,PO,,,-1540.096,-469.999,349.425,56.339,-772.048,-989.873,,,,-772.048,-989.873,56.339,upper_wishbone,pushrod
-brake_corner,RR,rear,right,deflected,-0.356,0.000,OK,FRICTION_LIMIT,joint,pushrod_inner,PI,,,-1553.300,-289.058,581.417,-56.339,772.048,989.873,,,,772.048,989.873,-56.339,rocker,pushrod
-brake_corner,RR,rear,right,deflected,-0.356,0.000,OK,FRICTION_LIMIT,joint,spring_damper_lower,RD,,,-1555.256,-239.803,615.589,-16.186,-780.248,283.402,,,,-780.248,283.402,-16.186,rocker,damper
+brake_corner,RR,rear,right,deflected,-0.356,0.000,OK,FRICTION_LIMIT,joint,lower_ball_joint,LBJ,,,-1569.828,-532.719,118.117,1813.334,-2536.738,-137.687,-532.719,101.067,-1569.828,-2536.738,-137.687,1813.334,upright,lower_wishbone
+brake_corner,RR,rear,right,deflected,-0.356,0.000,OK,FRICTION_LIMIT,joint,upper_ball_joint,UBJ,,,-1555.248,-526.022,328.190,-734.219,1124.915,-801.038,-526.022,311.140,-1555.248,1124.915,-801.038,-734.219,upright,upper_wishbone
+brake_corner,RR,rear,right,deflected,-0.356,0.000,OK,FRICTION_LIMIT,joint,toe_link_outer,TRO,,,-1634.978,-525.984,327.948,-53.784,-206.853,6.607,-525.984,310.898,-1634.978,-206.853,6.607,-53.784,upright,toe_link
+brake_corner,RR,rear,right,deflected,-0.356,0.000,OK,FRICTION_LIMIT,joint,pushrod_outer,PO,,,-1540.096,-469.999,349.425,56.339,-772.048,-989.873,-469.999,332.375,-1540.096,-772.048,-989.873,56.339,upper_wishbone,pushrod
+brake_corner,RR,rear,right,deflected,-0.356,0.000,OK,FRICTION_LIMIT,joint,pushrod_inner,PI,,,-1553.300,-289.058,581.417,-56.339,772.048,989.873,-289.058,564.367,-1553.300,772.048,989.873,-56.339,rocker,pushrod
+brake_corner,RR,rear,right,deflected,-0.356,0.000,OK,FRICTION_LIMIT,joint,spring_damper_lower,RD,,,-1555.256,-239.803,615.589,-16.186,-780.248,283.402,-239.803,598.539,-1555.256,-780.248,283.402,-16.186,rocker,damper
 brake_corner,RR,rear,right,deflected,-0.356,0.000,OK,FRICTION_LIMIT,pickup,lower wishbone front pickup,LF,truss,,-1295.000,-332.000,132.000,-2089.657,-1526.174,-105.559,-332.000,114.950,-1295.000,-1526.174,-105.559,-2089.657,chassis,suspension
 brake_corner,RR,rear,right,deflected,-0.356,0.000,OK,FRICTION_LIMIT,pickup,lower wishbone rear pickup,LR,truss,,-1554.000,-300.000,132.050,276.323,4062.911,243.246,-300.000,115.000,-1554.000,4062.911,243.246,276.323,chassis,suspension
 brake_corner,RR,rear,right,deflected,-0.356,0.000,OK,FRICTION_LIMIT,pickup,upper wishbone front pickup,UF,truss,,-1295.000,-345.000,301.050,879.986,493.282,-151.369,-345.000,284.000,-1295.000,493.282,-151.369,879.986,chassis,suspension
@@ -372,12 +372,12 @@ pothole,RL,rear,left,ride,0.000,0.000,OK,,member,rocker_RD_RA1,RD-RA1,,4532.987,
 pothole,RL,rear,left,ride,0.000,0.000,OK,,member,rocker_RD_RA2,RD-RA2,,-0.881,,,,,,,,,,,,,rocker,
 pothole,RL,rear,left,ride,0.000,0.000,OK,,member,rocker_RD_PI,RD-PI,,-5560.688,,,,,,,,,,,,,rocker,
 pothole,RL,rear,left,ride,0.000,0.000,OK,,member,spring_damper,RD-DC,,-3484.243,,,,,,,,,,,,,damper,
-pothole,RL,rear,left,ride,0.000,0.000,OK,,joint,lower_ball_joint,LBJ,,,-1569.830,532.740,118.470,6782.022,-795.395,93.220,,,,-795.395,93.220,6782.022,upright,lower_wishbone
-pothole,RL,rear,left,ride,0.000,0.000,OK,,joint,upper_ball_joint,UBJ,,,-1555.220,526.010,328.540,-1807.850,-1592.889,-3367.122,,,,-1592.889,-3367.122,-1807.850,upright,upper_wishbone
-pothole,RL,rear,left,ride,0.000,0.000,OK,,joint,toe_link_outer,TRO,,,-1634.950,525.980,328.310,-620.679,2388.283,80.280,,,,2388.283,80.280,-620.679,upright,toe_link
-pothole,RL,rear,left,ride,0.000,0.000,OK,,joint,pushrod_outer,PO,,,-1540.070,469.950,349.680,237.127,3242.223,-4153.656,,,,3242.223,-4153.656,237.127,upper_wishbone,pushrod
-pothole,RL,rear,left,ride,0.000,0.000,OK,,joint,pushrod_inner,PI,,,-1553.310,288.920,581.600,-237.127,-3242.223,4153.656,,,,-3242.223,4153.656,-237.127,rocker,pushrod
-pothole,RL,rear,left,ride,0.000,0.000,OK,,joint,spring_damper_lower,RD,,,-1555.250,239.470,615.490,-67.947,3274.148,1189.658,,,,3274.148,1189.658,-67.947,rocker,damper
+pothole,RL,rear,left,ride,0.000,0.000,OK,,joint,lower_ball_joint,LBJ,,,-1569.830,532.740,118.470,6782.022,-795.395,93.220,532.740,101.420,-1569.830,-795.395,93.220,6782.022,upright,lower_wishbone
+pothole,RL,rear,left,ride,0.000,0.000,OK,,joint,upper_ball_joint,UBJ,,,-1555.220,526.010,328.540,-1807.850,-1592.889,-3367.122,526.010,311.490,-1555.220,-1592.889,-3367.122,-1807.850,upright,upper_wishbone
+pothole,RL,rear,left,ride,0.000,0.000,OK,,joint,toe_link_outer,TRO,,,-1634.950,525.980,328.310,-620.679,2388.283,80.280,525.980,311.260,-1634.950,2388.283,80.280,-620.679,upright,toe_link
+pothole,RL,rear,left,ride,0.000,0.000,OK,,joint,pushrod_outer,PO,,,-1540.070,469.950,349.680,237.127,3242.223,-4153.656,469.950,332.630,-1540.070,3242.223,-4153.656,237.127,upper_wishbone,pushrod
+pothole,RL,rear,left,ride,0.000,0.000,OK,,joint,pushrod_inner,PI,,,-1553.310,288.920,581.600,-237.127,-3242.223,4153.656,288.920,564.550,-1553.310,-3242.223,4153.656,-237.127,rocker,pushrod
+pothole,RL,rear,left,ride,0.000,0.000,OK,,joint,spring_damper_lower,RD,,,-1555.250,239.470,615.490,-67.947,3274.148,1189.658,239.470,598.440,-1555.250,3274.148,1189.658,-67.947,rocker,damper
 pothole,RL,rear,left,ride,0.000,0.000,OK,,pickup,lower wishbone front pickup,LF,truss,,-1295.000,332.000,132.000,-7079.637,5171.074,-348.534,332.000,114.950,-1295.000,5171.074,-348.534,-7079.637,chassis,suspension
 pothole,RL,rear,left,ride,0.000,0.000,OK,,pickup,lower wishbone rear pickup,LR,truss,,-1554.000,300.000,132.050,297.615,-4375.680,255.314,300.000,115.000,-1554.000,-4375.680,255.314,297.615,chassis,suspension
 pothole,RL,rear,left,ride,0.000,0.000,OK,,pickup,upper wishbone front pickup,UF,truss,,-1295.000,345.000,301.050,2396.815,-1167.522,-502.835,345.000,284.000,-1295.000,-1167.522,-502.835,2396.815,chassis,suspension
@@ -401,12 +401,12 @@ pothole,RR,rear,right,ride,0.000,0.000,OK,,member,rocker_RD_RA1,RD-RA1,,4532.987
 pothole,RR,rear,right,ride,0.000,0.000,OK,,member,rocker_RD_RA2,RD-RA2,,-0.881,,,,,,,,,,,,,rocker,
 pothole,RR,rear,right,ride,0.000,0.000,OK,,member,rocker_RD_PI,RD-PI,,-5560.688,,,,,,,,,,,,,rocker,
 pothole,RR,rear,right,ride,0.000,0.000,OK,,member,spring_damper,RD-DC,,-3484.243,,,,,,,,,,,,,damper,
-pothole,RR,rear,right,ride,0.000,0.000,OK,,joint,lower_ball_joint,LBJ,,,-1569.830,-532.740,118.470,6782.022,795.395,93.220,,,,795.395,93.220,6782.022,upright,lower_wishbone
-pothole,RR,rear,right,ride,0.000,0.000,OK,,joint,upper_ball_joint,UBJ,,,-1555.220,-526.010,328.540,-1807.850,1592.889,-3367.122,,,,1592.889,-3367.122,-1807.850,upright,upper_wishbone
-pothole,RR,rear,right,ride,0.000,0.000,OK,,joint,toe_link_outer,TRO,,,-1634.950,-525.980,328.310,-620.679,-2388.283,80.280,,,,-2388.283,80.280,-620.679,upright,toe_link
-pothole,RR,rear,right,ride,0.000,0.000,OK,,joint,pushrod_outer,PO,,,-1540.070,-469.950,349.680,237.127,-3242.223,-4153.656,,,,-3242.223,-4153.656,237.127,upper_wishbone,pushrod
-pothole,RR,rear,right,ride,0.000,0.000,OK,,joint,pushrod_inner,PI,,,-1553.310,-288.920,581.600,-237.127,3242.223,4153.656,,,,3242.223,4153.656,-237.127,rocker,pushrod
-pothole,RR,rear,right,ride,0.000,0.000,OK,,joint,spring_damper_lower,RD,,,-1555.250,-239.470,615.490,-67.947,-3274.148,1189.658,,,,-3274.148,1189.658,-67.947,rocker,damper
+pothole,RR,rear,right,ride,0.000,0.000,OK,,joint,lower_ball_joint,LBJ,,,-1569.830,-532.740,118.470,6782.022,795.395,93.220,-532.740,101.420,-1569.830,795.395,93.220,6782.022,upright,lower_wishbone
+pothole,RR,rear,right,ride,0.000,0.000,OK,,joint,upper_ball_joint,UBJ,,,-1555.220,-526.010,328.540,-1807.850,1592.889,-3367.122,-526.010,311.490,-1555.220,1592.889,-3367.122,-1807.850,upright,upper_wishbone
+pothole,RR,rear,right,ride,0.000,0.000,OK,,joint,toe_link_outer,TRO,,,-1634.950,-525.980,328.310,-620.679,-2388.283,80.280,-525.980,311.260,-1634.950,-2388.283,80.280,-620.679,upright,toe_link
+pothole,RR,rear,right,ride,0.000,0.000,OK,,joint,pushrod_outer,PO,,,-1540.070,-469.950,349.680,237.127,-3242.223,-4153.656,-469.950,332.630,-1540.070,-3242.223,-4153.656,237.127,upper_wishbone,pushrod
+pothole,RR,rear,right,ride,0.000,0.000,OK,,joint,pushrod_inner,PI,,,-1553.310,-288.920,581.600,-237.127,3242.223,4153.656,-288.920,564.550,-1553.310,3242.223,4153.656,-237.127,rocker,pushrod
+pothole,RR,rear,right,ride,0.000,0.000,OK,,joint,spring_damper_lower,RD,,,-1555.250,-239.470,615.490,-67.947,-3274.148,1189.658,-239.470,598.440,-1555.250,-3274.148,1189.658,-67.947,rocker,damper
 pothole,RR,rear,right,ride,0.000,0.000,OK,,pickup,lower wishbone front pickup,LF,truss,,-1295.000,-332.000,132.000,-7079.637,-5171.074,-348.534,-332.000,114.950,-1295.000,-5171.074,-348.534,-7079.637,chassis,suspension
 pothole,RR,rear,right,ride,0.000,0.000,OK,,pickup,lower wishbone rear pickup,LR,truss,,-1554.000,-300.000,132.050,297.615,4375.680,255.314,-300.000,115.000,-1554.000,4375.680,255.314,297.615,chassis,suspension
 pothole,RR,rear,right,ride,0.000,0.000,OK,,pickup,upper wishbone front pickup,UF,truss,,-1295.000,-345.000,301.050,2396.815,1167.522,-502.835,-345.000,284.000,-1295.000,1167.522,-502.835,2396.815,chassis,suspension
@@ -430,12 +430,12 @@ kerb_strike,RL,rear,left,ride,0.000,0.000,OK,,member,rocker_RD_RA1,RD-RA1,,903.7
 kerb_strike,RL,rear,left,ride,0.000,0.000,OK,,member,rocker_RD_RA2,RD-RA2,,-0.176,,,,,,,,,,,,,rocker,
 kerb_strike,RL,rear,left,ride,0.000,0.000,OK,,member,rocker_RD_PI,RD-PI,,-1108.670,,,,,,,,,,,,,rocker,
 kerb_strike,RL,rear,left,ride,0.000,0.000,OK,,member,spring_damper,RD-DC,,-694.676,,,,,,,,,,,,,damper,
-kerb_strike,RL,rear,left,ride,0.000,0.000,OK,,joint,lower_ball_joint,LBJ,,,-1569.830,532.740,118.470,-40.505,3741.086,-216.798,,,,3741.086,-216.798,-40.505,upright,lower_wishbone
-kerb_strike,RL,rear,left,ride,0.000,0.000,OK,,joint,upper_ball_joint,UBJ,,,-1555.220,526.010,328.540,-88.980,-704.159,-706.864,,,,-704.159,-706.864,-88.980,upright,upper_wishbone
-kerb_strike,RL,rear,left,ride,0.000,0.000,OK,,joint,toe_link_outer,TRO,,,-1634.950,525.980,328.310,129.485,-498.239,-16.748,,,,-498.239,-16.748,129.485,upright,toe_link
-kerb_strike,RL,rear,left,ride,0.000,0.000,OK,,joint,pushrod_outer,PO,,,-1540.070,469.950,349.680,47.277,646.423,-828.141,,,,646.423,-828.141,47.277,upper_wishbone,pushrod
-kerb_strike,RL,rear,left,ride,0.000,0.000,OK,,joint,pushrod_inner,PI,,,-1553.310,288.920,581.600,-47.277,-646.423,828.141,,,,-646.423,828.141,-47.277,rocker,pushrod
-kerb_strike,RL,rear,left,ride,0.000,0.000,OK,,joint,spring_damper_lower,RD,,,-1555.250,239.470,615.490,-13.547,652.788,237.190,,,,652.788,237.190,-13.547,rocker,damper
+kerb_strike,RL,rear,left,ride,0.000,0.000,OK,,joint,lower_ball_joint,LBJ,,,-1569.830,532.740,118.470,-40.505,3741.086,-216.798,532.740,101.420,-1569.830,3741.086,-216.798,-40.505,upright,lower_wishbone
+kerb_strike,RL,rear,left,ride,0.000,0.000,OK,,joint,upper_ball_joint,UBJ,,,-1555.220,526.010,328.540,-88.980,-704.159,-706.864,526.010,311.490,-1555.220,-704.159,-706.864,-88.980,upright,upper_wishbone
+kerb_strike,RL,rear,left,ride,0.000,0.000,OK,,joint,toe_link_outer,TRO,,,-1634.950,525.980,328.310,129.485,-498.239,-16.748,525.980,311.260,-1634.950,-498.239,-16.748,129.485,upright,toe_link
+kerb_strike,RL,rear,left,ride,0.000,0.000,OK,,joint,pushrod_outer,PO,,,-1540.070,469.950,349.680,47.277,646.423,-828.141,469.950,332.630,-1540.070,646.423,-828.141,47.277,upper_wishbone,pushrod
+kerb_strike,RL,rear,left,ride,0.000,0.000,OK,,joint,pushrod_inner,PI,,,-1553.310,288.920,581.600,-47.277,-646.423,828.141,288.920,564.550,-1553.310,-646.423,828.141,-47.277,rocker,pushrod
+kerb_strike,RL,rear,left,ride,0.000,0.000,OK,,joint,spring_damper_lower,RD,,,-1555.250,239.470,615.490,-13.547,652.788,237.190,239.470,598.440,-1555.250,652.788,237.190,-13.547,rocker,damper
 kerb_strike,RL,rear,left,ride,0.000,0.000,OK,,pickup,lower wishbone front pickup,LF,truss,,-1295.000,332.000,132.000,-225.133,164.440,-11.083,332.000,114.950,-1295.000,164.440,-11.083,-225.133,chassis,suspension
 kerb_strike,RL,rear,left,ride,0.000,0.000,OK,,pickup,lower wishbone rear pickup,LR,truss,,-1554.000,300.000,132.050,265.638,-3905.526,227.881,300.000,115.000,-1554.000,-3905.526,227.881,265.638,chassis,suspension
 kerb_strike,RL,rear,left,ride,0.000,0.000,OK,,pickup,upper wishbone front pickup,UF,truss,,-1295.000,345.000,301.050,207.543,-44.737,-71.696,345.000,284.000,-1295.000,-44.737,-71.696,207.543,chassis,suspension
@@ -459,12 +459,12 @@ kerb_strike,RR,rear,right,ride,0.000,0.000,OK,,member,rocker_RD_RA1,RD-RA1,,903.
 kerb_strike,RR,rear,right,ride,0.000,0.000,OK,,member,rocker_RD_RA2,RD-RA2,,-0.176,,,,,,,,,,,,,rocker,
 kerb_strike,RR,rear,right,ride,0.000,0.000,OK,,member,rocker_RD_PI,RD-PI,,-1108.670,,,,,,,,,,,,,rocker,
 kerb_strike,RR,rear,right,ride,0.000,0.000,OK,,member,spring_damper,RD-DC,,-694.676,,,,,,,,,,,,,damper,
-kerb_strike,RR,rear,right,ride,0.000,0.000,OK,,joint,lower_ball_joint,LBJ,,,-1569.830,-532.740,118.470,-40.505,-3741.086,-216.798,,,,-3741.086,-216.798,-40.505,upright,lower_wishbone
-kerb_strike,RR,rear,right,ride,0.000,0.000,OK,,joint,upper_ball_joint,UBJ,,,-1555.220,-526.010,328.540,-88.980,704.159,-706.864,,,,704.159,-706.864,-88.980,upright,upper_wishbone
-kerb_strike,RR,rear,right,ride,0.000,0.000,OK,,joint,toe_link_outer,TRO,,,-1634.950,-525.980,328.310,129.485,498.239,-16.748,,,,498.239,-16.748,129.485,upright,toe_link
-kerb_strike,RR,rear,right,ride,0.000,0.000,OK,,joint,pushrod_outer,PO,,,-1540.070,-469.950,349.680,47.277,-646.423,-828.141,,,,-646.423,-828.141,47.277,upper_wishbone,pushrod
-kerb_strike,RR,rear,right,ride,0.000,0.000,OK,,joint,pushrod_inner,PI,,,-1553.310,-288.920,581.600,-47.277,646.423,828.141,,,,646.423,828.141,-47.277,rocker,pushrod
-kerb_strike,RR,rear,right,ride,0.000,0.000,OK,,joint,spring_damper_lower,RD,,,-1555.250,-239.470,615.490,-13.547,-652.788,237.190,,,,-652.788,237.190,-13.547,rocker,damper
+kerb_strike,RR,rear,right,ride,0.000,0.000,OK,,joint,lower_ball_joint,LBJ,,,-1569.830,-532.740,118.470,-40.505,-3741.086,-216.798,-532.740,101.420,-1569.830,-3741.086,-216.798,-40.505,upright,lower_wishbone
+kerb_strike,RR,rear,right,ride,0.000,0.000,OK,,joint,upper_ball_joint,UBJ,,,-1555.220,-526.010,328.540,-88.980,704.159,-706.864,-526.010,311.490,-1555.220,704.159,-706.864,-88.980,upright,upper_wishbone
+kerb_strike,RR,rear,right,ride,0.000,0.000,OK,,joint,toe_link_outer,TRO,,,-1634.950,-525.980,328.310,129.485,498.239,-16.748,-525.980,311.260,-1634.950,498.239,-16.748,129.485,upright,toe_link
+kerb_strike,RR,rear,right,ride,0.000,0.000,OK,,joint,pushrod_outer,PO,,,-1540.070,-469.950,349.680,47.277,-646.423,-828.141,-469.950,332.630,-1540.070,-646.423,-828.141,47.277,upper_wishbone,pushrod
+kerb_strike,RR,rear,right,ride,0.000,0.000,OK,,joint,pushrod_inner,PI,,,-1553.310,-288.920,581.600,-47.277,646.423,828.141,-288.920,564.550,-1553.310,646.423,828.141,-47.277,rocker,pushrod
+kerb_strike,RR,rear,right,ride,0.000,0.000,OK,,joint,spring_damper_lower,RD,,,-1555.250,-239.470,615.490,-13.547,-652.788,237.190,-239.470,598.440,-1555.250,-652.788,237.190,-13.547,rocker,damper
 kerb_strike,RR,rear,right,ride,0.000,0.000,OK,,pickup,lower wishbone front pickup,LF,truss,,-1295.000,-332.000,132.000,-225.133,-164.440,-11.083,-332.000,114.950,-1295.000,-164.440,-11.083,-225.133,chassis,suspension
 kerb_strike,RR,rear,right,ride,0.000,0.000,OK,,pickup,lower wishbone rear pickup,LR,truss,,-1554.000,-300.000,132.050,265.638,3905.526,227.881,-300.000,115.000,-1554.000,3905.526,227.881,265.638,chassis,suspension
 kerb_strike,RR,rear,right,ride,0.000,0.000,OK,,pickup,upper wishbone front pickup,UF,truss,,-1295.000,-345.000,301.050,207.543,44.737,-71.696,-345.000,284.000,-1295.000,44.737,-71.696,207.543,chassis,suspension

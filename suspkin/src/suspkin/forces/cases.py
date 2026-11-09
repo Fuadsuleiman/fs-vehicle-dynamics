@@ -758,7 +758,7 @@ def loads_csv(run: LoadsRun, envelope_rows: bool = False, meta: Mapping[str, Any
                        [mf.body, ""])
         for jf in L.joints:
             w.writerow(base + ["joint", jf.name, jf.point, "", ""] + _vec(jf.position_mm) + _vec(jf.force_N) +
-                       [""] * 3 + _vec(jf.force_cad_N) + [jf.on_body, jf.from_body])
+                       _vec(jf.position_cad) + _vec(jf.force_cad_N) + [jf.on_body, jf.from_body])
         for pk in L.pickups[L.idealisation]:
             w.writerow(base + ["pickup", pk.label, pk.point, pk.idealisation, ""] + _vec(pk.position_mm) +
                        _vec(pk.force_N) + _vec(pk.position_cad) + _vec(pk.force_cad_N) + ["chassis", "suspension"])

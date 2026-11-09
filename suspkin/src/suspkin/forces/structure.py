@@ -440,7 +440,8 @@ class PickupForce:
 
 @dataclass
 class JointForce:
-    """Force on ``on_body`` from ``from_body`` at the joint ``point`` (vehicle and CAD frames), N."""
+    """Force on ``on_body`` from ``from_body`` at the joint ``point`` (vehicle and CAD frames), N; the joint position
+    at the pose in both frames (mm, CAD units)."""
 
     name: str
     point: str
@@ -449,6 +450,7 @@ class JointForce:
     position_mm: Arr
     force_N: Arr
     force_cad_N: Arr
+    position_cad: Arr = field(default_factory=lambda: np.full(3, np.nan))
 
 
 def _num(x: Any) -> float | None:
@@ -742,7 +744,8 @@ def _recover(S: Structure, sol: MultiplierSolve, w: UprightWrench, tl: PatchLoad
 
     def joint(name: str, point: str, on: str, frm: str, f_tpl: Arr) -> None:
         fv = V(f_tpl)
-        joints.append(JointForce(name, point, on, frm, V(P[point]), fv, cad.vector(fv)))
+        pv = V(P[point])
+        joints.append(JointForce(name, point, on, frm, pv, fv, cad.vector(fv), cad.point(pv)))
 
     # ball joints: force on the upright from the arm = force of the arm's members on the pin
     plate = S.plate_forces(sol.lam)

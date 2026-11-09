@@ -139,3 +139,20 @@ def test_large_load_placard_is_relative_to_the_whole_applied_load():
     r = corner_loads(m, m.q0, PatchLoad(body_force=(0.0, 0.0, -200.0)))
     assert r.ok and "LARGE_LOAD" not in r.placards
     assert math.isfinite(r.member("pushrod").axial_N)
+
+
+# ------------------------------------------------------------------------------------------- review #7
+def test_joint_rows_carry_cad_positions(axles, vehicle):
+    """An upright FEA needs the ball-joint positions in the CAD frame; the joint rows left X_cad.. blank."""
+    from suspkin.forces.cases import loads_csv
+    import csv
+    run = run_cases(axles, vehicle, [LoadCase("s")], only_axles=["front"])
+    rows = list(csv.DictReader(io.StringIO("\n".join(ln for ln in loads_csv(run).splitlines()
+                                                      if not ln.startswith("#")))))
+    cad = axles["front"].cad
+    for r in (r for r in rows if r["record"] == "joint"):
+        v = np.array([float(r[k]) for k in ("x_mm", "y_mm", "z_mm")])
+        np.testing.assert_allclose([float(r[k]) for k in ("X_cad", "Y_cad", "Z_cad")], cad.point(v), atol=2e-3)
+    fl = next(r for r in rows if r["record"] == "joint" and r["corner"] == "FL" and r["item"] == "lower_ball_joint")
+    typed = yaml.safe_load(open(ULM_F))["corners"][0]["points"]["LBJ"]       # design pose = the typed Creo point
+    np.testing.assert_allclose([float(fl[k]) for k in ("X_cad", "Y_cad", "Z_cad")], typed, atol=2e-3)
