@@ -21,6 +21,7 @@ Schema ``suspkin.design/1`` (see ``docs/design_format.md``)::
       - {type: toggle, rack: 30, min_angle_deg: 10}                     # tie rod clear of toggle at ±30 mm
       - {type: output, output: motion_ratio, travel: {...}, min: 0.9, max: 1.2}
       - {type: assembly, travel: {wheel_centre_z: {range: [-30, 30], step: 5}}}
+      - {type: min_clearance, envelope: env.yaml, pairs: [tie_rod~rim], min: 5, travel: {rack_travel: [-25, 25]}}
     options: {multistart: 4, seed: 1, method: auto, regularisation: auto, max_iter: 200}
 
 Residuals are r = w (y − y*)/tolerance, so "1" means one tolerance off (s08). Inequalities follow Nocedal's
@@ -373,7 +374,7 @@ def problem_from_dict(doc: Any, base_dir: str | Path = ".", source: str = "<dict
             raise DesignInputError(f"fixed: {ref} is also a design variable")
     outputs: dict[str, OutputFn] = dict(OUTPUTS)
     targets, specs = _targets(doc, hf, hp, drivers, vehicle, outputs, base_dir)
-    ocons, gcons, assembly = _constraints(doc, hp, drivers, vehicle, outputs, rack)
+    ocons, gcons, assembly = _constraints(doc, hp, drivers, vehicle, outputs, rack, base_dir)
     opts = {"multistart": 0, "seed": 1, "method": "auto", "regularisation": "auto", "max_iter": 200}
     opts.update(doc.get("options") or {})
     return DesignProblem(name=str(doc.get("name", Path(source).stem)), path=source, hardpoint_file=hf, corner=hp,
@@ -451,8 +452,43 @@ def _reference_values(ref: CornerHardpoints, qs: list[tuple[Quantity, float]], w
     return [float(v) for v in vals]
 
 
+def _clearance_constraints(e: Mapping[str, Any], hp: CornerHardpoints, drivers: Sequence[str],
+                           outputs: dict[str, OutputFn], base_dir: Path, where: str) -> list[OutputConstraint]:
+    """``min_clearance``: the signed clearance of each named pair (``suspkin.clearance``, mm) ≥ min at every travel
+    point. The pair list and primitives come from an envelope file (``envelope:``, relative to the problem file;
+    default: the built-in assumed envelope); ``min`` defaults to the envelope's required clearance of the pair."""
+    from suspkin.clearance.check import clearance_output
+    from suspkin.clearance.scene import EnvelopeError, auto_pairs, build_scene, load_envelope
+    from suspkin.model.corner import build_corner
+
+    try:
+        env = load_envelope(base_dir / str(e["envelope"]) if e.get("envelope") else None)
+    except EnvelopeError as exc:
+        raise DesignInputError(f"{where}: {exc}") from exc
+    raw = e.get("pairs", [e["pair"]] if "pair" in e else None)
+    if not isinstance(raw, list) or not raw:
+        raise DesignInputError(f"{where}: min_clearance needs pair: 'a~b' or pairs: [...] (names as in the "
+                               "clearance report)")
+    names = ["~".join(map(str, p)) if isinstance(p, (list, tuple)) else str(p) for p in raw]
+    m0 = build_corner(hp, tuple(drivers))
+    known = {p.name: p for p in auto_pairs(m0, build_scene(m0, m0.q0, env), env)}
+    grid = _travel_grid(e.get("travel", e.get("at")), drivers, where)
+    out = []
+    for nm in names:
+        if nm not in known:
+            raise DesignInputError(f"{where}: pair '{nm}' is not checked by this envelope (known: {sorted(known)})")
+        p = known[nm]
+        lo = float(e["min"]) if e.get("min") is not None else env.required_for(nm, p.a, p.b)
+        key = f"clearance:{nm}"
+        outputs[key] = clearance_output(env, nm)
+        for tk in grid:
+            q = Quantity(f"clearance {nm} @ {travel_label(tk)}", [(tk, key)], None, "mm", ramp=bool(e.get("ramp", False)))
+            out.append(OutputConstraint(q, lo, None, float(e.get("scale", 1.0)), str(e.get("name", q.name))))
+    return out
+
+
 def _constraints(doc: Mapping[str, Any], hp: CornerHardpoints, drivers: Sequence[str],
-                 vehicle: Mapping[str, float], outputs: dict[str, OutputFn], rack: bool
+                 vehicle: Mapping[str, float], outputs: dict[str, OutputFn], rack: bool, base_dir: Path = Path(".")
                  ) -> tuple[list[OutputConstraint], list[GeometricConstraint], list[TravelKey]]:
     ocons: list[OutputConstraint] = []
     gcons: list[GeometricConstraint] = []
@@ -499,7 +535,9 @@ def _constraints(doc: Mapping[str, Any], hp: CornerHardpoints, drivers: Sequence
                 ocons.append(OutputConstraint(q, lo, hi, sc, str(e.get("name", q.name))))
         elif t == "assembly":
             assembly += _travel_grid(e.get("travel"), drivers, where)
+        elif t == "min_clearance":
+            ocons += _clearance_constraints(e, hp, drivers, outputs, base_dir, where)
         else:
             raise DesignInputError(f"{where}: unknown constraint type '{t}' (link_length, min_distance, distance, "
-                                   "toggle, output, motion_ratio, assembly)")
+                                   "toggle, output, motion_ratio, assembly, min_clearance)")
     return ocons, gcons, assembly
