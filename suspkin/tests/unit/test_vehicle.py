@@ -354,8 +354,13 @@ def test_full_axle_ackermann_equals_phase_1b_at_zero_roll(ulm_level):
         st = steer_state(ulm.corners["FL"].model, rack, 0.0, L, ulm.c_factor,
                          poses=(vp.corners["FL"].pose, vp.corners["FR"].pose))
         assert a["ackermann_pct"] == pytest.approx(st.ackermann_pct, abs=1e-4)
-        assert a["delta_left_deg"] + st.toe_left_deg == pytest.approx(
-            a["delta_left_deg"] - st.delta_left_deg + st.delta_left_deg + st.toe_left_deg, abs=1e-12)
+        # δ from straight ahead = steer_state's absolute δ minus the static steer of the wheel: δ0_L = −toe_L,
+        # δ0_R = +toe_R (toe-in +, yaw-sense steer +left; s01). Review vehicle #4: this replaced a tautology.
+        toe_l = corner_outputs(solve_motion(ulm, VehicleMotion()), "FL", gradients=False)["toe_deg"]
+        toe_r = corner_outputs(solve_motion(ulm, VehicleMotion()), "FR", gradients=False)["toe_deg"]
+        assert toe_l == pytest.approx(-0.27, abs=1e-6) and toe_r == pytest.approx(-0.27, abs=1e-6)
+        assert a["delta_left_deg"] == pytest.approx(st.delta_left_deg - (-toe_l), abs=1e-9)
+        assert a["delta_right_deg"] == pytest.approx(st.delta_right_deg - toe_r, abs=1e-9)
         hf = load_hardpoints(F_YAML)
         held = steer_state(build_corner(hf.corners["FL"]), rack, 0.0, L, ulm.c_factor)
         assert abs(a["ackermann_pct"] - held.ackermann_pct) < 0.5
