@@ -112,6 +112,8 @@ def main(out_path: Path | None = None) -> str:
               f"{f(mg['krc_y_per_roll'])} | {f(mg['krc_z_per_roll'], 3)} | {dcrc:.1e} |")
     a0f, a0r = axle_outputs(poses[0.0], "front"), axle_outputs(poses[0.0], "rear")
     a3f, a3r = axle_outputs(poses[3.0], "front"), axle_outputs(poses[3.0], "rear")
+    a0f_mig = roll_centre_migration(vm, VehicleMotion(), "front", 0.05, poses[0.0])["krc_y_per_roll"]
+    a0r_mig = roll_centre_migration(vm, VehicleMotion(), "rear", 0.05, poses[0.0])["krc_y_per_roll"]
     w("")
     e = {ax: _e0_e1(path) for ax, path in (("front", FRONT), ("rear", REAR))}
     w(f"At design the front KRC is {a0f['krc_z_mm']:.2f} mm and the rear {a0r['krc_z_mm']:.2f} mm above the body-frame "
@@ -122,7 +124,13 @@ def main(out_path: Path | None = None) -> str:
       + ", ".join(f"{1000 * e[ax][1]:.2f} /m against −2/T = {-2000 / vm.track_mm(ax):.2f} /m ({ax})" for ax in e)
       + f". At 3° the front KRC is at y = {a3f['krc_y_mm']:.1f} mm, z = {a3f['krc_z_mm']:.2f} mm, the rear at "
       f"y = {a3r['krc_y_mm']:.1f} mm, z = {a3r['krc_z_mm']:.2f} mm (sine of the angle between the rear swing-arm "
-      f"lines {a3r['krc_sin_angle']:.3f}, front {a3f['krc_sin_angle']:.3f}).")
+      f"lines {a3r['krc_sin_angle']:.3f}, front {a3f['krc_sin_angle']:.3f}). The rear migrates about "
+      f"{a0r_mig / a0f_mig:.1f} times as fast as the front although its lines are the less parallel pair: Dixon's "
+      "ε_B1,Roll = −½T(1 + ½Tε1)/ε0 has (1 + ½Tε1)/ε0 = "
+      + ", ".join(f"{(1 + 0.5 * vm.track_mm(ax) * e[ax][1]) / e[ax][0]:+.2f} ({ax})" for ax in ("front", "rear"))
+      + ": the front's ε1 is close to the no-migration value −2/T, the rear's is more than twice it (its swing "
+      "centres, 2.4 m from the wheel, drop fast in bump: the outer line of the rolled rear axle is almost flat at "
+      "3°).")
     w("")
     vp_roll = poses[1.0]
     v1 = vehicle_outputs(vp_roll)
@@ -281,8 +289,9 @@ def main(out_path: Path | None = None) -> str:
     w("## Reading the numbers")
     w("")
     w("- The kinematic RC is the instant-centre construction of a rigid-tyre car; it is not the force-based RC "
-      "(reports/ulm019_loads.md has the FBRC). Lateral migration is large because the swing-arm lines are close to "
-      "parallel (sin of their angle is small): treat the RC position in roll as a trend, not a point.")
+      "(reports/ulm019_loads.md has the FBRC). Lateral migration scales with |1 + ½Tε1|/ε0 (Dixon §8.9): a small "
+      "static swing-arm slope ε0 (near-parallel lines) or a scrub-rate change ε1 far from −2/T makes it large; on the "
+      "rear both act. Treat the RC position in roll as a trend, not a point.")
     w("- Roll gradient and anti % scale with the estimated CG height; the roll-stiffness split does not depend on mass.")
     text = "\n".join(out) + "\n"
     dest = out_path or OUT

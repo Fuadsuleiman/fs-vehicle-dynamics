@@ -24,7 +24,7 @@ Body-frame KRC (y, z) of the rolled car, its height above the ground plane, and 
 | 3 | front | 81.17 | 25.00 | 29.21 | 24.14 | -2.475 | 1.4e-14 |
 | 3 | rear | 378.24 | 14.04 | 33.57 | 121.69 | -29.591 | 5.7e-14 |
 
-At design the front KRC is 28.99 mm and the rear 59.02 mm above the body-frame ground (rear: 58.77 mm above its own tyre bottom, as phase 1b). In roll both KRCs move to the **left** (+y) and drop. Positive roll is the body roll of a left turn, so +y is the inside of the turn: the KRCs migrate toward the inner (rebounding) wheel. That is Dixon's criterion (s03, §8.9): the migration is toward the inside when ε_BScd1 < −2/T; here ε_BScd1 = -1.87 /m against −2/T = -1.65 /m (front), -3.99 /m against −2/T = -1.73 /m (rear). At 3° the front KRC is at y = 81.2 mm, z = 25.00 mm, the rear at y = 378.2 mm, z = 14.04 mm (sine of the angle between the rear swing-arm lines 0.203, front 0.098).
+At design the front KRC is 28.99 mm and the rear 59.02 mm above the body-frame ground (rear: 58.77 mm above its own tyre bottom, as phase 1b). In roll both KRCs move to the **left** (+y) and drop. Positive roll is the body roll of a left turn, so +y is the inside of the turn: the KRCs migrate toward the inner (rebounding) wheel. That is Dixon's criterion (s03, §8.9): the migration is toward the inside when ε_BScd1 < −2/T; here ε_BScd1 = -1.87 /m against −2/T = -1.65 /m (front), -3.99 /m against −2/T = -1.73 /m (rear). At 3° the front KRC is at y = 81.2 mm, z = 25.00 mm, the rear at y = 378.2 mm, z = 14.04 mm (sine of the angle between the rear swing-arm lines 0.203, front 0.098). The rear migrates about 4.5 times as fast as the front although its lines are the less parallel pair: Dixon's ε_B1,Roll = −½T(1 + ½Tε1)/ε0 has (1 + ½Tε1)/ε0 = -2.76 (front), -12.83 (rear): the front's ε1 is close to the no-migration value −2/T, the rear's is more than twice it (its swing centres, 2.4 m from the wheel, drop fast in bump: the outer line of the rolled rear axle is almost flat at 3°).
 
 Roll axis (line through the two KRCs): -1.11° at design (+ = front higher; the front RC is lower, so the axis falls toward the front), height 44.0 mm at the reference x; at 1° roll -0.94°.
 
@@ -95,5 +95,5 @@ Springs only (no ARB on ULM019), s05. K_φ = ½ k MR² T² per axle with MR at d
 
 ## Reading the numbers
 
-- The kinematic RC is the instant-centre construction of a rigid-tyre car; it is not the force-based RC (reports/ulm019_loads.md has the FBRC). Lateral migration is large because the swing-arm lines are close to parallel (sin of their angle is small): treat the RC position in roll as a trend, not a point.
+- The kinematic RC is the instant-centre construction of a rigid-tyre car; it is not the force-based RC (reports/ulm019_loads.md has the FBRC). Lateral migration scales with |1 + ½Tε1|/ε0 (Dixon §8.9): a small static swing-arm slope ε0 (near-parallel lines) or a scrub-rate change ε1 far from −2/T makes it large; on the rear both act. Treat the RC position in roll as a trend, not a point.
 - Roll gradient and anti % scale with the estimated CG height; the roll-stiffness split does not depend on mass.

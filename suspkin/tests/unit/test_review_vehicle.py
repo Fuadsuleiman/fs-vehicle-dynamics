@@ -69,3 +69,21 @@ def test_inputs_hash_ignores_int_float_and_signed_zero_forms():
     c = {"kind": "vehicle_motion", "request": {"axes": {"roll": [0, 1, 2.5], "rack": [0.0]}, "gradients": True}}
     assert inputs_hash(c) != inputs_hash(a)
     assert inputs_hash({"x": True}) != inputs_hash({"x": 1})
+
+
+# ------------------------------------------------------------------------ review #5: rear migration explanation
+
+def test_report_explains_the_rear_migration_by_dixons_factor_not_by_parallel_lines():
+    """The rear KRC migrates 4.5× the front although its swing-arm lines are the less parallel pair (sin 0.20 vs
+    0.10): the report must give Dixon's (1 + ½Tε1)/ε0, recomputed here from the single-corner sweeps."""
+    import re
+    from test_vehicle import _e0_e1
+    from suspkin.vehicle import build_vehicle
+    text = open(os.path.join(ROOT, "reports", "ulm019_vehicle.md")).read()
+    assert "close to parallel (sin of their angle is small)" not in text
+    m = re.search(r"\(1 \+ ½Tε1\)/ε0 = ([-+0-9.]+) \(front\), ([-+0-9.]+) \(rear\)", text)
+    assert m, "Dixon factor missing from the report"
+    vm = build_vehicle(F_YAML, R_YAML)
+    for val, ax, path in ((m.group(1), "front", F_YAML), (m.group(2), "rear", R_YAML)):
+        e0, e1 = _e0_e1(path)
+        assert float(val) == pytest.approx((1 + 0.5 * vm.track_mm(ax) * e1) / e0, abs=0.01)
