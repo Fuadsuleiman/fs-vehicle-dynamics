@@ -267,3 +267,68 @@ def test_cli_bad_input_is_an_input_error_not_a_traceback(i, tmp_path, capsys):
         pytest.importorskip("OCP")
     assert main(args) == 1
     assert "error" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------------------------------------- distances
+
+def _C(a, b, r):
+    from suspkin.clearance.geometry import Capsule
+
+    return Capsule(np.array(a, float), np.array(b, float), r)
+
+
+@pytest.mark.parametrize("a,b,expected", [
+    (([0, 0, 0], [10, 0, 0], 1), ([2, 0, 3], [5, 0, 3], 0.5), 1.5),                 # parallel, overlapping span
+    (([0, 0, 0], [10, 0, 0], 1), ([12, 0, 3], [15, 0, 3], 0.5), np.hypot(2, 3) - 1.5),   # parallel, disjoint
+    (([0, 0, 0], [10, 0, 0], 1), ([5, 0, 0], [15, 0, 0], 1), -2.0),                 # collinear overlapping
+    (([0, 0, 0], [10, 0, 0], 1), ([14, 0, 0], [20, 0, 0], 1), 2.0),                 # collinear with a gap
+    (([0, 0, 0], [10, 0, 0], 1), ([10, 0, 2], [0, 0, 2], 1), 0.0),                  # anti-parallel, touching
+    (([0, 0, 0], [0, 0, 0], 1), ([3, 4, 0], [3, 4, 0], 1), 3.0),                    # both zero length
+    (([5, 2, 0], [5, 2, 0], 1), ([0, 0, 0], [10, 0, 0], 0.5), 0.5),                 # first zero length
+    (([0, 0, 0], [10, 0, 0], 1), ([5, 2, -5], [5, 2, 5], 1), 0.0),                  # crossing, touching
+    (([0, 0, 0], [10, 0, 0], 1), ([5, 0, -5], [5, 0, 5], 1), -2.0),                 # cores cross: -(r1 + r2)
+])
+def test_capsule_capsule_degenerate_cases(a, b, expected):
+    """Independent closed forms for the degenerate cases (review #8); either argument order; touching = 0."""
+    from suspkin.clearance.geometry import distance
+
+    for p, q in ((a, b), (b, a)):
+        d = distance(_C(*p), _C(*q))
+        assert d.value == pytest.approx(expected, abs=1e-12)
+        if d.value > 0:
+            assert np.linalg.norm(d.point_b - d.point_a) == pytest.approx(d.value, abs=1e-12)
+
+
+def _rim_ref(P, prof):
+    """Dense independent signed distance of points to a rim about +y through the origin (meridian polygon)."""
+    t, rho = P[:, 1], np.hypot(P[:, 0], P[:, 2])
+    poly = np.vstack([prof, [prof[-1, 0], 1e4], [prof[0, 0], 1e4]])
+    Q = np.column_stack([t, rho])
+    best = np.full(len(Q), np.inf)
+    for a, b in zip(poly, np.roll(poly, -1, 0)):
+        e = b - a
+        s = np.clip(((Q - a) @ e) / (e @ e), 0, 1)
+        best = np.minimum(best, np.linalg.norm(Q - (a + s[:, None] * e), axis=1))
+    inside = (t >= prof[0, 0]) & (t <= prof[-1, 0]) & (rho >= np.interp(t, prof[:, 0], prof[:, 1]))
+    return np.where(inside, -best, best)
+
+
+def test_capsule_rim_against_a_dense_independent_reference():
+    """Review #8: the build's rim tests accept up to 1.5 mm of sampling error; against an exact meridian reference
+    sampled at 20 001 points per segment the checker agrees to 0.01 mm and is never above it (it does not miss a
+    closer point), including segments through the rim axis, through the inboard lip and fully inside the wall."""
+    from suspkin.clearance.geometry import Revolved, distance
+    from suspkin.clearance.scene import rim_profile, DEFAULT_RIM
+
+    prof = rim_profile(DEFAULT_RIM)
+    rev = Revolved(np.zeros(3), np.array([0.0, 1.0, 0.0]), prof)
+    rng = np.random.default_rng(3)
+    segs = [([-50, 0, 0], [50, 0, 0]), ([0, -120, -300], [0, -120, 300]), ([0, 0, 155], [0, 0, 155]),
+            ([0, -95, 0], [0, -95, 200]), ([0, -100.9, 0], [0, -100.9, 161.0])]
+    segs += [(a, a + rng.normal(size=3) * 150) for a in rng.normal(size=(150, 3)) * 120]
+    for a, b in segs:
+        a, b = np.asarray(a, float), np.asarray(b, float)
+        v = distance(_C(a, b, 4.0), rev).value
+        s = np.linspace(0, 1, 20001)[:, None]
+        ref = float(_rim_ref(a + s * (b - a), prof).min()) - 4.0
+        assert v <= ref + 1e-9 and ref - v < 0.01      # reference sampling spacing <= 0.03 mm, kinks at a switch
