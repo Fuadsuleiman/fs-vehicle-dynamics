@@ -119,14 +119,20 @@ F01; wishbones 19 mm, tie rod and pushrod 16 mm, rod ends 22 mm; no caliper, dis
 - **F11 and the tie rod against the rim: every option stays feasible.** Tie rod to rim 30.0 (current), 35.5 (B0),
   30.8 (B1), 35.2 (B2), 31.6 mm (B3); the F11 rod end 43.8, 41.5, 52.1, 37.4, 33.5 mm. B3 (F11 27 mm outboard,
   25 mm rearward) brings the rod end 10 mm closer than today. Tie rod to the other links ≥ 6.7 mm everywhere.
-- **All pairs: no option is clear at full lock, and neither is the current car.** The limiting pair is the pushrod
-  (on the upper wishbone, near the ball joint) against the rim's inboard lip at full rebound and full lock: −8.9 mm
-  (current, rack −25), −1.7 (B0), −10.8 (B1), −1.0 (B2), −0.4 mm (B3) at ±30 mm rack. At ±25 mm rack B0, B2 and B3
-  are clear but below the 5 mm requirement (1.0 / 1.5 / 1.9 mm), the current car and B1 still clash. The options
-  with a slower steering ratio reach less lock per mm of rack, which is why they clear the lip better. At ±15 mm rack
-  the options have 4.5–5.2 mm and the current car 3.4 mm.
-- This verdict depends on the assumed rim offset and barrel radius; with the real rim and caliper drawing the run is
-  `python scripts/ulm019_clearance_study_b.py` after editing `studies/ulm019_envelope.yaml`.
+- **All pairs, against the assumed envelope: the pushrod reaches the assumed rim's inboard edge at full rebound
+  and large lock** (statement revised by the phase-3 review, `docs/review_phase3.md`). The limiting pair is the
+  pushrod, about 45–50 mm from its wishbone end F13, against the inboard edge corner of the assumed rim: −8.9 mm
+  (current, rack −25), −1.7 (B0), −10.8 (B1), −1.0 (B2), −0.4 mm (B3) at ±30 mm rack and bump −20 mm. On the current
+  car that pose has the inner wheel at about 38° of steer, 2.9 mm of rack before the tie-rod toggle and well past the
+  Setup sheet's 28° lock estimate; limited to 28° of wheel steer the overlap is about −3.5 mm, to 25° about −1.6 mm,
+  and at zero steer the pushrod clears the assumed rim by 7 mm at full rebound. At ±25 mm rack B0, B2 and B3 are at
+  1.0 / 1.5 / 1.9 mm (below the 5 mm requirement), the current car and B1 overlap; at ±15 mm rack the options have
+  4.5–5.2 mm and the current car 3.4 mm.
+- This is a flag to check in CAD, not a demonstrated interference. The barrel radius has no effect; the result is
+  set by the axial position of the rim's inboard edge (about 0.8 mm per mm), its lip radius and the pushrod
+  diameter. With a 161 mm lip the current car is clear up to 28° of steer when the inboard edge is within about
+  97 mm of F01 (assumed: 100.9 mm), and has 5 mm when it is within about 91 mm. With the real rim and caliper
+  drawing the run is `python scripts/ulm019_clearance_study_b.py` after editing `studies/ulm019_envelope.yaml`.
 
 ## 6. What the team must provide to run the CAD import on the real ULM019 STEP files
 
