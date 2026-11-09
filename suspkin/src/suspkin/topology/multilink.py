@@ -17,9 +17,10 @@ The carrier is rigid: the three best-conditioned distinct carrier points form th
 other carrier point is a Form B point. Carrier ends of different links may coincide (a virtual ball joint).
 
 Steering axis (s02 L, U): a multilink has no physical kingpin. The tool uses the **virtual kingpin at design**: the
-instant screw axis of the carrier when the steer input moves with the wheel held (the rack column, or a unit change
-of the toe-link length when there is no rack), carried by the carrier as two Form B points KL, KU (D47). For a
-layout with real ball joints it passes through them (tested on a double wishbone written as a multilink).
+instant screw axis of the carrier when the steer input moves with the spring/damper locked (s02 "instant steer axis": strut locked;
+the wheel-centre height is held when there is no spring), from the rack column or a unit change of the toe-link length
+when there is no rack, carried by the carrier as two Form B points KL, KU (D47). For a layout with real ball joints it
+passes through them (tested on a double wishbone written as a multilink).
 """
 from __future__ import annotations
 
@@ -231,20 +232,35 @@ class Multilink(CornerTopology):
 
 def virtual_kingpin(model, half_length: float = 150.0) -> tuple[tuple[Any, Any] | None, str]:  # noqa: ANN001
     """Two carrier points on the instant screw axis of the steer input at design (D47): the rack column, or a unit
-    change of the steer/toe-link length with the wheel held. Points at ± ``half_length`` mm about the axis point
+    change of the steer/toe-link length, with the spring locked (or the wheel-centre height held without one). Points at ± ``half_length`` mm about the axis point
     nearest the wheel centre, ordered lower → upper. None when the axis is within 45° of horizontal."""
     from suspkin.model.corner import driver_param
     from suspkin.outputs.instant import screw_axis
     from suspkin.outputs.rigid import upright_twist
     from suspkin.solver.velocity import velocity
 
-    S, q, p = model.system, model.q0, model.p0
-    if "rack_travel" in model.drivers:
-        dp = {driver_param("rack_travel"): 1.0}
+    from suspkin.solver.constraints import ScalarDriver
+    from suspkin.solver.system import ConstraintSystem
+    from suspkin.topology.forces import locked_system
+
+    S, q, p = model.system, model.q0, dict(model.p0)
+    held = "spring locked"
+    if "s_d" in S.scalars:                          # s02: the steer axis with the strut locked
+        L, p = locked_system(S, ["s_d"], p, q)
+        if "rack" in S.scalars:
+            p["steer:rack"] = 0.0
+            L = ConstraintSystem(L.points, L.scalars, L.fixed, L.constraints + [ScalarDriver("rack", "steer:rack")],
+                                 p, list(L.signature), upright_keys=L.upright_keys)
+        S = L
+    else:
+        held = "wheel-centre height held (no spring)"
+    if "rack" in S.scalars:
+        dp = {"steer:rack" if "steer:rack" in p else driver_param("rack_travel"): 1.0}
         src = "rack column"
     else:
         dp = {"L:TRO-TRI": 1.0}
         src = "toe-link length change"
+    src = f"{src}, {held}"
     try:
         qd = velocity(S, q, p, dp)
     except Exception as exc:  # noqa: BLE001 - a singular design pose is reported by the input checks

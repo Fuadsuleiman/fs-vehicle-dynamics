@@ -29,7 +29,8 @@ POINTS = {"P1": "arm pivot axis point 1: inboard (or front) bush centre (chassis
 
 
 def axis_angles(P1: np.ndarray, P2: np.ndarray) -> tuple[float, float]:
-    """(sweep, slope) of the pivot axis in degrees: sweep = plan-view angle of the axis from the y axis (0 = pure
+    """(sweep, slope) of the pivot axis in degrees: sweep = plan-view angle of the axis from the y axis, + when the
+    axis runs rearward going outboard (0 = pure
     trailing arm; Dixon's θ = 90° − sweep), slope = angle above the horizontal (Dixon's φ). Direction-free."""
     e = (P2 - P1) / np.linalg.norm(P2 - P1)
     if e[1] < 0:

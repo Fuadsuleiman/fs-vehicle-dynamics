@@ -676,6 +676,11 @@ def corner_loads(model: CornerModel, q: ArrayLike, load: PatchLoad, *, side: str
     if not np.all(np.isfinite(q)):
         return _failed(None, model, side, travel, Status.INPUT_OUT_OF_RANGE, "non-finite pose coordinates",
                        arm_model, idealisation)
+    if getattr(model, "topology_name", "double_wishbone") != "double_wishbone":
+        return _failed(None, model, side, travel, Status.INPUT_OUT_OF_RANGE,
+                       f"corner_loads builds the double-wishbone structure (truss arms, brackets, pickups); for a "
+                       f"{model.topology_name} corner use suspkin.topology.forces.link_loads (multiplier loads of its own "
+                       "constraint system)", arm_model, idealisation)
     vals = [load.force, load.moment, load.body_force, (load.fx_brake, load.fx_drive)]
     if not all(np.all(np.isfinite(np.asarray(v, float))) for v in vals):
         return _failed(None, model, side, travel, Status.INPUT_OUT_OF_RANGE, "non-finite load", arm_model,

@@ -141,7 +141,7 @@ class MacPherson(CornerTopology):
         if top.damper_on == "strut":
             rows, s_d0 = damper_rows(P, fixed, moving, scalars, None, from_key="ST", to_key="SL")
             cons += rows
-        sig = [("LF", "LBJ", "LR", "TRO"), ("LBJ", "TRO", "SL", "TRI")]
+        sig = [("LF", "LR", "LBJ", "ST"), ("LBJ", "TRO", "SL", "TRI")]
         return finish_corner(hp, P, moving, scalars, fixed, cons, params, basis, drivers, sig,
                              ("WC", "LBJ", "TRO", "SL", "SU", "SP", "CP"), ("LBJ", "ST"), s_d0, spin_sign, R_L,
                              {"strut_axis": "SL -> ST (cylindrical: ST on the knuckle-fixed line SL-SU)",
