@@ -55,7 +55,8 @@ Arr = NDArray[np.float64]
 M_MIRROR = np.diag([1.0, -1.0, 1.0])
 EX, EY, EZ = np.eye(3)
 
-#: Large-load placard: largest two-force member load above this multiple of the applied tyre force (s12 placards).
+#: Large-load placard: largest two-force member load above this multiple of the applied load (tyre force + body
+#: force, or moment / loaded radius when larger) (s12 placards).
 LARGE_LOAD_FACTOR = 20.0
 #: Bracket placard: a bracket member carries more than this multiple of the load in the rod it supports.
 BRACKET_FACTOR = 3.0
@@ -647,11 +648,11 @@ def corner_loads(model: CornerModel, q: ArrayLike, load: PatchLoad, *, side: str
             res.warnings.append(f"SOFT_PLACARD: scaled condition number {sol.cond:.3g} > 100 x design value "
                                 f"{k0:.3g} (s12): near a singular pose (e.g. tie-rod toggle), loads grow without bound")
     two = [abs(mf.axial_N) for mf in res.members if mf.kind == "two_force"]
-    applied = max(float(np.linalg.norm(load.force)), 1e-300)
+    applied = scale_F                                # |tyre force| + |body force|, or |moment| / loaded radius
     if two and max(two) > LARGE_LOAD_FACTOR * applied:
         res.placards.append("LARGE_LOAD")
         res.warnings.append(f"LARGE_LOAD: largest link load {max(two):.4g} N exceeds {LARGE_LOAD_FACTOR:g} x the "
-                            f"applied tyre force {applied:.4g} N")
+                            f"applied load {applied:.4g} N (tyre + body force, or moment / loaded radius)")
     _bracket_placard(res)
     worst = max((max(v) for v in res.equilibrium.values()), default=math.inf)
     if not (worst <= EQUILIBRIUM_TOL):

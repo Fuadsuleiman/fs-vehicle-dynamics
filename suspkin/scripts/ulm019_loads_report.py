@@ -295,7 +295,7 @@ def main() -> None:  # noqa: C901 - a linear report script
       f"load {brk[-20.0]:.0f} N ({brk[-20.0] / brk[0.0]:.2f} x). At rack −25 mm (38° inner lock) braking gives "
       f"{brk[-25.0]:.0f} N; at −27.8 mm (0.11 mm from the toggle) {brk[-27.8]:.0f} N "
       f"({brk[-27.8] / brk[0.0]:.1f} x straight ahead) and at −27.9 mm {brk[-27.9] / 1000:.1f} kN. The s12 placards "
-      "fire only in the last few hundredths of a millimetre (LARGE_LOAD at 20 x the tyre force; the soft "
+      "fire only in the last few hundredths of a millimetre (LARGE_LOAD at 20 x the applied tyre + unsprung body force; the soft "
       "condition-number placard at 100 x the design value is not reached before the toggle), so the rack travel to "
       "toggle, not the placard, is the design check. A rack stop with margin to the toggle (study A, phase 2) "
       "is a structural requirement as well as a kinematic one: the tie rod, rack and steering arm see unbounded "

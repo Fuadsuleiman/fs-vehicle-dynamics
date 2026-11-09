@@ -67,7 +67,7 @@ Version 0.5.0. No new dependencies.
   splits move only the axial component along each mount pair (s09 step 6).
 - **Self-check** after every solve: force and moment residual of the upright, both arms, the rocker and the whole
   corner from the recovered forces, relative to the applied load; above 1e-6 the status is ACCURACY_LOST (s12).
-- **Placards** (s12): HARD above κ 1e8, SOFT above 100 × the design-pose κ, LARGE_LOAD above 20 × the tyre force,
+- **Placards** (s12): HARD above κ 1e8, SOFT above 100 × the design-pose κ, LARGE_LOAD above 20 × the applied load (tyre + body force, or moment / loaded radius),
   BRACKET_TRUSS when a bracket member carries > 3 × the rod load, FRICTION_LIMIT and WHEEL_LIFT from the cases.
 - **Cases** (s05): rigid-body weight transfer, the s05 lateral split with the kinematic RCs and ½ k MR² T² roll
   stiffness per axle, wheel splits in proportion to vertical load, ideal braking without a bias, unsprung gravity

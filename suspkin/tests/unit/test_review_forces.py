@@ -128,3 +128,14 @@ def test_csv_joint_rows_name_the_body_the_force_acts_on(axles, vehicle):
     pk = [r for r in rows if r["record"] == "pickup"]
     assert pk and all(r["on_body"] == "chassis" for r in pk)
     assert run.results[0].loads.joint("lower_ball_joint").on_body == "upright"
+
+
+# ------------------------------------------------------------------------------------------- review #6
+def test_large_load_placard_is_relative_to_the_whole_applied_load():
+    """A pure moment or a body force alone is not a 'large load' just because the tyre force is zero."""
+    m = build_corner(load_hardpoints(ULM_F).corners["FL"])
+    r = corner_loads(m, m.q0, PatchLoad(moment=(0.0, 0.0, 2.0e4)))
+    assert r.ok and "LARGE_LOAD" not in r.placards
+    r = corner_loads(m, m.q0, PatchLoad(body_force=(0.0, 0.0, -200.0)))
+    assert r.ok and "LARGE_LOAD" not in r.placards
+    assert math.isfinite(r.member("pushrod").axial_N)
