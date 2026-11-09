@@ -299,7 +299,20 @@ class LoadCase:
     pneumatic_trail_mm: float | None = None
 
 
+def _finite(name: str, key: str, v: Any) -> float:
+    """float(v), or LoadCaseError naming the case and key when v is not a finite number."""
+    try:
+        x = float(v)
+    except (TypeError, ValueError) as exc:
+        raise LoadCaseError(f"case {name}: {key} must be a number") from exc
+    if not math.isfinite(x):
+        raise LoadCaseError(f"case {name}: {key} must be finite")
+    return x
+
+
 def _case(d: Mapping[str, Any], defaults: Mapping[str, Any]) -> LoadCase:
+    if not isinstance(d, Mapping):
+        raise LoadCaseError(f"every case must be a mapping of keys, not {type(d).__name__}")
     known = set(LoadCase.__dataclass_fields__)
     dd = {**{k: v for k, v in defaults.items() if k in known}, **dict(d)}
     bad = set(dd) - known
@@ -307,8 +320,17 @@ def _case(d: Mapping[str, Any], defaults: Mapping[str, Any]) -> LoadCase:
         raise LoadCaseError(f"case {d.get('name', '?')}: unknown keys {sorted(bad)}")
     if "name" not in dd:
         raise LoadCaseError("every case needs a name")
-    dd["corners"] = tuple(str(c) for c in (dd.get("corners") or ()))
-    dd["factors"] = {str(k): float(v) for k, v in (dd.get("factors") or {}).items()}
+    corners = dd.get("corners") or ()
+    if isinstance(corners, (str, bytes)) or not isinstance(corners, (list, tuple)):
+        raise LoadCaseError(f"case {dd['name']}: corners must be a list of corner ids, e.g. [FL]")
+    dd["corners"] = tuple(str(c) for c in corners)
+    factors = dd.get("factors") or {}
+    if not isinstance(factors, Mapping):
+        raise LoadCaseError(f"case {dd['name']}: factors must be a mapping {{fx, fy, fz}}")
+    dd["factors"] = {str(k): _finite(dd["name"], f"factors.{k}", v) for k, v in factors.items()}
+    for k in ("bump_mm", "pneumatic_trail_mm"):
+        if dd.get(k) is not None:
+            dd[k] = _finite(dd["name"], k, dd[k])
     for k in ("ax_g", "ay_g", "vertical_g", "speed_kph", "rack_mm"):
         if k in dd:
             try:
@@ -366,20 +388,28 @@ def cases_from_dict(doc: Any, base_dir: Path | None = None, source: str = "<dict
     """Parse a cases document (see the module docstring)."""
     if not isinstance(doc, Mapping) or doc.get("schema") != SCHEMA:
         raise LoadCaseError(f"{source}: schema must be '{SCHEMA}'")
+    for key in ("vehicle", "defaults", "envelope", "axles"):
+        if doc.get(key) is not None and not isinstance(doc[key], Mapping):
+            raise LoadCaseError(f"{source}: '{key}' must be a mapping")
     defaults = dict(doc.get("defaults") or {})
     raw = doc.get("cases")
     if raw == "standard" or raw is None:
         cases = [LoadCase(**{**asdict(c), **{k: v for k, v in defaults.items() if k in LoadCase.__dataclass_fields__},
                              "corners": c.corners, "factors": c.factors}) for c in STANDARD_CASES]
-    elif isinstance(raw, list):
+    elif isinstance(raw, list) and raw:
         cases = [_case(c, defaults) for c in raw]
     else:
-        raise LoadCaseError(f"{source}: cases must be a list or 'standard'")
+        raise LoadCaseError(f"{source}: cases must be a non-empty list or 'standard'")
     names = [c.name for c in cases]
     if len(set(names)) != len(names):
         raise LoadCaseError(f"{source}: duplicate case names")
     env = dict(doc.get("envelope") or {})
-    grid = {k: [float(x) for x in env.get(k, [0.0])] for k in ("bump_mm", "rack_mm")}
+    grid: dict[str, list[float]] = {}
+    for k in ("bump_mm", "rack_mm"):
+        vals = env.get(k, [0.0])
+        if not isinstance(vals, (list, tuple)) or not vals:
+            raise LoadCaseError(f"{source}: envelope.{k} must be a non-empty list of numbers (mm)")
+        grid[k] = [_finite("envelope", k, x) for x in vals]
     base = base_dir or Path(".")
     axles = {str(k): str((base / v).resolve()) for k, v in (doc.get("axles") or {}).items()}
     return CaseFile(dict(doc.get("vehicle") or {}), cases, grid, axles, source)
@@ -590,11 +620,17 @@ def run_cases(axles: Mapping[str, Axle], vehicle: Vehicle, cases: Sequence[LoadC
               idealisation: str = "truss", progress: Callable[[int, int, str], None] | None = None) -> LoadsRun:
     """Run every case on every corner of ``axles`` (or ``only_axles``), at the case pose and at every pose of the
     ``envelope`` grid (bump × rack, mm; rack only on rack-steered axles). ``progress(i, n, label)`` is called
-    before each solve when given. Never raises on a solver failure: failed solves are collected in ``failed``."""
+    before each solve when given. Never raises on a solver failure: failed solves are collected in ``failed``.
+    Raises LoadCaseError when a case names a corner that is on none of ``axles``."""
     env = {"bump_mm": list((envelope or {}).get("bump_mm", [0.0])),
            "rack_mm": list((envelope or {}).get("rack_mm", [0.0]))}
     use = [a for a in axles if only_axles is None or a in only_axles]
     corners = {cid: (an, sd) for an in use for cid, sd in axles[an].corners.items()}
+    known = {cid for a in axles.values() for cid in a.corners}
+    for case in cases:
+        unknown = sorted(set(case.corners) - known)
+        if unknown:
+            raise LoadCaseError(f"case {case.name}: unknown corner(s) {unknown} (known: {sorted(known)})")
     results: list[CaseResult] = []
     failed: list[CaseResult] = []
     jobs: list[tuple[LoadCase, CornerTyreLoad, str, float, float]] = []

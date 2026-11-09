@@ -62,3 +62,43 @@ def test_wheel_lift_placard_stays_on_the_lifting_corner(axles, vehicle):
     for cid, x in t.items():
         lifts = [p for p in x.placards if p.startswith("WHEEL_LIFT")]
         assert (len(lifts) == 1 and f" {cid} " in lifts[0]) if cid in lifting else lifts == [], (cid, x.placards)
+
+
+# ------------------------------------------------------------------------------------------- review #3
+BAD_CASES = [
+    {"cases": [{"name": "a", "ay_g": 1.0, "pneumatic_trail_mm": "abc"}]},
+    {"cases": [{"name": "a", "bump_mm": "x"}]},
+    {"cases": [{"name": "a", "factors": [1, 2]}]},
+    {"cases": [{"name": "a", "corners": "FL", "factors": {"fz": 2.0}}]},
+    {"cases": [{"name": "a", "factors": {"fz": float("nan")}}]},
+    {"cases": [{"name": "a", "factors": {"fx": float("inf")}}]},
+    {"cases": [{"name": "a"}], "envelope": {"bump_mm": 5}},
+    {"cases": [{"name": "a"}], "envelope": {"bump_mm": [float("nan")]}},
+    {"cases": [{"name": "a"}], "envelope": [1, 2]},
+    {"cases": [{"name": "a"}], "vehicle": [1, 2]},
+    {"cases": [5]},
+    {"cases": []},
+]
+
+
+@pytest.mark.parametrize("extra", BAD_CASES)
+def test_bad_case_files_are_input_errors(extra):
+    with pytest.raises(LoadCaseError):
+        cases_from_dict({"schema": SCHEMA, **extra})
+
+
+def test_unknown_corner_names_are_an_input_error_not_an_empty_run(axles, vehicle):
+    with pytest.raises(LoadCaseError, match="XX"):
+        run_cases(axles, vehicle, [LoadCase("p", corners=("XX",), factors={"fz": 2.0})], only_axles=["front"])
+    # a corner of the other axle is valid: nothing to solve on this axle
+    r = run_cases(axles, vehicle, [LoadCase("p", corners=("RL",), factors={"fz": 2.0})], only_axles=["front"])
+    assert r.results == [] and r.failed == []
+
+
+@pytest.mark.parametrize("extra", BAD_CASES[:4] + BAD_CASES[6:])
+def test_loads_cli_never_crashes_on_a_bad_case_file(tmp_path, extra):
+    doc = {"schema": SCHEMA, "axles": {"rear": ULM_R}, **extra}
+    p = tmp_path / "c.yaml"
+    p.write_text(yaml.safe_dump(doc))
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert main(["loads", ULM_F, "--cases", str(p), "--out", str(tmp_path / "o.csv")]) == 1
