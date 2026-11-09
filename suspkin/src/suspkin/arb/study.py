@@ -101,6 +101,14 @@ def run_arb_study(study: ARBStudy, only: Sequence[str] | None = None, travel_mm:
     from suspkin.outputs.pose import solve_pose
     from suspkin.vehicle import build_vehicle
     from suspkin.vehicle.static import roll_stiffness
+    if only is not None:
+        if isinstance(only, str):
+            only = [only]
+        names = [o["name"] for o in study.options]
+        bad = [n for n in only if n not in names]
+        if bad or not only:
+            raise ARBError(f"{study.path}: unknown ARB option(s) {bad} (options: {names})" if bad else
+                           f"{study.path}: no ARB option selected (options: {names})")
     hfs = {k: load_hardpoints(v) for k, v in study.axles.items()}
     vm0 = build_vehicle(hfs["front"], hfs["rear"], arbs={"front": None, "rear": None})
     cf = load_cases(study.cases) if study.cases is not None else None

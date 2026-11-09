@@ -188,6 +188,13 @@ def run_compliance_study(st: ComplianceStudy, axles: Sequence[str] | None = None
     from suspkin.forces.cases import axle_from_file, load_cases, tyre_loads, vehicle_from
     from suspkin.model.hardpoints import load_hardpoints
     from suspkin.outputs.pose import solve_pose
+    if axles is not None:
+        if isinstance(axles, str):
+            axles = [axles]
+        bad = [a for a in axles if a not in st.axles]
+        if bad or not axles:
+            raise ComplianceError(f"{st.path}: unknown axle(s) {bad} (study axles: {list(st.axles)})" if bad else
+                                  f"{st.path}: no axle selected (study axles: {list(st.axles)})")
     use = [a for a in st.axles if axles is None or a in axles]
     ax_objs = {a: axle_from_file(load_hardpoints(p)) for a, p in st.axles.items()}
     cf = load_cases(st.cases) if (curves and st.cases is not None) else None
