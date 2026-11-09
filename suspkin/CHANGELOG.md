@@ -2,7 +2,31 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
-## Unreleased (2026-11-09): transmission-angle placard (review_forces #4)
+## 0.6.0 (2026-11-09): vehicle (full-vehicle kinematics) and the GUI application layer
+
+- **[output definition]** new driver `ground_contact` (`suspkin.solver.constraints.GroundContact`, `build_corner(hp,
+  ("ground_contact", ...))`): the s06 geometric contact-point driver generalised to a ground plane of any attitude
+  (lowest point of the rigid disc on n·r = d; parameters `gnd:nx/ny/nz`, `gnd:R`). It depends on q and p jointly, so
+  `ConstraintSystem.gamma` takes a constraint's complete γ from `gamma_full` (D37). Existing drivers are unchanged.
+- `suspkin.vehicle`: `build_vehicle(front, rear)` (files, dicts or `HardpointFile`; mirrored or explicit right
+  corners; the rear file brought into the front frame by the CAD frames, ULM019 +0.25 mm; design ground fitted
+  through the four contact points), `vehicle_from_xlsx`, `VehicleMotion(heave, roll, pitch, rack)`, `solve_motion`,
+  `motion_sweep` (N-D grids by continuation between neighbours, progress hook), `RigidTyre` / `LinearTyre`;
+  `corner_outputs`, `axle_outputs`, `vehicle_outputs`, `pose_channels` (body and ground frames, exact motion
+  gradients), `roll_centre_migration`, `vehicle.static.roll_stiffness` (s05 split and roll gradient with the
+  forces-branch vehicle parameters), `vehicle.closedform` (Dixon §8.7–8.11 and Gerrard eqs 6–11 oracles).
+- `suspkin.app`: project file `suspkin.project/1` (schema version 1, migration hooks, validation), channel
+  registry and `docs/CHANNELS.md`, `run_sweep`, `run_vehicle_motion`, `run_loads`, `run_design`, `run_tolerance`,
+  `run_clearance` (request dataclasses in, `RunResult` subclasses out: inputs, inputs hash, numpy outputs, axes,
+  labels, statuses, placards, timings, version; strict-JSON `to_dict` / `from_dict`; progress callback and
+  `CancelToken`), `ResultsStore` and `compare`, `python -m suspkin project new|run|list|compare`.
+- `sweep`, `clearance_sweep` and `tolerance.monte_carlo` take an optional `progress(i, n, label)` hook.
+- Tests: `tests/unit/test_vehicle.py`, `tests/unit/test_app.py`. Data: Blundell & Harty App. A swing-arm vehicle
+  (`data/reference/blundell_appA_{front,rear}.yaml` from `scripts/make_blundell_appA_vehicle.py` and
+  `tests/reference/blundell_appA.yaml`). Report `reports/ulm019_vehicle.md` (`scripts/ulm019_vehicle_report.py`);
+  `docs/build_notes_vehicle.md`; deviations D37–D41.
+
+## 0.5.x (2026-11-09): transmission-angle placard (review_forces #4)
 
 - **[output definition]** `suspkin.outputs.transmission`: transmission angle μ (deg, mechanism-design convention,
   90° ideal, 0° toggle, folded onto [0°, 90°]) of the tie rod / toe link against the steering arm and of the

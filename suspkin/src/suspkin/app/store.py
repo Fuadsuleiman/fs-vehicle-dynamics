@@ -87,8 +87,8 @@ class Comparison:
             out.append("")
         ch = sorted(self.changed(tol), key=lambda c: -(c.max_abs_diff if math.isfinite(c.max_abs_diff) else math.inf))
         if ch:
-            out += ["## Changed channels (b − a)", "", "| channel | max |Δ| | RMS Δ | changed entries | mean a | mean b |",
-                    "|---|---|---|---|---|---|"]
+            out += ["## Changed channels (b − a)", "",
+                    "| channel | max |Δ| | RMS Δ | changed entries | mean a | mean b |", "|---|---|---|---|---|---|"]
             for c in ch[:limit]:
                 if not c.comparable:
                     out.append(f"| {c.name} | shape {c.shape_a} → {c.shape_b} | | | {c.mean_a:.6g} | {c.mean_b:.6g} |")

@@ -161,7 +161,6 @@ class VehicleModel:
     def design_contact(self, name: str) -> Arr:
         """Static disc contact point of a corner in the body frame (mm, along the design ground normal)."""
         c = self.corners[name]
-        con = _contact_row(c.model)
         X = c.model.system.state(c.model.q0)
         C, S = X.pt("WC"), X.pt("SP")
         a = (S - C) / np.linalg.norm(S - C)

@@ -469,3 +469,15 @@ def test_vehicle_from_the_workbook_equals_the_yaml_build(ulm):
     for k in ulm.corners:
         assert np.abs(vx.corners[k].model.q0 - ulm.corners[k].model.q0).max() < 1e-9
     assert vx.wheelbase_mm == pytest.approx(ulm.wheelbase_mm, abs=1e-9)
+
+
+def test_ulm019_vehicle_report_is_current(tmp_path):
+    """reports/ulm019_vehicle.md equals a fresh run of scripts/ulm019_vehicle_report.py (regeneration check, not
+    evidence: the evidence is the tests above)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("vrep", os.path.join(ROOT, "scripts", "ulm019_vehicle_report.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    text = mod.main(tmp_path / "r.md")
+    with open(os.path.join(ROOT, "reports", "ulm019_vehicle.md")) as fh:
+        assert fh.read() == text

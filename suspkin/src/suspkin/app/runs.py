@@ -416,7 +416,8 @@ def run_tolerance(project: Project, request: ToleranceRequest, progress: Any = N
                            f"(known: {sorted(project.tolerance_specs)})")
         spec_e = project.tolerance_specs[request.spec]
         hf = load_hardpoints(project.corners[spec_e["axle"]])
-        hp = next((c for c in hf.corners.values() if c.side == "left" and not c.mirrored), next(iter(hf.corners.values())))
+        hp = next((c for c in hf.corners.values() if c.side == "left" and not c.mirrored),
+                  next(iter(hf.corners.values())))
         model = build_corner(hp)
         spec = load_tolerances(spec_e["file"], hp, model.drivers)
         st = stack_up(hp, spec, model.drivers)

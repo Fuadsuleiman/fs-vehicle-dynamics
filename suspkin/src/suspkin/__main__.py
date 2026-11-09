@@ -117,7 +117,8 @@ def _parser() -> argparse.ArgumentParser:
     pn.add_argument("--name", default="")
     pn.add_argument("--front", required=True, help="front axle hardpoint YAML")
     pn.add_argument("--rear", required=True, help="rear axle hardpoint YAML")
-    for sec, flag in (("load_cases", "--cases"), ("design_problems", "--design"), ("clearance_envelopes", "--envelope")):
+    for sec, flag in (("load_cases", "--cases"), ("design_problems", "--design"),
+                      ("clearance_envelopes", "--envelope")):
         pn.add_argument(flag, action="append", default=[], metavar="NAME=PATH", help=f"add to {sec}")
     pn.add_argument("--tolerance", action="append", default=[], metavar="NAME=PATH[:AXLE]", help="add a tolerance spec")
     prn = ps.add_parser("run", help="run one kind and save the record")
