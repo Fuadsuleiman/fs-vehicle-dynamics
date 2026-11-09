@@ -56,3 +56,18 @@ def test_compliance_report_names_the_front_toe_in_as_oversteer():
         text = fh.read()
     line = next(ln for ln in text.splitlines() if ln.startswith("- Under lateral force"))
     assert "front toes in" in line and "compliance oversteer" in line and "understeer on the outer wheel" not in line
+
+
+# --------------------------------------------- review #6: the vehicle run ignored a project-level tyre-rate override
+
+def test_vehicle_run_uses_the_project_tyre_rate(tmp_path):
+    """project.vehicle tyre_vertical_stiffness_N_per_mm (like spring_rate_front/rear) reaches roll_stiffness: very
+    stiff tyres make the body-to-ground gradient the suspension gradient; before, the file's 88.37 N/mm was always
+    used (0.834 against 0.396 deg/g)."""
+    from suspkin.app import VehicleMotionRequest, run_vehicle_motion
+    p = new_project(tmp_path / "car", "t", F_YAML, R_YAML, vehicle={"tyre_vertical_stiffness_N_per_mm": 1e9})
+    res = run_vehicle_motion(p, VehicleMotionRequest({"roll": [0.0]}, roll_stiffness=True))
+    assert res.overall_status == "OK"
+    assert float(res.outputs["tyre_rate_N_per_mm"]) == 1e9
+    assert float(res.outputs["roll_gradient_body_ground_deg_per_g"]) == pytest.approx(
+        float(res.outputs["roll_gradient_suspension_deg_per_g"]), rel=1e-4)

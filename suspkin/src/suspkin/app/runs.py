@@ -284,7 +284,8 @@ def run_vehicle_motion(project: Project, request: VehicleMotionRequest, progress
                 "mass_kg", "cg_height_mm", "front_weight_fraction", "unsprung_mass_front_kg", "unsprung_mass_rear_kg")})
             rates = {ax: project.vehicle[f"spring_rate_{ax}"] for ax in ("front", "rear")
                      if f"spring_rate_{ax}" in project.vehicle}
-            rs = roll_stiffness(vm, cases_vehicle, rates or None)
+            tyre = project.vehicle.get("tyre_vertical_stiffness_N_per_mm")       # project override (review #6)
+            rs = roll_stiffness(vm, cases_vehicle, rates or None, tyre_rate=None if tyre is None else float(tyre))
             for k, v in rs.to_dict().items():
                 if isinstance(v, float):
                     res.outputs[k] = np.array(v)
