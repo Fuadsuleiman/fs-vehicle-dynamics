@@ -217,6 +217,21 @@ def test_rank_check_runs_when_only_a_ramped_constraint_fails_at_the_start():
     assert res.status is DesignStatus.CONVERGED
 
 
+def test_ramp_does_not_stall_when_the_toggle_bound_is_small():
+    """Review phase 2: a rack margin to toggle is imposed as the check at rack 30 + m with a small μ. The bound is
+    inactive at every intermediate ramp stage, so the design never moved and the ramp stalled at the toggle
+    (ASSEMBLY_FAILED). Stage bounds are now raised for the intermediate stages only."""
+    doc = yaml.safe_load(open(os.path.join(STUDIES, "ulm019_A_toggle.yaml")))
+    doc["hardpoints"] = ULM_FRONT
+    doc["targets"][0]["travel"] = {"wheel_centre_z": [-20, 0, 20]}
+    doc["variables"] = {"F11": doc["variables"]["F11"]}
+    doc["constraints"][0].update(rack=32, min_angle_deg=2)
+    res = run_design(problem_from_dict(doc, base_dir=ROOT))
+    assert res.status is DesignStatus.CONVERGED, res.message
+    assert min(c.value_after for c in res.constraints) >= 2.0 - 1e-6
+    assert res.problem.output_constraints[0].lo == 2.0          # the problem's own bound is restored
+
+
 def test_failed_assembly_gives_a_finite_penalty():
     prob = load_problem(os.path.join(STUDIES, "ulm019_A_toggle.yaml"))
     for c in prob.output_constraints:

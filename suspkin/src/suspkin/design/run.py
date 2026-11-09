@@ -30,6 +30,10 @@ RHO_AUTO = 1e-4
 #: Ramp ladder for constraint probes that do not assemble at the start (s08 continuation in the targets).
 RAMP_START = (0.95, 0.9, 0.85, 0.8, 0.75, 0.7, 0.65, 0.6, 0.55, 0.5)
 RAMP_STEP = 0.05
+#: Times the ramped lower bounds may be raised for the intermediate stages when the ramp stalls.
+RAMP_BOOSTS = 5
+#: First raise of the ramped lower bounds, in units of the constraint's scale (then doubled each time).
+RAMP_BOOST = 5.0
 
 
 @dataclass
@@ -134,7 +138,13 @@ def _fill_hold(problem: DesignProblem) -> tuple[Status, str]:
 def _solve_with_ramp(ev: DesignEvaluator, z0: Arr, method: str, max_iter: int) -> LocalResult:
     """Local solve from z0. If a ramped constraint probe (e.g. the toggle check at full rack) does not assemble
     at z0, start with its travel scaled by τ < 1 and raise τ to 1 in steps, warm-starting each solve and halving
-    the step when the next τ does not assemble (s08 "Uses continuation in the targets")."""
+    the step when the next τ does not assemble (s08 "Uses continuation in the targets").
+
+    A stage whose bound is not active (a small ``min_angle_deg``) leaves the design where it was, so the next
+    stage still does not assemble and the ramp would stall at the toggle. The lower bounds of the ramped
+    constraints are then raised for the intermediate stages only (by scale·5, 10, 20 … up to ``RAMP_BOOSTS``
+    times, whenever the next stage does not assemble or the step had to be halved), which pushes the toggle
+    out ahead of the ramp; the final stage τ = 1 always uses the problem's own bounds."""
     ev.tau = 1.0
     if ev.ok(z0) or not any(c.quantity.ramp for c in ev.ocons):
         return local_solve(ev, z0, method, max_iter, second_order=False)
@@ -142,27 +152,45 @@ def _solve_with_ramp(ev: DesignEvaluator, z0: Arr, method: str, max_iter: int) -
     if tau is None:
         ev.tau = 1.0
         return local_solve(ev, z0, method, max_iter, second_order=False)
-    z, dt, stages = np.asarray(z0, float), RAMP_STEP, []
-    while True:
-        ev.tau = tau
-        r = local_solve(ev, z, method, max_iter, second_order=False)
-        stages.append(f"tau {tau:.3f}: {r.status.value}, f = {r.f:.4g}, {r.nfev} evaluations")
-        if r.status in (DesignStatus.START_NOT_ASSEMBLED, DesignStatus.ASSEMBLY_FAILED):
-            break
-        z = r.z
-        if tau >= 1.0:
-            break
-        nxt = min(1.0, tau + dt)
-        while not _ok_at(ev, z, nxt) and dt > 0.004:
-            dt *= 0.5
+    ramped = [c for c in ev.ocons if c.quantity.ramp and c.lo is not None]
+    lo0 = [c.lo for c in ramped]
+    z, dt, stages, boost = np.asarray(z0, float), RAMP_STEP, [], 0
+    try:
+        while True:
+            ev.tau = tau
+            if tau >= 1.0:
+                for c, lo in zip(ramped, lo0):
+                    c.lo = lo
+            r = local_solve(ev, z, method, max_iter, second_order=False)
+            stages.append(f"tau {tau:.3f}: {r.status.value}, f = {r.f:.4g}, {r.nfev} evaluations"
+                          + (f" (stage bounds raised by {boost} step{'s' if boost > 1 else ''})"
+                             if boost and tau < 1.0 else ""))
+            if r.status in (DesignStatus.START_NOT_ASSEMBLED, DesignStatus.ASSEMBLY_FAILED):
+                break
+            z = r.z
+            if tau >= 1.0:
+                break
             nxt = min(1.0, tau + dt)
-        if not _ok_at(ev, z, nxt):
-            r = LocalResult(z0, z, r.f, DesignStatus.ASSEMBLY_FAILED,
-                            f"ramp stalled at tau = {tau:.3f}: the constraint probes do not assemble beyond it",
-                            r.method, r.nfev, r.njev)
-            break
-        tau = nxt
-    ev.tau = 1.0
+            while not _ok_at(ev, z, nxt) and dt > 0.004:
+                dt *= 0.5
+                nxt = min(1.0, tau + dt)
+            if (not _ok_at(ev, z, nxt) or dt < 0.5 * RAMP_STEP) and ramped and boost < RAMP_BOOSTS:
+                boost += 1
+                for c, lo in zip(ramped, lo0):
+                    c.lo = lo + c.scale * RAMP_BOOST * 2.0 ** (boost - 1)
+                dt = RAMP_STEP
+                continue                          # re-solve this stage with the raised bounds
+            if not _ok_at(ev, z, nxt):
+                r = LocalResult(z0, z, r.f, DesignStatus.ASSEMBLY_FAILED,
+                                f"ramp stalled at tau = {tau:.3f}: the constraint probes do not assemble beyond it",
+                                r.method, r.nfev, r.njev)
+                break
+            tau = nxt
+            dt = min(RAMP_STEP, 2.0 * dt)          # grow the step again after a successful stage
+    finally:
+        for c, lo in zip(ramped, lo0):
+            c.lo = lo
+        ev.tau = 1.0
     r.stages = stages
     r.z0 = np.asarray(z0, float)
     return r
