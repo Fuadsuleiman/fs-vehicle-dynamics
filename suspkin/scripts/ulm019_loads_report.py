@@ -302,7 +302,8 @@ def main() -> None:  # noqa: C901 - a linear report script
       "loads as the stop tolerance is used up.")
     w("")
     po = solve_pose(m, rack_travel=27.9)
-    ro = corner_loads(m, po.q, fr.tyre.load.mirrored(), side="right") if po.ok else None
+    # fr.tyre.load is in the vehicle frame of the right corner: corner_loads(side="right") mirrors it once
+    ro = corner_loads(m, po.q, fr.tyre.load, side="right") if po.ok else None
     if ro is not None:
         w(f"The outer wheel at the same lock (template rack +27.9 mm, cornering outer load) carries "
           f"{ro.member('tie_rod').axial_N:+.0f} N in its tie rod, no toggle on that side (status {ro.status.value}).")
