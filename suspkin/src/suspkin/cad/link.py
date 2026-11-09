@@ -146,11 +146,14 @@ def _norm(name: Any) -> str:
 
 def resolve_name(name: str, cmap: CadMap) -> tuple[str, str] | None:
     """(id, side) of a CAD name, or None when it is not a hardpoint name. ``id`` is a sheet ID (F06) or a point
-    key (LBJ, SP_CAD, FL.LBJ); side is 'left' or 'right'. Alias keys are normalised like the names (review
-    phase 3 #1)."""
+    key (LBJ, SP_CAD, FL.LBJ); side is 'left' or 'right'. Order: aliases, then the pattern, then the prefix and
+    right suffix (review phase 3 #1, #2: alias keys are normalised like the names, and an alias wins over the
+    pattern)."""
     n = _norm(name)
     side = "left"
-    if cmap.pattern is not None:
+    if n in cmap.aliases:
+        n = cmap.aliases[n]
+    elif cmap.pattern is not None:
         mt = cmap.pattern.fullmatch(n)
         if mt is None:
             return None

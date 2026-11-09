@@ -14,3 +14,11 @@ def test_alias_with_spaces_resolves():
     assert resolve_name("tie  rod outer fl", m) == ("F11", "left")
     assert resolve_name("Lower Ball Joint FL", m) == ("F06", "left")
 
+
+def test_alias_is_tried_before_the_pattern():
+    """Review #2: the docstring order is aliases, then pattern; with a pattern set, an alias name returned None."""
+    m = cadmap_from_dict({"schema": MAP_SCHEMA, "naming": {"pattern": r"PT-(?P<id>[FR]\d\d)(?P<side>-R)?",
+                                                           "aliases": {"LBJ centre": "F06"}}})
+    assert resolve_name("LBJ centre", m) == ("F06", "left")
+    assert resolve_name("PT-F06-R", m) == ("F06", "right")
+    assert resolve_name("HP_F06", m) is None            # a pattern still restricts the other names
