@@ -359,7 +359,10 @@ def _request(kind: str, a: argparse.Namespace):  # noqa: ANN202
     fields = {f.name for f in dataclasses.fields(cls)}
     d: dict = {}
     if a.request:
-        d.update(yaml.safe_load(Path(a.request).read_text()) or {})
+        doc = yaml.safe_load(Path(a.request).read_text()) or {}
+        if not isinstance(doc, dict):
+            raise ValueError(f"--request {a.request}: must be a mapping of request fields, got {type(doc).__name__}")
+        d.update(doc)
     for item in a.set:
         key, _, val = item.partition("=")
         v = _value(val)
@@ -438,7 +441,8 @@ def main(argv: list[str] | None = None) -> int:
     except (HardpointError, DesignInputError, EnvelopeError, CadMapError, LoadCaseError, ProjectError, KeyError) as exc:
         print(f"input error: {exc}")
         return 1
-    except (ValueError, OSError) as exc:
+    except (ValueError, OSError, TypeError) as exc:
+        # TypeError: a request value of the wrong shape (axes=1, base=3) reaching the library (review vehicle #2)
         # a bad range, a missing or unreadable file, an unreadable STEP file: an input error, never a traceback
         # (review phase 3 #7); solver failures are statuses, not exceptions
         print(f"input error: {type(exc).__name__}: {exc}")

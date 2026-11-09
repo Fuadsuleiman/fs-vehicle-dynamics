@@ -63,7 +63,10 @@ MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {0: _v0_to_v
 
 def migrate(doc: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
     """Upgrade a project document to ``SCHEMA_VERSION``; returns (doc, ["0->1", …])."""
-    v = int(doc.get("schema_version", 0))
+    raw = doc.get("schema_version", 0)
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        raise ProjectError("<project>", [f"schema_version must be a whole number, got {raw!r}"])
+    v = raw
     done = []
     while v < SCHEMA_VERSION:
         if v not in MIGRATIONS:

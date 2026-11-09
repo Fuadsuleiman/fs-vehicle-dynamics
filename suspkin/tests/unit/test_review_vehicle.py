@@ -33,3 +33,27 @@ def test_store_never_writes_a_record_outside_its_folder(tmp_path):
     p = store.save(r)
     assert p.resolve().parent == (tmp_path / "runs").resolve()
     assert not list(tmp_path.glob("*escaped*"))
+
+
+# ------------------------------------------------------------------------ review #2: the CLI must never crash
+
+def test_cli_never_raises_on_bad_values(tmp_path, capsys):
+    from suspkin.__main__ import main
+    folder = tmp_path / "cli"
+    assert main(["project", "new", str(folder), "--front", F_YAML, "--rear", R_YAML]) == 0
+    pf = str(folder / "project.yaml")
+    (tmp_path / "req_list.yaml").write_text("- 1\n- 2\n")
+    (tmp_path / "req_int.yaml").write_text("5\n")
+    for argv in (["project", "run", pf, "vehicle_motion", "--set", "axes=1"],
+                 ["project", "run", pf, "vehicle_motion", "--set", "base=3"],
+                 ["project", "run", pf, "sweep", "--request", str(tmp_path / "req_list.yaml")],
+                 ["project", "run", pf, "sweep", "--request", str(tmp_path / "req_int.yaml")]):
+        assert main(argv) == 1, argv
+    bad = tmp_path / "null_version.yaml"
+    bad.write_text("schema: suspkin.project/1\nschema_version: null\nname: x\n")
+    assert main(["project", "list", str(bad)]) == 1
+    # a damaged record in the results folder does not break the listing
+    (folder / "runs" / "broken.json").write_text('{"schema": "suspkin.run/1"}')
+    (folder / "runs" / "list.json").write_text('[1, 2]')
+    assert main(["project", "list", pf]) == 0
+    assert "input error" in capsys.readouterr().out

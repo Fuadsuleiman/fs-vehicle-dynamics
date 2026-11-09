@@ -193,8 +193,10 @@ class ResultsStore:
                 d = json.loads(p.read_text())
             except (OSError, json.JSONDecodeError):
                 continue
-            if d.get("schema") != "suspkin.run/1" or (kind and d.get("kind") != kind):
+            if not isinstance(d, dict) or d.get("schema") != "suspkin.run/1" or (kind and d.get("kind") != kind):
                 continue
+            if not isinstance(d.get("run_id"), str) or not isinstance(d.get("kind"), str):
+                continue                       # a damaged record is skipped, not a crash of the listing
             out.append(RunSummary(d["run_id"], d["kind"], d.get("label", ""), d.get("created", ""),
                                   d.get("overall_status", ""), d.get("inputs_hash", ""), d.get("version", ""), str(p),
                                   len(d.get("outputs", {}))))
