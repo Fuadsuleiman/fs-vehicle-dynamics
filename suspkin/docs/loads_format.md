@@ -10,7 +10,16 @@ vehicle: {...}          # overrides; anything missing comes from the hardpoint f
 defaults: {pose: deflected}                # any case key, applied to every case
 cases: [...]            # a list, or the word 'standard' (suspkin.forces.cases.STANDARD_CASES)
 envelope: {bump_mm: [-20, 0, 30], rack_mm: [-20, 0, 20]}
+placards: {transmission_angle_warning_deg: 20, transmission_angle_critical_deg: 10}   # optional; DEFAULTS shown
 ```
+
+## placards
+
+Transmission-angle placard thresholds (D36, `suspkin.outputs.transmission`), degrees from toggle (μ = 90° ideal,
+0° toggle) for the tie rod / toe link against the steering arm and the pushrod against the rocker and its arm.
+Precedence: this block, then the hardpoint file's `vehicle` block (same keys), then the DEFAULTS 20° (warning) and
+10° (critical). Every load solved at a pose with a critical angle carries `TRANSMISSION_CRITICAL` and is flagged
+`near_toggle` in the results, the CSV and the report.
 
 ## vehicle
 
@@ -60,12 +69,13 @@ Comment lines (`#`) first: units, frames, sign rules, the input files. Then one 
 | Column | Meaning |
 |---|---|
 | `case, corner, axle, side, pose_source, bump_mm, rack_mm` | which solve (`pose_source`: ride, deflected, explicit, envelope) |
-| `status, placards` | s12 status; `;`-separated placards (LARGE_LOAD, SOFT_PLACARD, HARD_PLACARD, BRACKET_TRUSS, REDUNDANT_CONSTRAINTS, FRICTION_LIMIT, WHEEL_LIFT) |
+| `status, placards` | s12 status; `;`-separated placards (LARGE_LOAD, SOFT_PLACARD, HARD_PLACARD, BRACKET_TRUSS, REDUNDANT_CONSTRAINTS, FRICTION_LIMIT, WHEEL_LIFT, TRANSMISSION_WARNING, TRANSMISSION_CRITICAL) |
 | `record` | `member` (axial force), `joint` (force on a body from another), `pickup` (force on the chassis) |
 | `item, point, idealisation` | member name / joint name / pickup label; its point(s); the mount split |
 | `axial_N` | member force, tension positive |
 | `x_mm, y_mm, z_mm, Fx_N, Fy_N, Fz_N` | position and force, vehicle frame of the corner's own side |
 | `X_cad, Y_cad, Z_cad, FX_cad_N, FY_cad_N, FZ_cad_N` | the same in the hardpoint file's CAD frame and units (ULM019: Creo, +X left, +Y up, +Z forward, mm) |
+| `transmission_min_deg, near_toggle` | smallest transmission angle at the pose (deg) and `yes` when it is below the critical threshold: every load of that solve is near a toggle (it grows like 1/sin μ) and is unreliable for sizing |
 | `on_body, from_body` | joint rows: the force is on `on_body` from `from_body` (e.g. `upright` from `lower_wishbone`; negate it for the other body); pickup rows: `chassis`, `suspension`; member rows: the body the member belongs to |
 
 Pickup forces are the force **on the chassis** (apply them as they are to a frame model; negate them for the

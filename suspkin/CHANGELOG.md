@@ -2,6 +2,22 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
+## Unreleased (2026-11-09): transmission-angle placard (review_forces #4)
+
+- **[output definition]** `suspkin.outputs.transmission`: transmission angle μ (deg, mechanism-design convention,
+  90° ideal, 0° toggle, folded onto [0°, 90°]) of the tie rod / toe link against the steering arm and of the
+  push/pullrod against the rocker and against its arm, from the velocity solution (D36). `TransmissionConfig`
+  thresholds, DEFAULT warning < 20° and critical < 10°, set from a loads cases file `placards` block, design
+  `options`, or the hardpoint `vehicle` block. Placards TRANSMISSION_WARNING / TRANSMISSION_CRITICAL.
+- `Pose.transmission()`; sweep channels `transmission_steer_link_deg`, `transmission_rod_rocker_deg`,
+  `transmission_rod_arm_deg` and 'D' placards; `sensitivity.OUTPUTS` entries of the same names.
+- `corner_loads(..., transmission=)`: `CornerLoads.transmission_deg`, `near_toggle` (critical angle at the pose:
+  every load of the result is flagged, NEAR_TOGGLE warning); envelope entries carry `near_toggle`; loads CSV columns
+  `transmission_min_deg`, `near_toggle`.
+- Design: the `toggle` constraint uses the same angle by default (`measure: transmission`; `kingpin` keeps D24) with
+  `min_angle_deg` defaulting to the critical threshold; the comparison table lists the transmission angles and the
+  report warns when the optimised design is below a threshold.
+
 ## 0.5.0 (2026-11-09): forces (quasi-static loads for structural design)
 
 - `suspkin.forces`: `corner_loads(model, q, PatchLoad, side, reaction, arm_model, idealisation, bracket, cad)` builds

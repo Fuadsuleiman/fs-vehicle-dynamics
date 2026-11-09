@@ -28,6 +28,7 @@ from suspkin.outputs.instant import AntiConfig, anti_outputs, fvic, svic
 from suspkin.outputs.motion import motion_outputs
 from suspkin.outputs.pose import Pose, solve_pose
 from suspkin.outputs.steering import steer_state
+from suspkin.outputs.transmission import TransmissionConfig, transmission_config
 from suspkin.solver.continuation import ContinuationOptions, SweepResult, continuation
 from suspkin.status import Status
 
@@ -55,6 +56,7 @@ UNITS: dict[str, str] = {
     "anti_driving_full_share_pct": "%",
     "toe_per_rack_deg_per_mm": "deg/mm", "delta_left_deg": "deg", "delta_right_deg": "deg",
     "ackermann_pct": "%", "steering_ratio": "deg/deg",
+    "transmission_steer_link_deg": "deg", "transmission_rod_rocker_deg": "deg", "transmission_rod_arm_deg": "deg",
 }
 
 
@@ -261,6 +263,13 @@ def _travel_placard(c: dict[str, float], model: CornerModel, limits: tuple[float
     return []
 
 
+def _transmission_columns(pose: Pose, c: dict[str, float], cfg: TransmissionConfig) -> list[str]:
+    """Transmission-angle channels (deg) and their s11 'D' placards (outputs.transmission, s12 placards)."""
+    rep = pose.transmission(cfg)
+    c.update(rep.channels())
+    return [f"D {m}" for m in rep.messages]
+
+
 def _anti_config(hf: HardpointFile | None, anti: AntiConfig | None | bool) -> AntiConfig | None:
     if isinstance(anti, AntiConfig):
         return anti
@@ -272,7 +281,7 @@ def _anti_config(hf: HardpointFile | None, anti: AntiConfig | None | bool) -> An
 
 def sweep(corner: Any, bump: Sequence[float] | None = (-30.0, 30.0, 1.0), steer: Sequence[float] | None = None,
           corner_id: str | None = None, anti: AntiConfig | None | bool = None,
-          options: ContinuationOptions | None = None) -> SweepTable:
+          options: ContinuationOptions | None = None, transmission: TransmissionConfig | None = None) -> SweepTable:
     """Sweep a corner over wheel-centre bump × rack travel and return every output per grid point.
 
     Parameters
@@ -283,9 +292,12 @@ def sweep(corner: Any, bump: Sequence[float] | None = (-30.0, 30.0, 1.0), steer:
     corner_id : corner of a file (default: the first left corner).
     anti : an ``AntiConfig``; None builds one from the file's vehicle block (CG height, wheelbase, shares
         unknown, brakes outboard, rear drive outboard = hub motors); False disables the anti columns.
+    transmission : transmission-angle placard thresholds; None takes them from the file's vehicle block
+        (``transmission_angle_warning_deg`` / ``transmission_angle_critical_deg``), else the DEFAULT 20° / 10°.
 
     Returns a ``SweepTable`` (rows ordered by rack, then bump). ``placards`` carry the s11 codes: D for a
-    solver failure or condition-number placard, C when the damper is beyond the file's stated travel. Rack-dependent columns: toe per mm of rack;
+    solver failure, condition-number placard or transmission-angle placard (TRANSMISSION_WARNING /
+    TRANSMISSION_CRITICAL, ``outputs.transmission``), C when the damper is beyond the file's stated travel. Rack-dependent columns: toe per mm of rack;
     for a symmetric steer grid also δ_L, δ_R, Ackermann % and steering ratio (s04, axle of mirrored
     template). The kinematic RC columns (symmetric heave) are filled on the zero-rack rows.
     Never raises on a solver failure (s12): failed points carry the status and NaN outputs.
@@ -299,6 +311,7 @@ def sweep(corner: Any, bump: Sequence[float] | None = (-30.0, 30.0, 1.0), steer:
         raise ValueError("sweep() drives the wheel-centre height; build the corner with the default drivers")
     axle = hf.axle if hf is not None else None
     anti_cfg = _anti_config(hf, anti)
+    tcfg = transmission or transmission_config(hf.vehicle if hf is not None else None, source="vehicle block")
     line = _follow(model, model.q0, "wheel_centre_z", bumps, {}, o)
     states: dict[tuple[float, float], tuple[Arr | None, Status, list[str]]] = {}
     for z in bumps:
@@ -326,13 +339,14 @@ def sweep(corner: Any, bump: Sequence[float] | None = (-30.0, 30.0, 1.0), steer:
             "conventions": "ISO 8855 (x fwd, y left, z up), left-wheel template, toe-in +, camber - top in, "
                            "MR = damper compression / wheel-centre bump",
             "placards": "s11 codes: C = outside the limits of operation (damper travel), D = solver warning or "
-                        "failure (status, condition number)"}
-    return _assemble(model, racks, bumps, states, poses, anti_cfg, axle, hf, meta)
+                        "failure (status, condition number, transmission angle)",
+            "transmission_angle_placard": tcfg.label}
+    return _assemble(model, racks, bumps, states, poses, anti_cfg, axle, hf, meta, tcfg)
 
 
 def _assemble(model: CornerModel, racks: list[float], bumps: list[float], states: dict, poses: dict,
               anti: AntiConfig | None, axle: str | None, hf: HardpointFile | None,
-              meta: dict[str, Any]) -> SweepTable:
+              meta: dict[str, Any], tcfg: TransmissionConfig | None = None) -> SweepTable:
     rows: list[dict[str, float]] = []
     status: list[Status] = []
     plac: list[str] = []
@@ -351,6 +365,7 @@ def _assemble(model: CornerModel, racks: list[float], bumps: list[float], states
                          cond_scaled=float(pose.cond_scaled))
                 _wheel_columns(pose, c, anti, axle)
                 _motion_columns(pose, c)
+                warn = warn + _transmission_columns(pose, c, tcfg or TransmissionConfig())
                 warn = warn + _travel_placard(c, model, travel_limits)
                 if r == 0.0:
                     h = heave_roll_centre(model, z, pose)

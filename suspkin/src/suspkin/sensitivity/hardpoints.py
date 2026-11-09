@@ -119,6 +119,20 @@ def _rack_per_steer(m: CornerModel, q: Arr, p: Mapping[str, float]) -> float:
     return 1.0 / abs(float(wheel_outputs(m, q, qd).rates["toe_per_mm"]))
 
 
+def _transmission(key: str) -> OutputFn:
+    """Transmission angle μ (deg) of link ``key`` from the velocity solution (``outputs.transmission``: 90° ideal,
+    0° toggle); the same angle the s12 transmission-angle placard uses. NaN when the corner has no such link."""
+    def fn(m: CornerModel, q: Arr, p: Mapping[str, float]) -> float:
+        from suspkin.outputs.transmission import transmission_angles
+
+        rep = transmission_angles(m, q, p)
+        try:
+            return float(rep.angle(key).angle_deg)
+        except KeyError:
+            return math.nan
+    return fn
+
+
 def _ground_point(axis: int) -> OutputFn:
     return lambda m, q, p: float(wheel_outputs(m, q).steer_axis_ground_point[axis])
 
@@ -144,6 +158,9 @@ OUTPUTS: dict[str, OutputFn] = {
     "dmr_dz_per_m": _dmr,
     "tie_rod_toggle_angle_deg": lambda m, q, p: tie_rod_toggle_angle(m, q, p),
     "rack_per_steer_mm_per_deg": _rack_per_steer,
+    "transmission_steer_link_deg": _transmission("steer_link"),
+    "transmission_rod_rocker_deg": _transmission("rod_rocker"),
+    "transmission_rod_arm_deg": _transmission("rod_arm"),
     "steer_axis_ground_x_mm": _ground_point(0),
     "steer_axis_ground_y_mm": _ground_point(1),
 }
@@ -155,7 +172,8 @@ OUTPUT_UNITS: dict[str, str] = {
     "bump_steer_deg_per_m": "deg/m", "swing_arm_slope": "mm/mm", "motion_ratio": "-",
     "half_track_change_wc_mm": "mm", "wheel_recession_mm": "mm", "spindle_offset_mm": "mm",
     "krc_height_mm": "mm", "krc_migration": "mm/mm", "dmr_dz_per_m": "1/m", "tie_rod_toggle_angle_deg": "deg",
-    "rack_per_steer_mm_per_deg": "mm/deg", "steer_axis_ground_x_mm": "mm", "steer_axis_ground_y_mm": "mm",
+    "rack_per_steer_mm_per_deg": "mm/deg", "transmission_steer_link_deg": "deg", "transmission_rod_rocker_deg": "deg",
+    "transmission_rod_arm_deg": "deg", "steer_axis_ground_x_mm": "mm", "steer_axis_ground_y_mm": "mm",
 }
 
 #: Points that move with another point when a coordinate is changed (design set): the wheel centre carries the

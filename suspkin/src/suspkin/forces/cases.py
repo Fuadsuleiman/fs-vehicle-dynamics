@@ -49,6 +49,7 @@ from suspkin.model.hardpoints import HardpointFile, load_hardpoints
 from suspkin.outputs.axle import heave_roll_centre
 from suspkin.outputs.motion import motion_outputs
 from suspkin.outputs.pose import Pose, solve_pose
+from suspkin.outputs.transmission import TransmissionConfig, transmission_config
 from suspkin.status import Status
 
 SCHEMA = "suspkin.loadcases/1"
@@ -372,6 +373,7 @@ class CaseFile:
     envelope: dict[str, list[float]]
     axles: dict[str, str]
     source: str = ""
+    placards: dict[str, Any] = field(default_factory=dict)   # placard thresholds (transmission angle)
 
 
 def load_cases(path: str | Path) -> CaseFile:
@@ -388,7 +390,7 @@ def cases_from_dict(doc: Any, base_dir: Path | None = None, source: str = "<dict
     """Parse a cases document (see the module docstring)."""
     if not isinstance(doc, Mapping) or doc.get("schema") != SCHEMA:
         raise LoadCaseError(f"{source}: schema must be '{SCHEMA}'")
-    for key in ("vehicle", "defaults", "envelope", "axles"):
+    for key in ("vehicle", "defaults", "envelope", "axles", "placards"):
         if doc.get(key) is not None and not isinstance(doc[key], Mapping):
             raise LoadCaseError(f"{source}: '{key}' must be a mapping")
     defaults = dict(doc.get("defaults") or {})
@@ -412,7 +414,12 @@ def cases_from_dict(doc: Any, base_dir: Path | None = None, source: str = "<dict
         grid[k] = [_finite("envelope", k, x) for x in vals]
     base = base_dir or Path(".")
     axles = {str(k): str((base / v).resolve()) for k, v in (doc.get("axles") or {}).items()}
-    return CaseFile(dict(doc.get("vehicle") or {}), cases, grid, axles, source)
+    plac = dict(doc.get("placards") or {})
+    try:
+        transmission_config(plac)
+    except ValueError as exc:
+        raise LoadCaseError(f"{source}: placards: {exc}") from exc
+    return CaseFile(dict(doc.get("vehicle") or {}), cases, grid, axles, source, plac)
 
 
 # ----------------------------------------------------------------------------------------------------- weight transfer
@@ -553,6 +560,8 @@ class EnvelopeEntry:
     corner: str
     bump_mm: float
     rack_mm: float
+    near_toggle: bool = False            # the governing solve has a critical transmission angle
+    transmission_min_deg: float = math.nan
 
 
 @dataclass
@@ -617,10 +626,14 @@ def deflected_pose(axle: Axle, load: PatchLoad, side: str, static: PatchLoad, ra
 
 def run_cases(axles: Mapping[str, Axle], vehicle: Vehicle, cases: Sequence[LoadCase],
               envelope: Mapping[str, Sequence[float]] | None = None, only_axles: Sequence[str] | None = None,
-              idealisation: str = "truss", progress: Callable[[int, int, str], None] | None = None) -> LoadsRun:
+              idealisation: str = "truss", progress: Callable[[int, int, str], None] | None = None,
+              transmission: TransmissionConfig | Mapping[str, TransmissionConfig] | None = None) -> LoadsRun:
     """Run every case on every corner of ``axles`` (or ``only_axles``), at the case pose and at every pose of the
     ``envelope`` grid (bump × rack, mm; rack only on rack-steered axles). ``progress(i, n, label)`` is called
-    before each solve when given. Never raises on a solver failure: failed solves are collected in ``failed``.
+    before each solve when given. ``transmission`` sets the transmission-angle placard thresholds, one for all axles
+    or {axle: config}; None takes each axle file's vehicle block, else the DEFAULT. A load at a pose with a critical
+    transmission angle carries TRANSMISSION_CRITICAL and ``near_toggle``. Never raises on a solver failure: failed
+    solves are collected in ``failed``.
     Raises LoadCaseError when a case names a corner that is on none of ``axles``."""
     env = {"bump_mm": list((envelope or {}).get("bump_mm", [0.0])),
            "rack_mm": list((envelope or {}).get("rack_mm", [0.0]))}
@@ -645,6 +658,15 @@ def run_cases(axles: Mapping[str, Axle], vehicle: Vehicle, cases: Sequence[LoadC
                     if (b, rk) != (0.0, 0.0) or case.pose == "deflected" or case.bump_mm is not None:
                         jobs.append((case, t, "envelope", b, rk))
     poses: dict[tuple[str, float, float], Pose] = {}
+
+    def tcfg(axle: str) -> TransmissionConfig:
+        if isinstance(transmission, TransmissionConfig):
+            return transmission
+        if isinstance(transmission, Mapping) and axle in transmission:
+            return transmission[axle]
+        hf = axles[axle].hardpoint_file
+        return transmission_config(hf.vehicle if hf is not None else None, source="vehicle block")
+
     for n, (case, t, kind, b, rk) in enumerate(jobs):
         if progress is not None:
             progress(n, len(jobs), f"{case.name} {t.corner} {kind} bump {b:g} rack {rk:g}")
@@ -671,7 +693,7 @@ def run_cases(axles: Mapping[str, Axle], vehicle: Vehicle, cases: Sequence[LoadC
             continue
         cl = corner_loads(a.model, pose.q, t.load, side=t.side, reaction=reaction, cad=a.cad,
                           travel={"bump_mm": b, "rack_mm": rack}, kappa_design=a.kappa_design,
-                          idealisation=idealisation)
+                          idealisation=idealisation, transmission=tcfg(t.axle))
         cl.placards += [p.split(":")[0] for p in t.placards]
         cl.warnings += t.placards
         cr = CaseResult(case.name, t.corner, t.axle, t.side, b, rack, src, t, cl, it)
@@ -683,10 +705,12 @@ def run_cases(axles: Mapping[str, Axle], vehicle: Vehicle, cases: Sequence[LoadC
 
 def load_envelope(results: Sequence[CaseResult]) -> dict[str, dict[str, EnvelopeEntry]]:
     """Maximum tension and compression of every two-force member, and the largest pickup force magnitude (under
-    each result's idealisation), with the governing case, corner and pose (per axle)."""
+    each result's idealisation), with the governing case, corner and pose (per axle). An entry whose governing solve
+    has a critical transmission angle carries ``near_toggle``."""
     out: dict[str, dict[str, EnvelopeEntry]] = {"tension": {}, "compression": {}, "pickup": {}, "joint": {}}
     for r in results:
         L = r.loads
+        flag = (L.near_toggle, L.transmission_min_deg)
         for mf in L.members:
             if mf.kind not in ("two_force", "bracket"):
                 continue
@@ -695,21 +719,21 @@ def load_envelope(results: Sequence[CaseResult]) -> dict[str, dict[str, Envelope
                 e = out[which].get(key)
                 if e is None or val > e.value:
                     out[which][key] = EnvelopeEntry(mf.name, mf.kind, r.axle, val, r.case, r.corner, r.bump_mm,
-                                                    r.rack_mm)
+                                                    r.rack_mm, *flag)
         for pk in L.pickups[L.idealisation]:
             key = f"{r.axle}:{pk.point}"
             val = float(np.linalg.norm(pk.force_N))
             e = out["pickup"].get(key)
             if e is None or val > e.value:
                 out["pickup"][key] = EnvelopeEntry(pk.point, pk.idealisation, r.axle, val, r.case, r.corner,
-                                                   r.bump_mm, r.rack_mm)
+                                                   r.bump_mm, r.rack_mm, *flag)
         for jf in L.joints:
             key = f"{r.axle}:{jf.name}"
             val = float(np.linalg.norm(jf.force_N))
             e = out["joint"].get(key)
             if e is None or val > e.value:
                 out["joint"][key] = EnvelopeEntry(jf.name, "joint", r.axle, val, r.case, r.corner, r.bump_mm,
-                                                  r.rack_mm)
+                                                  r.rack_mm, *flag)
     return out
 
 
@@ -718,7 +742,8 @@ def load_envelope(results: Sequence[CaseResult]) -> dict[str, dict[str, Envelope
 CSV_COLUMNS = ["case", "corner", "axle", "side", "pose_source", "bump_mm", "rack_mm", "status", "placards",
                "record", "item", "point", "idealisation", "axial_N",
                "x_mm", "y_mm", "z_mm", "Fx_N", "Fy_N", "Fz_N",
-               "X_cad", "Y_cad", "Z_cad", "FX_cad_N", "FY_cad_N", "FZ_cad_N", "on_body", "from_body"]
+               "X_cad", "Y_cad", "Z_cad", "FX_cad_N", "FY_cad_N", "FZ_cad_N", "on_body", "from_body",
+               "transmission_min_deg", "near_toggle"]
 
 
 def loads_csv(run: LoadsRun, envelope_rows: bool = False, meta: Mapping[str, Any] | None = None) -> str:
@@ -735,6 +760,9 @@ def loads_csv(run: LoadsRun, envelope_rows: bool = False, meta: Mapping[str, Any
         "model; negate for the suspension-side bracket); joint F = force ON on_body FROM from_body (columns "
         "on_body, from_body; negate for the force on from_body)",
         "# record: member | joint | pickup; idealisation: mount split of the wishbone/rocker pair (s09)",
+        "# transmission_min_deg: smallest transmission angle of the tie rod / toe link and pushrod at the pose (deg, "
+        "90 ideal, 0 toggle); near_toggle = yes: the pose has a critical transmission angle (placard "
+        "TRANSMISSION_CRITICAL), so every load of that solve is near a toggle and unreliable for sizing",
         "# loads are team-estimate based (Setup sheet) and quasi-static; see the run report for every assumption",
     ]
     for k, v in (meta or {}).items():
@@ -748,20 +776,23 @@ def loads_csv(run: LoadsRun, envelope_rows: bool = False, meta: Mapping[str, Any
         L = r.loads
         base = [r.case, r.corner, r.axle, r.side, r.pose_source, f"{r.bump_mm:.3f}", f"{r.rack_mm:.3f}",
                 L.status.value, ";".join(L.placards)]
+        mu = L.transmission_min_deg
+        tail = ["" if not math.isfinite(mu) else f"{mu:.3f}", "yes" if L.near_toggle else "no"]
         if not L.ok:
-            w.writerow(base + ["status", "", "", "", ""] + [""] * 14)
+            w.writerow(base + ["status", "", "", "", ""] + [""] * 14 + tail)
             continue
         for mf in L.members:
             if mf.kind == "body":
                 continue
             w.writerow(base + ["member", mf.name, f"{mf.i}-{mf.j}", "", f"{mf.axial_N:.3f}"] + [""] * 12 +
-                       [mf.body, ""])
+                       [mf.body, ""] + tail)
         for jf in L.joints:
             w.writerow(base + ["joint", jf.name, jf.point, "", ""] + _vec(jf.position_mm) + _vec(jf.force_N) +
-                       _vec(jf.position_cad) + _vec(jf.force_cad_N) + [jf.on_body, jf.from_body])
+                       _vec(jf.position_cad) + _vec(jf.force_cad_N) + [jf.on_body, jf.from_body] + tail)
         for pk in L.pickups[L.idealisation]:
             w.writerow(base + ["pickup", pk.label, pk.point, pk.idealisation, ""] + _vec(pk.position_mm) +
-                       _vec(pk.force_N) + _vec(pk.position_cad) + _vec(pk.force_cad_N) + ["chassis", "suspension"])
+                       _vec(pk.force_N) + _vec(pk.position_cad) + _vec(pk.force_cad_N) + ["chassis", "suspension"]
+                       + tail)
     return buf.getvalue()
 
 
@@ -809,8 +840,12 @@ def run_loads_file(corner_file: str | Path, cases_file: str | Path, idealisation
     for an, p in paths.items():
         axles[an] = axle_from_file(hf if an == name else load_hardpoints(p))
     v = vehicle_from(cf.vehicle, axles)
+    tc = {an: transmission_config(cf.placards, a.hardpoint_file.vehicle if a.hardpoint_file else None,
+                                  source="cases file placards" if cf.placards else "vehicle block")
+          for an, a in axles.items()}
     run = run_cases(axles, v, cf.cases, cf.envelope, only_axles=[name], idealisation=idealisation,
-                    progress=progress)
+                    progress=progress, transmission=tc)
     meta = {"corner file": str(corner_file), "cases file": str(cases_file), "axle": name,
-            "pickup idealisation": idealisation, "status": run.status.value}
+            "pickup idealisation": idealisation, "transmission-angle placard": tc[name].label,
+            "status": run.status.value}
     return run, meta

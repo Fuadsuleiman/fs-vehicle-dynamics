@@ -46,6 +46,7 @@ from numpy.typing import ArrayLike, NDArray
 
 from suspkin.model.corner import CornerModel
 from suspkin.model.frames import UNITS, frame_rotation
+from suspkin.outputs.transmission import TransmissionConfig, transmission_angles
 from suspkin.outputs.wheel import contact_point_disc, spin_axis
 from suspkin.solver.constraints import Constraint, Distance, FormB, PointTarget, RackPrismatic, ScalarDriver
 from suspkin.solver.system import ConstraintSystem
@@ -483,7 +484,10 @@ class CornerLoads:
     """Result of one corner load solve. Every vector is in the vehicle frame of ``side`` (and CAD frame where
     named ``*_cad``); forces N, moments N·mm, positions mm. ``status`` is OK or why the loads cannot be trusted;
     ``placards`` list s12-style warnings (LARGE_LOAD, SOFT_PLACARD, HARD_PLACARD, BRACKET_TRUSS,
-    REDUNDANT_CONSTRAINTS, FRICTION_LIMIT); ``to_dict()`` is JSON-serialisable."""
+    REDUNDANT_CONSTRAINTS, FRICTION_LIMIT, TRANSMISSION_WARNING, TRANSMISSION_CRITICAL); ``transmission_deg`` holds
+    the transmission angles μ of the pose (deg, ``outputs.transmission``) and ``near_toggle`` is True when any is
+    below the critical threshold: every load of such a result is flagged (it grows like 1/sin μ and is
+    sensitive to the pose and the data). ``to_dict()`` is JSON-serialisable."""
 
     status: Status
     message: str
@@ -507,6 +511,14 @@ class CornerLoads:
     placards: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     redundant_rows: list[str] = field(default_factory=list)
+    transmission_deg: dict[str, float] = field(default_factory=dict)
+    near_toggle: bool = False
+
+    @property
+    def transmission_min_deg(self) -> float:
+        """Smallest transmission angle at the pose (deg; NaN when none is known)."""
+        v = [x for x in self.transmission_deg.values() if math.isfinite(x)]
+        return min(v) if v else math.nan
 
     @property
     def ok(self) -> bool:
@@ -587,13 +599,16 @@ def solve_multipliers(S: Structure, Q: Arr, rcond: float = 1e-12) -> MultiplierS
 def corner_loads(model: CornerModel, q: ArrayLike, load: PatchLoad, *, side: str = "left",
                  reaction: TorqueReaction | None = None, arm_model: str = "truss", idealisation: str = "truss",
                  cad: CadFrame | None = None, travel: Mapping[str, float] | None = None,
-                 kappa_design: float | None = None, bracket: str = "truss") -> CornerLoads:
+                 kappa_design: float | None = None, bracket: str = "truss",
+                 transmission: TransmissionConfig | None = None) -> CornerLoads:
     """Quasi-static loads of one corner at the solved coordinates ``q`` of ``model`` (s09).
 
     ``load`` is in the vehicle frame of ``side`` ('left' or 'right'); a right corner is solved on the left template
     and its vectors are mirrored back. ``reaction`` says where brake and drive torques are reacted. ``idealisation``
     picks the mount split reported in ``pickups[idealisation]`` (all three are always computed). ``kappa_design`` is
-    the condition number at design for the soft placard (computed when omitted). Never raises on a singular pose:
+    the condition number at design for the soft placard (computed when omitted). ``transmission`` sets the
+    transmission-angle placard thresholds (DEFAULT 20° / 10° when None): the angles come from the kinematic velocity
+    solution at ``q`` (``outputs.transmission``), and a critical one sets ``near_toggle``. Never raises on a singular pose:
     the result carries SINGULAR_JACOBIAN (loads not in equilibrium with any finite member forces) or ACCURACY_LOST
     (equilibrium self-check failed)."""
     if side not in ("left", "right"):
@@ -656,6 +671,7 @@ def corner_loads(model: CornerModel, q: ArrayLike, load: PatchLoad, *, side: str
         res.warnings.append(f"LARGE_LOAD: largest link load {max(two):.4g} N exceeds {LARGE_LOAD_FACTOR:g} x the "
                             f"applied load {applied:.4g} N (tyre + body force, or moment / loaded radius)")
     _bracket_placard(res)
+    _transmission_placard(res, model, q, transmission)
     worst = max((max(v) for v in res.equilibrium.values()), default=math.inf)
     if not (worst <= EQUILIBRIUM_TOL):
         res.status = Status.ACCURACY_LOST
@@ -679,6 +695,20 @@ def _mount_of(name: str) -> list[str]:
     if name.startswith(("lower_wishbone", "upper_wishbone")):
         return ["LF", "LR"] if name.startswith("lower") else ["UF", "UR"]
     return []
+
+
+def _transmission_placard(res: CornerLoads, model: CornerModel, q: Arr, cfg: TransmissionConfig | None) -> None:
+    """Transmission-angle placard (outputs.transmission; review_forces #4): raised from the kinematics of the pose,
+    so it fires before the condition-number and large-load placards as a link approaches toggle."""
+    rep = transmission_angles(model, q, config=cfg)
+    res.transmission_deg = rep.channels()
+    res.near_toggle = rep.critical
+    res.placards += rep.placards
+    res.warnings += rep.messages
+    if rep.critical:
+        res.warnings.append(f"NEAR_TOGGLE: every load of this result is computed at a pose with a critical "
+                            f"transmission angle (min {rep.min_deg:.2f}°, {rep.config.label}); treat it as unreliable "
+                            "for sizing (it grows like 1/sin μ and is very sensitive to the pose)")
 
 
 def _bracket_placard(res: CornerLoads) -> None:

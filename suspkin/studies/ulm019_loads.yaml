@@ -33,6 +33,9 @@ cases:
      factors: {fx: -4.27, fz: 3.32}, fx_source: brake, pose: ride}   # impacts: at ride height + the envelope poses
   - {name: kerb_strike, description: "kerb strike, each wheel in turn: Fy 2.49 x static inboard, Fz 1.11 x static (Blundell Table 4.8 ratios)",
      factors: {fy: -2.49, fz: 1.11}, fx_source: free, pose: ride}
+placards:                        # transmission-angle placard (D36): the tool DEFAULTS, stated here; deg from toggle
+  transmission_angle_warning_deg: 20.0
+  transmission_angle_critical_deg: 10.0
 envelope:                        # every case is also solved at each of these poses (within the damper travel)
   bump_mm: [-20, -10, 0, 10, 20, 30]
   rack_mm: [-20, -10, 0, 10, 20]   # about the intended ~28 deg inner lock; the toggle (-27.9 mm) is studied separately
