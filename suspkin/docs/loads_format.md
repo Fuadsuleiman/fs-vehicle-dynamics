@@ -66,7 +66,8 @@ Comment lines (`#`) first: units, frames, sign rules, the input files. Then one 
 | `axial_N` | member force, tension positive |
 | `x_mm, y_mm, z_mm, Fx_N, Fy_N, Fz_N` | position and force, vehicle frame of the corner's own side |
 | `X_cad, Y_cad, Z_cad, FX_cad_N, FY_cad_N, FZ_cad_N` | the same in the hardpoint file's CAD frame and units (ULM019: Creo, +X left, +Y up, +Z forward, mm) |
+| `on_body, from_body` | joint rows: the force is on `on_body` from `from_body` (e.g. `upright` from `lower_wishbone`; negate it for the other body); pickup rows: `chassis`, `suspension`; member rows: the body the member belongs to |
 
 Pickup forces are the force **on the chassis** (apply them as they are to a frame model; negate them for the
-suspension-side bracket). Only the case poses are written unless `--envelope-rows`. `--json run.json` writes the whole
+suspension-side bracket). Joint forces are the force on `on_body` from `from_body`. Only the case poses are written unless `--envelope-rows`. `--json run.json` writes the whole
 run (`LoadsRun.to_dict()`).

@@ -718,7 +718,7 @@ def load_envelope(results: Sequence[CaseResult]) -> dict[str, dict[str, Envelope
 CSV_COLUMNS = ["case", "corner", "axle", "side", "pose_source", "bump_mm", "rack_mm", "status", "placards",
                "record", "item", "point", "idealisation", "axial_N",
                "x_mm", "y_mm", "z_mm", "Fx_N", "Fy_N", "Fz_N",
-               "X_cad", "Y_cad", "Z_cad", "FX_cad_N", "FY_cad_N", "FZ_cad_N"]
+               "X_cad", "Y_cad", "Z_cad", "FX_cad_N", "FY_cad_N", "FZ_cad_N", "on_body", "from_body"]
 
 
 def loads_csv(run: LoadsRun, envelope_rows: bool = False, meta: Mapping[str, Any] | None = None) -> str:
@@ -732,7 +732,8 @@ def loads_csv(run: LoadsRun, envelope_rows: bool = False, meta: Mapping[str, Any
         "ground / centreline / front axle line) and in the CAD frame (columns *_cad, CAD axes and units of the "
         "hardpoint file)",
         "# signs: axial_N tension positive; pickup F = force ON THE CHASSIS at that point (apply as-is to a frame "
-        "model; negate for the suspension-side bracket); joint F = force on the named body from the other",
+        "model; negate for the suspension-side bracket); joint F = force ON on_body FROM from_body (columns "
+        "on_body, from_body; negate for the force on from_body)",
         "# record: member | joint | pickup; idealisation: mount split of the wishbone/rocker pair (s09)",
         "# loads are team-estimate based (Setup sheet) and quasi-static; see the run report for every assumption",
     ]
@@ -748,18 +749,19 @@ def loads_csv(run: LoadsRun, envelope_rows: bool = False, meta: Mapping[str, Any
         base = [r.case, r.corner, r.axle, r.side, r.pose_source, f"{r.bump_mm:.3f}", f"{r.rack_mm:.3f}",
                 L.status.value, ";".join(L.placards)]
         if not L.ok:
-            w.writerow(base + ["status", "", "", "", ""] + [""] * 12)
+            w.writerow(base + ["status", "", "", "", ""] + [""] * 14)
             continue
         for mf in L.members:
             if mf.kind == "body":
                 continue
-            w.writerow(base + ["member", mf.name, f"{mf.i}-{mf.j}", "", f"{mf.axial_N:.3f}"] + [""] * 12)
+            w.writerow(base + ["member", mf.name, f"{mf.i}-{mf.j}", "", f"{mf.axial_N:.3f}"] + [""] * 12 +
+                       [mf.body, ""])
         for jf in L.joints:
             w.writerow(base + ["joint", jf.name, jf.point, "", ""] + _vec(jf.position_mm) + _vec(jf.force_N) +
-                       [""] * 3 + _vec(jf.force_cad_N))
+                       [""] * 3 + _vec(jf.force_cad_N) + [jf.on_body, jf.from_body])
         for pk in L.pickups[L.idealisation]:
             w.writerow(base + ["pickup", pk.label, pk.point, pk.idealisation, ""] + _vec(pk.position_mm) +
-                       _vec(pk.force_N) + _vec(pk.position_cad) + _vec(pk.force_cad_N))
+                       _vec(pk.force_N) + _vec(pk.position_cad) + _vec(pk.force_cad_N) + ["chassis", "suspension"])
     return buf.getvalue()
 
 

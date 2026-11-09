@@ -112,3 +112,19 @@ def test_failed_result_is_strict_json():
     d = r.to_dict()
     s = json.dumps(d, allow_nan=False)
     assert json.loads(s) == d and d["cond"] is None
+
+
+# ------------------------------------------------------------------------------------------- review #5
+def test_csv_joint_rows_name_the_body_the_force_acts_on(axles, vehicle):
+    from suspkin.forces.cases import loads_csv
+    import csv
+    run = run_cases(axles, vehicle, [LoadCase("s")], only_axles=["front"])
+    text = loads_csv(run)
+    assert any("on_body" in ln for ln in text.splitlines() if ln.startswith("#"))
+    rows = list(csv.DictReader(io.StringIO("\n".join(ln for ln in text.splitlines() if not ln.startswith("#")))))
+    j = {r["item"]: r for r in rows if r["record"] == "joint" and r["corner"] == "FL"}
+    assert (j["lower_ball_joint"]["on_body"], j["lower_ball_joint"]["from_body"]) == ("upright", "lower_wishbone")
+    assert (j["pushrod_outer"]["on_body"], j["pushrod_outer"]["from_body"]) == ("upper_wishbone", "pushrod")
+    pk = [r for r in rows if r["record"] == "pickup"]
+    assert pk and all(r["on_body"] == "chassis" for r in pk)
+    assert run.results[0].loads.joint("lower_ball_joint").on_body == "upright"
