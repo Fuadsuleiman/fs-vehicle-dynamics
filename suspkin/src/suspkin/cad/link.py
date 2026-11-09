@@ -96,7 +96,7 @@ def cadmap_from_dict(doc: Mapping[str, Any] | None, base_dir: str | Path = ".", 
     nm = doc.get("naming") or {}
     m.prefix = str(nm.get("prefix", m.prefix)).upper()
     m.right_suffix = str(nm.get("right_suffix", m.right_suffix)).upper()
-    m.aliases = {str(k).upper(): str(v).upper() for k, v in (nm.get("aliases") or {}).items()}
+    m.aliases = {_norm(k): _norm(v) for k, v in (nm.get("aliases") or {}).items()}
     if nm.get("pattern"):
         try:
             m.pattern = re.compile(str(nm["pattern"]), re.IGNORECASE)
@@ -139,10 +139,16 @@ def load_cadmap(path: str | Path | None) -> CadMap:
 
 # ---------------------------------------------------------------------------------------------- names
 
+def _norm(name: Any) -> str:
+    """A CAD name or alias key as compared: upper case, runs of white space as one underscore."""
+    return re.sub(r"\s+", "_", str(name).strip().upper())
+
+
 def resolve_name(name: str, cmap: CadMap) -> tuple[str, str] | None:
     """(id, side) of a CAD name, or None when it is not a hardpoint name. ``id`` is a sheet ID (F06) or a point
-    key (LBJ, SP_CAD, FL.LBJ); side is 'left' or 'right'."""
-    n = re.sub(r"\s+", "_", str(name).strip().upper())
+    key (LBJ, SP_CAD, FL.LBJ); side is 'left' or 'right'. Alias keys are normalised like the names (review
+    phase 3 #1)."""
+    n = _norm(name)
     side = "left"
     if cmap.pattern is not None:
         mt = cmap.pattern.fullmatch(n)
