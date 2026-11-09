@@ -253,6 +253,7 @@ def run_design(problem: DesignProblem | str | Path, multistart: int | None = Non
         for i, v in enumerate(problem.variables):
             xs[i] = float(opt["start"].get(v.label, xs[i]))
         z_seed = ev.z_of(xs)
+    clip_note = _start_clipping(problem, ev.x_of(z_seed), "start" in opt and isinstance(opt["start"], dict), warn)
     starts = [z_seed] + list(latin_hypercube(ev.lb, ev.ub, n_ms, seed))
     runs = [_solve_with_ramp(ev, z, method, max_iter) for z in starts]
     from suspkin.design.engine import _rank_key
@@ -262,7 +263,7 @@ def run_design(problem: DesignProblem | str | Path, multistart: int | None = Non
     res = DesignResult(best.status, best.message, problem, ev.x_of(best.z), best, runs, distinct_minima(runs),
                        base if base.ok else None, None, rho, rank0, None, warnings=warn)
     if best.status in (DesignStatus.START_NOT_ASSEMBLED, DesignStatus.ASSEMBLY_FAILED):
-        res.message = best.message + ("" if len(runs) == 1 else f" (all {len(runs)} starts)")
+        res.message = best.message + ("" if len(runs) == 1 else f" (all {len(runs)} starts)") + clip_note
         res.n_evaluations, res.n_jacobians = ev.n_evaluations, ev.n_jacobians
         _tables(res, ev, None)
         return res
@@ -283,8 +284,28 @@ def run_design(problem: DesignProblem | str | Path, multistart: int | None = Non
         res.status = DesignStatus.TARGETS_NOT_MET
         res.message = (f"{best.message}; {sum(not t.met for t in res.targets)} of {len(res.targets)} target "
                        "values are more than one tolerance off (achievable optimum within the bounds)")
+    res.message += clip_note
     res.n_evaluations, res.n_jacobians = ev.n_evaluations, ev.n_jacobians
     return res
+
+
+def _start_clipping(problem: DesignProblem, x_start: Arr, explicit: bool, warn: list[str]) -> str:
+    """Review phase 2 #7: the engine clips the seed onto the box (s08 bounds), so a start outside the bounds is
+    moved silently. Record each clipped variable (start value, bound, change in mm) as a warning and return the
+    status-note suffix ``"; start clipped onto the bounds: TRI.z +3.000 mm, ..."`` ('' when nothing is clipped).
+    'hold' targets still come from the baseline, which then lies outside the box."""
+    items = []
+    for v, xs in zip(problem.variables, x_start):
+        xc = min(max(float(xs), v.lo), v.hi)
+        if xc != float(xs):
+            items.append((v.label, float(xs), xc))
+    if not items:
+        return ""
+    what = "explicit start (options.start)" if explicit else "baseline"
+    warn.append(f"the {what} lies outside the bounds and was clipped onto the box: "
+                + "; ".join(f"{lab} {xs:.3f} -> {xc:.3f} ({xc - xs:+.3f} mm)" for lab, xs, xc in items)
+                + ". 'hold' targets use the baseline values, outside the box, so they may be unreachable")
+    return "; start clipped onto the bounds: " + ", ".join(f"{lab} {xc - xs:+.3f} mm" for lab, xs, xc in items)
 
 
 # ------------------------------------------------------------------------------------------------ tables

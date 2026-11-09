@@ -188,6 +188,31 @@ def test_gate_e_unreachable_targets_are_reported_not_met():
     assert res.moves[0].at_bound in ("lower", "upper") and res.moves[0].multiplier > 0
 
 
+def test_start_outside_the_bounds_is_clipped_with_a_warning():
+    """Review phase 2 #7: a box that excludes the baseline (TRI.z in [base + 3, base + 8]) used to clip the seed
+    onto the box silently. The answer is unchanged (TARGETS_NOT_MET at base + 3), but the result must now say
+    which variables were clipped and by how much, in a warning and in the status message."""
+    doc = {"schema": "suspkin.design/1", "hardpoints": ULM_FRONT, "variables": {"TRI": {"z": [3, 8]}},
+           "targets": [{"output": "toe_deg", "travel": {"wheel_centre_z": [-20, 20]}, "values": "hold"}]}
+    res = run_design(problem_from_dict(doc, base_dir=ROOT))
+    assert res.status is DesignStatus.TARGETS_NOT_MET
+    assert abs(res.moves[0].after - res.moves[0].before - 3.0) < 1e-9
+    w = [w for w in res.warnings if "outside the bounds" in w]
+    assert len(w) == 1 and "TRI.z" in w[0] and "+3.000 mm" in w[0] and "baseline" in w[0], res.warnings
+    assert "start clipped onto the bounds: TRI.z +3.000 mm" in res.message
+    assert "WARNING: " + w[0] in res.to_markdown()
+    # an explicit options.start outside the box is reported the same way, against the given start value
+    base_z = res.moves[0].before
+    doc["options"] = {"start": {"TRI.z": base_z + 10.0}}
+    res = run_design(problem_from_dict(doc, base_dir=ROOT))
+    assert "start clipped onto the bounds: TRI.z -2.000 mm" in res.message
+    # a start inside the box gives no such note
+    doc["variables"] = {"TRI": {"z": [-2, 2]}}
+    doc.pop("options")
+    res = run_design(problem_from_dict(doc, base_dir=ROOT))
+    assert "clipped" not in res.message and not any("outside the bounds" in w for w in res.warnings)
+
+
 def test_gate_e_start_that_does_not_assemble_is_handled():
     """The ULM019 front tie rod toggles at rack −27.9 mm, so the study-A toggle check at ±32 mm (2 mm rack margin
     beyond the ±30 mm stop) cannot be evaluated at the start. Without the ramp the run reports
