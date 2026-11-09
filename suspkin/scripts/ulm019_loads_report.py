@@ -14,16 +14,18 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from suspkin.forces.cases import assumptions_table, loads_csv, run_loads_file  # noqa: E402
+from suspkin.forces.cases import assumptions_table, load_cases, loads_csv, run_loads_file  # noqa: E402
 from suspkin.forces.rollcentre import HalfVehicle, force_roll_centre, morse_starkey, wheel_force_state  # noqa: E402
 from suspkin.forces.structure import corner_loads  # noqa: E402
 from suspkin.outputs.pose import solve_pose  # noqa: E402
-from suspkin.sensitivity.hardpoints import OUTPUTS  # noqa: E402
+from suspkin.outputs.transmission import transmission_config  # noqa: E402
 
 CASES = ROOT / "studies" / "ulm019_loads.yaml"
 FILES = {"front": ROOT / "data" / "ulm019_front.yaml", "rear": ROOT / "data" / "ulm019_rear.yaml"}
 OUT = ROOT / "reports" / "ulm019_loads.md"
 CSV_DIR = ROOT / "reports" / "ulm019_loads"
+#: transmission-angle placard thresholds (D36), replaced in main() by the cases file's ``placards`` block
+TCFG = transmission_config()
 TWO_FORCE = {"front": ["lower_wishbone_front_leg", "lower_wishbone_rear_leg", "upper_wishbone_front_leg",
                        "upper_wishbone_rear_leg", "tie_rod", "pushrod", "spring_damper"],
              "rear": ["lower_wishbone_front_leg", "lower_wishbone_rear_leg", "upper_wishbone_front_leg",
@@ -39,7 +41,21 @@ def vec(v) -> str:  # noqa: ANN001
 
 
 def pose_txt(e) -> str:  # noqa: ANN001
-    return f"{e.case}, {e.corner}, bump {e.bump_mm:+.0f}, rack {e.rack_mm:+.0f}"
+    txt = f"{e.case}, {e.corner}, bump {e.bump_mm:+.0f}, rack {e.rack_mm:+.0f}"
+    if getattr(e, "near_toggle", False):
+        txt += f" **[TRANSMISSION_CRITICAL, μ {e.transmission_min_deg:.2f}°: near toggle]**"
+    return txt
+
+
+def rack_at_angle(m, mu_target: float, lo: float = -27.9, hi: float = 0.0) -> float:  # noqa: ANN001
+    """Rack travel (mm, left template, ride height) where the steer-link transmission angle equals ``mu_target``
+    (bisection on the velocity-based angle; μ falls monotonically toward the toggle)."""
+    def mu(r: float) -> float:
+        return solve_pose(m, rack_travel=r).transmission().angle("steer_link").angle_deg
+    for _ in range(50):
+        mid = 0.5 * (lo + hi)
+        lo, hi = (mid, hi) if mu(mid) < mu_target else (lo, mid)
+    return 0.5 * (lo + hi)
 
 
 def main() -> None:  # noqa: C901 - a linear report script
@@ -72,6 +88,8 @@ def main() -> None:  # noqa: C901 - a linear report script
     from suspkin.forces.structure import TorqueReaction
     from suspkin.model.hardpoints import load_hardpoints
     axl = {ax: axle_from_file(load_hardpoints(FILES[ax])) for ax in FILES}
+    global TCFG
+    TCFG = transmission_config(load_cases(CASES).placards, source="cases file placards")
 
     def plate_value(ax: str, e) -> float:  # noqa: ANN001
         """The same governing solve with the pushrod end on the arm as a plate (D29), for an upper-leg entry."""
@@ -125,7 +143,10 @@ def main() -> None:  # noqa: C901 - a linear report script
       f"from the KRC at the same pose; the axles jack up by {f16.cg_rise_mm:+.1f} / {r16.cg_rise_mm:+.1f} mm "
       f"(axle jacking force {f16.fbrc.jacking_axle:+.0f} / {r16.fbrc.jacking_axle:+.0f} N), section 4.")
     w("- Front tie rod near the toggle: modest at the intended lock, unbounded in the last tenth of a millimetre "
-      "before the toggle at rack −27.9 mm (section 5).")
+      "before the toggle at rack −27.9 mm. The transmission-angle placard (D36) warns from rack "
+      f"{rack_at_angle(axl['front'].model, TCFG.warning_deg):.2f} mm and is critical from "
+      f"{rack_at_angle(axl['front'].model, TCFG.critical_deg):.2f} mm; every load solved beyond that is flagged "
+      "**near toggle** (section 5).")
     w("")
     w("## 1. Assumptions")
     w("")
@@ -229,6 +250,14 @@ def main() -> None:  # noqa: C901 - a linear report script
         pl = sorted({f"{p} ({rr.case} {rr.corner})" for rr in run.results for p in rr.loads.placards})
         br = max(((abs(m.axial_N) / max(abs(rr.loads.member("pushrod").axial_N), 1e-9), rr) for rr in run.results
                   for m in rr.loads.members if m.kind == "bracket"), key=lambda t: t[0])
+        mu_r = min(run.results, key=lambda rr: rr.loads.transmission_min_deg)
+        nt = sum(rr.loads.near_toggle for rr in run.results)
+        w(f"Transmission angles (D36; {TCFG.label}): smallest μ over all {ax} solves "
+          f"{mu_r.loads.transmission_min_deg:.2f}° ({mu_r.case} {mu_r.corner}, bump {mu_r.bump_mm:+.0f}, rack "
+          f"{mu_r.rack_mm:+.0f}; " + ", ".join(f"{k.replace('transmission_', '').replace('_deg', '')} "
+                                               f"{x:.1f}°" for k, x in mu_r.loads.transmission_deg.items()) +
+          f"); {nt} solves near toggle (critical). Envelope entries governed by a near-toggle solve are marked.")
+        w("")
         w(f"Placards over all {ax} solves: {', '.join(pl) if pl else 'none'}. The largest bracket-member load is "
           f"{br[0]:.2f} x the pushrod load ({br[1].case}, {br[1].corner}); the pushrod end sits close to the upper "
           "wishbone plane, so the bracket members and the upper-leg axial loads are idealisation-dependent (the arm "
@@ -283,31 +312,36 @@ def main() -> None:  # noqa: C901 - a linear report script
           for c in ("static_1g", "cornering", "braking")}
     fr = next(r for r in runs["front"].results if r.case == "cornering" and r.corner == "FR" and
               r.pose_source != "envelope")
-    mu_fn = OUTPUTS["tie_rod_toggle_angle_deg"]
     w("Left wheel (the template) at ride height; rack − steers left, so the left wheel is the **inner** wheel and "
       "toggles at rack −27.9 mm (phase 1/2: TRAVEL_LIMIT beyond −27.907 mm). Tie-rod axial force, N (tension +), "
-      "with the tyre loads of the named case; μ is the tie-rod transmission angle (D24, 0 at toggle).")
+      "with the tyre loads of the named case. μ is the tie-rod transmission angle from the velocity solution (D36: "
+      "the angle of the tie rod to the motion of TRO under rack travel, folded so that 90° is ideal and 0° is "
+      f"toggle); placard thresholds {TCFG.label}. A load marked **near toggle** was computed at a pose with a "
+      "critical transmission angle: it is unreliable for sizing.")
     w("")
-    w("| Rack (mm) | μ (deg) | static_1g | cornering (inner) | braking | cond | placards |")
-    w("|---|---|---|---|---|---|---|")
+    w("| Rack (mm) | μ (deg) | static_1g | cornering (inner) | braking | cond | placards | flag |")
+    w("|---|---|---|---|---|---|---|---|")
     rows = []
     brk = {}
     for rk in (0.0, -10.0, -20.0, -25.0, -27.0, -27.5, -27.8, -27.9, -27.905):
         p = solve_pose(m, rack_travel=rk)
         if not p.ok:
-            w(f"| {rk:g} | – | {p.status.value} | | | | |")
+            w(f"| {rk:g} | – | {p.status.value} | | | | | |")
             continue
         vals = []
         for c in ("static_1g", "cornering", "braking"):
-            r = corner_loads(m, p.q, fl[c].tyre.load, kappa_design=axl["front"].kappa_design)
+            r = corner_loads(m, p.q, fl[c].tyre.load, kappa_design=axl["front"].kappa_design, transmission=TCFG)
             vals.append(r)
-        mu = mu_fn(m, p.q, p.p)
+        mu = vals[1].transmission_deg["transmission_steer_link_deg"]
         rows.append((rk, mu, abs(vals[1].member("tie_rod").axial_N)))
         brk[rk] = abs(vals[2].member("tie_rod").axial_N)
+        near = all(r.near_toggle for r in vals)
         w(f"| {rk:g} | {mu:.2f} | {vals[0].member('tie_rod').axial_N:+.0f} | {vals[1].member('tie_rod').axial_N:+.0f}"
-          f" | {vals[2].member('tie_rod').axial_N:+.0f} | {vals[1].cond:.3g} | {', '.join(vals[1].placards) or '–'} |")
+          f" | {vals[2].member('tie_rod').axial_N:+.0f} | {vals[1].cond:.3g} | "
+          f"{', '.join(sorted(set(vals[1].placards) | set(vals[2].placards))) or '–'} | "
+          f"{'**near toggle**' if near else '–'} |")
     p = solve_pose(m, rack_travel=-28.0)
-    w(f"| −28 | – | {p.status.value} (no assembly) | | | | |")
+    w(f"| −28 | – | {p.status.value} (no assembly) | | | | | |")
     w("")
     (r1, _, n1), (r2, _, n2) = rows[-3], rows[-1]
     slope = math.log(n2 / n1) / math.log((rk_d := (27.907 + r2)) / (27.907 + r1)) if (27.907 + r2) > 0 else math.nan
@@ -317,10 +351,17 @@ def main() -> None:  # noqa: C901 - a linear report script
       f"{rows[2][2]:.0f} N, {rows[2][2] / max(rows[0][2], 1e-9):.1f} x its straight-ahead value, and the braking "
       f"load {brk[-20.0]:.0f} N ({brk[-20.0] / brk[0.0]:.2f} x). At rack −25 mm (38° inner lock) braking gives "
       f"{brk[-25.0]:.0f} N; at −27.8 mm (0.11 mm from the toggle) {brk[-27.8]:.0f} N "
-      f"({brk[-27.8] / brk[0.0]:.1f} x straight ahead) and at −27.9 mm {brk[-27.9] / 1000:.1f} kN. The s12 placards "
-      "fire only in the last few hundredths of a millimetre (LARGE_LOAD at 20 x the applied tyre + unsprung body force; the soft "
-      "condition-number placard at 100 x the design value is not reached before the toggle), so the rack travel to "
-      "toggle, not the placard, is the design check. A rack stop with margin to the toggle (study A, phase 2) "
+      f"({brk[-27.8] / brk[0.0]:.1f} x straight ahead) and at −27.9 mm {brk[-27.9] / 1000:.1f} kN. The "
+      "condition-number and large-load placards fire only in the last few hundredths of a millimetre (LARGE_LOAD at "
+      "20 x the applied tyre + unsprung body force; the soft condition-number placard at 100 x the design value is "
+      "not reached before the toggle). The transmission-angle placard (D36) is raised from the kinematics instead: "
+      f"TRANSMISSION_WARNING from rack {rack_at_angle(m, TCFG.warning_deg):.2f} mm (μ < {TCFG.warning_deg:g}°) and "
+      f"TRANSMISSION_CRITICAL from {rack_at_angle(m, TCFG.critical_deg):.2f} mm (μ < {TCFG.critical_deg:g}°), "
+      "so the 23.6 kN braking load at −27.9 mm and every load beyond the critical rack travel carry the placard and "
+      "the near-toggle flag (a loads CSV marks such a solve `near_toggle = yes`; the committed CSVs, with the envelope "
+      "inside rack ±20 mm, have none). The tie-rod load is M/(r sin μ) for a steer moment M "
+      "about the axis, so the placard tracks the load amplification directly. A rack stop with margin to the "
+      "toggle (study A, phase 2) "
       "is a structural requirement as well as a kinematic one: the tie rod, rack and steering arm see unbounded "
       "loads as the stop tolerance is used up.")
     w("")
