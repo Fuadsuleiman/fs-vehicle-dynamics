@@ -281,7 +281,8 @@ def _anti_config(hf: HardpointFile | None, anti: AntiConfig | None | bool) -> An
 
 def sweep(corner: Any, bump: Sequence[float] | None = (-30.0, 30.0, 1.0), steer: Sequence[float] | None = None,
           corner_id: str | None = None, anti: AntiConfig | None | bool = None,
-          options: ContinuationOptions | None = None, transmission: TransmissionConfig | None = None) -> SweepTable:
+          options: ContinuationOptions | None = None, transmission: TransmissionConfig | None = None,
+          progress: Any = None) -> SweepTable:
     """Sweep a corner over wheel-centre bump × rack travel and return every output per grid point.
 
     Parameters
@@ -301,6 +302,8 @@ def sweep(corner: Any, bump: Sequence[float] | None = (-30.0, 30.0, 1.0), steer:
     for a symmetric steer grid also δ_L, δ_R, Ackermann % and steering ratio (s04, axle of mirrored
     template). The kinematic RC columns (symmetric heave) are filled on the zero-rack rows.
     Never raises on a solver failure (s12): failed points carry the status and NaN outputs.
+    ``progress(i, n, label)`` (optional) is called once per grid point while the derivatives are attached; an
+    exception it raises (the app layer's cancellation) propagates.
     """
     model, hf, src = _model_of(corner, corner_id)
     o = options or ContinuationOptions(h0=2.0, h_max=5.0)
@@ -323,7 +326,9 @@ def sweep(corner: Any, bump: Sequence[float] | None = (-30.0, 30.0, 1.0), steer:
         for r, v in _follow(model, qz, "rack_travel", racks, {"wheel_centre_z": z}, o).items():
             states[(z, r)] = v
     poses: dict[tuple[float, float], Pose] = {}
-    for key, (q, st, _) in states.items():
+    for n_done, (key, (q, st, _)) in enumerate(states.items()):
+        if progress is not None:
+            progress(n_done, len(states), f"bump {key[0]:g} rack {key[1]:g}")
         if q is not None:
             trav = {"wheel_centre_z": key[0]}
             if "rack_travel" in model.drivers:

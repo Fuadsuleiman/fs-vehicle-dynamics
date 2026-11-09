@@ -320,9 +320,10 @@ def _solve_outputs(hp: CornerHardpoints, drivers: Sequence[str], keys: list[Trav
     return np.array([[f(model, poses[k].q, poses[k].p) for k in keys] for f in fns])
 
 
-def monte_carlo(stack: StackUp, n: int | None = None, seed: int | None = None) -> MonteCarlo:
+def monte_carlo(stack: StackUp, n: int | None = None, seed: int | None = None, progress: Any = None) -> MonteCarlo:
     """s07 Monte Carlo check: ``n`` box samples solved exactly (warm-started from nominal), plus the two
-    worst-case vertices per output and travel point. Failed assemblies are counted, never raised."""
+    worst-case vertices per output and travel point. Failed assemblies are counted, never raised.
+    ``progress(i, n, label)`` (optional) is called once per sample; an exception it raises propagates."""
     spec = stack.spec
     n = spec.mc_n if n is None else int(n)
     rng = np.random.default_rng(spec.mc_seed if seed is None else seed)
@@ -336,6 +337,8 @@ def monte_carlo(stack: StackUp, n: int | None = None, seed: int | None = None) -
     lin = np.full_like(vals, np.nan)
     failed = 0
     for s in range(n):
+        if progress is not None:
+            progress(s, n, f"sample {s}")
         db = rng.uniform(-1.0, 1.0, len(spec.t)) * spec.t
         y = _solve_outputs(with_coordinates(hp, dict(zip(spec.coords, db)), CARRY), stack.drivers, keys, fns, warm)
         lin[s] = stack.nominal + stack.S @ db

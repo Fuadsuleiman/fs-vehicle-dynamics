@@ -433,3 +433,39 @@ def test_pose_channels_and_roll_axis(ulm_design):
     xr = 0.5 * (vm.design_contact("RL")[0] + vm.design_contact("RR")[0])
     ang = math.degrees(math.atan2(ch["front.krc_z_mm"] - ch["rear.krc_z_mm"], xf - xr))
     assert ch["roll_axis_angle_deg"] == pytest.approx(ang, abs=1e-6)
+
+
+def test_roll_stiffness_split_and_roll_gradient(ulm):
+    """s05: K_φ = ½ k MR² T² per axle with the phase-1b motion ratios (1.066 / 0.976) and the contact track;
+    the velocity form Σ k (∂x/∂φ)² from the vehicle roll solve agrees within 1 %; the roll gradient is
+    W_s h₂ / (K_f + K_r − W_s h₂) with team-estimate mass and CG labelled by source."""
+    import yaml
+    from suspkin.vehicle.static import roll_stiffness
+    doc = yaml.safe_load(open(os.path.join(ROOT, "studies", "ulm019_loads.yaml")))
+    rs = roll_stiffness(ulm, doc.get("vehicle"))
+    assert rs.motion_ratio_front == pytest.approx(1.066, abs=5e-4)
+    assert rs.motion_ratio_rear == pytest.approx(0.976, abs=5e-4)
+    for ax in ("front", "rear"):
+        k, mr, T = getattr(rs, f"spring_rate_{ax}_N_per_mm"), getattr(rs, f"motion_ratio_{ax}"), ulm.track_mm(ax)
+        assert k == pytest.approx(61.29)
+        assert getattr(rs, f"k_phi_{ax}_Nmm_per_rad") == pytest.approx(0.5 * k * mr * mr * T * T, rel=1e-12)
+        assert getattr(rs, f"k_phi_{ax}_velocity_Nmm_per_rad") == pytest.approx(
+            getattr(rs, f"k_phi_{ax}_Nmm_per_rad"), rel=1e-2)
+    Ws = rs.sprung_mass_kg * 9.81
+    kk = rs.k_phi_front_Nmm_per_rad + rs.k_phi_rear_Nmm_per_rad
+    assert rs.roll_gradient_deg_per_g == pytest.approx(math.degrees(Ws * rs.h2_mm / (kk - Ws * rs.h2_mm)), rel=1e-12)
+    assert rs.front_share_pct == pytest.approx(100 * rs.k_phi_front_Nmm_per_rad / kk)
+    assert rs.sprung_mass_kg == pytest.approx(380.0 - 4 * 19.5)
+    assert rs.sources["mass_kg"] == "cases file" and "Estimate" in rs.sources["unsprung_mass_front_kg"]
+
+
+def test_vehicle_from_the_workbook_equals_the_yaml_build(ulm):
+    """The xlsx importer route builds the same vehicle as the committed ULM019 YAMLs."""
+    from suspkin.vehicle import vehicle_from_xlsx
+    xlsx = os.path.join(ROOT, "..", "Team", "Hardpoints", "FS_Car_Suspension_Input.xlsx")
+    if not os.path.exists(xlsx):
+        pytest.skip("team workbook not present")
+    vx = vehicle_from_xlsx(xlsx)
+    for k in ulm.corners:
+        assert np.abs(vx.corners[k].model.q0 - ulm.corners[k].model.q0).max() < 1e-9
+    assert vx.wheelbase_mm == pytest.approx(ulm.wheelbase_mm, abs=1e-9)

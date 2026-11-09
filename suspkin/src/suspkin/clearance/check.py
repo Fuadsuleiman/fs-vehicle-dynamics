@@ -167,13 +167,14 @@ def _axis(spec: Sequence[float] | None, default: Sequence[float]) -> list[float]
 
 def clearance_sweep(corner: Any, env: Envelope | str | Path | None = None, bump: Sequence[float] | None = None,
                     steer: Sequence[float] | None = None, corner_id: str | None = None,
-                    options: ContinuationOptions | None = None) -> ClearanceResult:
+                    options: ContinuationOptions | None = None, progress: Any = None) -> ClearanceResult:
     """Clearance of every pair over bump × rack travel (mm from design; (start, stop, step) like ``sweep``).
 
     ``corner``: YAML path, ``HardpointFile``, ``CornerHardpoints`` or ``CornerModel``. ``env``: an ``Envelope``,
     an envelope YAML path, or None for the defaults (all assumptions). Defaults for the grid come from the envelope
     file's ``sweep`` block, else bump −30 … 30 step 5 and, with a rack, rack −30 … 30 step 5 (the Setup sheet's
     ±30 mm). Never raises on a solver failure: a failed grid point carries its status and NaN clearances.
+    ``progress(i, n, label)`` (optional) is called once per bump line; an exception it raises propagates.
     """
     from suspkin.model.corner import driver_param  # noqa: F401  (documented dependency)
     from suspkin.sweeps import _follow, _model_of
@@ -190,6 +191,8 @@ def clearance_sweep(corner: Any, env: Envelope | str | Path | None = None, bump:
     status = [[Status.OK] * len(bumps) for _ in racks]
     line = _follow(model, model.q0, "wheel_centre_z", bumps, {}, o)
     for j, z in enumerate(bumps):
+        if progress is not None:
+            progress(j, len(bumps), f"bump {z:g}")
         qz, st, _ = line[z]
         col = {0.0: (qz, st, [])} if (qz is None or not rack) else \
             _follow(model, qz, "rack_travel", racks, {"wheel_centre_z": z}, o)

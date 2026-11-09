@@ -10,12 +10,18 @@
     python -m suspkin cad-export corner.yaml --out points.step [--csv points.csv]
     python -m suspkin export-tables corner.yaml --out dir/
     python -m suspkin loads corner.yaml --cases cases.yaml --out loads.csv [--envelope-rows] [--json run.json]
+    python -m suspkin project new DIR --front F.yaml --rear R.yaml [--name N] [--cases NAME=PATH ...]
+    python -m suspkin project run project.yaml KIND [--request req.yaml] [--set key=value ...] [--label L]
+    python -m suspkin project list project.yaml [--kind KIND]
+    python -m suspkin project compare project.yaml RUN_A RUN_B [--out diff.md] [--tol T]
 
 Exit codes: 0 success; 1 the input was rejected (hardpoint, import, problem or tolerance file; the problems are
 printed); 2 the sweep ran but at least one point did not solve (the CSV marks those rows with their status), or
 the design run did not converge to a feasible design meeting every target (the status is printed and the best
 design found is still written), or a tolerance travel point did not solve, or the clearance check found a clash,
 a pair below its required clearance or an unsolved grid point, or a load case did not solve at some pose.
+``project run`` exits 0 for OK, 2 for PARTIAL / FAILED / CANCELLED and 1 for INPUT_ERROR; the run record is saved
+in the project's results folder either way and its id printed.
 """
 from __future__ import annotations
 
@@ -104,6 +110,32 @@ def _parser() -> argparse.ArgumentParser:
                     help="wishbone / rocker mount split written for the pickups (s09; default truss)")
     lo.add_argument("--envelope-rows", action="store_true", help="also write every envelope pose")
     lo.add_argument("--json", help="also write the full run as JSON")
+    pr = sub.add_parser("project", help="project file, runs, results store (the GUI application layer)")
+    ps = pr.add_subparsers(dest="pcmd", required=True)
+    pn = ps.add_parser("new", help="create a project folder with project.yaml and runs/")
+    pn.add_argument("folder")
+    pn.add_argument("--name", default="")
+    pn.add_argument("--front", required=True, help="front axle hardpoint YAML")
+    pn.add_argument("--rear", required=True, help="rear axle hardpoint YAML")
+    for sec, flag in (("load_cases", "--cases"), ("design_problems", "--design"), ("clearance_envelopes", "--envelope")):
+        pn.add_argument(flag, action="append", default=[], metavar="NAME=PATH", help=f"add to {sec}")
+    pn.add_argument("--tolerance", action="append", default=[], metavar="NAME=PATH[:AXLE]", help="add a tolerance spec")
+    prn = ps.add_parser("run", help="run one kind and save the record")
+    prn.add_argument("project")
+    prn.add_argument("kind", choices=("sweep", "vehicle_motion", "loads", "design", "tolerance", "clearance"))
+    prn.add_argument("--request", help="YAML/JSON mapping of request fields")
+    prn.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
+                     help="request field (a,b,c = list; axes.roll=0,1,2 for a mapping entry)")
+    prn.add_argument("--label", default="")
+    pl = ps.add_parser("list", help="list the saved runs")
+    pl.add_argument("project")
+    pl.add_argument("--kind")
+    pc = ps.add_parser("compare", help="channel-by-channel difference of two saved runs (b - a)")
+    pc.add_argument("project")
+    pc.add_argument("run_a")
+    pc.add_argument("run_b")
+    pc.add_argument("--out", help="write the markdown report here")
+    pc.add_argument("--tol", type=float, default=0.0)
     return ap
 
 
@@ -303,6 +335,91 @@ def _import(a: argparse.Namespace) -> int:
     return 0
 
 
+def _value(text: str):  # noqa: ANN202
+    """CLI value: numbers, comma lists of numbers, none/true/false, else text."""
+    t = text.strip()
+    if t.lower() in ("none", "null"):
+        return None
+    if t.lower() in ("true", "false"):
+        return t.lower() == "true"
+    parts = [x for x in t.split(",") if x != ""]
+    try:
+        nums = [float(x) for x in parts]
+    except ValueError:
+        return t if len(parts) <= 1 else parts
+    return nums if ("," in t) else nums[0]
+
+
+def _request(kind: str, a: argparse.Namespace):  # noqa: ANN202
+    import dataclasses
+    import yaml
+    from suspkin.app.runs import RUNNERS
+    cls = RUNNERS[kind][1]
+    fields = {f.name for f in dataclasses.fields(cls)}
+    d: dict = {}
+    if a.request:
+        d.update(yaml.safe_load(Path(a.request).read_text()) or {})
+    for item in a.set:
+        key, _, val = item.partition("=")
+        v = _value(val)
+        if "." in key:
+            top, sub_ = key.split(".", 1)
+            d.setdefault(top, {})[sub_] = v if isinstance(v, list) or v is None else [v]
+        else:
+            d[key] = v
+    if a.label:
+        d["label"] = a.label
+    unknown = set(d) - fields
+    if unknown:
+        raise ValueError(f"unknown request field(s) {sorted(unknown)} for {kind} (fields: {sorted(fields)})")
+    for k in ("bump", "steer"):
+        if isinstance(d.get(k), list):
+            d[k] = tuple(d[k])
+    if kind == "loads" and "axles" in d and isinstance(d["axles"], str):
+        d["axles"] = [d["axles"]]
+    return cls(**d)
+
+
+def _project(a: argparse.Namespace) -> int:
+    from suspkin.app import ResultsStore, load_project, new_project
+    from suspkin.app.runs import RUNNERS
+    if a.pcmd == "new":
+        secs: dict = {}
+        for sec, items in (("load_cases", a.cases), ("design_problems", a.design), ("clearance_envelopes", a.envelope)):
+            for it in items:
+                k, _, v = it.partition("=")
+                secs.setdefault(sec, {})[k] = v
+        for it in a.tolerance:
+            k, _, v = it.partition("=")
+            f, _, ax = v.partition(":")
+            secs.setdefault("tolerance_specs", {})[k] = {"file": f, "axle": ax or "front"}
+        p = new_project(a.folder, a.name or Path(a.folder).name, a.front, a.rear, secs)
+        print(f"project written: {p.path}")
+        return 0
+    proj = load_project(a.project)
+    store = ResultsStore(proj)
+    if a.pcmd == "run":
+        fn = RUNNERS[a.kind][0]
+        res = fn(proj, _request(a.kind, a))
+        path = store.save(res)
+        print(f"{res.run_id} {res.kind} {res.overall_status} {len(res.outputs)} channels "
+              f"{res.timings.get('total_s', 0.0):.1f} s -> {path}")
+        if res.message:
+            print(res.message)
+        return {"OK": 0, "INPUT_ERROR": 1}.get(res.overall_status, 2)
+    if a.pcmd == "list":
+        print("run_id        kind            status      created                      label")
+        for s_ in store.list(a.kind):
+            print(f"{s_.run_id}  {s_.kind:15s} {s_.overall_status:11s} {s_.created:28s} {s_.label}")
+        return 0
+    cmp = store.compare(a.run_a, a.run_b)
+    md = cmp.to_markdown(a.tol)
+    if a.out:
+        Path(a.out).write_text(md)
+    print(md)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """Entry point; returns the exit code."""
     from suspkin.cad.link import CadMapError
@@ -313,10 +430,11 @@ def main(argv: list[str] | None = None) -> int:
     a = _parser().parse_args(argv)
     cmds = {"sweep": _sweep, "import-xlsx": _import, "design": _design, "tolerance": _tolerance,
             "clearance": _clearance, "cad-import": _cad_import, "cad-export": _cad_export,
-            "export-tables": _export_tables, "loads": _loads}
+            "export-tables": _export_tables, "loads": _loads, "project": _project}
+    from suspkin.app.project import ProjectError
     try:
         return cmds[a.cmd](a)
-    except (HardpointError, DesignInputError, EnvelopeError, CadMapError, LoadCaseError) as exc:
+    except (HardpointError, DesignInputError, EnvelopeError, CadMapError, LoadCaseError, ProjectError, KeyError) as exc:
         print(f"input error: {exc}")
         return 1
     except (ValueError, OSError) as exc:
