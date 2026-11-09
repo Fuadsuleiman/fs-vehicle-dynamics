@@ -192,13 +192,19 @@ class ConstraintSystem:
         """γ with Φ_q q″ = γ: −q̇ᵀH q̇ per row (library) − Φ_pp p′² − Φ_p p″ (Φ_qp = 0 here; s07)."""
         X = self.state(q)
         V = self.velocity_state(qd)
-        g = np.concatenate([c.gamma_q(X, V) for c in self.constraints])
+        full = [hasattr(c, "gamma_full") for c in self.constraints]
+        g = np.concatenate([np.zeros(c.m) if f else c.gamma_q(X, V) for c, f in zip(self.constraints, full)])
         pd = self.pvec(dp)
         pdd = self.pvec(ddp)
         if np.any(pd):
             g = g - self.d2phi_dp2(q, p) @ (pd * pd)
         if np.any(pdd):
             g = g - self.dphi_dp(q, p) @ pdd
+        if any(full):
+            dpd, ddpd = dict(dp or {}), dict(ddp or {})
+            for c, f, (r0, r1) in zip(self.constraints, full, self._rows):
+                if f:   # rows with Φ_qp ≠ 0 (GroundContact): the constraint returns its complete γ
+                    g[r0:r1] = c.gamma_full(X, V, p, dpd, ddpd)
         return g
 
     def length_errors(self, q: ArrayLike, p: Mapping[str, float]) -> Arr:

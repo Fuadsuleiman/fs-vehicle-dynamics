@@ -1,0 +1,30 @@
+# Blundell & Harty (2004) Appendix A full vehicle, swing-arm model (Table A.16) and roll-stiffness model RCs
+# (Table A.17), ADAMS book frame (X rearward, Y right, Z up, mm). Values transcribed from
+# /home/claude/theory/work/blun3/appendixA_tables_raw.md, PDF-checked in
+# /home/claude/theory/notes/blundell_pdfcheck_p361-541.md B.8 (no transcription differences) and B.9.
+# The ground height is NOT printed in the book (B.8, B.9): it is inferred near Z = -153 mm.
+source: "Blundell & Harty (2004), App. A, Tables A.10, A.12, A.16, A.17 (book pp.464-468, PDF 487-491)"
+frame: BLUNDELL_BOOK
+swing_arm_model:            # Table A.16 (point 11/41: front knuckle revolute; 71/101: rear arm revolute)
+  front_right:
+    wheel_centre: [966.1, 743.9, 165.9]       # points 1100 / 39 (also Table A.10 point 10)
+    spin_axis_inboard: [966.1, 693.1, 165.9]  # Table A.10 point 31: on the spin axis, 50.8 mm inboard
+    pivot: [966.1, -1361.0, 358.6]            # point 11 (belongs to the right knuckle part 11)
+  rear_right:
+    wheel_centre: [3732.0, 725.0, 167.0]      # Table A.12 point 70 / Table A.14 point 209
+    spin_axis_inboard: [3732.0, 684.6, 167.0] # Table A.12 point 91
+    pivot: [3732.0, -576.5, 206.2]            # point 71
+  pivot_axis_note: "Table A.16 gives no orientation for the swing-arm revolutes; the axis is taken along X (longitudinal), as a front-view swing arm"
+roll_stiffness_model:       # Table A.17: roll-centre points 11 (front) and 12 (rear)
+  front_rc: [966.1, 0.0, 27.4]
+  rear_rc: [3732.0, 0.0, 47.4]
+expected:                   # notes B.8 (derived data, appA.py) and B.9 / part2.yaml TC-BLU-08
+  wheelbase_mm: 2765.9
+  track_front_mm: 1487.8
+  track_rear_mm: 1450.0
+  implied_ground_z_front: -153.6
+  implied_ground_z_rear: -152.3
+  implied_ground_tolerance: 0.2        # TC-BLU-08 tolerance.default abs
+  rc_height_above_implied_ground_front: 181.0
+  rc_height_above_implied_ground_rear: 199.7
+  derived_tolerance: 0.05
