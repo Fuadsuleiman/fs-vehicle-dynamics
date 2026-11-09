@@ -56,7 +56,7 @@ velocity form), `krc_migration` (dZ_K/dz_W), `motion_ratio`, `dmr_dz_per_m` (ris
 |---|---|---|
 | `link_length` / `distance` | `points: [A, B]`, `min`, `max` | distance between two design-position points (mm) |
 | `min_distance` | `points`, `min` | clearance between two points |
-| `toggle` | `rack` (default 30), `min_angle_deg` (default 10), `heave`, `ramp` (default true) | the tie rod's transmission angle μ ≥ min at rack ±rack; when the rack end does not assemble at the start the check is ramped in from a smaller rack travel (D21) |
+| `toggle` | `rack` (default 30), `min_angle_deg` (default 10), `heave`, `ramp` (default true) | the tie rod's transmission angle μ ≥ min at rack ±rack; when the rack end does not assemble at the start the check is ramped in from a smaller rack travel (D21). μ is not a rack margin: near the toggle μ ≈ k·√(rack travel to toggle), k ≈ 11 °/√mm on ULM019, so μ ≥ 10° at the stop leaves under 1 mm. To require a rack margin m beyond a stop s, put the check at `rack: s + m` with a small `min_angle_deg` (study A: 32 mm, 2°) |
 | `output` | `output`, `travel`/`at`, `min`, `max`, `scale` | any output bounded at the travel points |
 | `motion_ratio` | `travel`, `min`, `max` | shorthand for an MR output constraint |
 | `assembly` | `travel` | travel points that must assemble (solved at every evaluation; a failure rejects the step) |

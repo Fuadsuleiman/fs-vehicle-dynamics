@@ -166,13 +166,13 @@ corners:
     - 305.22
     - -6.0
     TRO:
-    - 526.913087
-    - 142.924005
-    - -54.8072
+    - 525.299403
+    - 147.281274
+    - -57.467355
     TRI:
     - 155.4
-    - 150.261676
-    - -53.260043
+    - 154.338605
+    - -54.743062
     WC:
     - 597.0
     - 217.9
@@ -212,8 +212,8 @@ corners:
     - -0.77
     RACK_C:
     - 0.0
-    - 150.261676
-    - -53.260043
+    - 154.338605
+    - -54.743062
     CP_CAD:
     - 604.67
     - -17.3
@@ -375,9 +375,9 @@ corners:
       problem: scripts/ulm019_design_studies.py:B1_ackermann_keep_toggle
       status: CONVERGED
       moved:
-        TRO.x: -6.7072
-        TRO.y: -4.086913
-        TRO.z: 10.924005
-        TRI.x: -3.560043
-        TRI.z: 10.211676
+        TRO.x: -9.367355
+        TRO.y: -5.700597
+        TRO.z: 15.281274
+        TRI.x: -5.043062
+        TRI.z: 14.288605
       note: points moved by suspkin design (reference-frame deltas in mm); SP/CP follow WC

@@ -1,5 +1,5 @@
 schema: suspkin.design/1
-name: "ULM019 study A: front tie rod clear of toggle at +-30 mm rack, bump steer held"
+name: "ULM019 study A: front tie rod toggle at least 2 mm of rack beyond the +-30 mm rack stop, bump steer held"
 hardpoints: ../data/ulm019_front.yaml
 corner: FL
 variables:                       # ASSUMPTION: +-15 mm packaging box on F10 (TRI) and F11 (TRO)
@@ -12,6 +12,10 @@ targets:
     values: hold
     tolerance: 0.005
 constraints:
-  - {type: toggle, rack: 30, min_angle_deg: 10}
+  # ASSUMPTION: rack margin m = 2 mm to toggle beyond the +-30 mm rack stop. The margin is a rack travel, not an
+  # angle: near the toggle mu ~ 11 deg * sqrt(rack travel to toggle in mm), so mu >= 10 deg at 30 mm leaves only
+  # about 0.8 mm. The check sits at rack 30 + m with a small mu (2 deg ~ 0.03 mm more), so the tie rod still
+  # assembles, clear of toggle, at +-(30 + m) mm.
+  - {type: toggle, rack: 32, min_angle_deg: 2}
   - {type: assembly, travel: {wheel_centre_z: {range: [-25, 25], step: 5}}}
 options: {multistart: 0, method: slsqp, regularisation: 0.01}

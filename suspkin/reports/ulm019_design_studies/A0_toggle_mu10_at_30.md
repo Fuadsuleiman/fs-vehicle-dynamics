@@ -1,20 +1,25 @@
-# Design run: ULM019 study A: front tie rod clear of toggle at +-30 mm rack, bump steer held
+# Design run: ULM019 study A: front tie rod toggle at least 2 mm of rack beyond the +-30 mm rack stop, bump steer held
 
 - Status: **CONVERGED** — Optimization terminated successfully
 - Hardpoints: data/ulm019_front.yaml corner FL; 6 free coordinates, 11 target values, 2 constraints
-- Starts: 1 (1 converged), distinct minima: 1; evaluations 145, Jacobians 95
+- Starts: 1 (1 converged), distinct minima: 1; evaluations 140, Jacobians 95
 - Method: slsqp; optimiser message: Optimization terminated successfully
-- Objective f = ½‖r‖² = 0.00111317 (r in tolerances); KKT residual ‖∇f − Aᵀλ‖∞ = 1.53e-06 (test 1.09e-05); max violation 0
+- Objective f = ½‖r‖² = 0.00111317 (r in tolerances); KKT residual ‖∇f − Aᵀλ‖∞ = 1.36e-06 (test 1.09e-05); max violation 0
 - Regularisation rho = 0.01
-- Second-order check (approximate: Gauss-Newton J^T J minus sum(lambda Hess c) by differences): reduced Hessian eigenvalues 0.010001 … 329723.811518
-- Ramp: tau 0.900: CONVERGED, f = 0, 1 evaluations
+- Second-order check (approximate: Gauss-Newton J^T J minus sum(lambda Hess c) by differences): reduced Hessian eigenvalues 0.010001 … 329723.809457
+- Ramp: tau 0.900: CONVERGED, f = 7.616e-24, 1 evaluations
 - Ramp: tau 0.925: CONVERGED, f = 5.632e-05, 26 evaluations
 - Ramp: tau 0.950: CONVERGED, f = 0.0002654, 26 evaluations
-- Ramp: tau 0.975: CONVERGED, f = 0.0006205, 50 evaluations
+- Ramp: tau 0.975: CONVERGED, f = 0.0006205, 26 evaluations
 - Ramp: tau 1.000: CONVERGED, f = 0.001113, 27 evaluations
-- Singular values of the scaled target Jacobian at the solution: 574, 24, 0.327, 0.00496, 2.34e-05, 5.41e-07 (ratio 9.43e-10)
+- Singular values of the scaled target Jacobian at the start: 618, 25.7, 0.358, 0.00526, 2.44e-05, 6.96e-07 (ratio 1.13e-09)
+  - weakly determined direction: TRO.y -0.84, TRO.x +0.53, TRO.z +0.08, TRI.y +0.05
+  - weakly determined direction: TRI.y -0.66, TRO.z -0.56, TRI.z -0.50, TRO.y -0.09, TRI.x -0.05
+- Singular values of the scaled target Jacobian at the solution: 574, 24, 0.327, 0.00496, 2.34e-05, 7.02e-07 (ratio 1.22e-09)
   - weakly determined direction: TRO.y -0.85, TRO.x +0.52, TRO.z +0.08
   - weakly determined direction: TRI.y -0.66, TRO.z -0.55, TRI.z -0.50, TRO.y -0.09, TRI.x -0.05
+- WARNING: rank deficiency at the start: the targets do not see the direction TRI.x -0.96, TRI.y +0.20, TRO.x +0.10, TRO.y +0.10, TRI.z -0.09, TRO.z -0.09; regularised towards the baseline with rho = 0.01
+- WARNING: rank deficiency at the start: the targets do not see the direction TRI.y -0.54, TRO.x -0.53, TRO.z +0.36, TRI.z +0.36, TRO.y -0.31, TRI.x -0.26; regularised towards the baseline with rho = 0.01
 
 ## Hardpoint moves (reference frame, mm)
 
@@ -36,7 +41,7 @@
 | bump steer held | wheel_centre_z=-15 | deg | -0.2889 | 0.005 | -0.2889 | -0.2890 | 0.00 | -0.01 | yes |
 | bump steer held | wheel_centre_z=-10 | deg | -0.2944 | 0.005 | -0.2944 | -0.2945 | 0.00 | -0.01 | yes |
 | bump steer held | wheel_centre_z=-5 | deg | -0.2882 | 0.005 | -0.2882 | -0.2882 | 0.00 | -0.01 | yes |
-| bump steer held | design | deg | -0.2700 | 0.005 | -0.2700 | -0.2700 | 0.00 | -0.00 | yes |
+| bump steer held | design | deg | -0.2700 | 0.005 | -0.2700 | -0.2700 | 0.00 | 0.00 | yes |
 | bump steer held | wheel_centre_z=+5 | deg | -0.2398 | 0.005 | -0.2398 | -0.2398 | 0.00 | 0.01 | yes |
 | bump steer held | wheel_centre_z=+10 | deg | -0.1974 | 0.005 | -0.1974 | -0.1974 | 0.00 | 0.01 | yes |
 | bump steer held | wheel_centre_z=+15 | deg | -0.1426 | 0.005 | -0.1426 | -0.1426 | 0.00 | 0.01 | yes |
@@ -57,11 +62,11 @@
 | output | unit | before | after | change |
 |---|---|---|---|---|
 | camber_deg @ design | deg | -1.8700 | -1.8700 | 0.0000 |
-| toe_deg @ design | deg | -0.2700 | -0.2700 | -0.0000 |
+| toe_deg @ design | deg | -0.2700 | -0.2700 | 0.0000 |
 | caster_deg @ design | deg | 3.3765 | 3.3765 | 0.0000 |
 | kpi_deg @ design | deg | 1.1924 | 1.1924 | 0.0000 |
 | scrub_radius_mm @ design | mm | 42.4058 | 42.4058 | 0.0000 |
-| trail_mm @ design | mm | 14.2649 | 14.2649 | 0.0000 |
+| trail_mm @ design | mm | 14.2649 | 14.2649 | -0.0000 |
 | bump_camber_deg_per_m @ design | deg/m | -11.8236 | -11.8240 | -0.0004 |
 | bump_steer_deg_per_m @ design | deg/m | 4.8304 | 4.8371 | 0.0067 |
 | krc_height_mm @ design | mm | 28.9834 | 28.9844 | 0.0010 |

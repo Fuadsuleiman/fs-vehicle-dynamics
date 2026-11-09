@@ -6,24 +6,34 @@ Common settings: design parameter set (s07: link lengths follow the moved points
 
 ## Study A — front tie-rod toggle
 
-Today the inner front tie rod toggles at rack -27.91 mm (left template; the right wheel mirrors at +27.91 mm), inside the Setup sheet's ±30 mm. μ at −25 mm is 19.3°. Problem: `studies/ulm019_A_toggle.yaml` — free F10 (TRI) and F11 (TRO) x, y, z in a ±15 mm box (assumption), bump steer held, tie rod assembled with μ ≥ μ_min at ±30 mm rack, smallest moves. The rack end cannot be assembled at the start, so the run raises the constraint's rack travel from 90 % to 100 % in steps (s08 continuation).
+Today the inner front tie rod toggles at rack -27.91 mm (left template; the right wheel mirrors at +27.91 mm), inside the Setup sheet's ±30 mm. μ at −25 mm is 19.3°. Problem: `studies/ulm019_A_toggle.yaml` — free F10 (TRI) and F11 (TRO) x, y, z in a ±15 mm box (assumption), bump steer held, smallest moves, and a **rack margin** m: the tie rod must still assemble, with μ ≥ 2°, at rack ±(30 + m) mm, so it toggles at least m mm of rack beyond the stop. The rack end cannot be assembled at the start, so the run ramps the check's rack travel up to its full value (s08 continuation, D21).
+
+Margins to toggle, three ways (all measured beyond the ±30 mm stop, left wheel in a left turn): the **rack margin** (rack travel between the stop and the toggle, mm), the **transmission angle** μ at the stop (the tie rod's angle out of the plane of the kingpin axis and the steering arm; 0 at toggle) and the **steer margin** (wheel steer between the stop and the toggle). μ is not proportional to the rack margin: near the fold μ ≈ k·√(rack margin), with k = 10.8–11.3 °/√mm on these designs, so an angle margin of 10° is only about 0.8 mm of rack, while the steering ratio grows without bound and the wheel still turns several degrees in that last millimetre.
+
+| option | toggle at rack (mm) | rack margin beyond ±30 mm (mm) | μ at −30 mm (deg) | wheel steer at −30 mm (deg) | wheel steer at toggle (deg) | steer margin (deg) |
+|---|---|---|---|---|---|---|
+| current car | -27.91 | -2.09 | NA | NA | NA | NA |
+| A0: angle margin μ ≥ 10° at ±30 mm (phase-2 build) | -30.82 | 0.82 | 10.0 | 47.6 | 56.1 | 8.5 |
+| A1: F10 + F11, rack margin ≥ 2 mm | -32.03 | 2.03 | 15.6 | 43.4 | 56.7 | 13.4 |
+| A2: F10 + F11, rack margin ≥ 5 mm | -35.03 | 5.03 | 24.2 | 37.5 | 58.1 | 20.6 |
+| A3: F11 only, rack margin ≥ 2 mm | -32.03 | 2.03 | 16.0 | 45.1 | 59.0 | 13.9 |
 
 | option | status | moves | largest point move (mm) | Ackermann 5 / 10 / 20 mm (%) | bump steer at design (deg/m) | toe change at −25 / +25 mm (deg) | toggle at rack (mm) | μ at −25 / −30 mm (deg) | steering ratio at 5 mm | inner wheel at 25 mm (deg) | tie rod (mm) |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | current car | — | none (current car) | 0.00 | 81.8 / 85.1 / 97.6 | 4.830 | 0.0269 / 0.2749 | -27.91 | 19.3 / NA | -3.957 | 38.1 | 375.69 |
-| A1: F10 + F11, μ ≥ 10° at ±30 mm | CONVERGED, λ = 0.00012 | TRI.x +1.43, TRI.y -2.46, TRI.z +2.28, TRO.x -3.40, TRO.y -0.45, TRO.z +2.30 mm (F10/F11) | 4.13 | 75.9 / 78.9 / 89.4 | 4.837 | 0.0270 / 0.2748 | -30.82 | 26.8 / 10.0 | -4.240 | 33.1 | 377.71 |
-| A2: F10 + F11, μ ≥ 20° at ±30 mm | CONVERGED, λ = 0.00044 | TRI.x +2.75, TRI.y -4.12, TRI.z +4.02, TRO.x -6.04, TRO.y -0.43, TRO.z +4.04 mm (F10/F11) | 7.28 | 70.6 / 73.4 / 82.6 | 4.843 | 0.0270 / 0.2748 | -33.37 | 31.7 / 20.0 | -4.461 | 30.2 | 379.44 |
-| A3: F11 only, μ ≥ 10° at ±30 mm | CONVERGED, λ = 0.00027 | TRO.x -1.61, TRO.y +2.59, TRO.z -0.12 mm (F11) | 3.05 | 71.1 / 74.3 / 85.1 | 4.846 | 0.0270 / 0.2747 | -30.79 | 27.2 / 10.0 | -4.097 | 34.1 | 378.28 |
+| A0: angle margin μ ≥ 10° at ±30 mm (phase-2 build) | CONVERGED, λ = 0.00012 | TRI.x +1.43, TRI.y -2.46, TRI.z +2.28, TRO.x -3.40, TRO.y -0.45, TRO.z +2.30 mm (F10/F11) | 4.13 | 75.9 / 78.9 / 89.4 | 4.837 | 0.0270 / 0.2748 | -30.82 | 26.8 / 10.0 | -4.240 | 33.1 | 377.71 |
+| A1: F10 + F11, rack margin ≥ 2 mm | CONVERGED, λ = 3.3e-05 | TRI.x +1.96, TRI.y -3.44, TRI.z +3.17, TRO.x -4.76, TRO.y -0.58, TRO.z +3.19 mm (F10/F11) | 5.76 | 73.6 / 76.5 / 86.3 | 4.840 | 0.0270 / 0.2748 | -32.03 | 29.2 / 15.6 | -4.353 | 31.6 | 378.58 |
+| A2: F10 + F11, rack margin ≥ 5 mm | CONVERGED, λ = 5.4e-05 | TRI.x +3.30, TRI.y -5.55, TRI.z +5.17, TRO.x -7.91, TRO.y -0.62, TRO.z +5.19 mm (F10/F11) | 9.48 | 67.8 / 70.5 / 78.9 | 4.846 | 0.0270 / 0.2747 | -35.03 | 34.4 / 24.2 | -4.615 | 28.7 | 380.74 |
+| A3: F11 only, rack margin ≥ 2 mm | CONVERGED, λ = 7.2e-05 | TRO.x -2.28, TRO.y +3.66, TRO.z -0.17 mm (F11) | 4.32 | 66.9 / 70.0 / 80.2 | 4.852 | 0.0271 / 0.2747 | -32.03 | 30.0 / 16.0 | -4.153 | 32.9 | 379.35 |
 
 Headlines:
 
-- A1 clears the toggle with 4.13 mm as the largest point move: TRI.x +1.43, TRI.y -2.46, TRI.z +2.28, TRO.x -3.40, TRO.y -0.45, TRO.z +2.30 mm (F10/F11). The tie rod now reaches toggle at -30.82 mm. Bump steer stays at 4.837 deg/m (was 4.830), largest toe-curve change 0.0001°.
-- The margin is cheap in curve error: the multiplier of the −30 mm toggle constraint is λ = 0.00012 per degree of μ (objective f = ½Σr², r in target tolerances; s08: df*/dδ = −λ), against f = 0.0011 at the A1 optimum. Its real costs are the moves and the steering side effects below.
-- Trade-off: clearing the toggle moves Ackermann at 10 mm from 85.1 % to 78.9 % (A1) and 73.4 % (A2); the steering ratio at 5 mm goes from -3.957 to -4.240 (A1).
-- A2 (20° margin) needs 7.28 mm and toggles at -33.37 mm.
-- μ falls steeply just before the toggle: μ ≥ 10° at 30 mm leaves only 0.82 mm of rack before toggle (A1), 20° leaves 3.37 mm (A2). Choose μ_min from the rack-stop tolerance and the compliance the team wants to allow, not from the angle alone.
-- A3 (F11 only) needs 3.05 mm on the steering arm; status CONVERGED.
-- Check before adopting: the inner-wheel lock angle at 30 mm rack and tyre/rim clearance to the moved F11 are not modelled; the Setup sheet's 28° inner-lock estimate already disagrees with the geometry (phase-1 report).
+- The phase-2 build's A0 (μ ≥ 10° at ±30 mm) is confirmed numerically (toggle at -30.82 mm) but its "10° margin" is a rack margin of only 0.82 mm, with 8.5° of wheel steer left in it: a rack-stop tolerance or rack/steering compliance of 1 mm takes the tie rod over centre. It does not clear the toggle in any useful sense.
+- A1 (rack margin ≥ 2 mm) needs 5.76 mm as the largest point move: TRI.x +1.96, TRI.y -3.44, TRI.z +3.17, TRO.x -4.76, TRO.y -0.58, TRO.z +3.19 mm (F10/F11). The tie rod toggles at -32.03 mm (2.03 mm beyond the stop; μ at the stop 15.6°). Bump steer stays at 4.840 deg/m (was 4.830), largest toe-curve change 0.0001°.
+- A2 (rack margin ≥ 5 mm) needs 9.48 mm and toggles at -35.03 mm (μ at the stop 24.2°). A3 (F11 only, ≥ 2 mm) needs 4.32 mm on the steering arm and toggles at -32.03 mm; status CONVERGED.
+- Cost of the margin: the objective f = ½Σr² (curve residuals in target tolerances plus the s08 move term) is 0.0022 for A1 and 0.006 for A2, of which the curve part is only 0.00086 and 0.0025: bump steer is held almost exactly either way, and the multiplier λ of the toggle check (per degree of μ at ±(30 + m) mm) mostly prices the moves. The real costs are the moves and the steering side effects below.
+- Trade-off: Ackermann at 10 mm goes from 85.1 % to 76.5 % (A1), 70.5 % (A2) and 70.0 % (A3); the steering ratio at 5 mm goes from -3.957 to -4.353 (A1) and -4.615 (A2).
+- Choose m from the rack-stop tolerance plus the rack and steering-column compliance the team allows (m = 2 and 5 mm here are assumptions). The wheel steer at the stop (the inner lock) also changes; tyre/rim clearance to the moved F11 is not modelled; the Setup sheet's 28° inner-lock estimate already disagrees with the geometry (phase-1 report).
 
 ## Study B — Ackermann
 
@@ -33,13 +43,13 @@ Today: 85.1 % pro-Ackermann at 10 mm rack (s04 definition, from straight ahead),
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | current car | — | none (current car) | 0.00 | 81.8 / 85.1 / 97.6 | 4.830 | 0.0269 / 0.2749 | -27.91 | 19.3 / NA | -3.957 | 38.1 | 375.69 |
 | B0: parallel (0 %) in a ±15 mm box | TARGETS_NOT_MET | TRO.x -15.00 (at box), TRO.y +15.00 (at box), TRO.z +9.03, TRI.x +15.00 (at box), TRI.z +9.16 mm (F10/F11) | 23.05 | 17.5 / 18.6 / 21.6 | 4.921 | 0.0330 / 0.2799 | none to −45 | 59.4 / 53.8 | -5.170 | 22.6 | 391.72 |
-| B1: keep ≈85 % pro, toggle cleared (μ ≥ 10° at ±30 mm) | CONVERGED | TRO.x -6.71, TRO.y -4.09, TRO.z +10.92, TRI.x -3.56, TRI.z +10.21 mm (F10/F11) | 13.45 | 82.3 / 85.1 / 95.1 | 4.825 | 0.0268 / 0.2750 | -30.87 | 26.2 / 10.0 | -4.445 | 31.7 | 371.59 |
+| B1: keep ≈85 % pro, rack margin to toggle ≥ 2 mm | CONVERGED | TRO.x -9.37, TRO.y -5.70, TRO.z +15.28, TRI.x -5.04, TRI.z +14.29 mm (F10/F11) | 18.81 | 82.5 / 85.1 / 94.3 | 4.823 | 0.0268 / 0.2750 | -32.04 | 28.2 / 15.1 | -4.639 | 29.8 | 369.98 |
 | B2: parallel (0 %) | CONVERGED | TRO.x -19.56, TRO.y +19.88, TRO.z +7.73, TRI.x +26.12, TRI.z +8.22 mm (F10/F11) | 28.94 | -0.1 / 0.0 / 0.5 | 4.927 | 0.0279 / 0.2739 | none to −45 | 68.5 / 63.8 | -5.524 | 20.6 | 398.02 |
 | B3: anti (−20 %) | CONVERGED | TRO.x -25.01, TRO.y +27.36, TRO.z +7.57, TRI.x +30.00 (at box), TRI.z +8.39 mm (F10/F11) | 37.83 | -18.9 / -20.0 / -22.4 | 4.950 | 0.0281 / 0.2737 | none to −45 | 77.8 / 73.8 | -5.879 | 18.9 | 406.58 |
 
 Headlines:
 
-- B1 keeps 85.1 % and clears the toggle (now at -30.87 mm) with 13.45 mm: TRO.x -6.71, TRO.y -4.09, TRO.z +10.92, TRI.x -3.56, TRI.z +10.21 mm (F10/F11).
+- B1 keeps 85.1 % with a rack margin to toggle of 2.04 mm (toggle at -32.04 mm) with 18.81 mm: TRO.x -9.37, TRO.y -5.70, TRO.z +15.28, TRI.x -5.04, TRI.z +14.29 mm (F10/F11).
 - B2 parallel steer: TRO.x -19.56, TRO.y +19.88, TRO.z +7.73, TRI.x +26.12, TRI.z +8.22 mm (F10/F11); F11 moves 28.94 mm. Bump steer 4.927 deg/m, toggle none to −45 mm, steering ratio -5.524.
 - B3 anti-Ackermann (−20 %): TRO.x -25.01, TRO.y +27.36, TRO.z +7.57, TRI.x +30.00 (at box), TRI.z +8.39 mm (F10/F11); largest move 37.83 mm. Bump steer 4.950 deg/m, toggle none to −45 mm, steering ratio -5.879.
 - Moving F11 outboard by 20–30 mm brings the outer tie-rod ball towards the rim; rim and brake clearance are not modelled and must be checked in CAD. If the 'NEG' arm in STEERING.stp is the intended part, the typed F11 may be from a different arm: re-measure before choosing an option.

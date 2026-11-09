@@ -189,18 +189,19 @@ def test_gate_e_unreachable_targets_are_reported_not_met():
 
 
 def test_gate_e_start_that_does_not_assemble_is_handled():
-    """The ULM019 front tie rod toggles at rack −27.9 mm, so a toggle check at ±30 mm cannot be evaluated at the
-    start. Without the ramp the run reports START_NOT_ASSEMBLED; with it (s08 continuation) it solves."""
+    """The ULM019 front tie rod toggles at rack −27.9 mm, so the study-A toggle check at ±32 mm (2 mm rack margin
+    beyond the ±30 mm stop) cannot be evaluated at the start. Without the ramp the run reports
+    START_NOT_ASSEMBLED; with it (s08 continuation) it solves."""
     base = yaml.safe_load(open(os.path.join(STUDIES, "ulm019_A_toggle.yaml")))
     base["hardpoints"] = ULM_FRONT
     base["targets"][0]["travel"] = {"wheel_centre_z": [-20, 0, 20]}
     no_ramp = copy.deepcopy(base)
     no_ramp["constraints"][0]["ramp"] = False
     res = run_design(problem_from_dict(no_ramp, base_dir=ROOT))
-    assert res.status is DesignStatus.START_NOT_ASSEMBLED and "rack_travel=-30" in res.message
+    assert res.status is DesignStatus.START_NOT_ASSEMBLED and "rack_travel=-32" in res.message
     res = run_design(problem_from_dict(base, base_dir=ROOT))
     assert res.status is DesignStatus.CONVERGED and res.best.stages
-    assert min(c.value_after for c in res.constraints) >= 10.0 - 1e-6
+    assert min(c.value_after for c in res.constraints) >= 2.0 - 1e-6
 
 
 def test_rank_check_runs_when_only_a_ramped_constraint_fails_at_the_start():
@@ -339,3 +340,34 @@ def test_toggle_angle_goes_to_zero_at_the_ulm019_toggle():
     m = build_corner(load_hardpoints(ULM_FRONT).corners["FL"])
     mu = [tie_rod_toggle_angle(m, solve_pose(m, rack_travel=r).q) for r in (0.0, -25.0, -27.9)]
     assert mu[0] > mu[1] > mu[2] and mu[2] < 1.5 and abs(mu[0] - 61.457) < 1e-3
+
+
+def _toggle_rack(hp):
+    from suspkin.solver.continuation import ContinuationOptions
+    m = build_corner(hp)
+    r = m.sweep(-45.0, 0.0, path=m.path(rack_travel=1.0), options=ContinuationOptions(h0=1.0, h_min=1e-4))
+    return math.nan if r.status.ok else float(r.s_reached)
+
+
+@pytest.mark.parametrize("name,margin", [("A1_toggle_margin_2mm", 2.0), ("A2_toggle_margin_5mm", 5.0),
+                                         ("A3_toggle_margin_2mm_F11_only", 2.0), ("B1_ackermann_keep_toggle", 2.0)])
+def test_study_designs_keep_their_rack_margin_to_toggle(name, margin):
+    """Review phase 2: study A stated a '10 deg margin at ±30 mm' that left 0.82 mm of rack before the toggle. The
+    margin is now a rack travel beyond the ±30 mm stop; each written design must toggle beyond 30 + margin."""
+    hp = load_hardpoints(os.path.join(ROOT, "reports", "ulm019_design_studies", f"{name}.yaml")).corners["FL"]
+    tg = _toggle_rack(hp)
+    assert math.isnan(tg) or -tg >= 30.0 + margin, tg
+
+
+def test_an_angle_margin_at_the_stop_is_a_small_rack_margin():
+    """Near the fold μ ≈ k√(rack margin), k ≈ 11 °/√mm on ULM019: the phase-2 'μ ≥ 10° at ±30 mm' design (A0)
+    toggles less than 1 mm of rack beyond the stop."""
+    hp = load_hardpoints(os.path.join(ROOT, "reports", "ulm019_design_studies", "A0_toggle_mu10_at_30.yaml")
+                         ).corners["FL"]
+    tg = _toggle_rack(hp)
+    m = build_corner(hp)
+    from suspkin.outputs.pose import solve_pose
+    p = solve_pose(m, rack_travel=-30.0)
+    mu = OUTPUTS["tie_rod_toggle_angle_deg"](m, p.q, p.p)
+    assert abs(mu - 10.0) < 1e-3 and 0.0 < -tg - 30.0 < 1.0
+    assert 10.0 < mu / math.sqrt(-tg - 30.0) < 12.0

@@ -34,6 +34,10 @@ STUDIES = ROOT / "studies"
 OUT = ROOT / "reports" / "ulm019_design_studies"
 REPORT = ROOT / "reports" / "ulm019_design_studies.md"
 FRONT = ROOT / "data" / "ulm019_front.yaml"
+#: Setup-sheet rack stop (mm); the toggle margins are measured beyond it.
+RACK_STOP = 30.0
+#: Study A rack margins to toggle beyond the stop (mm, ASSUMPTION for the team to replace).
+MARGINS = (2.0, 5.0)
 REAR = ROOT / "data" / "ulm019_rear.yaml"
 
 
@@ -41,12 +45,17 @@ def f(v: float, d: int = 2) -> str:
     return "NA" if v is None or not math.isfinite(v) else f"{v:.{d}f}"
 
 
-def toggle_rack(hp) -> float:  # noqa: ANN001
+def toggle_rack(hp) -> tuple[float, float]:  # noqa: ANN001
     """Exact rack travel (mm, left template, negative = left turn) where the tie rod toggles: the end of an
-    Algorithm C sweep from 0 towards −45 mm (TRAVEL_LIMIT), or NaN when −45 mm is reached."""
+    Algorithm C sweep from 0 towards −45 mm (TRAVEL_LIMIT), or NaN when −45 mm is reached; and the left-wheel
+    steer angle δ_L (deg, yaw sense) at the last accepted point of the sweep (NaN when there is no toggle)."""
     m = build_corner(hp)
     r = m.sweep(-45.0, 0.0, path=m.path(rack_travel=1.0), options=ContinuationOptions(h0=1.0, h_min=1e-4))
-    return math.nan if r.status.ok else float(r.s_reached)
+    if r.status.ok:
+        return math.nan, math.nan
+    from suspkin.outputs.wheel import wheel_outputs
+    last = min(r.points, key=lambda pt: abs(pt.s - r.s_reached))      # points are in order of s, not of the sweep
+    return float(r.s_reached), -float(wheel_outputs(m, last.q).toe_deg)
 
 
 def steering_facts(hp, L: float, c: float) -> dict[str, float]:  # noqa: ANN001
@@ -60,10 +69,17 @@ def steering_facts(hp, L: float, c: float) -> dict[str, float]:  # noqa: ANN001
             out["ratio"] = s.steering_ratio
     s25 = steer_state(m, 25.0, wheelbase=L, c_factor=c)
     out["inner25"] = abs(s25.delta_right_deg)            # right wheel is the inner one at +25 mm (right turn)
-    out["toggle"] = toggle_rack(hp)
+    out["toggle"], d_tog = toggle_rack(hp)
+    # margins to toggle, as clear quantities (review phase 2): rack travel beyond the ±30 mm stop, the tie-rod
+    # transmission angle μ at the stop (0 = toggle) and the wheel steer left between the stop and the toggle
+    out["rack_margin"] = math.inf if not math.isfinite(out["toggle"]) else -out["toggle"] - RACK_STOP
     for r in (-30.0, -25.0):
         p = solve_pose(m, rack_travel=r)
         out[f"mu{int(-r)}"] = OUTPUTS["tie_rod_toggle_angle_deg"](m, p.q, p.p) if p.ok else math.nan
+        if r == -RACK_STOP:
+            from suspkin.outputs.wheel import wheel_outputs
+            out["steer30"] = -float(wheel_outputs(m, p.q).toe_deg) if p.ok else math.nan
+    out["steer_margin"] = d_tog - out["steer30"] if math.isfinite(d_tog) else math.nan
     p0 = solve_pose(m)
     out["bs"] = OUTPUTS["bump_steer_deg_per_m"](m, p0.q, p0.p)
     out["bc"] = OUTPUTS["bump_camber_deg_per_m"](m, p0.q, p0.p)
@@ -137,56 +153,92 @@ def main() -> None:
              "(0 at toggle, 90° ideal); the toggle rack travel is found by an exact continuation sweep.", ""]
 
     # ---------------------------------------------------------------------------------------- study A
+    # Review phase 2: the margin is a rack travel to toggle beyond the ±30 mm stop (m = MARGINS), imposed as the
+    # toggle check at rack ±(30 + m) with a small μ (2°). The phase-2 build's "μ ≥ 10° at ±30 mm" is kept as A0 to
+    # show what an angle margin means in rack travel.
     docA = yaml.safe_load((STUDIES / "ulm019_A_toggle.yaml").read_text())
-    variants = [("A1: F10 + F11, μ ≥ 10° at ±30 mm", "A1_toggle_10deg", docA),
-                ("A2: F10 + F11, μ ≥ 20° at ±30 mm", "A2_toggle_20deg", _with(docA, ("constraints", 0, "min_angle_deg"), 20.0)),
-                ("A3: F11 only, μ ≥ 10° at ±30 mm", "A3_toggle_F11_only", _only(docA, "F11"))]
+    m1, m2 = MARGINS
+    rack_at = ("constraints", 0, "rack")
+    old = _with(_with(docA, rack_at, RACK_STOP), ("constraints", 0, "min_angle_deg"), 10.0)
+    variants = [("A0: angle margin μ ≥ 10° at ±30 mm (phase-2 build)", "A0_toggle_mu10_at_30", old),
+                (f"A1: F10 + F11, rack margin ≥ {m1:g} mm", "A1_toggle_margin_2mm", _with(docA, rack_at, RACK_STOP + m1)),
+                (f"A2: F10 + F11, rack margin ≥ {m2:g} mm", "A2_toggle_margin_5mm", _with(docA, rack_at, RACK_STOP + m2)),
+                (f"A3: F11 only, rack margin ≥ {m1:g} mm", "A3_toggle_margin_2mm_F11_only",
+                 _only(_with(docA, rack_at, RACK_STOP + m1), "F11"))]
     rowsA = [("current car", base, "—")]
     resA = {}
     for title, name, doc in variants:
         r = run(doc, name)
         s = steering_facts(r.hardpoints, L, c) if r.hardpoints is not None else {}
         s.update(moves=moves_text(r), maxmove=max_move(r))
-        lam = next((cr.multiplier for cr in r.constraints if "-30" in cr.name), math.nan)
+        rk = -float(doc["constraints"][0]["rack"])
+        lam = next((cr.multiplier for cr in r.constraints if f"rack {rk:+g}" in cr.name), math.nan)
+        rt = np.array([(t.after - t.target) / t.tolerance for t in r.targets])
+        s["f_curve"], s["f"] = 0.5 * float(rt @ rt), r.best.f
         rowsA.append((title, s, f"{r.status.value}, λ = {lam:.2g}"))
         resA[name] = (r, s, lam)
-    a1, sa1, lam1 = resA["A1_toggle_10deg"]
-    a2, sa2, _ = resA["A2_toggle_20deg"]
-    a3, sa3, _ = resA["A3_toggle_F11_only"]
+    a0, sa0, _ = resA["A0_toggle_mu10_at_30"]
+    a1, sa1, _ = resA["A1_toggle_margin_2mm"]
+    a2, sa2, _ = resA["A2_toggle_margin_5mm"]
+    a3, sa3, _ = resA["A3_toggle_margin_2mm_F11_only"]
+    ks = [s["mu30"] / math.sqrt(s["rack_margin"]) for _, s, _ in rowsA[1:]
+          if math.isfinite(s.get("rack_margin", math.nan)) and s["rack_margin"] > 0]
     lines += ["## Study A — front tie-rod toggle", "",
               f"Today the inner front tie rod toggles at rack {f(base['toggle'], 2)} mm (left template; the right wheel "
               f"mirrors at +{f(-base['toggle'], 2)} mm), inside the Setup sheet's ±30 mm. μ at −25 mm is "
               f"{f(base['mu25'], 1)}°. Problem: `studies/ulm019_A_toggle.yaml` — free F10 (TRI) and F11 (TRO) x, y, z "
-              "in a ±15 mm box (assumption), bump steer held, tie rod assembled with μ ≥ μ_min at ±30 mm rack, "
-              "smallest moves. The rack end cannot be assembled at the start, so the run raises the constraint's "
-              "rack travel from 90 % to 100 % in steps (s08 continuation).", ""]
+              "in a ±15 mm box (assumption), bump steer held, smallest moves, and a **rack margin** m: the tie rod "
+              "must still assemble, with μ ≥ 2°, at rack ±(30 + m) mm, so it toggles at least m mm of rack beyond "
+              "the stop. The rack end cannot be assembled at the start, so the run ramps the check's rack travel "
+              "up to its full value (s08 continuation, D21).", "",
+              "Margins to toggle, three ways (all measured beyond the ±30 mm stop, left wheel in a left turn): the "
+              "**rack margin** (rack travel between the stop and the toggle, mm), the **transmission angle** μ at "
+              "the stop (the tie rod's angle out of the plane of the kingpin axis and the steering arm; 0 at toggle) "
+              "and the **steer margin** (wheel steer between the stop and the toggle). μ is not proportional to the "
+              f"rack margin: near the fold μ ≈ k·√(rack margin), with k = {min(ks):.1f}–{max(ks):.1f} °/√mm on these "
+              "designs, so an angle margin of 10° is only about 0.8 mm of rack, while the steering ratio grows "
+              "without bound and the wheel still turns several degrees in that last millimetre.", "",
+              "| option | toggle at rack (mm) | rack margin beyond ±30 mm (mm) | μ at −30 mm (deg) | wheel steer at −30 mm "
+              "(deg) | wheel steer at toggle (deg) | steer margin (deg) |", "|" + "---|" * 7]
+    for name, s, _ in rowsA:
+        tg = s.get("toggle", math.nan)
+        L_ = s.get("steer30", math.nan)
+        lines.append(f"| {name} | {'none to −45' if not math.isfinite(tg) else f(tg, 2)} | "
+                     f"{'> 15' if not math.isfinite(tg) else f(s['rack_margin'], 2)} | {f(s['mu30'], 1)} | {f(L_, 1)} | "
+                     f"{'—' if not math.isfinite(tg) else f(L_ + s['steer_margin'], 1)} | {f(s['steer_margin'], 1)} |")
+    lines += [""]
     lines += steering_table(rowsA)
     lines += ["", "Headlines:", "",
-              f"- A1 clears the toggle with {f(sa1['maxmove'])} mm as the largest point move: {sa1['moves']}. "
-              f"The tie rod now reaches toggle at {f(sa1['toggle'], 2)} mm. Bump steer stays at "
-              f"{f(sa1['bs'], 3)} deg/m (was {f(base['bs'], 3)}), largest toe-curve change {f(toe_residual(a1), 4)}°.",
-              f"- The margin is cheap in curve error: the multiplier of the −30 mm toggle constraint is λ = {lam1:.2g} "
-              f"per degree of μ (objective f = ½Σr², r in target tolerances; s08: df*/dδ = −λ), against f = "
-              f"{a1.best.f:.2g} at the A1 optimum. Its real costs are the moves and the steering side effects below.",
-              f"- Trade-off: clearing the toggle moves Ackermann at 10 mm from {f(base['ack10'], 1)} % to "
-              f"{f(sa1['ack10'], 1)} % (A1) and {f(sa2['ack10'], 1)} % (A2); the steering ratio at 5 mm goes from "
-              f"{f(base['ratio'], 3)} to {f(sa1['ratio'], 3)} (A1).",
-              f"- A2 (20° margin) needs {f(sa2['maxmove'])} mm and toggles at "
-              f"{'no point up to −45 mm' if not math.isfinite(sa2['toggle']) else f(sa2['toggle'], 2) + ' mm'}.",
-              f"- μ falls steeply just before the toggle: μ ≥ 10° at 30 mm leaves only "
-              f"{f(-sa1['toggle'] - 30.0)} mm of rack before toggle (A1), 20° leaves {f(-sa2['toggle'] - 30.0)} mm "
-              "(A2). Choose μ_min from the rack-stop tolerance and the compliance the team wants to allow, not from "
-              "the angle alone.",
-              f"- A3 (F11 only) needs {f(sa3['maxmove'])} mm on the steering arm; status {a3.status.value}.",
-              "- Check before adopting: the inner-wheel lock angle at 30 mm rack and tyre/rim clearance to the moved "
-              "F11 are not modelled; the Setup sheet's 28° inner-lock estimate already disagrees with the geometry "
-              "(phase-1 report).", ""]
+              f"- The phase-2 build's A0 (μ ≥ 10° at ±30 mm) is confirmed numerically (toggle at {f(sa0['toggle'], 2)} mm) "
+              f"but its \"10° margin\" is a rack margin of only {f(sa0['rack_margin'])} mm, with "
+              f"{f(sa0['steer_margin'], 1)}° of wheel steer left in it: a rack-stop tolerance or rack/steering compliance "
+              "of 1 mm takes the tie rod over centre. It does not clear the toggle in any useful sense.",
+              f"- A1 (rack margin ≥ {m1:g} mm) needs {f(sa1['maxmove'])} mm as the largest point move: {sa1['moves']}. "
+              f"The tie rod toggles at {f(sa1['toggle'], 2)} mm ({f(sa1['rack_margin'])} mm beyond the stop; μ at the stop "
+              f"{f(sa1['mu30'], 1)}°). Bump steer stays at {f(sa1['bs'], 3)} deg/m (was {f(base['bs'], 3)}), largest "
+              f"toe-curve change {f(toe_residual(a1), 4)}°.",
+              f"- A2 (rack margin ≥ {m2:g} mm) needs {f(sa2['maxmove'])} mm and toggles at "
+              f"{'no point up to −45 mm' if not math.isfinite(sa2['toggle']) else f(sa2['toggle'], 2) + ' mm'} "
+              f"(μ at the stop {f(sa2['mu30'], 1)}°). A3 (F11 only, ≥ {m1:g} mm) needs {f(sa3['maxmove'])} mm on the "
+              f"steering arm and toggles at {f(sa3['toggle'], 2)} mm; status {a3.status.value}.",
+              f"- Cost of the margin: the objective f = ½Σr² (curve residuals in target tolerances plus the s08 move "
+              f"term) is {sa1['f']:.2g} for A1 and {sa2['f']:.2g} for A2, of which the curve part is only "
+              f"{sa1['f_curve']:.2g} and {sa2['f_curve']:.2g}: bump steer is held almost exactly either way, and the "
+              "multiplier λ of the toggle check (per degree of μ at ±(30 + m) mm) mostly prices the moves. The real "
+              "costs are the moves and the steering side effects below.",
+              f"- Trade-off: Ackermann at 10 mm goes from {f(base['ack10'], 1)} % to {f(sa1['ack10'], 1)} % (A1), "
+              f"{f(sa2['ack10'], 1)} % (A2) and {f(sa3['ack10'], 1)} % (A3); the steering ratio at 5 mm goes from "
+              f"{f(base['ratio'], 3)} to {f(sa1['ratio'], 3)} (A1) and {f(sa2['ratio'], 3)} (A2).",
+              "- Choose m from the rack-stop tolerance plus the rack and steering-column compliance the team allows "
+              f"(m = {m1:g} and {m2:g} mm here are assumptions). The wheel steer at the stop (the inner lock) also "
+              "changes; tyre/rim clearance to the moved F11 is not modelled; the Setup sheet's 28° inner-lock "
+              "estimate already disagrees with the geometry (phase-1 report).", ""]
 
     # ---------------------------------------------------------------------------------------- study B
     docB = yaml.safe_load((STUDIES / "ulm019_B_ackermann.yaml").read_text())
     keep = _with(docB, ("targets", 0, "value"), round(base["ack10"], 1))
-    keep["constraints"].append({"type": "toggle", "rack": 30, "min_angle_deg": 10})
-    optsB = [("B1: keep ≈85 % pro, toggle cleared (μ ≥ 10° at ±30 mm)", "B1_ackermann_keep_toggle", keep),
+    keep["constraints"].append({"type": "toggle", "rack": RACK_STOP + MARGINS[0], "min_angle_deg": 2})
+    optsB = [(f"B1: keep ≈85 % pro, rack margin to toggle ≥ {MARGINS[0]:g} mm", "B1_ackermann_keep_toggle", keep),
              ("B2: parallel (0 %)", "B2_ackermann_parallel", _with(docB, ("targets", 0, "value"), 0.0)),
              ("B3: anti (−20 %)", "B3_ackermann_anti", _with(docB, ("targets", 0, "value"), -20.0))]
     small = _with(docB, ("targets", 0, "value"), 0.0)
@@ -214,7 +266,7 @@ def main() -> None:
     b3, sb3 = resB["B3_ackermann_anti"]
     b1, sb1 = resB["B1_ackermann_keep_toggle"]
     lines += ["", "Headlines:", "",
-              f"- B1 keeps {f(sb1['ack10'], 1)} % and clears the toggle (now at "
+              f"- B1 keeps {f(sb1['ack10'], 1)} % with a rack margin to toggle of {f(sb1['rack_margin'])} mm (toggle at "
               f"{'none to −45' if not math.isfinite(sb1['toggle']) else f(sb1['toggle'], 2)} mm) with "
               f"{f(sb1['maxmove'])} mm: {sb1['moves']}.",
               f"- B2 parallel steer: {sb2['moves']}; F11 moves {f(sb2['maxmove'])} mm. Bump steer "

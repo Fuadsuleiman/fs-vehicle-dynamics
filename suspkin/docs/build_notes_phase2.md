@@ -109,12 +109,14 @@ Gate values (`scripts/phase2_gate_summary.py`):
 
 Options for the team, not decisions; all boxes, margins, tolerances and bands are assumptions in `studies/`.
 
-- **A (toggle).** Today the inner tie rod toggles at −27.91 mm rack. With F10/F11 free in ±15 mm and bump steer held,
-  μ ≥ 10° at ±30 mm needs at most 4.13 mm (TRO) and moves the toggle to −30.82 mm; μ ≥ 20° needs 7.28 mm (toggle
-  −33.37 mm); F11 alone needs 3.05 mm. Side effects: Ackermann at 10 mm falls from 85.1 % to 78.9 % (A1) / 73.4 %
-  (A2) / 74.3 % (A3); bump steer changes by < 0.02 deg/m. μ falls steeply near toggle, so 10° at 30 mm leaves only
-  0.82 mm of rack before toggle and 20° leaves 3.37 mm: the margin should be set from the rack-stop requirement.
-- **B (Ackermann).** Keeping 85 % and clearing the toggle needs 13.45 mm (F11 and the rack end z). Parallel and
+- **A (toggle).** Today the inner tie rod toggles at −27.91 mm rack. *Revised in the phase-2 review*: the margin is
+  the rack travel to toggle beyond the ±30 mm stop, not an angle (near the fold μ ≈ 11°·√(rack margin), so the
+  first build's "μ ≥ 10° at ±30 mm", kept as A0, toggles at −30.82 mm: 0.82 mm of rack). With F10/F11 free in
+  ±15 mm and bump steer held, a 2 mm rack margin needs at most 5.76 mm (A1, toggle −32.03 mm, μ 15.6° at the
+  stop), 5 mm needs 9.48 mm (A2, −35.03 mm, μ 24.2°), F11 alone 4.32 mm for 2 mm (A3). Ackermann at 10 mm falls
+  from 85.1 % to 76.5 / 70.5 / 70.0 %; bump steer changes by < 0.03 deg/m. See `docs/review_phase2.md`.
+- **B (Ackermann).** Keeping 85 % with a 2 mm rack margin to toggle needs 18.81 mm (F11 and the rack end z;
+  13.45 mm in the first build for the 0.87 mm margin of μ ≥ 10°). Parallel and
   −20 % anti need a ±30 mm box (the ±15 mm box reaches 18.6 % at best): F11 about 20–27 mm outboard and 20–25 mm
   rearward, rack end 26–30 mm forward; bump steer is held within 0.12 deg/m; the toggle disappears up to −45 mm; the
   steering ratio magnitude rises from 3.96 to 5.52 / 5.88; inner lock at 25 mm rack drops from 38.1° to 20.6 / 18.9°.
