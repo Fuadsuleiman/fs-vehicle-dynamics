@@ -64,12 +64,14 @@ def test_static_toe_and_camber_are_held_by_construction(front):
 
 
 def test_stack_up_uses_the_s07_sensitivities(front):
+    """Review phase 2 #9: WC is included, so the stack-up's CARRY rule (WC moves SP and CP) must also be the rule
+    of ``hardpoint_sensitivity``. Before the fix it moved WC alone, which tilts the spin axis."""
     hp, spec, st = front
-    s = hardpoint_sensitivity(build_corner(hp), ("toe_deg", "bump_steer_deg_per_m"), points=["TRI", "LF"],
+    s = hardpoint_sensitivity(build_corner(hp), ("toe_deg", "bump_steer_deg_per_m"), points=["TRI", "LF", "WC"],
                               wheel_centre_z=25.0)
     j = spec.travel.index((("wheel_centre_z", 25.0),))
     for o in ("toe_deg", "bump_steer_deg_per_m"):
-        for p in ("TRI", "LF"):
+        for p in ("TRI", "LF", "WC"):
             cols = [spec.labels.index(f"{p}.{c}") for c in "xyz"]
             assert np.allclose(st.S[spec.outputs.index(o), j, cols], s.get(o, p), rtol=1e-7, atol=1e-9)
 

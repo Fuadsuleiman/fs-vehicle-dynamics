@@ -9,7 +9,8 @@ coordinates of every hardpoint, in mm, reference frame):
 
 "Design" set (s07 table): a moved hardpoint enters every constant recomputed from the design geometry —
 link lengths, revolute radii and plane offsets, Form L / Form B coefficients, the rack origin and the
-driver design values (travel is measured from design). Φ_b is therefore the derivative of the explicit
+driver design values (travel is measured from design). Moving WC moves SP and CP with it (``CARRY``, D26), so
+the spin axis keeps its direction, as in the stack-up and the design. Φ_b is therefore the derivative of the explicit
 residual function Φ(q*; b) of the model rebuilt from the perturbed hardpoints, taken by a central
 difference of that explicit function at fixed q* (no solve is differenced, s07 "Differentiate the
 converged equations, never the Newton iterations"). The output derivative is the directional derivative
@@ -245,25 +246,21 @@ class Sensitivity:
         return np.array([self.matrix[i, self.labels.index(f"{point}.{c}")] for c in "xyz"])
 
 
-def _moved(hp: CornerHardpoints, key: str, axis: int, eps: float) -> CornerHardpoints:
-    pts = dict(hp.points)
-    pts[key] = pts[key] + eps * np.eye(3)[axis]
-    return dataclasses.replace(hp, points=pts)
-
-
 def _params_at(model: CornerModel, travel: Mapping[str, float]) -> dict[str, float]:
     return model.params(**travel)
 
 
 def hardpoint_sensitivity(model: CornerModel, outputs: Sequence[str | tuple[str, OutputFn]] = ("camber_deg",
                           "toe_deg"), points: Sequence[str] | None = None, eps: float = 1e-3,
-                          **travel: float) -> Sensitivity:
+                          carry: Mapping[str, Sequence[str]] = CARRY, **travel: float) -> Sensitivity:
     """Design-set hardpoint sensitivities at the given driver travel (mm from design), s07.
 
     ``outputs``: names of ``OUTPUTS`` or (name, function(model, q, params)) pairs. ``points``: hardpoint
     keys to differentiate (default: every point of the corner). ``eps`` (mm) is the step of the explicit
     central differences of Φ(q*; b) and y (truncation O(eps²), no solve differenced). Never raises on a
-    solver failure: the returned ``status`` says what failed.
+    solver failure: the returned ``status`` says what failed. ``carry``: points that move with a differentiated
+    point, the same ``CARRY`` rule as the stack-up and the design (moving WC moves SP and CP, so the spin axis
+    keeps its direction: s07 "Adjusters", deviation D26).
     """
     hp = model.hardpoints
     fns = [(o, OUTPUTS[o]) if isinstance(o, str) else o for o in outputs]
@@ -279,21 +276,23 @@ def hardpoint_sensitivity(model: CornerModel, outputs: Sequence[str | tuple[str,
     col = 0
     for k in keys:
         for axis in range(3):
-            mp, mm = (build_corner(_moved(hp, k, axis, s * eps), model.drivers) for s in (1.0, -1.0))
+            mp, mm = (build_corner(with_coordinates(hp, {(k, axis): s * eps}, carry), model.drivers)
+                      for s in (1.0, -1.0))
             out[:, col] = _column(fac, q, mp, mm, travel, [fn for _, fn in fns], eps)
             col += 1
     return Sensitivity(tuple(n for n, _ in fns), labels, out, dict(travel), Status.OK, pose.cond_scaled)
 
 
 def sensitivity_by_resolve(model: CornerModel, output: str | tuple[str, OutputFn], point: str, axis: int,
-                           h: float = 1e-2, **travel: float) -> float:
+                           h: float = 1e-2, carry: Mapping[str, Sequence[str]] = CARRY, **travel: float) -> float:
     """Check value: central difference of full nonlinear re-solves at b ± h (s07 test procedure steps 1–3),
-    each warm-started from the nominal pose. Returns NaN when a perturbed pose fails."""
+    each warm-started from the nominal pose, with the same ``carry`` rule as ``hardpoint_sensitivity``. Returns
+    NaN when a perturbed pose fails."""
     fn = OUTPUTS[output] if isinstance(output, str) else output[1]
     base = solve_pose(model, **travel)
     vals = []
     for s in (1.0, -1.0):
-        m = build_corner(_moved(model.hardpoints, point, axis, s * h), model.drivers)
+        m = build_corner(with_coordinates(model.hardpoints, {(point, axis): s * h}, carry), model.drivers)
         ps = solve_pose(m, base.q, **travel)
         if not ps.ok:
             return math.nan
