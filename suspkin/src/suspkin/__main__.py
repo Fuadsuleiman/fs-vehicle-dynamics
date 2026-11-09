@@ -5,11 +5,16 @@
     python -m suspkin import-xlsx Team/Hardpoints/FS_Car_Suspension_Input.xlsx --out-dir suspkin/data
     python -m suspkin design problem.yaml --out result.yaml [--report result.md] [--plot [PNG]]
     python -m suspkin tolerance suspkin/data/ulm019_front.yaml --tol tol.yaml [--mc N] [--out report.md]
+    python -m suspkin clearance corner.yaml --env envelope.yaml [--out map.csv] [--report r.md] [--plot [PNG]]
+    python -m suspkin cad-import file.step --map names.yaml --out corner.yaml [--previous old.yaml]
+    python -m suspkin cad-export corner.yaml --out points.step [--csv points.csv]
+    python -m suspkin export-tables corner.yaml --out dir/
 
 Exit codes: 0 success; 1 the input was rejected (hardpoint, import, problem or tolerance file; the problems are
 printed); 2 the sweep ran but at least one point did not solve (the CSV marks those rows with their status), or
 the design run did not converge to a feasible design meeting every target (the status is printed and the best
-design found is still written), or a tolerance travel point did not solve.
+design found is still written), or a tolerance travel point did not solve, or the clearance check found a clash,
+a pair below its required clearance or an unsolved grid point.
 """
 from __future__ import annotations
 
@@ -58,7 +63,109 @@ def _parser() -> argparse.ArgumentParser:
     to.add_argument("--mc", type=int, help="Monte Carlo samples (default from the file; 0 skips)")
     to.add_argument("--out", help="markdown report (default: print)")
     to.add_argument("--csv", help="long CSV of sensitivities and contributions")
+    cl = sub.add_parser("clearance", help="clearance of links, rod ends, rim, caliper and chassis over bump x steer")
+    cl.add_argument("file", help="hardpoint YAML file")
+    cl.add_argument("--env", help="envelope YAML (schema suspkin.envelope/1); default: built-in assumed envelope")
+    cl.add_argument("--corner", help="corner id (default: first left corner)")
+    cl.add_argument("--bump", nargs=2, type=float, metavar=("MIN", "MAX"), help="bump range, mm (default -30 30)")
+    cl.add_argument("--step", type=float, default=5.0, help="bump step, mm (default 5)")
+    cl.add_argument("--steer", nargs=2, type=float, metavar=("MIN", "MAX"), help="rack range, mm (default -30 30)")
+    cl.add_argument("--steer-step", type=float, default=5.0, help="rack step, mm (default 5)")
+    cl.add_argument("--out", help="clearance map CSV")
+    cl.add_argument("--report", help="markdown report (default: print)")
+    cl.add_argument("--plot", nargs="?", const="", metavar="PNG", help="heat map of the minimum clearance")
+    ci = sub.add_parser("cad-import", help="named hardpoints from a STEP file to hardpoint YAML (needs suspkin[cad])")
+    ci.add_argument("step", help="STEP file")
+    ci.add_argument("--map", help="map file (schema suspkin.cadmap/1)")
+    ci.add_argument("--out", required=True, help="hardpoint YAML to write (both axles: <stem>_front/_rear)")
+    ci.add_argument("--previous", help="previous hardpoint file to diff against (default: --out if it exists)")
+    ci.add_argument("--report", help="markdown import report")
+    ce = sub.add_parser("cad-export", help="hardpoints as a STEP file of named points (+ CSV for a CAD macro)")
+    ce.add_argument("file", help="hardpoint YAML file")
+    ce.add_argument("--out", required=True, help="STEP file to write")
+    ce.add_argument("--csv", help="also write a CSV (name, x, y, z in the file's frame and units)")
+    ce.add_argument("--names", choices=("auto", "sheet", "key"), default="auto", help="point names (default auto)")
+    ce.add_argument("--prefix", default="HP_", help="name prefix (default HP_)")
+    ce.add_argument("--unit", choices=("mm", "m", "in"), default="mm", help="STEP length unit (default mm)")
+    ce.add_argument("--both-sides", action="store_true", help="also write the mirrored right corner (suffix _R)")
+    ex = sub.add_parser("export-tables", help="lap-sim lookup tables and data-logger channel tables (CSV)")
+    ex.add_argument("file", help="hardpoint YAML file")
+    ex.add_argument("--out", required=True, help="output folder")
+    ex.add_argument("--corner", help="corner id (default: first left corner)")
+    ex.add_argument("--bump", nargs=2, type=float, default=(-30.0, 30.0), metavar=("MIN", "MAX"))
+    ex.add_argument("--step", type=float, default=1.0, help="bump step, mm (default 1)")
+    ex.add_argument("--deg", type=int, default=3, help="polynomial degree of the logger fits (default 3)")
     return ap
+
+
+def _clearance(a: argparse.Namespace) -> int:
+    from suspkin.clearance import clearance_sweep, load_envelope, plot_clearance
+
+    env = load_envelope(a.env)
+    bump = None if a.bump is None else (a.bump[0], a.bump[1], a.step)
+    steer = None if a.steer is None else (a.steer[0], a.steer[1], a.steer_step)
+    res = clearance_sweep(a.file, env, bump=bump, steer=steer, corner_id=a.corner)
+    md = res.to_markdown(Path(a.file).name)
+    if a.report:
+        Path(a.report).write_text(md)
+        print(f"report -> {a.report}")
+    else:
+        print(md)
+    if a.out:
+        res.to_csv(a.out)
+        print(f"map -> {a.out}")
+    if a.plot is not None:
+        png = plot_clearance(res, a.plot or str(Path(a.out or "clearance.csv").with_suffix(".png")))
+        print(f"plot -> {png}" if png else "no plot (matplotlib missing)")
+    print(f"{len(res.clashes)} clash(es), {len(res.violations)} pair(s) below the required clearance")
+    return 0 if (res.solved and not res.violations) else 2
+
+
+def _cad_import(a: argparse.Namespace) -> int:
+    from suspkin.cad.link import cad_import
+
+    try:
+        rep = cad_import(a.step, a.map, a.out, a.previous)
+    except ImportError as exc:
+        print(f"error: {exc}")
+        return 1
+    if a.report:
+        Path(a.report).write_text(rep.to_markdown())
+        print(f"report -> {a.report}")
+    for w in rep.warnings:
+        print(f"warning: {w}")
+    if not rep.ok:
+        for i in rep.issues:
+            print(f"error [{i.status.value}]: {i.message}")
+        print("nothing written")
+        return 1
+    for ax, f in rep.written.items():
+        print(f"{ax}: {f}")
+    return 0
+
+
+def _cad_export(a: argparse.Namespace) -> int:
+    from suspkin.cad.link import cad_export
+
+    try:
+        rows = cad_export(a.file, a.out, a.csv, a.names, a.prefix, a.unit, a.both_sides)
+    except ImportError as exc:
+        print(f"error: {exc}")
+        return 1
+    print(f"{len(rows)} points -> {a.out}" + (f", {a.csv}" if a.csv else ""))
+    return 0
+
+
+def _export_tables(a: argparse.Namespace) -> int:
+    from suspkin.export import CIRCULARITY_WARNING, export_tables
+
+    res = export_tables(a.file, a.out, (a.bump[0], a.bump[1], a.step), a.deg, a.corner)
+    for k, f in res.files.items():
+        print(f"{k}: {f}")
+    for k, fit in res.fits.items():
+        print(f"{k} fit: residual max {fit.max_abs:.2e} mm over {fit.x_range[0]:.2f}..{fit.x_range[1]:.2f}")
+    print(CIRCULARITY_WARNING)
+    return 2 if res.n_failed else 0
 
 
 def _design(a: argparse.Namespace) -> int:
@@ -168,13 +275,17 @@ def _import(a: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     """Entry point; returns the exit code."""
+    from suspkin.cad.link import CadMapError
+    from suspkin.clearance.scene import EnvelopeError
     from suspkin.design.problem import DesignInputError
 
     a = _parser().parse_args(argv)
-    cmds = {"sweep": _sweep, "import-xlsx": _import, "design": _design, "tolerance": _tolerance}
+    cmds = {"sweep": _sweep, "import-xlsx": _import, "design": _design, "tolerance": _tolerance,
+            "clearance": _clearance, "cad-import": _cad_import, "cad-export": _cad_export,
+            "export-tables": _export_tables}
     try:
         return cmds[a.cmd](a)
-    except (HardpointError, DesignInputError) as exc:
+    except (HardpointError, DesignInputError, EnvelopeError, CadMapError) as exc:
         print(f"input error: {exc}")
         return 1
 

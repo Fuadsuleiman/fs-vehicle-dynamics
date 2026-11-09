@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "suspkin"
-version = "0.3.0"
-description = "Suspension kinematics in natural (point) coordinates: position, velocity, wheel outputs, sensitivities, tolerance stack-up and design from targets"
+version = "0.4.0"
+description = "Suspension kinematics in natural (point) coordinates: position, velocity, wheel outputs, sensitivities, tolerance stack-up, design from targets, clearance, CAD link and exports"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "Team internal" }
@@ -19,6 +19,8 @@ dependencies = [
 [project.optional-dependencies]
 test = ["pytest>=7.0"]
 plot = ["matplotlib>=3.7"]
+cad = ["cadquery-ocp>=7.7"]          # OpenCascade for the STEP link (suspkin.cad); the core never needs it
+check = ["python-fcl>=0.7", "trimesh>=4"]   # optional extra cross-checks of the clearance distances (tests only)
 
 [tool.setuptools.packages.find]
 where = ["src"]

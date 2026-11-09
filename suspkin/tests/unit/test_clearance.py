@@ -306,3 +306,21 @@ def test_copy_does_not_mutate(ulm_front):
     hp = copy.deepcopy(ulm_front)
     clearance_sweep(build_corner(hp), None, bump=(0, 0, 1), steer=(0, 0, 1))
     assert np.allclose(hp.points["TRO"], ulm_front.points["TRO"])
+
+
+def test_cli_clearance(tmp_path):
+    import os
+
+    from suspkin.__main__ import main
+
+    root = os.path.join(os.path.dirname(__file__), "..", "..")
+    f = os.path.join(root, ULM_F)
+    env = tmp_path / "env.yaml"
+    env.write_text("schema: suspkin.envelope/1\nrequired: {default: 0}\nsweep: {bump: [-20, 20, 10], rack: [-10, 10, 10]}\n")
+    code = main(["clearance", f, "--env", str(env), "--out", str(tmp_path / "m.csv"), "--report", str(tmp_path / "r.md"),
+                 "--plot", str(tmp_path / "m.png")])
+    assert code == 0 and (tmp_path / "m.csv").exists() and "Clearance check" in (tmp_path / "r.md").read_text()
+    env.write_text("schema: suspkin.envelope/1\nrequired: {default: 500}\nsweep: {bump: [0, 0, 1], rack: [0, 0, 1]}\n")
+    assert main(["clearance", f, "--env", str(env)]) == 2
+    env.write_text("schema: wrong\n")
+    assert main(["clearance", f, "--env", str(env)]) == 1
