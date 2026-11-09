@@ -276,10 +276,22 @@ def main(out_path: Path | None = None) -> str:
       f"{rs.k_phi_rear_velocity_Nmm_per_rad * NM_PER_DEG:.1f} |")
     w(f"| force term (N·m/°) | {rs.k_phi_front_force_term_Nmm_per_rad * NM_PER_DEG:+.1f} | "
       f"{rs.k_phi_rear_force_term_Nmm_per_rad * NM_PER_DEG:+.1f} |")
+    w(f"| tyre roll stiffness ½ k_t T² (N·m/°), k_t {rs.tyre_rate_N_per_mm:g} N/mm (estimate) | "
+      f"{rs.k_phi_tyre_front_Nmm_per_rad * NM_PER_DEG:.1f} | {rs.k_phi_tyre_rear_Nmm_per_rad * NM_PER_DEG:.1f} |")
+    w(f"| including tyres (series, N·m/°) | {rs.k_phi_total_front_Nmm_per_rad * NM_PER_DEG:.1f} | "
+      f"{rs.k_phi_total_rear_Nmm_per_rad * NM_PER_DEG:.1f} |")
     w("")
     w(f"- Split: **{rs.front_share_pct:.1f} % front** of {(rs.k_phi_front_Nmm_per_rad + rs.k_phi_rear_Nmm_per_rad) * NM_PER_DEG:.0f} "
-      "N·m/° in total (springs only; tyres in series not included).")
-    w(f"- Roll gradient: **{rs.roll_gradient_deg_per_g:.3f} °/g** with sprung mass {rs.sprung_mass_kg:.0f} kg (estimate), "
+      f"N·m/° in total (suspension: springs only); {rs.front_share_total_pct:.1f} % including the tyres in series.")
+    w(f"- Front share of the **lateral load transfer** (LLTD, a different metric: it also counts the roll-centre and "
+      f"unsprung transfer): {rs.lltd_front_pct:.1f} % with rigid tyres, {rs.lltd_front_tyres_pct:.1f} % on compliant "
+      "tyres.")
+    w(f"- **Body roll relative to the ground**: **{rs.roll_gradient_body_ground_deg_per_g:.3f} °/g** (rigid chassis on "
+      f"{rs.tyre_rate_N_per_mm:g} N/mm tyres, all load transfer through the tyres, D42); "
+      f"{rs.roll_gradient_series_deg_per_g:.3f} °/g by the s05 series form (elastic moment only through the tyres). "
+      "This is the quantity of the team's arb_decision_table.csv (0.83 °/g); see reports/ulm019_roll_gradient_check.md.")
+    w(f"- **Suspension** roll gradient (body relative to the wheel centres, rigid tyres): "
+      f"**{rs.roll_gradient_deg_per_g:.3f} °/g** with sprung mass {rs.sprung_mass_kg:.0f} kg (estimate), "
       f"sprung CG {rs.sprung_cg_height_mm:.1f} mm (estimate), {100 * rs.sprung_front_fraction:.1f} % sprung front, "
       f"roll axis {rs.roll_axis_height_at_cg_mm:.1f} mm high at the sprung CG, h₂ = {rs.h2_mm:.1f} mm; stiffness margin "
       f"K_φ/(W_s h₂) = {rs.stiffness_margin:.0f} (s05: refuse ≤ 1, warn < 2).")

@@ -206,8 +206,21 @@ In a vehicle run a corner channel is emitted as `FL.<name>` (FR, RL, RR) and an 
 | `sprung_cg_height_mm` | mm | body | + up | sprung CG height | s05 |
 | `sprung_front_fraction` | - | - | front share | sprung weight on the front axle | s05 |
 | `h2_mm` | mm | body | + CG above the roll axis | sprung CG height above the kinematic roll axis | s05 |
-| `roll_gradient_deg_per_g` | deg/g | - | + right side down in a left turn | roll gradient W_s h₂/(K_f + K_r − W_s h₂) | s05 |
+| `roll_gradient_deg_per_g` | deg/g | - | + right side down in a left turn | SUSPENSION roll gradient (body vs wheel centres, rigid tyres) W_s h₂/(K_f + K_r − W_s h₂); = roll_gradient_suspension_deg_per_g | s05 |
 | `stiffness_margin` | - | - | > 1 stable | K_φ / (W_s h₂) | s05 |
+| `tyre_rate_N_per_mm` | N/mm | - | positive | tyre vertical rate per tyre used for the with-tyres values (Setup sheet unless stated) | s05 |
+| `k_phi_tyre_front_Nmm_per_rad` | N·mm/rad | - | positive | front tyre roll stiffness ½ k_t T² | s05 |
+| `k_phi_tyre_rear_Nmm_per_rad` | N·mm/rad | - | positive | rear tyre roll stiffness ½ k_t T² | s05 |
+| `k_phi_total_front_Nmm_per_rad` | N·mm/rad | - | positive | front roll stiffness including tyres: suspension (springs + ARB) in series with ½ k_t T² | s05 |
+| `k_phi_total_rear_Nmm_per_rad` | N·mm/rad | - | positive | rear roll stiffness including tyres | s05 |
+| `front_share_total_pct` | % | - | front share | front share of the roll stiffness including tyres | s05 |
+| `roll_gradient_suspension_deg_per_g` | deg/g | - | + right side down in a left turn | suspension roll gradient (body vs wheel centres, rigid tyres) | s05 |
+| `roll_gradient_series_deg_per_g` | deg/g | - | + right side down in a left turn | body roll vs ground, tyres in series with the elastic moment only (s05 printed form) | s05 |
+| `roll_gradient_body_ground_deg_per_g` | deg/g | - | + right side down in a left turn | body roll vs ground: rigid chassis on compliant tyres, all load transfer through the tyres, pendulum term (D42) | s05 D42 |
+| `suspension_roll_front_deg_per_g` | deg/g | - | + right side down | front suspension roll φ_s in the body-vs-ground solution | s05 D42 |
+| `suspension_roll_rear_deg_per_g` | deg/g | - | + right side down | rear suspension roll φ_s in the body-vs-ground solution | s05 D42 |
+| `lltd_front_pct` | % | - | front share | front share of the lateral load transfer, rigid tyres (s05 per-axle form; not the roll-stiffness split) | s05 |
+| `lltd_front_tyres_pct` | % | - | front share | front share of the lateral load transfer on compliant tyres (D42) | s05 D42 |
 
 ## Run-level channels (loads, clearance, tolerance, design)
 
@@ -259,4 +272,4 @@ In a vehicle run a corner channel is emitted as `FL.<name>` (FR, RL, RR) and an 
 | `design.kkt_residual` | - | - | magnitude | independent KKT residual | s08 |
 | `design.n_evaluations` | - | - | count | model evaluations | s08 |
 
-230 channels.
+243 channels.
