@@ -70,7 +70,7 @@ def projected_toe_change(a0: Arr, a1: Arr) -> float:
     return -math.atan2(u[0] * v[1] - u[1] * v[0], float(u @ v))
 
 
-def upright_twist(X, V, keys: tuple[str, ...] = ("WC", "LBJ", "UBJ", "TRO", "SP", "CP")) -> tuple[Arr, Arr]:  # noqa: ANN001
+def upright_twist(X, V, keys: tuple[str, ...] | None = None) -> tuple[Arr, Arr]:  # noqa: ANN001
     """(ω, v_C) per unit of s from the velocity solution, by the least-squares normal equation of
     s02: [Σ(|d|²I − d dᵀ)] ω = Σ d × w, d = r_i − r_C, w = q′_i − q′_C."""
     t = _twist(X, V, None, keys)
@@ -185,7 +185,10 @@ def wheel_outputs(model: CornerModel, q: ArrayLike, qd: ArrayLike | None = None,
     P, uP, st = contact_point_disc(C, a, R_L, n)
     P0, _, _ = contact_point_disc(C0, a0, R_L, n)
     Pk, Pk0 = X.pt("CP"), X0.pt("CP")
-    Lp, Up = X.pt("LBJ"), X.pt("UBJ")
+    if model.steer_axis_keys is None:            # no steering axis (trailing arms): steering-axis outputs NaN
+        Lp, Up = C - n, C + n
+    else:
+        Lp, Up = X.pt(model.steer_axis_keys[0]), X.pt(model.steer_axis_keys[1])
     u = (Up - Lp) / np.linalg.norm(Up - Lp)
     un = float(u @ n)
     caster = math.atan2(-float(u @ xh), un)
@@ -227,6 +230,15 @@ def wheel_outputs(model: CornerModel, q: ArrayLike, qd: ArrayLike | None = None,
     if qd is not None:
         _fill_rates(out, model, X, S.velocity_state(qd), None if qdd is None else S.velocity_state(qdd), a, u, n, xh,
                     yh, gam, sd)
+    if model.steer_axis_keys is None:
+        for k in ("caster_deg", "kpi_deg", "scrub_radius_mm", "trail_mm", "scrub_radius_locked_mm", "trail_locked_mm",
+                  "spindle_offset_mm", "hub_offset_x_mm", "spindle_offset_perp_mm", "caster_wheel_frame_deg",
+                  "kpi_wheel_frame_deg", "identity_residual_mm"):
+            setattr(out, k, math.nan)
+        out.steer_axis_ground_point = np.full(3, np.nan)
+        for k in ("caster_per_mm", "kpi_per_mm"):
+            if k in out.rates:
+                out.rates[k] = math.nan
     return out
 
 
@@ -236,7 +248,14 @@ def _fill_rates(out: WheelOutputs, model: CornerModel, X, V, A2, a: Arr, u: Arr,
     tw = _twist(X, V, A2)
     w, vC = tw.omega, tw.v_ref
     adot = np.cross(w, a)
-    udot = np.cross(w, u)
+    keys = model.steer_axis_keys
+    if keys is None or (keys[0] in model.upright_keys and keys[1] in model.upright_keys):
+        udot = np.cross(w, u)                       # steering axis fixed in the upright (ball joints)
+    else:                                           # e.g. MacPherson: L on the upright, U = strut top on the body
+        dL = X.pt(keys[1]) - X.pt(keys[0])
+        dv = V.pt(keys[1]) - V.pt(keys[0])
+        nL = float(np.linalg.norm(dL))
+        udot = (dv - u * float(u @ dv)) / nL
     vP = tw.velocity_at(out.contact_point)
     r = out.rates
     r["camber_per_mm"] = -float(adot @ n) / math.cos(gam) * DEG

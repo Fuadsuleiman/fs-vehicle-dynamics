@@ -233,8 +233,11 @@ def transmission_angles(model: CornerModel, q: ArrayLike, p: Mapping[str, float]
     X = S.state(q)
     top = model.hardpoints.topology
     out: list[TransmissionAngle] = []
-    e_steer = X.pt("TRO") - X.pt("TRI")
-    if "rack_travel" in qd:
+    has_steer = top.steering in ("rack", "fixed_toe_link")
+    e_steer = X.pt("TRO") - X.pt("TRI") if has_steer else np.zeros(3)
+    if not has_steer:
+        pass                                        # no steer link (trailing arms): no steer-link angle
+    elif "rack_travel" in qd:
         v = S.velocity_state(qd["rack_travel"]).pt("TRO")
         out.append(TransmissionAngle("steer_link", "tie_rod", "steering_arm", "TRO",
                                      angle_between_link_and_motion(e_steer, v), "rack column dq/ds"))

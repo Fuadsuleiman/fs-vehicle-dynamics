@@ -61,9 +61,13 @@ def _normal_matrix(X, keys: tuple[str, ...]) -> tuple[Arr, Arr, list[Arr]]:  # n
     return C, A, ds
 
 
-def upright_twist(X, V, A2=None, keys: tuple[str, ...] = UPRIGHT_KEYS) -> Twist:  # noqa: ANN001
+def upright_twist(X, V, A2=None, keys: tuple[str, ...] | None = None) -> Twist:  # noqa: ANN001
     """Twist of the upright from position accessor X, velocity accessor V (q′) and optionally the
-    acceleration accessor A2 (q″), by the s02 least-squares normal equations (exact for a rigid body)."""
+    acceleration accessor A2 (q″), by the s02 least-squares normal equations (exact for a rigid body).
+    ``keys`` default: the wheel-carrier points of the model's topology (``X.upright_keys``), else the
+    double-wishbone ``UPRIGHT_KEYS``."""
+    if keys is None:
+        keys = getattr(X, "upright_keys", ()) or UPRIGHT_KEYS
     C, A, ds = _normal_matrix(X, keys)
     vC = V.pt(keys[0])
     b = np.zeros(3)
