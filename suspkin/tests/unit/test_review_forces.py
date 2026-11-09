@@ -52,3 +52,13 @@ def test_report_outer_wheel_tie_rod_uses_the_right_corner_load_once_mirrored(axl
     got = re.search(r"carries ([+\-−]?\d+) N in its tie rod", text)
     assert got is not None
     assert float(got.group(1).replace("−", "-")) == pytest.approx(want, abs=0.5)
+
+
+# ------------------------------------------------------------------------------------------- review #2
+def test_wheel_lift_placard_stays_on_the_lifting_corner(axles, vehicle):
+    t = tyre_loads(vehicle, LoadCase("x", ay_g=3.0), _corners(axles))
+    lifting = {cid for cid, x in t.items() if x.load.force[2] < 0}
+    assert lifting == {"FL", "RL"}
+    for cid, x in t.items():
+        lifts = [p for p in x.placards if p.startswith("WHEEL_LIFT")]
+        assert (len(lifts) == 1 and f" {cid} " in lifts[0]) if cid in lifting else lifts == [], (cid, x.placards)

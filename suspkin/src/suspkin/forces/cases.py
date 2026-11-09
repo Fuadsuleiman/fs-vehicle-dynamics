@@ -423,7 +423,6 @@ def tyre_loads(v: Vehicle, case: LoadCase, corners: Mapping[str, tuple[str, str]
     h2 = hs - zf - (1 - bL) * (zr - zf)              # a/L = 1 − b/L
     Kf, Kr = v.roll_stiffness_front, v.roll_stiffness_rear
     den = Kf + Kr - Ws * h2
-    placards: list[str] = []
     if den <= 0:
         raise LoadCaseError("roll stiffness is below the pendulum stiffness W_s h2: no roll equilibrium (s05)")
     Wuf, Wur = 2 * v.unsprung_mass_front_kg * g, 2 * v.unsprung_mass_rear_kg * g
@@ -466,15 +465,14 @@ def tyre_loads(v: Vehicle, case: LoadCase, corners: Mapping[str, tuple[str, str]
             continue
         s = 1.0 if side == "right" else -1.0             # a_y > 0: the right wheel gains load
         fz = 0.5 * axle_fz[axle] + s * dF[axle]
-        if fz < 0:
-            placards.append(f"WHEEL_LIFT: {cid} vertical load {fz:.0f} N < 0 in {case.name}")
+        placards = [f"WHEEL_LIFT: {cid} vertical load {fz:.0f} N < 0 in {case.name}"] if fz < 0 else []
         fzl, fzr = (0.5 * axle_fz[axle] - dF[axle]), (0.5 * axle_fz[axle] + dF[axle])
         share = (fz / (fzl + fzr)) if v.lateral_split == "proportional" else 0.5
         fy = Fy_axle[axle] * share
         fx = Fx_axle[axle] * (share if v.longitudinal_split == "proportional" else 0.5)
         F = (fx, fy, fz)
         ld = PatchLoad(F, (0.0, 0.0, -trail * fy), fx if src == "brake" else 0.0, fx if src == "drive" else 0.0, body)
-        out[cid] = CornerTyreLoad(cid, axle, side, ld, stat[axle], _friction(F, v.mu) + list(placards),
+        out[cid] = CornerTyreLoad(cid, axle, side, ld, stat[axle], _friction(F, v.mu) + placards,
                                   PatchLoad((0.0, 0.0, stat[axle]), body_force=(0.0, 0.0, -mu_ * g)))
     return out
 
