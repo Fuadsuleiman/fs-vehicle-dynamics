@@ -68,12 +68,36 @@ def main() -> None:  # noqa: C901 - a linear report script
     w("")
     w("## Headline")
     w("")
+    from suspkin.forces.cases import axle_from_file, load_envelope
+    from suspkin.forces.structure import TorqueReaction
+    from suspkin.model.hardpoints import load_hardpoints
+    axl = {ax: axle_from_file(load_hardpoints(FILES[ax])) for ax in FILES}
+
+    def plate_value(ax: str, e) -> float:  # noqa: ANN001
+        """The same governing solve with the pushrod end on the arm as a plate (D29), for an upper-leg entry."""
+        r = next(r for r in runs[ax].results if r.case == e.case and r.corner == e.corner and
+                 r.bump_mm == e.bump_mm and r.rack_mm == e.rack_mm)
+        m = axl[ax].model
+        trav = {"wheel_centre_z": r.bump_mm} | ({"rack_travel": r.rack_mm} if "rack_travel" in m.drivers else {})
+        reac = TorqueReaction(v.brake_reaction.get(ax, "outboard"), v.drive_reaction.get(ax, "outboard"))
+        pl = corner_loads(m, solve_pose(m, **trav).q, r.tyre.load, side=r.side, reaction=reac, bracket="plate")
+        return abs(pl.member(e.item).axial_N)
+
     for ax in ("front", "rear"):
         run = runs[ax]
         ents = [(e.value, k, e) for k in ("tension", "compression") for e in run.envelope[k].values()
                 if e.kind == "two_force"]
         ents.sort(key=lambda t: -t[0])
-        top = "; ".join(f"{e.item} {t[0] / 1000:.2f} kN {k} ({e.case})" for t in ents[:3] for e, k in [(t[2], t[1])])
+
+        def one(t) -> str:  # noqa: ANN001
+            e, k = t[2], t[1]
+            txt = f"{e.item} {t[0] / 1000:.2f} kN {k} ({e.case})"
+            if e.item.startswith("upper_wishbone"):
+                txt += (f" [truss bracket; {plate_value(ax, e) / 1000:.2f} kN with the plate bracket, D29: the "
+                        "pushrod end is near the arm plane, so this leg load is idealisation-dependent]")
+            return txt
+
+        top = "; ".join(one(t) for t in ents[:3])
         bj = run.envelope["joint"][f"{ax}:lower_ball_joint"]
         pr = run.envelope["compression"][f"{ax}:pushrod"]
         st = next(r for r in run.results if r.case == "static_1g" and r.pose_source != "envelope")
@@ -81,15 +105,14 @@ def main() -> None:  # noqa: C901 - a linear report script
           f"({pr.case}); static 1 g pushrod {-st.loads.member('pushrod').axial_N:.0f} N, spring "
           f"{st.loads.spring_force_compression_N:.0f} N. Lower ball joint up to {bj.value / 1000:.2f} kN ({bj.case}). "
           f"{len(run.results)} solves, {len(run.failed)} failed.")
-    from suspkin.forces.cases import axle_from_file, load_envelope
-    from suspkin.model.hardpoints import load_hardpoints
-    axl = {ax: axle_from_file(load_hardpoints(FILES[ax])) for ax in FILES}
     for ax in ("front", "rear"):
         rest = load_envelope([r for r in runs[ax].results if r.case not in ("pothole", "kerb_strike")])
         ents = sorted(((e.value, k, e) for k in ("tension", "compression") for e in rest[k].values()
                        if e.kind == "two_force"), key=lambda t: -t[0])[:4]
         w(f"- {ax.capitalize()} without the single-wheel impacts (pothole, kerb): " +
-          "; ".join(f"{t[2].item} {t[0] / 1000:.2f} kN {t[1]} ({t[2].case})" for t in ents) + ".")
+          "; ".join(f"{t[2].item} {t[0] / 1000:.2f} kN {t[1]} ({t[2].case})" +
+                    (f" [plate bracket {plate_value(ax, t[2]) / 1000:.2f} kN]" if t[2].item.startswith("upper_wishbone")
+                     else "") for t in ents) + ".")
     ms_f = v.mass_kg * v.front_weight_fraction - 2 * v.unsprung_mass_front_kg
     ms_r = v.mass_kg * (1 - v.front_weight_fraction) - 2 * v.unsprung_mass_rear_kg
     msr = {}

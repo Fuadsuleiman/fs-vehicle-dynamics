@@ -156,3 +156,14 @@ def test_joint_rows_carry_cad_positions(axles, vehicle):
     fl = next(r for r in rows if r["record"] == "joint" and r["corner"] == "FL" and r["item"] == "lower_ball_joint")
     typed = yaml.safe_load(open(ULM_F))["corners"][0]["points"]["LBJ"]       # design pose = the typed Creo point
     np.testing.assert_allclose([float(fl[k]) for k in ("X_cad", "Y_cad", "Z_cad")], typed, atol=2e-3)
+
+
+# ------------------------------------------------------------------------------------------- review #8
+def test_report_headline_qualifies_upper_leg_loads_with_the_plate_bracket_value():
+    """The rear upper-rear leg 9.69 kN headline is a truss-bracket value (D29); the plate bracket gives about half.
+    The headline must say so, with the plate value computed by the report script."""
+    text = open(os.path.join(ROOT, "reports", "ulm019_loads.md")).read()
+    head = text.split("## 1.")[0]
+    m = re.search(r"upper_wishbone_rear_leg 9\.69 kN tension \(pothole\) \[truss bracket; (\d+\.\d+) kN with the plate", head)
+    assert m is not None
+    assert float(m.group(1)) == pytest.approx(5.04, abs=0.01)
