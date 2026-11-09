@@ -204,9 +204,12 @@ class CadImportReport:
         for k, v in self.checks.items():
             L.append(f"- check {k}: {v}")
         if self.diff:
-            L += ["", "Change since the previous file (reference frame, mm):", "",
-                  "| point | dx | dy | dz | moved |", "|---|---|---|---|---|"]
-            for d in self.diff:
+            moved = [d for d in self.diff if not d["moved_mm"] <= 1e-6]
+            L += ["", f"Change since the previous file (reference frame, mm): {len(moved)} of {len(self.diff)} "
+                  "points moved by more than 1e-6 mm.", ""]
+            if moved:
+                L += ["| point | dx | dy | dz | moved |", "|---|---|---|---|---|"]
+            for d in moved:
                 L.append(f"| {d['point']} | {d['d'][0]:+.3f} | {d['d'][1]:+.3f} | {d['d'][2]:+.3f} | "
                          f"{d['moved_mm']:.3f} |")
         return "\n".join(L) + "\n"

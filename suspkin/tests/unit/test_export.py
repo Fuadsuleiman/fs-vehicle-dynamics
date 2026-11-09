@@ -1,5 +1,7 @@
 """Lap-sim lookup tables and data-logger channel exports."""
 import os
+import subprocess
+import sys
 
 import numpy as np
 import pytest
@@ -67,3 +69,22 @@ def test_cli_export_tables(tmp_path):
 
     assert main(["export-tables", FRONT, "--out", str(tmp_path), "--bump", "-10", "10", "--step", "2"]) == 0
     assert (tmp_path / "lapsim_FL.csv").exists() and (tmp_path / "logger_damper_FL.csv").exists()
+
+
+def test_core_works_without_ocp(tmp_path):
+    # lives here, not in test_cad.py, which is skipped as a whole when OCP is missing
+    """The core package, the clearance checker and the CSV export never import OpenCascade; the STEP calls say
+    how to install it."""
+    code = (
+        "import sys; sys.modules['OCP'] = None\n"
+        "import suspkin, suspkin.clearance, suspkin.cad, suspkin.export\n"
+        "from suspkin.cad.link import export_points, cad_export\n"
+        f"assert export_points({BLUNDELL_YAML!r})\n"
+        "assert not suspkin.cad.have_ocp()\n"
+        "try:\n"
+        f"    cad_export({BLUNDELL_YAML!r}, {str(tmp_path / 'x.step')!r})\n"
+        "except ImportError as e:\n"
+        "    assert 'suspkin[cad]' in str(e); print('ok')\n")
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=ROOT)
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.strip().endswith("ok")

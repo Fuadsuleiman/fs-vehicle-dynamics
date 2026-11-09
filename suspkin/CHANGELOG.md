@@ -2,6 +2,31 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
+## 0.4.0 (2026-11-09): phase 3 (clearance, CAD link, exports)
+
+- `suspkin.clearance` and `python -m suspkin clearance`: `suspkin.envelope/1` files (link capsule diameters per
+  type, rod-end spheres, a rim inner envelope as a solid of revolution, an optional caliper box in the upright frame,
+  chassis boxes and STL/STEP meshes, required clearances, pair rules); analytic capsule–capsule, –sphere, –box,
+  –revolved and –mesh distances; primitives rebuilt on each solved pose; bump × rack sweep with per-pair minimum,
+  closest points and pose, clearance map CSV, markdown report and heat-map plot. Defaults are stated assumptions
+  (13 in rim, 19 / 16 / 22 mm links and rod ends).
+- `min_clearance` constraint type in `suspkin.design/1` problems.
+- `suspkin.cad` (optional extra `suspkin[cad]`, OpenCascade via cadquery-ocp) and `python -m suspkin cad-import`,
+  `cad-export`: XCAF walk with global placements; naming rule (ULM019 sheet IDs, keys, aliases, regex); sphere and
+  cylinder fits with residuals; STEP unit detection and override; workbook mode reusing the xlsx importer's Creo
+  frame conversion and checks, template mode for any hardpoint file; import checks (presence, duplicates, link
+  lengths, s06 input checks, track, wheelbase, unit spacing, left/right asymmetry) and a diff against the previous
+  file; STEP (named points) and CSV export.
+- `suspkin.export` and `python -m suspkin export-tables`: lap-sim lookup tables (camber, toe, MR, MR², kinematic RC
+  height, track against wheel travel) and logger tables (damper-pot and rocker-angle to wheel travel with polynomial
+  fits), units and the s11 circularity warning in every header.
+- Exit-gate tests: seeded pushrod-through-wishbone and tie-rod-into-rim clashes found at the right pose (errors
+  3e-14 / 1e-12 / 4e-6 mm against analytic and dense references), a clean geometry with no clash; YAML → STEP → YAML
+  round trips within 1e-8 mm with identical solver outputs.
+- `reports/ulm019_clearance_study_b.md` (study B options with the assumed rim) from
+  `scripts/ulm019_clearance_study_b.py`; `scripts/phase3_gate_summary.py`; `docs/clearance_format.md`,
+  `docs/cad_link.md`, `docs/build_notes_phase3.md`; deviations D27–D28.
+
 ## 0.3.0 (2026-11-08): phase 2 (sensitivity, tolerance, design from targets)
 
 - `suspkin.tolerance` and `python -m suspkin tolerance`: per-coordinate tolerances (default, classes, per-point and

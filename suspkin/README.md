@@ -6,7 +6,7 @@ equations are link lengths, rigid-body conditions and drivers. From the solved p
 outputs (camber, toe, caster, KPI, scrub, trail, contact points, half-track change, recession, damper length).
 The velocity solution gives exact derivatives with respect to travel.
 
-What it covers (phases 1a, 1b and 2):
+What it covers (phases 1a, 1b, 2 and 3):
 
 - hardpoint files in YAML, with a validating loader (`suspkin.model.load_hardpoints`);
 - the point-coordinate corner of s06: double wishbone, pushrod or pullrod to a rocker, damper, and rack
@@ -23,10 +23,20 @@ What it covers (phases 1a, 1b and 2):
   for an allowed output band) and design from targets (`suspkin.design`: bounded least squares or SQP on chosen
   hardpoint coordinates with exact Jacobians, packaging boxes, link-length, clearance, toggle, MR and assembly
   constraints, multi-start, KKT / multiplier / rank report). Worked ULM019 studies:
-  `reports/ulm019_design_studies.md`.
+  `reports/ulm019_design_studies.md`;
+- **phase 3, packaging and the CAD link:** clearance checking (`suspkin.clearance`: link capsules, rod-end spheres,
+  a rim inner envelope, a caliper box on the upright and chassis boxes or meshes on the solved pose, analytic
+  distances, a bump × steer sweep with per-pair minimum, location and pose, and a `min_clearance` design
+  constraint); the CAD link (`suspkin.cad`, optional OpenCascade: STEP import of named hardpoints with global
+  placements, fits, unit handling, the ULM019 frame conversion, import checks and a diff; STEP and CSV export);
+  lap-sim and data-logger tables (`suspkin.export`). Study B with the assumed rim: `reports/ulm019_clearance_study_b.md`.
 
-`docs/build_notes_phase1a.md`, `docs/build_notes_phase1b.md` and `docs/build_notes_phase2.md` describe the API and
-the remaining gaps; `docs/design_format.md` the design-problem and tolerance file formats.
+The hardpoint YAML is the single source of truth: the solver never reads CAD.
+
+`docs/build_notes_phase1a.md`, `docs/build_notes_phase1b.md`, `docs/build_notes_phase2.md` and
+`docs/build_notes_phase3.md` describe the API and the remaining gaps; `docs/design_format.md` the design-problem and
+tolerance file formats, `docs/clearance_format.md` the clearance envelope, `docs/cad_link.md` the CAD link (and what
+the team must provide to import the real ULM019 STEP files).
 
 ## Install
 
@@ -35,7 +45,11 @@ Python 3.10 or newer. From this folder:
 ```bash
 pip install -e .            # numpy, scipy, pyyaml, openpyxl
 pip install -e ".[test]"    # adds pytest
+pip install -e ".[cad]"     # optional: OpenCascade (cadquery-ocp) for the STEP import and export
+pip install -e ".[check]"   # optional: python-fcl and trimesh, extra cross-checks of the clearance distances
 ```
+
+The tests that need OpenCascade or python-fcl skip cleanly when they are missing.
 
 ## Run the tests
 
@@ -72,6 +86,19 @@ python -m suspkin design studies/ulm019_A_toggle.yaml --out a1.yaml --plot      
 python -m suspkin tolerance data/ulm019_front.yaml --tol studies/ulm019_C_tolerance_front.yaml --out tol.md
 python scripts/ulm019_design_studies.py      # regenerates reports/ulm019_design_studies.md (about 3 min)
 python scripts/phase2_gate_summary.py        # the phase-2 exit-gate numbers
+python -m suspkin clearance data/ulm019_front.yaml --env studies/ulm019_envelope.yaml --out map.csv --plot
+python -m suspkin cad-export data/ulm019_front.yaml --out points.step --csv points.csv
+python -m suspkin cad-import points.step --map names.yaml --out corner.yaml --previous data/ulm019_front.yaml
+python -m suspkin export-tables data/ulm019_front.yaml --out tables/      # lap-sim and logger CSVs
+python scripts/ulm019_clearance_study_b.py   # regenerates reports/ulm019_clearance_study_b.md (about 1 min)
+python scripts/phase3_gate_summary.py        # the phase-3 exit-gate numbers
+```
+
+```python
+from suspkin.clearance import clearance_sweep, load_envelope
+res = clearance_sweep("data/ulm019_front.yaml", load_envelope("studies/ulm019_envelope.yaml"))
+for r in res.violations:
+    print(r.pair, r.min_mm, r.bump_mm, r.rack_mm)  # signed clearance (mm) and the pose where it is smallest
 ```
 
 ```python
@@ -100,6 +127,11 @@ inside the code, outputs in mm and degrees, left-wheel template. See `docs/CONVE
 code departs from the reference, or where the reference needed a correction, are logged in
 `docs/theory_deviations.md`.
 
-- Hardpoint file format: `docs/hardpoint_format.md`; design and tolerance files: `docs/design_format.md`
-- API and status: `docs/build_notes_phase1a.md`, `docs/build_notes_phase1b.md`, `docs/build_notes_phase2.md`
+Exported logger channels carry this warning, and it applies to any use of them: logged wheel travel computed with
+this MR is not independent evidence for validating this model (circularity; see the s11 validation section).
+
+- Hardpoint file format: `docs/hardpoint_format.md`; design and tolerance files: `docs/design_format.md`;
+  clearance envelope: `docs/clearance_format.md`; CAD link: `docs/cad_link.md`
+- API and status: `docs/build_notes_phase1a.md`, `docs/build_notes_phase1b.md`, `docs/build_notes_phase2.md`,
+  `docs/build_notes_phase3.md`
 - Changes: `CHANGELOG.md`

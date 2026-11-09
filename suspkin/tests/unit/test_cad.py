@@ -3,8 +3,6 @@ sub-assemblies with non-identity placements, metres vs millimetres and a unit ov
 sphere and cylinder fits, the left/right mirror check, the diff against the previous file, and the exit gate:
 YAML -> STEP -> YAML identical within 0.01 mm with identical solver outputs. Skipped cleanly without OCP."""
 import os
-import subprocess
-import sys
 
 import numpy as np
 import pytest
@@ -270,21 +268,3 @@ def test_cli_cad_export_and_import(tmp_path):
     (tmp_path / "badmap.yaml").write_text("schema: nope\n")
     assert main(["cad-import", str(tmp_path / "p.step"), "--map", str(tmp_path / "badmap.yaml"), "--out",
                  str(tmp_path / "c2.yaml")]) == 1
-
-
-def test_core_works_without_ocp(tmp_path):
-    """The core package, the clearance checker and the CSV export never import OpenCascade; the STEP calls say
-    how to install it."""
-    code = (
-        "import sys; sys.modules['OCP'] = None\n"
-        "import suspkin, suspkin.clearance, suspkin.cad, suspkin.export\n"
-        "from suspkin.cad.link import export_points, cad_export\n"
-        f"assert export_points({BLUNDELL_YAML!r})\n"
-        "assert not suspkin.cad.have_ocp()\n"
-        "try:\n"
-        f"    cad_export({BLUNDELL_YAML!r}, {str(tmp_path / 'x.step')!r})\n"
-        "except ImportError as e:\n"
-        "    assert 'suspkin[cad]' in str(e); print('ok')\n")
-    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=ROOT)
-    assert out.returncode == 0, out.stderr
-    assert out.stdout.strip().endswith("ok")
