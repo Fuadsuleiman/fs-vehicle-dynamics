@@ -1,0 +1,21 @@
+schema: suspkin.envelope/1
+name: "ULM019 front, assumed 13 in rim and link sizes"
+# EVERY number below is an ASSUMPTION (no ULM019 rim, link, rod-end or caliper drawing was available).
+# Replace them with the drawings before acting on a verdict.
+assumptions:
+  - "links (capsule diameters): wishbone tube 19 mm, tie rod 16 mm, pushrod 16 mm; damper body not checked"
+  - "rod ends: 22 mm spheres at F11 (TRO), F10 (TRI), F13 (PO) and F14 (PI)"
+  - "rim: 13 in, inner radius 161 mm under the bead seats (330.2 mm bead-seat diameter less a 4 mm wall), barrel inner radius 150 mm, 177.8 mm (7 in) between bead seats, 12 mm flanges, 20 mm bead seats, 10 mm taper, rim centre plane through the wheel centre F01"
+  - "caliper: not modelled (no drawing); brake disc and hub not modelled"
+  - "required clearance: 5 mm to the rim, 3 mm between links (packaging practice, not a rule)"
+  - "a pushrod end on its wishbone is trimmed 30 mm (the bracket is part of the wishbone)"
+  - "grid: wheel-centre bump -20 ... +30 mm (inside the stated damper travel -20.6 / +33.3 mm), rack -30 ... +30 mm"
+links: {wishbone: 19.0, tie_rod: 16.0, toe_link: 16.0, pushrod: 16.0, pullrod: 16.0, damper: null}
+rod_ends: {diameter: 22.0, points: [TRO, TRI, PO, PI]}
+rim: {barrel_radius: 150.0, flange_radius: 161.0, width: 177.8, flange_width: 12.0, bead_seat_width: 20.0,
+      taper: 10.0, offset: 0.0}
+# caliper: {centre: [x, y, z], half_size: [hx, hy, hz]}   # upright frame (mm from F01: x fwd, y outboard, z up)
+required: {default: 3.0, rim: 5.0}
+trim_mm: 30.0
+# bump -20 ... +30 mm: inside the stated damper travel (wheel -20.6 / +33.3 mm, phase-1 report); rack to the +-30 mm stop
+sweep: {bump: [-20, 30, 5], rack: [-30, 30, 5]}

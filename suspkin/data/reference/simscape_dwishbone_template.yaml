@@ -1,0 +1,44 @@
+# Simscape Vehicle Templates quarter-car double wishbone (rig testrig_quarter_car_doublewishbone, the
+# R2026b baseline Team/Baselines/knc_baseline_dwishbone_R2026b.csv). Hardpoints copied read-only from
+# Scripts_Data/Data_Vehicle/Vehicle_data_dwishbone.m, SuspA1 (FSAE "Achilles"), metres, template frame
+# (x forward from the axle, y left, z up from the ground; tyre fsae190_50R10.tir UNLOADED_RADIUS 0.23323 m,
+# equal to the wheel-centre height). aCamber = aToe = 0, so the spin axis is along y. The shock's lower eye
+# (Shock.sBottom) is taken on the lower wishbone: the template data do not name its body, and this choice
+# reproduces the baseline "Spring Ratio" 0.1589 (see reports/ulm019_crosscheck.md).
+schema: suspkin.hardpoints/1
+name: Simscape template double wishbone (Vehicle_data_dwishbone SuspA1)
+source: "Scripts_Data/Data_Vehicle/Vehicle_data_dwishbone.m (generated 3-Jul-2026), SuspA1.Linkage and Steer"
+axle: front
+conventions:
+  frame: ISO8855
+  units: m
+  origin: "template frame: front axle line, centreline, ground (wheel-centre z = tyre unloaded radius)"
+corners:
+  - id: FL
+    side: left
+    symmetric_partner: FR
+    topology:
+      suspension: double_wishbone
+      steering: {type: rack, axis: [0, 1, 0]}      # Steer.Rack.sMount [0.0905 0 0.11927], TRI on its y line
+      rod: none
+      damper: {attach: lower_wishbone}
+    points:
+      LF:  [0.06624, 0.16783, 0.11957]     # LowerWishbone.sInboardF
+      LR:  [-0.11, 0.1882, 0.11957]        # LowerWishbone.sInboardR
+      LBJ: [-0.008, 0.58015, 0.15789]      # LowerWishbone.sOutboard
+      UF:  [0.056, 0.256, 0.24857]         # UpperWishbone.sInboardF
+      UR:  [-0.12769, 0.26199, 0.22857]    # UpperWishbone.sInboardR
+      UBJ: [-0.03, 0.56626, 0.31677]       # UpperWishbone.sOutboard
+      TRI: [0.0905, 0.179, 0.11927]        # TrackRod.sInboard
+      TRO: [0.038, 0.59246, 0.15639]       # TrackRod.sOutboard
+      WC:  [0.0, 0.619, 0.23323]           # Upright.sWheelCentre
+      SP:  [0.0, 0.569, 0.23323]           # 50 mm inboard on the spin axis (aCamber = aToe = 0)
+      RD:  [-0.03, 0.25, 0.1]              # Shock.sBottom
+      DC:  [-0.03, 0.22, 0.28]             # Shock.sTop
+    extra_points:
+      RACK_C: [0.0905, 0.0, 0.11927]       # Steer.Rack.sMount
+    wheel:
+      loaded_radius: 0.23323
+    alignment:
+      camber_deg: 0.0
+      toe_deg: 0.0

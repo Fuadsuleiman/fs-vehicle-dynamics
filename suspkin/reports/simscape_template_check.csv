@@ -1,0 +1,15 @@
+metric,unit,simscape_baseline,suspkin,suspkin_minus_simscape,simscape_method_by_suspkin,simscape_minus_method
+Caster,deg,7.64403,7.88357,0.239542,7.64439,-0.000353093
+KPI,deg,5.16198,4.99635,-0.165627,5.1618,0.000178591
+Camber Change per Toe Change,deg/deg,-0.134204,,,-0.13421,6.27334e-06
+Scrub Radius,mm,23.1949,25.0466,1.85162,23.1978,-0.00283646
+Caster Trail,mm,14.1731,13.8629,-0.310159,14.1737,-0.000608289
+Hub Lat Offset,mm,44.2645,45.4366,1.17209,44.2666,-0.00210355
+Hub Long Offset,mm,-17.1289,-18.4323,-1.30337,-17.1298,0.000854913
+Bump Steer,deg/m,1.47055,1.47051,-3.9548e-05,,
+Bump Camber,deg/m,-52.291,-52.2909,9.78281e-05,,
+Spring Ratio,-,0.158926,0.158926,-5.61994e-08,,
+Roll Steer,deg,0.0623881,0.0623893,1.19019e-06,,
+Roll Camber,deg,-2.2642,-2.2642,-2.01248e-06,,
+WC Recession Long,mm/mm,-0.0561959,-0.0561959,2.33073e-08,,
+WC Recession Lat,mm/mm,-0.160061,-0.16006,8.68648e-07,,

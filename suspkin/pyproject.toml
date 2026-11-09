@@ -1,0 +1,49 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "suspkin"
+version = "0.4.0"
+description = "Suspension kinematics in natural (point) coordinates: position, velocity, wheel outputs, sensitivities, tolerance stack-up, design from targets, clearance, CAD link and exports"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Team internal" }
+dependencies = [
+    "numpy>=1.24",
+    "scipy>=1.10",
+    "pyyaml>=6.0",
+    "openpyxl>=3.1",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=7.0"]
+plot = ["matplotlib>=3.7"]
+cad = ["cadquery-ocp>=7.7"]          # OpenCascade for the STEP link (suspkin.cad); the core never needs it
+check = ["python-fcl>=0.7", "trimesh>=4"]   # optional extra cross-checks of the clearance distances (tests only)
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+suspkin = ["py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+filterwarnings = ["error::RuntimeWarning"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "C901"]
+ignore = ["E741"]   # O, I are theory-reference symbols (s06 Form L origin)
+
+[tool.ruff.lint.mccabe]
+max-complexity = 12
+
+[tool.ruff.lint.per-file-ignores]
+"scripts/*" = ["E501"]
+"tests/*" = ["E501"]
