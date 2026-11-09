@@ -178,3 +178,29 @@ def test_generic_instance_name_does_not_hide_the_part_name(tmp_path):
     rep = cad_import(p, cadmap_from_dict({"schema": MAP_SCHEMA, "template": tpl}), tmp_path / "i.yaml")
     assert rep.ok, rep.issues
     assert rep.points["LBJ"]["xyz"] == pytest.approx(list(pts["LBJ"]), abs=1e-9)
+
+
+# ---------------------------------------------------------------------------------------------- exports
+
+def _csv(path):
+    rows = [ln for ln in open(path).read().splitlines() if not ln.startswith("#")]
+    names = rows[0].split(",")
+    data = np.array([[float("nan") if v == "NA" else float(v) for v in r.split(",")] for r in rows[1:]])
+    return {n: data[:, i] for i, n in enumerate(names)}
+
+
+def test_damper_travel_is_from_static_when_the_grid_excludes_zero(tmp_path):
+    """Review #5: with a bump range that does not contain 0, np.interp clamped the static damper length to the
+    first row, so 'compression from static' was measured from +5 mm bump instead."""
+    import os
+
+    from conftest import ROOT
+    from suspkin.export import export_tables
+
+    front = os.path.join(ROOT, "data", "ulm019_front.yaml")
+    full = _csv(export_tables(front, tmp_path / "a", bump=(-20, 20, 5)).files["damper"])
+    part = _csv(export_tables(front, tmp_path / "b", bump=(5, 20, 5)).files["damper"])
+    i = int(np.flatnonzero(full["wheel_travel_mm"] == 5.0)[0])
+    assert part["wheel_travel_mm"][0] == 5.0
+    assert part["damper_travel_mm"][0] == pytest.approx(full["damper_travel_mm"][i], abs=1e-6)
+    assert part["damper_travel_mm"][0] > 5.0          # MR ≈ 1.07: about 5.37 mm of compression at +5 mm

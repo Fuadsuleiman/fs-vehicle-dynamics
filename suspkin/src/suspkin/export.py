@@ -107,7 +107,12 @@ def export_tables(corner: Any, out_dir: str | Path, bump: Sequence[float] = (-30
     f = out / f"lapsim_{cid}.csv"
     _write(f, head + ["lap-sim lookup table; " + CIRCULARITY_WARNING], lap, units)
     res.files["lapsim"] = str(f)
-    d0 = float(np.interp(0.0, z, t["damper_length_mm"])) if "damper_length_mm" in t.columns else math.nan
+    d0 = math.nan
+    if "damper_length_mm" in t.columns:
+        # static damper length from the design row; a grid without 0 gets it from its own design solve (np.interp
+        # would clamp to the first row: review phase 3 #5)
+        t0 = t if np.any(z == 0.0) else sweep(corner, bump=(0.0, 0.0, 1.0), corner_id=corner_id, anti=False)
+        d0 = float(t0["damper_length_mm"][int(np.flatnonzero(t0["bump_mm"] == 0.0)[0])])
     if "damper_length_mm" in t.columns and math.isfinite(d0):
         x = d0 - t["damper_length_mm"]
         fit = fit_poly(x, z, deg, "damper_travel_mm", "wheel_travel_mm")
