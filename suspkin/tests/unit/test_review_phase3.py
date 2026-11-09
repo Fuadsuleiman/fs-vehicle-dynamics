@@ -22,3 +22,159 @@ def test_alias_is_tried_before_the_pattern():
     assert resolve_name("LBJ centre", m) == ("F06", "left")
     assert resolve_name("PT-F06-R", m) == ("F06", "right")
     assert resolve_name("HP_F06", m) is None            # a pattern still restricts the other names
+
+
+# ---------------------------------------------------------------------------------------------- hand-written STEP
+
+def _hand_step(path, tree, unit_m=True):
+    """Write an AP214 assembly as plain text (no OpenCascade on the writing side, so the round-trip gate's shared
+    writer/reader path is bypassed). ``tree`` = (name, 4x4 placement in the parent (mm), children, {point name:
+    local xyz mm}, {child or point name: instance name}). Points are GEOMETRIC_CURVE_SET cartesian points."""
+    k = 1e-3 if unit_m else 1.0
+    lines = []
+
+    def add(txt):
+        lines.append(f"#{len(lines) + 1} = {txt};")
+        return len(lines)
+
+    def f(x):
+        return f"{x:.15E}"
+
+    app = add("APPLICATION_CONTEXT('core data for automotive mechanical design processes')")
+    add(f"APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2000,#{app})")
+    u = add("( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(" + ("$" if unit_m else ".MILLI.") + ",.METRE.) )")
+    ua = add("( NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.) )")
+    us = add("( NAMED_UNIT(*) SI_UNIT($,.STERADIAN.) SOLID_ANGLE_UNIT() )")
+    unc = add(f"UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-09),#{u},'distance_accuracy_value','c')")
+    ctx = add(f"( GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#{unc})) "
+              f"GLOBAL_UNIT_ASSIGNED_CONTEXT((#{u},#{ua},#{us})) REPRESENTATION_CONTEXT('C','3D') )")
+
+    def ax2(T):
+        o = add(f"CARTESIAN_POINT('',({f(k * T[0, 3])},{f(k * T[1, 3])},{f(k * T[2, 3])}))")
+        z = add(f"DIRECTION('',({f(T[0, 2])},{f(T[1, 2])},{f(T[2, 2])}))")
+        x = add(f"DIRECTION('',({f(T[0, 0])},{f(T[1, 0])},{f(T[2, 0])}))")
+        return add(f"AXIS2_PLACEMENT_3D('',#{o},#{z},#{x})")
+
+    ident = ax2(np.eye(4))
+
+    def product(name):
+        pc = add(f"PRODUCT_CONTEXT('',#{app},'mechanical')")
+        p = add(f"PRODUCT('{name}','{name}','',(#{pc}))")
+        pf = add(f"PRODUCT_DEFINITION_FORMATION('','',#{p})")
+        dc = add(f"PRODUCT_DEFINITION_CONTEXT('part definition',#{app},'design')")
+        pd = add(f"PRODUCT_DEFINITION('design','',#{pf},#{dc})")
+        return pd, add(f"PRODUCT_DEFINITION_SHAPE('','',#{pd})")
+
+    nauo = [0]
+
+    def build(node):
+        name, _, children, points, inst = node
+        pd, pds = product(name)
+        subs = [(build(ch), ch[1], inst.get(ch[0], ch[0])) for ch in children]
+        for pn, xyz in points.items():
+            cpd, cpds = product(pn)
+            cp = add(f"CARTESIAN_POINT('',({f(k * xyz[0])},{f(k * xyz[1])},{f(k * xyz[2])}))")
+            gs = add(f"GEOMETRIC_CURVE_SET('',(#{cp}))")
+            rep = add(f"GEOMETRICALLY_BOUNDED_WIREFRAME_SHAPE_REPRESENTATION('',(#{ident},#{gs}),#{ctx})")
+            add(f"SHAPE_DEFINITION_REPRESENTATION(#{cpds},#{rep})")
+            subs.append(((cpd, rep), np.eye(4), inst.get(pn, pn)))
+        rep = add(f"SHAPE_REPRESENTATION('',(@ITEMS@),#{ctx})")
+        pls = []
+        for (cpd, crep), Tc, iname in subs:
+            pl = ax2(Tc)
+            pls.append(pl)
+            idt = add(f"ITEM_DEFINED_TRANSFORMATION('','',#{ident},#{pl})")
+            rr = add(f"( REPRESENTATION_RELATIONSHIP('','',#{crep},#{rep}) "
+                     f"REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#{idt}) SHAPE_REPRESENTATION_RELATIONSHIP() )")
+            nauo[0] += 1
+            na = add(f"NEXT_ASSEMBLY_USAGE_OCCURRENCE('{nauo[0]}','{iname}','',#{pd},#{cpd},$)")
+            ps = add(f"PRODUCT_DEFINITION_SHAPE('Placement','Placement of an item',#{na})")
+            add(f"CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#{rr},#{ps})")
+        lines[rep - 1] = lines[rep - 1].replace("@ITEMS@", ",".join(f"#{i}" for i in [ident] + pls))
+        add(f"SHAPE_DEFINITION_REPRESENTATION(#{pds},#{rep})")
+        return pd, rep
+
+    build(tree)
+    head = ["ISO-10303-21;", "HEADER;", "FILE_DESCRIPTION(('suspkin review fixture'),'2;1');",
+            "FILE_NAME('fixture.step','2026-01-01T00:00:00',(''),(''),'review','review','');",
+            "FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));", "ENDSEC;", "DATA;"]
+    path.write_text("\n".join(head + lines + ["ENDSEC;", "END-ISO-10303-21;"]) + "\n")
+
+
+def _T(zyx_deg, t):
+    from scipy.spatial.transform import Rotation
+
+    M = np.eye(4)
+    M[:3, :3] = Rotation.from_euler("zyx", zyx_deg, degrees=True).as_matrix()
+    M[:3, 3] = t
+    return M
+
+
+T1, T2, T3 = _T([30, -20, 75], [1200, -300, 450]), _T([-110, 45, 10], [-35, 80, 12.5]), _T([5, 170, -60], [7, -9, 300])
+
+
+def _blundell_fixture(tmp_path, tag, drop=(), inst=None):
+    """The Blundell §4.10 corner as named points three assembly levels deep (rotations about all axes, metres)."""
+    import yaml
+
+    from conftest import BLUNDELL_YAML
+
+    blk = yaml.safe_load(open(BLUNDELL_YAML))["corners"][0]
+    pts = {k: np.asarray(v, float) for k, v in {**blk["points"], **(blk.get("extra_points") or {})}.items()}
+    Gi = np.linalg.inv(T1 @ T2 @ T3)
+    local = {f"HP_{k}": Gi[:3, :3] @ v + Gi[:3, 3] for k, v in pts.items() if k not in drop}
+    deep = ("CORNER_POINTS", T3, [], local, inst or {})
+    root = ("CAR", np.eye(4), [("LEVEL1", T1, [("LEVEL2", T2, [deep], {}, {})], {}, {}),
+                               ("SIDE", _T([0, 90, 0], [0, 0, 1000]), [], {"OTHER": [1.0, 2.0, 3.0]}, {})], {}, {})
+    p = tmp_path / f"{tag}.step"
+    _hand_step(p, root)
+    return p, pts, BLUNDELL_YAML
+
+
+def test_hand_written_step_three_levels_metres_global(tmp_path):
+    """Independent fixture (review #4): read_step on a STEP file written as text, nested three levels deep with
+    rotations, in metres, returns the numpy-composed global coordinates; a reversed composition order would not."""
+    pytest.importorskip("OCP")
+    from suspkin.cad.step import read_step, step_length_unit
+
+    p, pts, _ = _blundell_fixture(tmp_path, "g")
+    assert step_length_unit(p) == ("m", 1000.0)
+    got = {ns.names[-1]: ns.vertices[0] for ns in read_step(p) if len(ns.vertices) == 1}
+    for k, v in pts.items():
+        assert np.linalg.norm(got[f"HP_{k}"] - v) < 1e-9
+    Gi = np.linalg.inv(T1 @ T2 @ T3)
+    wrong = T3 @ T2 @ T1 @ np.append(Gi[:3, :3] @ pts["LBJ"] + Gi[:3, 3], 1.0)
+    assert np.linalg.norm(wrong[:3] - pts["LBJ"]) > 100.0      # the fixture can tell the composition order apart
+    assert np.allclose(got["OTHER"], [3.0, 2.0, 999.0], atol=1e-9)
+
+
+def test_hand_written_step_imports_blundell_template(tmp_path):
+    """The import through the template on the independent fixture reproduces the template's points."""
+    pytest.importorskip("OCP")
+    import yaml
+
+    from suspkin.cad.link import cad_import
+
+    p, pts, tpl = _blundell_fixture(tmp_path, "t")
+    rep = cad_import(p, cadmap_from_dict({"schema": MAP_SCHEMA, "template": tpl}), tmp_path / "t.yaml")
+    assert rep.ok, rep.issues
+    blk = yaml.safe_load(open(tmp_path / "t.yaml"))["corners"][0]
+    got = {**blk["points"], **(blk.get("extra_points") or {})}
+    assert max(float(np.linalg.norm(np.subtract(got[k], v))) for k, v in pts.items()) < 1e-9
+    # missing point: rejected, nothing written
+    p, _, _ = _blundell_fixture(tmp_path, "m", drop=("LBJ",))
+    rep = cad_import(p, cadmap_from_dict({"schema": MAP_SCHEMA, "template": tpl}), tmp_path / "m.yaml")
+    assert not rep.ok and any("LBJ" in i.message for i in rep.issues) and not (tmp_path / "m.yaml").exists()
+
+
+def test_generic_instance_name_does_not_hide_the_part_name(tmp_path):
+    """Review #3: an instance named by the CAD system (INST_7) shadowed its part's hardpoint name (HP_LBJ), because
+    any upper-case word 'resolves'; the import then reported the points as missing."""
+    pytest.importorskip("OCP")
+    from suspkin.cad.link import cad_import
+
+    names = ["HP_" + k for k in ("LBJ", "UBJ", "WC", "TRO", "UF", "UR")]
+    p, pts, tpl = _blundell_fixture(tmp_path, "i", inst={n: f"INST_{i}" for i, n in enumerate(names)})
+    rep = cad_import(p, cadmap_from_dict({"schema": MAP_SCHEMA, "template": tpl}), tmp_path / "i.yaml")
+    assert rep.ok, rep.issues
+    assert rep.points["LBJ"]["xyz"] == pytest.approx(list(pts["LBJ"]), abs=1e-9)

@@ -171,6 +171,13 @@ def resolve_name(name: str, cmap: CadMap) -> tuple[str, str] | None:
     return (n, side) if re.fullmatch(r"[A-Z0-9_.]+", n) else None
 
 
+def _marked(name: str, rid: tuple[str, str], cmap: CadMap) -> bool:
+    """True when a CAD name is explicitly a hardpoint name: an alias, a pattern match, the prefix, or a sheet ID."""
+    n = _norm(name)
+    return (n in cmap.aliases or cmap.pattern is not None or bool(cmap.prefix and n.startswith(cmap.prefix))
+            or bool(SHEET_ID.match(rid[0])))
+
+
 # ---------------------------------------------------------------------------------------------- report
 
 @dataclass
@@ -233,13 +240,13 @@ def _collect(shapes: list, cmap: CadMap, scale: float, rep: CadImportReport) -> 
     for ns in shapes:
         if len(ns.vertices) != 1 or ns.n_edges or ns.n_faces:
             continue
-        rid = None
-        for nm in ns.names:
-            rid = resolve_name(nm, cmap)
-            if rid is not None:
-                break
-        if rid is None:
+        # instance name first, then the part name; a name that carries the hardpoint mark (alias, pattern,
+        # prefix or sheet ID) wins over one that merely looks like a key, so a CAD-generated instance name such
+        # as INST_7 does not hide the part name HP_LBJ (review phase 3 #3)
+        cands = [(nm, r) for nm in ns.names if (r := resolve_name(nm, cmap)) is not None]
+        if not cands:
             continue
+        rid = next((r for nm, r in cands if _marked(nm, r, cmap)), cands[0][1])
         found.setdefault(rid, []).append((scale * ns.vertices[0], "/".join(ns.path)))
     out = {}
     tol = float(cmap.checks["duplicate_tol_mm"])
