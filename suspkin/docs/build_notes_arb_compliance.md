@@ -134,6 +134,6 @@ Formats: `docs/arb_compliance_format.md`.
    not re-solve the spring equilibrium with compliance (route 2 with elastic links), and impact cases are skipped.
 6. **Body-to-ground gradient** ignores the CG shift from tyre roll (W_s h_ra φ_t, second order) and uses one tyre
    rate for all four tyres.
-7. **Run API**: no CLI command for the ARB or compliance studies (use `run_arb` / `run_compliance` or the scripts);
-   the nonlinear compliance solve uses a dense finite-difference Jacobian (about 0.2 s per load).
+7. **Run API**: CLI `python -m suspkin arb | compliance`, `project run … arb | compliance` and `project run …
+   vehicle_motion --roll-gradient` added in the review (arb-compliance #5); the nonlinear compliance solve uses a dense finite-difference Jacobian (about 0.2 s per load).
 8. Deviations D42–D46 are in `docs/theory_deviations.md`.

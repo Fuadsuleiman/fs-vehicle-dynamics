@@ -138,6 +138,10 @@ python -m suspkin project new car --front data/ulm019_front.yaml --rear data/ulm
 python -m suspkin project run car/project.yaml vehicle_motion --set axes.roll=0,1,2,3 --set axes.rack=-10,0,10
 python -m suspkin project list car/project.yaml
 python -m suspkin project compare car/project.yaml RUN_A RUN_B --out diff.md
+python -m suspkin arb studies/ulm019_arb.yaml --option "Front 300" --json arb.json   # bars sized to wheel targets
+python -m suspkin compliance studies/ulm019_compliance.yaml --axle front --no-curves  # compliance steer / camber
+python -m suspkin project run car/project.yaml vehicle_motion --roll-gradient --set load_cases=ulm019
+python -m suspkin project run car/project.yaml arb --set study=ulm019 --set "options=Front 300"  # after --arb-study ulm019=PATH
 ```
 
 ```python
