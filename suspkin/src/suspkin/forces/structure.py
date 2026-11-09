@@ -126,6 +126,38 @@ class PatchLoad:
 
 
 @dataclass(frozen=True)
+class PointLoad:
+    """A known force on a body at a point that is not a structure node yet (an anti-roll-bar drop link on the
+    rocker: ``suspkin.arb``). ``position`` and ``force`` are in the vehicle frame of the corner's side (mm, N);
+    ``body`` is 'rocker' (braced to RA1, RA2 and PI by three rocker members, like RD) or 'upright' (Form B).
+    ``member`` names the two-force element that applies it (reported with ``axial_N``, tension +) and ``reaction``
+    optionally the chassis point that carries the element's other end (``reaction_position``, ``reaction_force``:
+    the force on the chassis there, reported as a pickup with ``reaction_label``)."""
+
+    name: str
+    body: str
+    position: Any
+    force: Any
+    member: str = ""
+    axial_N: float = math.nan
+    other_end: Any = None
+    reaction: str = ""
+    reaction_position: Any = None
+    reaction_force: Any = None
+    reaction_label: str = ""
+
+    def template(self, side: str) -> "PointLoad":
+        """The same load on the left template (mirrored for a right corner, s01)."""
+        if side != "right":
+            return self
+        def m(v: Any) -> Any:  # noqa: E306
+            return None if v is None else M_MIRROR @ np.asarray(v, float)
+        return PointLoad(self.name, self.body, m(self.position), m(self.force), self.member, self.axial_N,
+                         m(self.other_end), self.reaction, m(self.reaction_position), m(self.reaction_force),
+                         self.reaction_label)
+
+
+@dataclass(frozen=True)
 class CadFrame:
     """The source CAD frame of a hardpoint file: r_ref = s R (r_cad − o). Points map back as Rᵀ r/s + o, forces
     as Rᵀ f (s01 "Transforms into our frame"). ``units`` is the CAD length unit."""
@@ -186,6 +218,7 @@ class Structure:
     q_kin: Arr                              # the kinematic model's coordinates at this pose
     bracket: str = "truss"
     plates: dict[str, tuple[str, str, Any]] = field(default_factory=dict)   # Form B row -> (point, arm, row)
+    point_loads: list[PointLoad] = field(default_factory=list)              # on the template
 
     def plate_forces(self, lam: Arr) -> dict[str, dict[str, Arr]]:
         """For each plate row: the force it puts on each of its points (bracket point, ball joint, pickups),
@@ -213,7 +246,8 @@ def _dist(i: str, j: str, P: Mapping[str, Arr], params: dict[str, float]) -> Dis
     return Distance(i, j, name, label=f"{i}-{j}")
 
 
-def build_structure(model: CornerModel, q: ArrayLike, arm_model: str = "truss", bracket: str = "truss") -> Structure:
+def build_structure(model: CornerModel, q: ArrayLike, arm_model: str = "truss", bracket: str = "truss",
+                    point_loads: Sequence[PointLoad] = ()) -> Structure:
     """Build the s09 structure of ``model`` at the solved coordinates ``q`` (see module docstring).
 
     ``arm_model``: 'truss' (default, determinate) or 'rigid' (two spherical mounts per arm, redundant).
@@ -309,6 +343,19 @@ def build_structure(model: CornerModel, q: ArrayLike, arm_model: str = "truss", 
         else:
             on_body("RD", top.damper_on, "damper")
         add_member("RD", "DC", "two_force", "damper", "spring_damper", "spring/damper RD-DC (locked, temporary)")
+    for pl in point_loads:                       # extra loaded nodes (anti-roll-bar drop link, suspkin.arb)
+        nd = pl.name
+        P[nd] = np.asarray(pl.position, float)
+        moving.append(nd)
+        if pl.body == "rocker":
+            if top.rod is None:
+                raise ValueError(f"point load {nd} on the rocker, but the corner has no rocker")
+            for o in ("RA1", "RA2", "PI"):
+                add_member(nd, o, "rocker", "rocker", f"rocker_{nd}_{o}", f"rocker {nd}-{o}")
+        elif pl.body == "upright":
+            on_body(nd, "upright", nd)
+        else:
+            raise ValueError(f"point load {nd}: body must be 'rocker' or 'upright', got {pl.body!r}")
     for k in ("LF", "LR", "UF", "UR"):
         if k not in moving:
             fixed.setdefault(k, P[k])
@@ -326,7 +373,7 @@ def build_structure(model: CornerModel, q: ArrayLike, arm_model: str = "truss", 
         vals["rack"] = model.system.state(q).sc("rack")
     qs = system.pack(vals)
     return Structure(model, system, qs, dict(params), members, rows, arm_model, np.asarray(q, float).copy(),
-                     bracket, plates)
+                     bracket, plates, list(point_loads))
 
 
 # ----------------------------------------------------------------------------------------------------- loads
@@ -403,6 +450,8 @@ def generalised_force(S: Structure, w: UprightWrench, h: float = 100.0) -> Arr:
         f = mk / (2.0 * h) * np.cross(e, u)
         add_force(w.wheel_centre + h * u, f)
         add_force(w.wheel_centre - h * u, -f)
+    for pl in S.point_loads:                     # known forces on extra nodes (template frame)
+        Q[S.system.index(pl.name)] += np.asarray(pl.force, float)
     return Q
 
 
@@ -600,7 +649,8 @@ def corner_loads(model: CornerModel, q: ArrayLike, load: PatchLoad, *, side: str
                  reaction: TorqueReaction | None = None, arm_model: str = "truss", idealisation: str = "truss",
                  cad: CadFrame | None = None, travel: Mapping[str, float] | None = None,
                  kappa_design: float | None = None, bracket: str = "truss",
-                 transmission: TransmissionConfig | None = None) -> CornerLoads:
+                 transmission: TransmissionConfig | None = None,
+                 point_loads: Sequence[PointLoad] = ()) -> CornerLoads:
     """Quasi-static loads of one corner at the solved coordinates ``q`` of ``model`` (s09).
 
     ``load`` is in the vehicle frame of ``side`` ('left' or 'right'); a right corner is solved on the left template
@@ -608,7 +658,10 @@ def corner_loads(model: CornerModel, q: ArrayLike, load: PatchLoad, *, side: str
     picks the mount split reported in ``pickups[idealisation]`` (all three are always computed). ``kappa_design`` is
     the condition number at design for the soft placard (computed when omitted). ``transmission`` sets the
     transmission-angle placard thresholds (DEFAULT 20° / 10° when None): the angles come from the kinematic velocity
-    solution at ``q`` (``outputs.transmission``), and a critical one sets ``near_toggle``. Never raises on a singular pose:
+    solution at ``q`` (``outputs.transmission``), and a critical one sets ``near_toggle``. ``point_loads`` are known
+    forces on extra nodes (vehicle frame of ``side``; the anti-roll-bar drop link on the rocker, ``suspkin.arb``):
+    the locked spring then carries the rest, and the load's member and chassis reaction are reported. Never raises on
+    a singular pose:
     the result carries SINGULAR_JACOBIAN (loads not in equilibrium with any finite member forces) or ACCURACY_LOST
     (equilibrium self-check failed)."""
     if side not in ("left", "right"):
@@ -627,12 +680,18 @@ def corner_loads(model: CornerModel, q: ArrayLike, load: PatchLoad, *, side: str
     if not all(np.all(np.isfinite(np.asarray(v, float))) for v in vals):
         return _failed(None, model, side, travel, Status.INPUT_OUT_OF_RANGE, "non-finite load", arm_model,
                        idealisation)
-    S = build_structure(model, q, arm_model, bracket)
+    pls = [pl.template(side) for pl in point_loads]
+    if not all(np.all(np.isfinite(np.asarray(pl.force, float))) and np.all(np.isfinite(np.asarray(pl.position, float)))
+               for pl in pls):
+        return _failed(None, model, side, travel, Status.INPUT_OUT_OF_RANGE, "non-finite point load", arm_model,
+                       idealisation)
+    S = build_structure(model, q, arm_model, bracket, pls)
     tl = load.mirrored() if side == "right" else load
     w = upright_wrench(S, tl, reaction)
     Q = generalised_force(S, w)
     sol = solve_multipliers(S, Q)
-    scale_F = max(float(np.linalg.norm(w.force) + np.linalg.norm(w.body_force)),
+    scale_F = max(float(np.linalg.norm(w.force) + np.linalg.norm(w.body_force))
+                  + sum(float(np.linalg.norm(np.asarray(pl.force, float))) for pl in pls),
                   float(np.linalg.norm(w.moment)) / max(model.loaded_radius, 1.0), 1e-300)
     n, m = S.system.n, S.system.m
     if sol.rank < n and sol.residual_rel > 1e-8:
@@ -839,6 +898,19 @@ def _recover(S: Structure, sol: MultiplierSolve, w: UprightWrench, tl: PatchLoad
     piv = pk_truss.get("RA1", np.zeros(3)) + pk_truss.get("RA2", np.zeros(3))
     spring = -by["spring_damper"].axial_N if "spring_damper" in by else math.nan
     eq = _equilibrium(S, mfs, pk_truss, w, scale_F, plate)
+    for pl in S.point_loads:                         # known two-force elements on extra nodes (after the check)
+        f_tpl = np.asarray(pl.force, float)
+        joint(f"{pl.member or pl.name}_on_{pl.body}", pl.name, pl.body, pl.member or pl.name, f_tpl)
+        if pl.member:
+            ln = (float(np.linalg.norm(np.asarray(pl.other_end, float) - P[pl.name])) if pl.other_end is not None
+                  else math.nan)
+            mfs.append(MemberForce(pl.member, "two_force", pl.member, pl.name, pl.reaction or "-", float(pl.axial_N),
+                                   ln, f"{pl.member} (known force from its element)"))
+        if pl.reaction and pl.reaction_force is not None:
+            pv, fv = V(np.asarray(pl.reaction_position, float)), V(np.asarray(pl.reaction_force, float))
+            for ide in pickups:
+                pickups[ide].append(PickupForce(pl.reaction, pl.reaction_label or pl.reaction, pv, fv, cad.point(pv),
+                                                cad.vector(fv), "unique"))
     applied = {
         "patch_point_mm": V(w.point), "patch_force_N": V(w.force) if not mirror else M_MIRROR @ w.force,
         "patch_moment_Nmm": (-(M_MIRROR @ np.asarray(tl.moment, float)) if mirror else np.asarray(tl.moment, float)),
@@ -903,11 +975,16 @@ def _equilibrium(S: Structure, mfs: list[MemberForce], pk: Mapping[str, Arr], w:
         fl.append((P[bj], -f_bj))                    # the upright on the arm at the ball joint
         fl += [(P[fr], -pk[fr]), (P[rr], -pk[rr])]   # force on the arm from the chassis
         out[arm] = resid(fl)
+    on_rocker = [(P[pl.name], np.asarray(pl.force, float)) for pl in S.point_loads if pl.body == "rocker"]
+    on_upright = [(P[pl.name], np.asarray(pl.force, float)) for pl in S.point_loads if pl.body == "upright"]
+    if on_upright:
+        up = resid(applied + on_upright + ends(lambda m: m.body == "upright", up_nodes) + plate_up, [w.moment])
+        out["upright"] = up
     if top.rod is not None:
         fl = ends(lambda m: m.body == "rocker", ["PI"] + (["RD"] if top.damper_on == "rocker" else []))
-        fl += [(P["RA1"], -pk["RA1"]), (P["RA2"], -pk["RA2"])]
+        fl += [(P["RA1"], -pk["RA1"]), (P["RA2"], -pk["RA2"])] + on_rocker
         out["rocker"] = resid(fl)
     # whole corner: applied + every chassis reaction (+ the rack's axial support)
-    fl = list(applied) + [(P[k], -v) for k, v in pk.items()]
+    fl = list(applied) + on_rocker + on_upright + [(P[k], -v) for k, v in pk.items()]
     out["corner"] = resid(fl, [w.moment])
     return out

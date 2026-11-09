@@ -256,7 +256,16 @@ class ClearanceRunResult(RunResult):
     kind = "clearance"
 
 
-RESULT_KINDS: dict[str, type[RunResult]] = {c.kind: c for c in (SweepRunResult, VehicleMotionResult, LoadsResult,
+class ARBRunResult(RunResult):
+    kind = "arb"
+
+
+class ComplianceRunResult(RunResult):
+    kind = "compliance"
+
+
+RESULT_KINDS: dict[str, type[RunResult]] = {c.kind: c for c in (ARBRunResult, ComplianceRunResult, SweepRunResult,
+                                                                VehicleMotionResult, LoadsResult,
                                                                 DesignRunResult, ToleranceResult,
                                                                 ClearanceRunResult)}
 

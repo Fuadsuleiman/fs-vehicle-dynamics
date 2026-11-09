@@ -1,7 +1,7 @@
 """Static roll-stiffness split and roll gradient of the vehicle (s05 "Roll stiffness", "Roll gradient and its
 singularity").
 
-Springs only (ULM019 has no ARB): per axle the closed form K_φ = ½ K_w T² with K_w = k MR² per wheel (s05,
+Springs plus anti-roll bars (suspkin.arb; ULM019 has none in CAD): per axle the closed form K_φ = ½ K_w T² with K_w = k MR² per wheel (s05,
 Gillespie eq 6-26) and T the contact-point track, and the general solver form K_φ = Σ k (∂x_i/∂φ)² + Σ F_i
 ∂²x_i/∂φ² with ∂x_i/∂φ the spring compression per radian of body roll from the vehicle's roll velocity
 solution (contact points on the ground, s05). The second term needs the static spring force F_i, here
@@ -89,6 +89,21 @@ class RollStiffness:
     suspension_roll_rear_deg_per_g: float = math.nan
     lltd_front_pct: float = math.nan                    # front share of lateral load transfer, rigid tyres (s05)
     lltd_front_tyres_pct: float = math.nan              # the same on compliant tyres (roll_response)
+    # --- anti-roll bars (suspkin.arb); 0 without a bar. k_phi_front/rear_Nmm_per_rad include them (suspension)
+    k_phi_springs_front_Nmm_per_rad: float = math.nan   # ½ k MR² T²
+    k_phi_springs_rear_Nmm_per_rad: float = math.nan
+    k_phi_arb_front_Nmm_per_rad: float = 0.0            # K_bar R_A² T² (closed form at design)
+    k_phi_arb_rear_Nmm_per_rad: float = 0.0
+    k_phi_arb_front_velocity_Nmm_per_rad: float = 0.0   # K_bar (dθ_tw/dφ)² from the vehicle roll solve
+    k_phi_arb_rear_velocity_Nmm_per_rad: float = 0.0
+    arb_twist_per_roll_front: float = 0.0               # dθ_tw/dφ (deg/deg), Milliken's ARB linkage ratio
+    arb_twist_per_roll_rear: float = 0.0
+    arb_rate_front_deg_per_mm: float = 0.0              # one-sided R_A = dθ/dz_W
+    arb_rate_rear_deg_per_mm: float = 0.0
+    arb_bar_front_Nm_per_deg: float = 0.0               # bar twist stiffness at the bar
+    arb_bar_rear_Nm_per_deg: float = 0.0
+    arb_wheel_rate_roll_front_N_per_mm: float = 0.0     # 2 K_bar R_A² (pure roll)
+    arb_wheel_rate_roll_rear_N_per_mm: float = 0.0
     warnings: list[str] = field(default_factory=list)
     sources: dict[str, str] = field(default_factory=dict)
 
@@ -155,6 +170,26 @@ def roll_response(Ws: float, h2: float, K_s: tuple[float, float], track: tuple[f
                         float(dFf), float(dFr), 100.0 * dFf / (dFf + dFr))
 
 
+def _arb_terms(vm: VehicleModel, vp0: Any, ax: str, T: float) -> dict[str, float]:
+    """ARB contribution of one axle at design: closed form K_bar R_A² T² and the velocity form K_bar (dθ_tw/dφ)²
+    (s05 "Damper ratio and ARB motion ratio"); zeros without a bar."""
+    z = {"arb_closed": 0.0, "arb_vel": 0.0, "arb_twist_per_roll": 0.0, "arb_rate": 0.0, "arb_k": 0.0,
+         "arb_wr_roll": 0.0}
+    spec = vm.arbs.get(ax)
+    if spec is None:
+        return z
+    from suspkin.arb.kinematics import axle_arb_outputs, corner_arb_outputs
+    from suspkin.arb.model import NMDEG_TO_NMMRAD
+    L, _ = vm.axle_corners(ax)
+    c = corner_arb_outputs(spec, vm.corners[L].model, vp0.corners[L].pose)
+    a = axle_arb_outputs(spec, vp0, ax)
+    K = spec.stiffness.k_Nmm_per_rad
+    ra = c["arb_rate_deg_per_mm"] / (180.0 / math.pi)
+    return {"arb_closed": K * ra * ra * T * T, "arb_vel": a["arb_k_phi_velocity_Nm_per_deg"] * NMDEG_TO_NMMRAD,
+            "arb_twist_per_roll": a["arb_twist_per_roll"], "arb_rate": c["arb_rate_deg_per_mm"],
+            "arb_k": K / NMDEG_TO_NMMRAD, "arb_wr_roll": 2.0 * K * ra * ra}
+
+
 def _dx_dphi(vm: VehicleModel, vp, name: str) -> float:  # noqa: ANN001
     """Spring (damper) compression per radian of body roll: −dℓ/dφ from the roll velocity column."""
     sol = vp.corners[name]
@@ -198,7 +233,9 @@ def roll_stiffness(vm: VehicleModel, cases_vehicle: Mapping[str, Any] | None = N
             ft = sum(F[j] * (dd[0][j] - dd[1][j]) / h for j in range(2))
         res[ax] = {"T": T, "kw": kw, "closed": 0.5 * kw * T * T, "vel": kv, "force": ft, "k": a.spring_rate,
                    "mr": a.motion_ratio}
-        wsum[ax] = res[ax]["closed"]
+        arb = _arb_terms(vm, vp0, ax, T)
+        res[ax].update(arb)
+        wsum[ax] = res[ax]["closed"] + arb["arb_closed"]
     kf, kr = wsum["front"], wsum["rear"]
     ms, hs, ff = veh.sprung_mass_kg, veh.sprung_cg_height_mm, veh.sprung_front_fraction
     fa, ra = axle_outputs(vp0, "front"), axle_outputs(vp0, "rear")
@@ -225,6 +262,14 @@ def roll_stiffness(vm: VehicleModel, cases_vehicle: Mapping[str, Any] | None = N
         res["front"]["force"], res["rear"]["force"], 100.0 * kf / (kf + kr), ms, hs, ff, h_ra, h2, grad, margin,
         warnings=warn, sources=src)
     out.roll_gradient_suspension_deg_per_g = grad
+    for ax in ("front", "rear"):
+        setattr(out, f"k_phi_arb_{ax}_Nmm_per_rad", res[ax]["arb_closed"])
+        setattr(out, f"k_phi_arb_{ax}_velocity_Nmm_per_rad", res[ax]["arb_vel"])
+        setattr(out, f"arb_twist_per_roll_{ax}", res[ax]["arb_twist_per_roll"])
+        setattr(out, f"arb_rate_{ax}_deg_per_mm", res[ax]["arb_rate"])
+        setattr(out, f"arb_bar_{ax}_Nm_per_deg", res[ax]["arb_k"])
+        setattr(out, f"arb_wheel_rate_roll_{ax}_N_per_mm", res[ax]["arb_wr_roll"])
+        setattr(out, f"k_phi_springs_{ax}_Nmm_per_rad", res[ax]["closed"])
     # lateral load transfer split, rigid tyres (s05 per-axle form): geometric + unsprung moments per g
     Tf, Tr = res["front"]["T"], res["rear"]["T"]
     Gf = Ws * ff * fa["krc_z_mm"] + 2 * veh.unsprung_mass_front_kg * G * veh.unsprung_cg_front_mm

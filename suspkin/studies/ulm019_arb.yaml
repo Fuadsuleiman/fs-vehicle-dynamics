@@ -1,0 +1,56 @@
+# ULM019 anti-roll bar study (suspkin.arbstudy/1). ULM019 has NO anti-roll bar in CAD (Setup sheet: front and rear
+# ARB type "None", F19-F22 / R18-R21 blank). EVERY geometry value below is an ASSUMPTION made for this study, chosen
+# to be packageable next to the rockers and to give a plausible FS bar size; it is not a design. Points are in each
+# axle file's reference frame (ISO 8855: x forward, y left, z up, mm; z = 0 on the CAD tyre bottom), left side.
+#
+# Assumed layout, both axles: a transverse U-bar below and behind the rocker. The drop link's rocker end D sits on
+# the rocker 25 mm inboard of the rocker axis (RA1-RA2) at the axis mid-length, so the rocker moves it vertically;
+# the drop link runs straight down (front 130 mm, rear 120 mm) to a lever end L; the lever (100 mm, along x) points
+# forward from the bar junction J, so the bar sits 100 mm behind the drop link; the bar axis is lateral, with its
+# bearing B 54 mm inboard of J. Steel bar, G = 79.3 GPa; active length = distance between the two levers.
+# The bar stiffness of each option is SIZED to the team's "N*m/deg at the wheels" values (the axle roll stiffness
+# the bar adds; Team/ulm019_arb_decision.m, arb_decision_table.csv, ulm019_fullcar_skidpad_limit.m round 2).
+schema: suspkin.arbstudy/1
+axles:
+  front: ../data/ulm019_front.yaml
+  rear: ../data/ulm019_rear.yaml
+cases: ulm019_loads.yaml          # vehicle block (team-estimate mass, CG) and the load cases for the drop-link loads
+bars:
+  front:
+    schema: suspkin.arb/1
+    name: ULM019 front U-bar (assumed geometry)
+    type: u_bar
+    attach: rocker
+    points:                       # left side, front axle file frame (mm)
+      rocker_end: [-37.10, 214.04, 610.57]   # D: on the rocker, 25 mm inboard of the rocker axis at its mid-length
+      lever_end: [-37.10, 214.04, 480.57]    # L: 130 mm below D (vertical drop link)
+      junction: [-137.10, 214.04, 480.57]    # J: lever 100 mm long, pointing forward from the bar
+      bearing: [-137.10, 160.04, 480.57]     # B: bar axis lateral, bearing 54 mm inboard of J
+    stiffness: {at_bar_Nm_per_deg: 0.0}      # sized per option below
+    assumptions:
+      - "geometry assumed (no ARB in ULM019 CAD); bar steel G = 79.3 GPa; active length 2 x 214 mm between the levers"
+  rear:
+    schema: suspkin.arb/1
+    name: ULM019 rear U-bar (assumed geometry)
+    type: u_bar
+    attach: rocker
+    points:                       # left side, rear axle file frame (mm)
+      rocker_end: [-1566.92, 232.00, 556.69]
+      lever_end: [-1566.92, 232.00, 436.69]
+      junction: [-1666.92, 232.00, 436.69]
+      bearing: [-1666.92, 178.00, 436.69]
+    stiffness: {at_bar_Nm_per_deg: 0.0}
+    assumptions:
+      - "geometry assumed (no ARB in ULM019 CAD); bar steel G = 79.3 GPa; active length 2 x 232 mm between the levers"
+tube_id_over_od: 0.8              # tube option reported beside the solid bar (assumption)
+options:                          # bar roll stiffness AT THE WHEELS (N*m/deg, axle), the team's convention
+  - {name: "Today (no bar)", front: 0, rear: 0, springs_lbin: [350, 350], source: "arb_decision_table.csv row 1"}
+  - {name: "Front 200", front: 200, rear: 0, springs_lbin: [350, 350], source: "ulm019_arb_decision.m range 200-400 (ULM020 calculator 200)"}
+  - {name: "Front 300", front: 300, rear: 0, springs_lbin: [350, 350], source: "ulm019_arb_decision.m range 200-400"}
+  - {name: "Today springs + front bar (400)", front: 400, rear: 0, springs_lbin: [350, 350], source: "arb_decision_table.csv row 4"}
+  - {name: "Softer springs + front bar (150)", front: 150, rear: 0, springs_lbin: [300, 250], source: "arb_decision_table.csv row 5"}
+  - {name: "Soft springs + front bar (250)", front: 250, rear: 0, springs_lbin: [250, 250], source: "arb_decision_table.csv row 6"}
+  - {name: "Rear 300", front: 0, rear: 300, springs_lbin: [350, 350], source: "skidpad_limit_round2_summary.csv"}
+  - {name: "Rear 600", front: 0, rear: 600, springs_lbin: [350, 350], source: "skidpad_limit_round2_summary.csv"}
+  - {name: "Rear 1000", front: 0, rear: 1000, springs_lbin: [350, 350], source: "skidpad_limit_round2_summary.csv (about 1000 at the wheels)"}
+  - {name: "Rear 1500", front: 0, rear: 1500, springs_lbin: [350, 350], source: "skidpad_limit_round2_summary.csv"}

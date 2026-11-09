@@ -107,6 +107,12 @@ In a vehicle run a corner channel is emitted as `FL.<name>` (FR, RL, RR) and an 
 | `ground_steer_deg_per_roll` | deg/deg | ground | + left turn | d(ground_steer_deg)/d(roll) per degree of roll (+ right down), exact velocity solution | s02 s07 |
 | `ground_steer_deg_per_pitch` | deg/deg | ground | + left turn | d(ground_steer_deg)/d(pitch) per degree of pitch (+ nose down), exact velocity solution | s02 s07 |
 | `ground_steer_deg_per_rack` | deg/mm | ground | + left turn | d(ground_steer_deg)/d(rack) per mm of rack (+y), exact velocity solution | s02 s07 |
+| `arb_lever_angle_deg` | deg | body | + right-hand about the bar axis J→B (left template) | ARB lever angle from design | s05 |
+| `arb_rate_deg_per_mm` | deg/mm | body | as arb_lever_angle_deg per mm of bump | ARB motion ratio R_A = dθ/dz_W (one-sided, exact) | s05 |
+| `arb_transmission_deg` | deg | - | 90 ideal, 0 toggle | drop link / ARB lever transmission angle | D36 |
+| `arb_droplink_rate` | mm/mm | body | + drop-link end moves toward the lever end | drop-link end velocity along the link per mm of bump | s05 |
+| `arb_lever_arm_mm` | mm | body | positive | ARB lever radius at the pose | s05 |
+| `arb_status_ok` | - | - | 1 = assembled | the ARB drop link assembles at this pose | s12 |
 
 ## Axle channels
 
@@ -170,6 +176,14 @@ In a vehicle run a corner channel is emitted as `FL.<name>` (FR, RL, RR) and an 
 | `ground_steer_mean_per_pitch` | deg/deg | ground | + left turn | mean ground steer per degree of pitch (+ nose down) | s04 |
 | `steer_mean_per_rack` | deg/mm | body | + left turn | mean steer per mm of rack (+y) | s04 |
 | `ground_steer_mean_per_rack` | deg/mm | ground | + left turn | mean ground steer per mm of rack (+y) | s04 |
+| `arb_twist_deg` | deg | body | θ_L − θ_R (template angles) | bar twist | s05 s09 |
+| `arb_torque_Nm` | N·m | - | K_bar θ_tw | bar torque | s09 |
+| `arb_twist_per_heave_deg_per_mm` | deg/mm | - | 0 for a symmetric pose | bar twist per mm of body heave (the bar adds nothing in heave) | s05 |
+| `arb_twist_per_roll` | deg/deg | - | as arb_twist_deg | bar twist per degree of body roll (ARB linkage ratio) | s05 |
+| `arb_k_phi_velocity_Nm_per_deg` | N·m/deg | - | positive | axle ARB roll stiffness K_bar (dθ_tw/dφ)² at the pose | s05 |
+| `arb_droplink_left_N` | N | - | + tension | left drop-link axial force from the bar twist | s09 |
+| `arb_droplink_right_N` | N | - | + tension | right drop-link axial force from the bar twist | s09 |
+| `arb_transmission_min_deg` | deg | - | 90 ideal, 0 toggle | smaller drop-link transmission angle of the axle | D36 |
 
 ## Vehicle channels
 
@@ -221,6 +235,20 @@ In a vehicle run a corner channel is emitted as `FL.<name>` (FR, RL, RR) and an 
 | `suspension_roll_rear_deg_per_g` | deg/g | - | + right side down | rear suspension roll φ_s in the body-vs-ground solution | s05 D42 |
 | `lltd_front_pct` | % | - | front share | front share of the lateral load transfer, rigid tyres (s05 per-axle form; not the roll-stiffness split) | s05 |
 | `lltd_front_tyres_pct` | % | - | front share | front share of the lateral load transfer on compliant tyres (D42) | s05 D42 |
+| `k_phi_springs_front_Nmm_per_rad` | N·mm/rad | - | positive | front spring roll stiffness ½ k MR² T² (k_phi_front includes the ARB) | s05 |
+| `k_phi_springs_rear_Nmm_per_rad` | N·mm/rad | - | positive | rear spring roll stiffness ½ k MR² T² | s05 |
+| `k_phi_arb_front_Nmm_per_rad` | N·mm/rad | - | positive | front ARB roll stiffness K_bar R_A² T² (closed form at design) | s05 |
+| `k_phi_arb_rear_Nmm_per_rad` | N·mm/rad | - | positive | rear ARB roll stiffness K_bar R_A² T² | s05 |
+| `k_phi_arb_front_velocity_Nmm_per_rad` | N·mm/rad | - | positive | front ARB roll stiffness K_bar (dθ_tw/dφ)² from the vehicle roll solve | s05 |
+| `k_phi_arb_rear_velocity_Nmm_per_rad` | N·mm/rad | - | positive | rear ARB roll stiffness K_bar (dθ_tw/dφ)² | s05 |
+| `arb_twist_per_roll_front` | deg/deg | - | sign of the template lever angles | front bar twist per degree of body roll (Milliken's ARB linkage ratio) | s05 |
+| `arb_twist_per_roll_rear` | deg/deg | - | sign of the template lever angles | rear bar twist per degree of body roll | s05 |
+| `arb_rate_front_deg_per_mm` | deg/mm | body | + lever turns right-hand about J→B in bump | front ARB motion ratio R_A = dθ/dz_W, one-sided | s05 |
+| `arb_rate_rear_deg_per_mm` | deg/mm | body | + lever turns right-hand about J→B in bump | rear ARB motion ratio R_A, one-sided | s05 |
+| `arb_bar_front_Nm_per_deg` | N·m/deg | - | positive | front bar twist stiffness at the bar (end to end) | s05 |
+| `arb_bar_rear_Nm_per_deg` | N·m/deg | - | positive | rear bar twist stiffness at the bar | s05 |
+| `arb_wheel_rate_roll_front_N_per_mm` | N/mm | - | positive | front ARB wheel rate in pure roll 2 K_bar R_A² (0 in heave, half one-sided) | s05 s09 |
+| `arb_wheel_rate_roll_rear_N_per_mm` | N/mm | - | positive | rear ARB wheel rate in pure roll | s05 s09 |
 
 ## Run-level channels (loads, clearance, tolerance, design)
 
@@ -239,6 +267,51 @@ In a vehicle run a corner channel is emitted as `FL.<name>` (FR, RL, RR) and an 
 | `pickup.*.Fx_N` | N | chassis | force ON the chassis, + forward | pickup force x (truss idealisation unless stated) | s09 |
 | `pickup.*.Fy_N` | N | chassis | force ON the chassis, + left | pickup force y | s09 |
 | `pickup.*.Fz_N` | N | chassis | force ON the chassis, + up | pickup force z | s09 |
+| `arb.front_rate_deg_per_mm` | deg/mm | - | per option | front one-sided ARB motion ratio R_A | s05 s09 |
+| `arb.front_twist_per_roll` | deg/deg | - | per option | front bar twist per degree of roll (closed form R_A T) | s05 s09 |
+| `arb.front_k_bar_Nm_per_deg` | N·m/deg | - | per option | front bar twist stiffness sized for the option (at the bar) | s05 s09 |
+| `arb.front_solid_od_mm` | mm | - | per option | front solid steel bar diameter for that stiffness | s05 s09 |
+| `arb.front_tube_od_mm` | mm | - | per option | front tube outer diameter (ID/OD of the study) | s05 s09 |
+| `arb.front_tube_id_mm` | mm | - | per option | front tube inner diameter | s05 s09 |
+| `arb.front_active_length_mm` | mm | - | per option | front bar active length | s05 s09 |
+| `arb.front_k_phi_arb_Nm_per_deg` | N·m/deg | - | per option | front ARB roll stiffness at the wheels K_bar R_A² T² (closed form) | s05 s09 |
+| `arb.front_k_phi_arb_velocity_Nm_per_deg` | N·m/deg | - | per option | front ARB roll stiffness from the vehicle roll solve | s05 s09 |
+| `arb.front_wheel_rate_roll_N_per_mm` | N/mm | - | per option | front ARB wheel rate in pure roll 2 K_bar R_A² | s05 s09 |
+| `arb.front_wheel_rate_one_sided_N_per_mm` | N/mm | - | per option | front ARB wheel rate in one-sided bump K_bar R_A² | s05 s09 |
+| `arb.front_transmission_design_deg` | deg | - | per option | front drop-link transmission angle at design | s05 s09 |
+| `arb.front_transmission_min_deg` | deg | - | per option | front smallest drop-link transmission angle over the study travel | s05 s09 |
+| `arb.front_lever_arm_mm` | mm | - | per option | front lever arm | s05 s09 |
+| `arb.front_drop_link_length_mm` | mm | - | per option | front drop-link length | s05 s09 |
+| `arb.front_drop_link_max_abs_N` | N | - | per option | front largest drop-link axial force over the load cases at their case poses | s05 s09 |
+| `arb.rear_rate_deg_per_mm` | deg/mm | - | per option | rear one-sided ARB motion ratio R_A | s05 s09 |
+| `arb.rear_twist_per_roll` | deg/deg | - | per option | rear bar twist per degree of roll (closed form R_A T) | s05 s09 |
+| `arb.rear_k_bar_Nm_per_deg` | N·m/deg | - | per option | rear bar twist stiffness sized for the option (at the bar) | s05 s09 |
+| `arb.rear_solid_od_mm` | mm | - | per option | rear solid steel bar diameter for that stiffness | s05 s09 |
+| `arb.rear_tube_od_mm` | mm | - | per option | rear tube outer diameter (ID/OD of the study) | s05 s09 |
+| `arb.rear_tube_id_mm` | mm | - | per option | rear tube inner diameter | s05 s09 |
+| `arb.rear_active_length_mm` | mm | - | per option | rear bar active length | s05 s09 |
+| `arb.rear_k_phi_arb_Nm_per_deg` | N·m/deg | - | per option | rear ARB roll stiffness at the wheels K_bar R_A² T² (closed form) | s05 s09 |
+| `arb.rear_k_phi_arb_velocity_Nm_per_deg` | N·m/deg | - | per option | rear ARB roll stiffness from the vehicle roll solve | s05 s09 |
+| `arb.rear_wheel_rate_roll_N_per_mm` | N/mm | - | per option | rear ARB wheel rate in pure roll 2 K_bar R_A² | s05 s09 |
+| `arb.rear_wheel_rate_one_sided_N_per_mm` | N/mm | - | per option | rear ARB wheel rate in one-sided bump K_bar R_A² | s05 s09 |
+| `arb.rear_transmission_design_deg` | deg | - | per option | rear drop-link transmission angle at design | s05 s09 |
+| `arb.rear_transmission_min_deg` | deg | - | per option | rear smallest drop-link transmission angle over the study travel | s05 s09 |
+| `arb.rear_lever_arm_mm` | mm | - | per option | rear lever arm | s05 s09 |
+| `arb.rear_drop_link_length_mm` | mm | - | per option | rear drop-link length | s05 s09 |
+| `arb.rear_drop_link_max_abs_N` | N | - | per option | rear largest drop-link axial force over the load cases at their case poses | s05 s09 |
+| `arb.k_phi_front_Nm_per_deg` | N·m/deg | - | per option | front suspension roll stiffness (springs + ARB) | s05 |
+| `arb.k_phi_rear_Nm_per_deg` | N·m/deg | - | per option | rear suspension roll stiffness (springs + ARB) | s05 |
+| `arb.front_share_pct` | % | - | per option | front share of the suspension roll stiffness | s05 |
+| `arb.front_share_total_pct` | % | - | per option | front share including tyres in series | s05 |
+| `arb.roll_gradient_suspension_deg_per_g` | deg/g | - | per option | suspension roll gradient | s05 |
+| `arb.roll_gradient_series_deg_per_g` | deg/g | - | per option | roll gradient, tyres in series (s05 form) | s05 |
+| `arb.roll_gradient_body_ground_deg_per_g` | deg/g | - | per option | body roll vs ground, rigid chassis on tyres (D42) | s05 |
+| `arb.lltd_front_pct` | % | - | per option | front LLTD, rigid tyres | s05 |
+| `arb.lltd_front_tyres_pct` | % | - | per option | front LLTD on compliant tyres (D42) | s05 |
+| `arb.target_front_Nm_per_deg` | N·m/deg | - | per option | front bar target at the wheels | s05 |
+| `arb.target_rear_Nm_per_deg` | N·m/deg | - | per option | rear bar target at the wheels | s05 |
+| `arb.spring_front_N_per_mm` | N/mm | - | per option | front spring rate of the option | s05 |
+| `arb.spring_rear_N_per_mm` | N/mm | - | per option | rear spring rate of the option | s05 |
 | `clearance.min_mm` | mm | body | - overlap | minimum signed clearance over all pairs per grid point | D27 |
 | `clearance.*` | mm | body | - overlap | signed clearance of one pair over bump × rack | D27 |
 | `clearance.pair_min_mm` | mm | body | - overlap | minimum clearance of each pair over the grid | D27 |
@@ -272,4 +345,4 @@ In a vehicle run a corner channel is emitted as `FL.<name>` (FR, RL, RR) and an 
 | `design.kkt_residual` | - | - | magnitude | independent KKT residual | s08 |
 | `design.n_evaluations` | - | - | count | model evaluations | s08 |
 
-243 channels.
+316 channels.

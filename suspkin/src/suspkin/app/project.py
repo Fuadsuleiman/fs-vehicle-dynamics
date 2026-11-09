@@ -15,6 +15,8 @@ load_cases: {ulm019: ../studies/ulm019_loads.yaml}
 design_problems: {A1: ../reports/ulm019_design_studies/A1_problem.yaml}
 tolerance_specs: {front: {file: ../studies/ulm019_C_tolerance_front.yaml, axle: front}}
 clearance_envelopes: {default: ../studies/ulm019_envelope.yaml}
+arb_studies: {ulm019: ../studies/ulm019_arb.yaml}                  # suspkin.arbstudy/1 (optional)
+compliance_studies: {ulm019: ../studies/ulm019_compliance.yaml}    # suspkin.compliance/1 (optional)
 results_dir: runs
 ```
 
@@ -33,7 +35,8 @@ import yaml
 
 SCHEMA = "suspkin.project/1"
 SCHEMA_VERSION = 1
-SECTIONS = ("load_cases", "design_problems", "tolerance_specs", "clearance_envelopes")
+SECTIONS = ("load_cases", "design_problems", "tolerance_specs", "clearance_envelopes", "arb_studies",
+            "compliance_studies")
 VEHICLE_KEYS = {"mass_kg", "cg_height_mm", "front_weight_fraction", "wheelbase_mm", "unsprung_mass_front_kg",
                 "unsprung_mass_rear_kg", "unsprung_cg_front_mm", "unsprung_cg_rear_mm", "mu", "cla_m2",
                 "aero_balance_front", "air_density_kg_m3", "c_factor_mm_per_rev", "ref_point_mm", "spring_rate_front",
@@ -89,6 +92,8 @@ class Project:
     design_problems: dict[str, Path] = field(default_factory=dict)
     tolerance_specs: dict[str, dict[str, Any]] = field(default_factory=dict)
     clearance_envelopes: dict[str, Path] = field(default_factory=dict)
+    arb_studies: dict[str, Path] = field(default_factory=dict)
+    compliance_studies: dict[str, Path] = field(default_factory=dict)
     results_dir: Path = Path("runs")
     schema_version: int = SCHEMA_VERSION
     migrations: list[str] = field(default_factory=list)
@@ -117,6 +122,9 @@ class Project:
                 "design_problems": {k: rel(v) for k, v in self.design_problems.items()},
                 "tolerance_specs": {k: {**v, "file": rel(v["file"])} for k, v in self.tolerance_specs.items()},
                 "clearance_envelopes": {k: rel(v) for k, v in self.clearance_envelopes.items()},
+                **({"arb_studies": {k: rel(v) for k, v in self.arb_studies.items()}} if self.arb_studies else {}),
+                **({"compliance_studies": {k: rel(v) for k, v in self.compliance_studies.items()}}
+                   if self.compliance_studies else {}),
                 "results_dir": rel(self.results_dir)}
 
     def save(self, path: str | Path | None = None) -> Path:
@@ -228,6 +236,8 @@ def project_from_dict(doc: Any, base_dir: str | Path = ".", source: str = "<proj
                              **{kk: vv for kk, vv in v.items() if kk not in ("file", "axle")}}
                          for k, v in (doc.get("tolerance_specs") or {}).items()},
         clearance_envelopes={k: ab(v) for k, v in (doc.get("clearance_envelopes") or {}).items()},
+        arb_studies={k: ab(v) for k, v in (doc.get("arb_studies") or {}).items()},
+        compliance_studies={k: ab(v) for k, v in (doc.get("compliance_studies") or {}).items()},
         results_dir=ab(doc.get("results_dir", "runs")), schema_version=int(doc["schema_version"]), migrations=done,
         raw=dict(doc))
 

@@ -135,6 +135,9 @@ def corner_outputs(vp: VehiclePose, name: str, gradients: bool = True) -> dict[s
     out.update({"damper_length_mm": mo.damper_length_mm, "motion_ratio": mo.motion_ratio,
                 "motion_ratio_sq": mo.motion_ratio_sq})
     out.update(sol.pose.transmission().channels())
+    if c.axle in vm.arbs:                                      # anti-roll bar lever (suspkin.arb)
+        from suspkin.arb.kinematics import corner_arb_outputs
+        out.update(corner_arb_outputs(vm.arbs[c.axle], c.model, sol.pose))
     if gradients:
         out.update(corner_gradients(vm, sol, vp.motion))
     out["status_ok"] = 1.0
@@ -379,6 +382,10 @@ def pose_channels(vp: VehiclePose, anti: AntiConfig | None = None, cg_x_mm: floa
     for ax in ("front", "rear"):
         for ch, v in axle_outputs(vp, ax, anti).items():
             out[f"{ax}.{ch}"] = v
+        if ax in vp.vehicle.arbs:                               # bar twist, torque, linkage ratio (suspkin.arb)
+            from suspkin.arb.kinematics import axle_arb_outputs
+            for ch, v in axle_arb_outputs(vp.vehicle.arbs[ax], vp, ax).items():
+                out[f"{ax}.{ch}"] = v
     out.update(vehicle_outputs(vp, cg_x_mm))
     return out
 
