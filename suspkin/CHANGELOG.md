@@ -2,6 +2,34 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
+## 0.7.0 (2026-11-09): anti-roll bars, compliance and elastokinematics, the roll-gradient check
+
+- **[output definition]** `vehicle.static.roll_stiffness`: `roll_gradient_deg_per_g` is now labelled the
+  **suspension** roll gradient (unchanged value); new labelled fields per s05 "ARB and tyres": tyre roll stiffness
+  ½ k_t T², the roll stiffness including tyres, its split, the s05 series-form gradient, the body-to-ground gradient
+  of a rigid chassis on compliant tyres (`roll_response`, D42), each axle's suspension roll, and the LLTD with and
+  without tyres. `k_phi_front/rear_Nmm_per_rad` now include any anti-roll bar (springs + ARB = suspension); the
+  springs alone are `k_phi_springs_*`. ULM019 (no bar): suspension 0.396 °/g, body to ground 0.834 °/g; the team's
+  0.83 °/g is reproduced to round-off (`reports/ulm019_roll_gradient_check.md`).
+- `suspkin.arb`: `ARBSpec` (u_bar, t_bar, blade; rocker / arm / upright attachment), `BarStiffness` (G J / L, given at
+  the bar, blade in series, or sized from a wheel target), `lever_state`, `corner_arb_outputs`, `axle_arb_outputs`,
+  `arb_summary`, `size_bar_for_target`, `drop_link_forces`, `arb.loads` (drop-link point loads, axle deflection with
+  the bar), `arb.study` (`suspkin.arbstudy/1`); `build_vehicle(..., arbs=)`, `VehicleModel.with_arb`, ARB channels in
+  `pose_channels`; `forces.cases.axle_from_file(..., arb=)` and `run_cases` with drop-link loads.
+- `forces.structure.PointLoad` and `corner_loads(..., point_loads=)`: a known force on an extra rocker or upright node
+  (the drop link), its member and its chassis reaction reported.
+- `suspkin.compliance`: `screw` (twists, screws, rod rows, null twist, JCN, Cartesian stiffness, constrained
+  compliance, bushing stiffness, subframe stiffness), `knapczyk` (M1, M2, M3 from the published data), `model`
+  (`CompliantSpec` and the `elements` block), `corner` (`CompliantCorner`: linear and nonlinear equilibrium,
+  `cartesian_compliance`, unit-load `contributions`), `study` (`suspkin.compliance/1`).
+- `suspkin.app`: `run_arb` / `ARBRequest`, `run_compliance` / `ComplianceRequest`, result kinds `arb` and
+  `compliance`, project sections `arb_studies` and `compliance_studies`; registry entries for every new channel.
+- Reports: `reports/ulm019_roll_gradient_check.md`, `reports/ulm019_arb.md`, `reports/ulm019_compliance.md`;
+  `reports/ulm019_vehicle.md` regenerated. Studies `studies/ulm019_arb.yaml`, `studies/ulm019_compliance.yaml` (every
+  value an assumption). Tests `test_roll_gradient_check.py`, `test_arb.py`, `test_compliance.py`,
+  `test_arb_compliance_app.py`. Deviations D42–D46. `docs/build_notes_arb_compliance.md`,
+  `docs/arb_compliance_format.md`.
+
 ## 0.6.0 (2026-11-09): vehicle (full-vehicle kinematics) and the GUI application layer
 
 - **[output definition]** new driver `ground_contact` (`suspkin.solver.constraints.GroundContact`, `build_corner(hp,

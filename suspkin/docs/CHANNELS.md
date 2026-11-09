@@ -312,6 +312,35 @@ In a vehicle run a corner channel is emitted as `FL.<name>` (FR, RL, RR) and an 
 | `arb.target_rear_Nm_per_deg` | N·m/deg | - | per option | rear bar target at the wheels | s05 |
 | `arb.spring_front_N_per_mm` | N/mm | - | per option | front spring rate of the option | s05 |
 | `arb.spring_rear_N_per_mm` | N/mm | - | per option | rear spring rate of the option | s05 |
+| `compliance.steer_fy_inboard_deg_per_kN` | deg/kN | body | + toe-in | compliance steer under 1 kN lateral force inboard at the contact point, wheel-centre height held | s09 |
+| `compliance.camber_fy_inboard_deg_per_kN` | deg/kN | body | + camber top out | compliance camber under 1 kN lateral force inboard at the contact point | s09 |
+| `compliance.wc_fy_inboard_x_mm_per_kN` | mm/kN | body | + along +x | wheel-centre deflection x under 1 kN lateral force inboard at the contact point | s09 |
+| `compliance.wc_fy_inboard_y_mm_per_kN` | mm/kN | body | + along +y | wheel-centre deflection y under 1 kN lateral force inboard at the contact point | s09 |
+| `compliance.wc_fy_inboard_z_mm_per_kN` | mm/kN | body | + along +z | wheel-centre deflection z under 1 kN lateral force inboard at the contact point | s09 |
+| `compliance.share_fy_inboard_deg` | deg per unit load | - | as the compliance steer | share of each elastic element in the compliance steer under 1 kN lateral force inboard at the contact point (unit-load theorem) [axle, element] | s09 |
+| `compliance.steer_fx_braking_deg_per_kN` | deg/kN | body | + toe-in | compliance steer under 1 kN braking force at the contact point (outboard brake), wheel-centre height held | s09 |
+| `compliance.camber_fx_braking_deg_per_kN` | deg/kN | body | + camber top out | compliance camber under 1 kN braking force at the contact point (outboard brake) | s09 |
+| `compliance.wc_fx_braking_x_mm_per_kN` | mm/kN | body | + along +x | wheel-centre deflection x under 1 kN braking force at the contact point (outboard brake) | s09 |
+| `compliance.wc_fx_braking_y_mm_per_kN` | mm/kN | body | + along +y | wheel-centre deflection y under 1 kN braking force at the contact point (outboard brake) | s09 |
+| `compliance.wc_fx_braking_z_mm_per_kN` | mm/kN | body | + along +z | wheel-centre deflection z under 1 kN braking force at the contact point (outboard brake) | s09 |
+| `compliance.share_fx_braking_deg` | deg per unit load | - | as the compliance steer | share of each elastic element in the compliance steer under 1 kN braking force at the contact point (outboard brake) (unit-load theorem) [axle, element] | s09 |
+| `compliance.steer_mz_deg_per_Nm` | deg/(N·m) | body | + toe-in | compliance steer under 1 N·m aligning moment, wheel-centre height held | s09 |
+| `compliance.camber_mz_deg_per_Nm` | deg/(N·m) | body | + camber top out | compliance camber under 1 N·m aligning moment | s09 |
+| `compliance.wc_mz_x_mm_per_Nm` | mm/(N·m) | body | + along +x | wheel-centre deflection x under 1 N·m aligning moment | s09 |
+| `compliance.wc_mz_y_mm_per_Nm` | mm/(N·m) | body | + along +y | wheel-centre deflection y under 1 N·m aligning moment | s09 |
+| `compliance.wc_mz_z_mm_per_Nm` | mm/(N·m) | body | + along +z | wheel-centre deflection z under 1 N·m aligning moment | s09 |
+| `compliance.share_mz_deg` | deg per unit load | - | as the compliance steer | share of each elastic element in the compliance steer under 1 N·m aligning moment (unit-load theorem) [axle, element] | s09 |
+| `compliance.required_fy_inboard_factor_alone` | - | - | ≤ 1 meets the target | factor by which each element alone must be stiffened to keep its share under the target (fy_inboard) [axle, element] | s09 |
+| `compliance.required_fy_inboard_rate_N_per_mm` | N/mm | - | positive | current rate of each element [axle, element] | s09 |
+| `compliance.required_fy_inboard_rate_alone_N_per_mm` | N/mm | - | positive | rate each element needs alone for the target (fy_inboard) [axle, element] | s09 |
+| `compliance.required_fx_braking_factor_alone` | - | - | ≤ 1 meets the target | factor by which each element alone must be stiffened to keep its share under the target (fx_braking) [axle, element] | s09 |
+| `compliance.required_fx_braking_rate_N_per_mm` | N/mm | - | positive | current rate of each element [axle, element] | s09 |
+| `compliance.required_fx_braking_rate_alone_N_per_mm` | N/mm | - | positive | rate each element needs alone for the target (fx_braking) [axle, element] | s09 |
+| `compliance.lateral_stiffness_patch_N_per_mm` | N/mm | - | positive | lateral stiffness at the contact point, wheel-centre height held | s09 |
+| `compliance.curve_toe_kinematic_deg` | deg | body | s01 signs | rigid kinematic toe (+ toe-in) [axle, case corner, bump] | s09 |
+| `compliance.curve_toe_total_deg` | deg | body | s01 signs | toe with the case load on the compliant corner [axle, case corner, bump] | s09 |
+| `compliance.curve_camber_kinematic_deg` | deg | body | s01 signs | rigid kinematic camber (+ top out) [axle, case corner, bump] | s09 |
+| `compliance.curve_camber_total_deg` | deg | body | s01 signs | camber with the case load on the compliant corner [axle, case corner, bump] | s09 |
 | `clearance.min_mm` | mm | body | - overlap | minimum signed clearance over all pairs per grid point | D27 |
 | `clearance.*` | mm | body | - overlap | signed clearance of one pair over bump × rack | D27 |
 | `clearance.pair_min_mm` | mm | body | - overlap | minimum clearance of each pair over the grid | D27 |
@@ -345,4 +374,4 @@ In a vehicle run a corner channel is emitted as `FL.<name>` (FR, RL, RR) and an 
 | `design.kkt_residual` | - | - | magnitude | independent KKT residual | s08 |
 | `design.n_evaluations` | - | - | count | model evaluations | s08 |
 
-316 channels.
+345 channels.

@@ -1,0 +1,31 @@
+# ULM019 compliance study (suspkin.compliance/1). EVERY stiffness below is an ASSUMED, FS-typical value stated for
+# this study (no measured data for ULM019); edit and re-run `python scripts/ulm019_compliance_study.py`.
+# Frame: the axle files' reference frame (ISO 8855, mm). K&C convention: the wheel-centre height is held, so the
+# coefficients are the elastic part at a fixed bump; the main spring carries its rate from the Setup sheet.
+schema: suspkin.compliance/1
+axles:
+  front: ../data/ulm019_front.yaml
+  rear: ../data/ulm019_rear.yaml
+cases: ulm019_loads.yaml           # load cases for the kinematic + compliant curves (impact cases skipped)
+hold: wheel_centre_z
+target_steer_deg_per_kN: 0.1       # design guide: compliance steer under lateral force below 0.1 deg/kN
+bump_mm: [-20, -10, 0, 10, 20, 30]
+elements:
+  links:                           # axial EA/L, 4130 steel E = 205 GPa
+    default: {od_mm: 15.88, wall_mm: 0.89}          # 5/8 in x 0.035 in wishbone legs
+    tie_rod: {od_mm: 12.70, wall_mm: 1.65}          # 1/2 in x 0.065 in
+    toe_link: {od_mm: 12.70, wall_mm: 1.65}
+    pushrod: {od_mm: 15.88, wall_mm: 1.24}          # 5/8 in x 0.049 in
+  rod_ends: {radial_N_per_mm: 30000, axial_N_per_mm: 5000}         # 3/8 in PTFE-lined rod ends (tie rod, pushrod)
+  inboard_bearings: {radial_N_per_mm: 40000, axial_N_per_mm: 10000} # wishbone inboard spherical bearings
+  ball_joints: {radial_N_per_mm: 50000, axial_N_per_mm: 10000}      # spherical bearings in the upright (LBJ, UBJ)
+  brackets: {default: 10000}       # chassis tabs on the space frame, isotropic N/mm (local tube-wall flexibility)
+  rack: 10000                      # rack housing mounts + column, along the rack (front)
+  upright: rigid                   # extension points: body stiffness of the upright, rocker, arm brackets
+  rocker: rigid
+  arm_brackets: rigid
+  assumptions:
+    - "all stiffnesses are assumed FS-typical values, not ULM019 measurements"
+    - "brackets 10 kN/mm isotropic at every chassis pickup (wishbones, tie-rod / toe-link inner, rocker bearings, damper top)"
+    - "rod ends 30 kN/mm radial (5 kN/mm axial); inboard bearings 40 / 10 kN/mm; ball joints 50 / 10 kN/mm"
+    - "rack support 10 kN/mm along the rack; upright, rocker and arm brackets rigid"
