@@ -150,7 +150,7 @@ At the 1.6 g cornering load of the outer (right) wheels, the linearised solution
 
 ## Reading the numbers
 
-- Under lateral force the front toes in by 0.095 °/kN (compliance understeer on the outer wheel) and the rear by 0.027 °/kN; both are inside 0.1 °/kN with these assumed stiffnesses. The largest single share is 'bracket LR' at the front and 'bracket TRI' at the rear: the **chassis brackets** dominate, then the rack support (front, opposing) and the ball joints and links.
+- Under lateral force the front toes in by 0.095 °/kN (compliance oversteer: the outer wheel steers into the turn) and the rear toes in by 0.027 °/kN (compliance understeer); both are inside 0.1 °/kN with these assumed stiffnesses. The largest single share is 'bracket LR' at the front and 'bracket TRI' at the rear: the **chassis brackets** dominate, then the rack support (front, opposing) and the ball joints and links.
 - Braking toes the front out by 0.218 °/kN and the rear by 0.128 °/kN: the braking case is the one that exceeds 0.1 °/kN, and its ranking (above) shows which pickups to stiffen.
 - Under braking the front shares are led by bracket LF (-0.100), rack support (-0.089), bracket LR (+0.087) °/kN; no single element exceeds the target alone (largest factor 1.00), so the braking target needs the whole front load path about 2.2 × stiffer, or a geometry that cancels the shares (the front bracket LF and LR shares have opposite signs).
 - Everything scales with the assumed bracket and joint rates: measure one corner on a rig (Fy and Fx at the patch, wheel centre held) and set the elements to match before trusting the absolute values.

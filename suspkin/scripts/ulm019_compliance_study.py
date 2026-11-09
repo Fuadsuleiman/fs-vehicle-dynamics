@@ -12,7 +12,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from suspkin.compliance.corner import CompliantCorner  # noqa: E402
-from suspkin.compliance.study import UNIT_LOADS, load_compliance_study, run_compliance_study  # noqa: E402
+from suspkin.compliance.study import (UNIT_LOADS, lateral_steer_effect, load_compliance_study,  # noqa: E402
+                                      run_compliance_study)
 
 OUT = ROOT / "reports" / "ulm019_compliance.md"
 STUDY = ROOT / "studies" / "ulm019_compliance.yaml"
@@ -154,9 +155,14 @@ def main(out_path: Path | None = None) -> str:
     fr_, rr_ = res["front"], res["rear"]
     top_f = next(iter(fr_.ranking["fy_inboard"]))
     top_r = next(iter(rr_.ranking["fy_inboard"]))
-    w(f"- Under lateral force the front toes in by {f(fr_.coefficients['steer_fy_inboard_deg_per_kN'], 3)} °/kN "
-      f"(compliance understeer on the outer wheel) and the rear by {f(rr_.coefficients['steer_fy_inboard_deg_per_kN'], 3)} "
-      f"°/kN; both are inside {st.target:g} °/kN with these assumed stiffnesses. The largest single share is "
+    sf, sr = (r.coefficients["steer_fy_inboard_deg_per_kN"] for r in (fr_, rr_))
+
+    def toes(x: float) -> str:
+        return f"toes {'in' if x >= 0 else 'out'} by {f(abs(x), 3)} °/kN"
+    w(f"- Under lateral force the front {toes(sf)} (compliance {lateral_steer_effect('front', sf)}: the outer "
+      f"wheel steers {'into' if sf >= 0 else 'out of'} the turn) and the rear {toes(sr)} (compliance "
+      f"{lateral_steer_effect('rear', sr)}); both are {'inside' if max(abs(sf), abs(sr)) <= st.target else 'not all inside'} "
+      f"{st.target:g} °/kN with these assumed stiffnesses. The largest single share is "
       f"'{top_f}' at the front and '{top_r}' at the rear: the **chassis brackets** dominate, then the rack support "
       "(front, opposing) and the ball joints and links.")
     w(f"- Braking toes the front out by {f(-fr_.coefficients['steer_fx_braking_deg_per_kN'], 3)} °/kN and the rear by "

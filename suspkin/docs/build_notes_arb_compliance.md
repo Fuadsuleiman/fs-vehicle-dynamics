@@ -114,7 +114,8 @@ Formats: `docs/arb_compliance_format.md`.
   43.6 %, 0.70 °/g, bar 46.3 N·m/° (19.9 mm). Within 0.011 °/g and 1.5 LLTD points of the team's model on the same
   options. Drop links up to 1.2 kN (rear 1500, cornering). `reports/ulm019_arb.md`.
 - **Compliance (assumed FS-typical stiffnesses).** Compliance steer under Fy: front +0.095, rear +0.027 °/kN (toe-in,
-  inside 0.1 °/kN); camber +0.064 / +0.092 °/kN; braking −0.218 / −0.128 °/kN (toe-out; exceeds 0.1 °/kN at the
+  inside 0.1 °/kN; the outer wheels steer into the turn, so compliance oversteer at the front and understeer at the
+  rear, review arb-compliance #2); camber +0.064 / +0.092 °/kN; braking −0.218 / −0.128 °/kN (toe-out; exceeds 0.1 °/kN at the
   front); lateral stiffness at the patch 3379 / 2044 N/mm. The chassis brackets dominate: front LR (0.049 °/kN) then
   the rack support (−0.030, opposing) and LF; rear the toe-link inner bracket (0.026). `reports/ulm019_compliance.md`.
 

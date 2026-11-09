@@ -35,3 +35,24 @@ def test_unknown_compliance_axle_is_an_input_error_naming_it(project):
         res = run_compliance(project, ComplianceRequest("c", axles=axles, curves=False))
         assert res.overall_status == "INPUT_ERROR", axles
         assert "axle" in res.message and not res.outputs
+
+
+# ------------------------------------------------- review #2: front toe-in under Fy was called compliance understeer
+
+def test_lateral_compliance_steer_sense():
+    """Fy inboard = the outer wheel's cornering force; toe-in of the outer wheel steers it into the turn: oversteer
+    at the front, understeer at the rear (and the reverse for toe-out)."""
+    from suspkin.compliance.study import lateral_steer_effect
+    assert lateral_steer_effect("front", 0.095) == "oversteer"
+    assert lateral_steer_effect("front", -0.05) == "understeer"
+    assert lateral_steer_effect("rear", 0.027) == "understeer"
+    assert lateral_steer_effect("rear", -0.02) == "oversteer"
+    assert lateral_steer_effect("front", 0.0) == "neutral"
+
+
+def test_compliance_report_names_the_front_toe_in_as_oversteer():
+    """The committed report said '(compliance understeer on the outer wheel)' for the front's +0.095 °/kN toe-in."""
+    with open(os.path.join(ROOT, "reports", "ulm019_compliance.md")) as fh:
+        text = fh.read()
+    line = next(ln for ln in text.splitlines() if ln.startswith("- Under lateral force"))
+    assert "front toes in" in line and "compliance oversteer" in line and "understeer on the outer wheel" not in line

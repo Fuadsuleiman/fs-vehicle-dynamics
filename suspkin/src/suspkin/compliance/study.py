@@ -39,6 +39,25 @@ UNIT_LOADS = {"fy_inboard": PatchLoad((0.0, -1000.0, 0.0)),
               "mz": PatchLoad((0.0, 0.0, 0.0), (0.0, 0.0, 1000.0))}
 
 
+def lateral_steer_effect(axle: str, steer_fy_inboard_deg_per_kN: float) -> str:
+    """Handling sense of the lateral-force compliance steer of an axle: 'understeer', 'oversteer' or 'neutral'.
+
+    "Fy inboard" is the outer wheel's cornering force (toward the turn centre). Toe-in (+, s01) of the outer wheel
+    turns its heading toward the car centreline, i.e. toward the inside of the turn, so the wheel steers INTO the
+    turn (on the inner wheel the outboard force gives toe-out, again into the turn). Front wheels steering into the
+    turn add to the driver's steer: compliance oversteer; rear wheels steering into the turn follow the front:
+    compliance understeer (the usual lateral-force compliance-steer sense: front wheels steering out of the turn
+    is understeer)."""
+    if not math.isfinite(steer_fy_inboard_deg_per_kN) or steer_fy_inboard_deg_per_kN == 0.0:
+        return "neutral"
+    into_turn = steer_fy_inboard_deg_per_kN > 0.0
+    if axle == "front":
+        return "oversteer" if into_turn else "understeer"
+    if axle == "rear":
+        return "understeer" if into_turn else "oversteer"
+    raise ValueError(f"axle must be front or rear, got {axle!r}")
+
+
 @dataclass
 class ComplianceStudy:
     path: Path
@@ -273,4 +292,5 @@ def compliance_run_arrays(res: Mapping[str, AxleCompliance]) -> dict[str, Any]:
 
 
 __all__ = ["AxleCompliance", "ComplianceStudy", "SCHEMA", "UNIT_LOADS", "axle_compliance", "combined_curves",
+           "lateral_steer_effect",
            "compliance_run_arrays", "load_compliance_study", "run_compliance_study"]
