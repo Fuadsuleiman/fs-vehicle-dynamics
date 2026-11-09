@@ -188,7 +188,20 @@ def validate_project(doc: Any, base_dir: Path, source: str = "<project>", check_
     rd = doc.get("results_dir", "runs")
     if not isinstance(rd, str) or not rd:
         issues.append("results_dir must be a folder name")
+    elif Path(rd).is_absolute() or not _inside(base_dir, rd):
+        issues.append(f"results_dir '{rd}' must be a folder inside the project folder (a relative path "
+                      "without '..' leaving it): run records are never written outside the project")
     return issues
+
+
+def _inside(base_dir: Path, rel: str) -> bool:
+    """True when ``base_dir / rel`` resolves inside ``base_dir`` (results-store path rule)."""
+    b = Path(base_dir).resolve()
+    try:
+        (b / rel).resolve().relative_to(b)
+    except ValueError:
+        return False
+    return True
 
 
 def project_from_dict(doc: Any, base_dir: str | Path = ".", source: str = "<project>", path: Path | None = None,

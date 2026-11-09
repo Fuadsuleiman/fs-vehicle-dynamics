@@ -157,6 +157,13 @@ def _hashable_inputs(r: RunResult) -> dict[str, Any]:
             "files": {k: v.get("sha256") if isinstance(v, dict) else v for k, v in i.get("files", {}).items()}}
 
 
+def _safe(part: str) -> str:
+    """A file-name component: letters, digits, '-' and '_' only (a loaded record's id, kind or time stamp
+    cannot carry a path separator or '..' into the results folder)."""
+    import re
+    return re.sub(r"[^A-Za-z0-9_-]", "_", str(part)) or "_"
+
+
 class ResultsStore:
     """Run records of a project folder (``Project.results_dir``), or of any folder."""
 
@@ -164,11 +171,14 @@ class ResultsStore:
         self.folder = Path(where.results_dir if isinstance(where, Project) else where)
 
     def save(self, result: RunResult) -> Path:
-        """Write one run record (strict JSON); returns its path. An existing record with the same id is kept
-        unless it is the same run."""
+        """Write one run record (strict JSON) as ``<results_dir>/<created>_<kind>_<run_id>.json`` (an existing
+        file of the same run is overwritten); returns its path. Name components are sanitised, so the record
+        always lands inside the results folder."""
         self.folder.mkdir(parents=True, exist_ok=True)
-        stamp = result.created.replace(":", "").replace("-", "").replace(".", "")
-        p = self.folder / f"{stamp}_{result.kind}_{result.run_id}.json"
+        stamp = _safe(result.created.replace(":", "").replace("-", "").replace(".", ""))
+        p = self.folder / f"{stamp}_{_safe(result.kind)}_{_safe(result.run_id)}.json"
+        if p.resolve().parent != self.folder.resolve():          # never write outside the results folder
+            raise ValueError(f"run record name {p.name!r} leaves the results folder")
         p.write_text(json.dumps(result.to_dict(), allow_nan=False))
         return p
 
