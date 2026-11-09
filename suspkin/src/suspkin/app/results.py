@@ -125,9 +125,26 @@ def canonical_json(x: Any) -> str:
     return json.dumps(encode(x), sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 
+def _numeric_normal(x: Any) -> Any:
+    """Numbers in one form for hashing: an int and the equal float, and −0.0 and 0.0, hash alike (a GUI spin box
+    may send 0 or 0.0 for the same request)."""
+    if isinstance(x, bool) or x is None or isinstance(x, str):
+        return x
+    if isinstance(x, (int, float)):
+        f = float(x)
+        return 0.0 if f == 0.0 else f
+    if isinstance(x, Mapping):
+        return {k: _numeric_normal(v) for k, v in x.items()}
+    if isinstance(x, list):
+        return [_numeric_normal(v) for v in x]
+    return x
+
+
 def inputs_hash(inputs: Mapping[str, Any]) -> str:
-    """SHA-256 of the canonical JSON of the inputs (request, referenced file contents' hashes, project id)."""
-    return hashlib.sha256(canonical_json(inputs).encode()).hexdigest()
+    """SHA-256 of the canonical JSON of the inputs (request, referenced file contents' hashes, project id):
+    keys sorted, floats by repr, ints and equal floats (and ±0.0) treated as the same number."""
+    return hashlib.sha256(json.dumps(_numeric_normal(encode(inputs)), sort_keys=True, separators=(",", ":"),
+                                     allow_nan=False).encode()).hexdigest()
 
 
 def file_sha256(path: str | Path) -> str:

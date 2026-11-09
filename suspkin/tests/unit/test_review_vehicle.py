@@ -57,3 +57,15 @@ def test_cli_never_raises_on_bad_values(tmp_path, capsys):
     (folder / "runs" / "list.json").write_text('[1, 2]')
     assert main(["project", "list", pf]) == 0
     assert "input error" in capsys.readouterr().out
+
+
+# ------------------------------------------------------------------------ review #3: inputs hash and number forms
+
+def test_inputs_hash_ignores_int_float_and_signed_zero_forms():
+    from suspkin.app.results import inputs_hash
+    a = {"kind": "vehicle_motion", "request": {"axes": {"roll": [0, 1, 2], "rack": [-0.0]}, "gradients": True}}
+    b = {"request": {"gradients": True, "axes": {"rack": [0.0], "roll": [0.0, 1.0, 2.0]}}, "kind": "vehicle_motion"}
+    assert inputs_hash(a) == inputs_hash(b)
+    c = {"kind": "vehicle_motion", "request": {"axes": {"roll": [0, 1, 2.5], "rack": [0.0]}, "gradients": True}}
+    assert inputs_hash(c) != inputs_hash(a)
+    assert inputs_hash({"x": True}) != inputs_hash({"x": 1})
