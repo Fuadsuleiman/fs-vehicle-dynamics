@@ -482,7 +482,8 @@ def _clearance_constraints(e: Mapping[str, Any], hp: CornerHardpoints, drivers: 
         key = f"clearance:{nm}"
         outputs[key] = clearance_output(env, nm)
         for tk in grid:
-            q = Quantity(f"clearance {nm} @ {travel_label(tk)}", [(tk, key)], None, "mm", ramp=bool(e.get("ramp", False)))
+            q = Quantity(f"clearance {nm} @ {travel_label(tk)}", [(tk, key)], None, "mm",
+                         ramp=bool(e.get("ramp", False)))
             out.append(OutputConstraint(q, lo, None, float(e.get("scale", 1.0)), str(e.get("name", q.name))))
     return out
 
