@@ -102,3 +102,13 @@ def test_loads_cli_never_crashes_on_a_bad_case_file(tmp_path, extra):
     p.write_text(yaml.safe_dump(doc))
     with contextlib.redirect_stdout(io.StringIO()):
         assert main(["loads", ULM_F, "--cases", str(p), "--out", str(tmp_path / "o.csv")]) == 1
+
+
+# ------------------------------------------------------------------------------------------- review #4
+def test_failed_result_is_strict_json():
+    m = build_corner(load_hardpoints(ULM_F).corners["FL"])
+    r = corner_loads(m, np.full(m.system.n, np.nan), PatchLoad())
+    assert r.status is Status.INPUT_OUT_OF_RANGE
+    d = r.to_dict()
+    s = json.dumps(d, allow_nan=False)
+    assert json.loads(s) == d and d["cond"] is None

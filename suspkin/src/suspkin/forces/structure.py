@@ -450,11 +450,22 @@ class JointForce:
     force_cad_N: Arr
 
 
+def _num(x: Any) -> float | None:
+    """A finite float, or None for NaN / inf (strict JSON has no NaN; a GUI's JSON.parse rejects it)."""
+    f = float(x)
+    return f if math.isfinite(f) else None
+
+
 def _jsonable(v: Any) -> Any:
+    """Plain-JSON value: arrays as lists, numpy scalars as Python numbers, Status as its string, NaN/inf as None."""
     if isinstance(v, np.ndarray):
-        return [float(x) for x in v]
+        return [_jsonable(x) for x in v.tolist()]
+    if isinstance(v, (bool, np.bool_)):
+        return bool(v)
+    if isinstance(v, (np.integer,)):
+        return int(v)
     if isinstance(v, (np.floating, float)):
-        return float(v)
+        return _num(v)
     if isinstance(v, Status):
         return v.value
     if isinstance(v, dict):
@@ -521,7 +532,7 @@ class CornerLoads:
         raise KeyError(point)
 
     def to_dict(self) -> dict[str, Any]:
-        """Plain-JSON dictionary of the result (arrays as lists, status as its string)."""
+        """Plain-JSON dictionary of the result (arrays as lists, status as its string, NaN/inf as None)."""
         d = asdict(self)
         return _jsonable(d)
 

@@ -185,7 +185,7 @@ def _loads(a: argparse.Namespace) -> int:
     run, meta = run_loads_file(a.file, a.cases, a.idealisation)
     Path(a.out).write_text(loads_csv(run, a.envelope_rows, meta))
     if a.json:
-        Path(a.json).write_text(json.dumps(run.to_dict()))
+        Path(a.json).write_text(json.dumps(run.to_dict(), allow_nan=False))
     print(f"{len(run.results)} solved, {len(run.failed)} failed -> {a.out}")
     for r in run.failed:
         print(f"failed: {r.case} {r.corner} bump {r.bump_mm:g} rack {r.rack_mm:g}: {r.loads.status.value} "
