@@ -60,7 +60,8 @@ def test_reference_inputs_equal_the_team_csvs():
 
 def test_team_suspension_roll_equals_suspkin(rgc):
     """The team model's own suspension roll (mean φ_s) is 0.3956 °/g, suspkin's suspension gradient 0.3956 °/g:
-    the 2× is not in the suspension."""
+    the 2× is not in the suspension. The near-equality is partly a coincidence of different inputs (review #7);
+    these values are pinned only as regression values, not as an equivalence."""
     tm = rgc.team_model(rgc.team_inputs())
     rs, _ = rgc.suspkin_inputs()
     team_susp = 0.5 * (tm.suspension_roll_front_deg_per_g + tm.suspension_roll_rear_deg_per_g)

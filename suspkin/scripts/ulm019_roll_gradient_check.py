@@ -134,9 +134,12 @@ def main(out_path: Path | None = None) -> str:
     w(f"**They measure different things, and both are computed correctly for what they are.** suspkin's "
       f"{rs.roll_gradient_deg_per_g:.2f} °/g was the **suspension** roll gradient (body relative to the wheel centres, "
       f"rigid tyres). The team's {ref['RollGrad_degpg']:.2f} °/g is the **body roll relative to the ground**, with the "
-      f"tyres ({ti['kt']:g} N/mm each) deflecting under the whole lateral load transfer. The team's own model gives "
-      f"{team_susp:.3f} °/g for the suspension part (mean of its front and rear φ_s), which matches suspkin's "
-      f"{rs.roll_gradient_deg_per_g:.3f}.")
+      f"tyres ({ti['kt']:g} N/mm each) deflecting under the whole lateral load transfer. The suspension parts are the "
+      f"same size in both tools: the team's model gives {team_susp:.3f} °/g (mean of its front and rear φ_s) and suspkin "
+      f"{rs.roll_gradient_deg_per_g:.3f} °/g. The near-exact agreement is partly a coincidence, because the inputs "
+      f"differ: the team model uses spring roll stiffness of 843/653 N·m/° and h₂ = 200.9 mm, against suspkin's "
+      f"889/680 N·m/° and 208.1 mm. With rigid tyres, the team model gives 0.398 °/g (no pendulum term) or 0.401 °/g "
+      f"(with it), per the phase review's re-implementation (docs/review_arb_compliance.md #7). The conclusion stands: the 2× is not in the suspension.")
     w("")
     w(f"The factor of about 2 is the **tyre vertical stiffness in series**. The tyres' roll stiffness ½ k_t T² is "
       f"{ti['Kt'][0] * NM_PER_DEG:.0f} / {ti['Kt'][1] * NM_PER_DEG:.0f} N·m/° (front / rear). That is the same order as "

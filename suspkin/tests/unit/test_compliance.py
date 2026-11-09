@@ -87,7 +87,10 @@ def test_knapczyk_m3_approximate_and_table3_screws():
     for i in (2, 3, 4):
         assert tk[i] == pytest.approx(rk[i], rel=0.05)
     for i in (0, 1, 5):
-        assert abs(tk[i] - rk[i]) < 2.5e-4
+        # The rod-1 bush rate k^A1 is unpublished, so these small components can only be checked for sign and
+        # order of magnitude (review #9): same sign, and within a factor of 2.5 of the published value.
+        assert np.sign(tk[i]) == np.sign(rk[i])
+        assert 0.4 < tk[i] / rk[i] < 2.5
     for i in (0, 2, 4):
         assert ta[i] == pytest.approx(ra[i], rel=0.06)
     for i in (1, 3, 5):
