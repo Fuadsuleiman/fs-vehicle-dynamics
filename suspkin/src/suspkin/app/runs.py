@@ -17,7 +17,7 @@ from typing import Any, Callable, Mapping, Sequence
 import numpy as np
 
 from suspkin.app.project import Project
-from suspkin.app.results import (RUN_CANCELLED, RUN_FAILED, RUN_INPUT_ERROR, RUN_OK, RUN_PARTIAL,
+from suspkin.app.results import (ARBRunResult, ComplianceRunResult, RUN_CANCELLED, RUN_FAILED, RUN_INPUT_ERROR, RUN_OK, RUN_PARTIAL,
                                  ClearanceRunResult, DesignRunResult, LoadsResult, Reporter, RunCancelled, RunResult,
                                  SweepRunResult, Timer, ToleranceResult, VehicleMotionResult, file_sha256,
                                  inputs_hash)
@@ -31,7 +31,9 @@ def _input_errors() -> tuple[type[BaseException], ...]:
     from suspkin.forces.cases import LoadCaseError
     from suspkin.model.hardpoints import HardpointError
     from suspkin.vehicle.model import VehicleError
-    return (ProjectError, EnvelopeError, DesignInputError, LoadCaseError, HardpointError, VehicleError, KeyError,
+    from suspkin.arb.model import ARBError
+    from suspkin.compliance.model import ComplianceError
+    return (ARBError, ComplianceError, ProjectError, EnvelopeError, DesignInputError, LoadCaseError, HardpointError, VehicleError, KeyError,
             ValueError, OSError)
 
 
@@ -105,6 +107,28 @@ class ClearanceRequest:
     envelope: str | None = None
     bump: tuple[float, float, float] | None = None
     steer: tuple[float, float, float] | None = None
+    label: str = ""
+
+
+@dataclass(frozen=True)
+class ARBRequest:
+    """Anti-roll bar study (``suspkin.arb.study``) of a named ``arb_studies`` file: ``options`` (None = all) by name;
+    ``loads`` adds the drop-link forces of the study's load cases."""
+
+    study: str = ""
+    options: Sequence[str] | None = None
+    loads: bool = True
+    label: str = ""
+
+
+@dataclass(frozen=True)
+class ComplianceRequest:
+    """Compliance study (``suspkin.compliance``) of a named ``compliance_studies`` file: ``axles`` (None = the
+    file's), ``curves`` adds the kinematic + compliant curves of the load cases."""
+
+    study: str = ""
+    axles: Sequence[str] | None = None
+    curves: bool = True
     label: str = ""
 
 
@@ -260,7 +284,8 @@ def run_vehicle_motion(project: Project, request: VehicleMotionRequest, progress
                 "mass_kg", "cg_height_mm", "front_weight_fraction", "unsprung_mass_front_kg", "unsprung_mass_rear_kg")})
             rates = {ax: project.vehicle[f"spring_rate_{ax}"] for ax in ("front", "rear")
                      if f"spring_rate_{ax}" in project.vehicle}
-            rs = roll_stiffness(vm, cases_vehicle, rates or None)
+            tyre = project.vehicle.get("tyre_vertical_stiffness_N_per_mm")       # project override (review #6)
+            rs = roll_stiffness(vm, cases_vehicle, rates or None, tyre_rate=None if tyre is None else float(tyre))
             for k, v in rs.to_dict().items():
                 if isinstance(v, float):
                     res.outputs[k] = np.array(v)
@@ -497,10 +522,83 @@ def run_clearance(project: Project, request: ClearanceRequest, progress: Any = N
     return _run(ClearanceRunResult, project, request, extra, body, progress, cancel)  # type: ignore[return-value]
 
 
+def run_arb(project: Project, request: ARBRequest, progress: Any = None, cancel: Any = None) -> ARBRunResult:
+    """ARB study: one entry per option (dims ['option'], labels option names); per axle ``arb.<axle>_<quantity>``
+    and the vehicle roll numbers ``arb.<quantity>`` (registry, docs/CHANNELS.md). Placards per option."""
+    from suspkin.arb.study import load_arb_study, run_arb_study
+
+    def body(res: RunResult, rep: Reporter, tm: Timer) -> None:
+        st = load_arb_study(_named(project, "arb_studies", request.study))
+        tm.lap("build_s")
+        rows = run_arb_study(st, list(request.options) if request.options is not None else None, loads=request.loads,
+                             progress=rep.sub(0.0, 0.95).hook)
+        tm.lap("solve_s")
+        n = len(rows)
+        cols: dict[str, list[float]] = {}
+
+        def put(k: str, i: int, v: Any) -> None:
+            cols.setdefault(k, [math.nan] * n)[i] = float(v)
+        for i, r in enumerate(rows):
+            for k in ("target_front_Nm_per_deg", "target_rear_Nm_per_deg", "spring_front_N_per_mm",
+                      "spring_rear_N_per_mm"):
+                put(f"arb.{k}", i, getattr(r, k))
+            for ax, d in r.axle.items():
+                for k, v in d.items():
+                    put(f"arb.{ax}_{k}", i, v)
+                put(f"arb.{ax}_drop_link_max_abs_N", i, r.drop_link.get(f"{ax}_max_abs_N", math.nan))
+            for k, v in r.roll.items():
+                put(f"arb.{k}", i, v)
+        res.outputs = {k: np.array(v, float) for k, v in cols.items()}
+        res.dims = {k: ["option"] for k in res.outputs}
+        res.axes = {"option": list(range(n))}
+        res.labels = {"option": [r.name for r in rows]}
+        res.status = [Status.OK.value if not r.drop_link.get("failed_solves") else Status.SUBROUTINE_FAILED.value
+                      for r in rows]
+        res.placards = ["; ".join(r.placards) for r in rows]
+        res.meta = {"study": str(st.path), "sources": [r.source for r in rows],
+                    "drop_link_cases": [{k: v for k, v in r.drop_link.items() if k.endswith("_case")} for r in rows],
+                    "assumptions": {ax: list(b.assumptions) for ax, b in st.bars.items()},
+                    "conventions": "bar options at the wheels (axle roll stiffness the bar adds, N·m/deg); bar "
+                                   "stiffness at the bar end to end; R_A one-sided deg/mm (left template)"}
+        res.overall_status = _overall(res.status)
+    try:
+        extra = {"arb_study": _named(project, "arb_studies", request.study)}
+    except KeyError:
+        extra = {}
+    return _run(ARBRunResult, project, request, extra, body, progress, cancel)  # type: ignore
+
+
+def run_compliance(project: Project, request: ComplianceRequest, progress: Any = None,
+                   cancel: Any = None) -> ComplianceRunResult:
+    """Compliance study (``suspkin.compliance.study``): per axle the compliance coefficients, the per-element
+    ranking and the required stiffness (dims ['axle'] or ['axle', 'element']), and the kinematic + compliant curves
+    of each load case (dims ['axle', 'case', 'bump'])."""
+    from suspkin.compliance.study import compliance_run_arrays, load_compliance_study, run_compliance_study
+
+    def body(res: RunResult, rep: Reporter, tm: Timer) -> None:
+        st = load_compliance_study(_named(project, "compliance_studies", request.study))
+        tm.lap("build_s")
+        out = run_compliance_study(st, list(request.axles) if request.axles is not None else None,
+                                   curves=request.curves, progress=rep.sub(0.0, 0.95).hook)
+        tm.lap("solve_s")
+        arr = compliance_run_arrays(out)
+        res.outputs, res.dims, res.axes, res.labels = arr["outputs"], arr["dims"], arr["axes"], arr["labels"]
+        res.status, res.placards = arr["status"], arr["placards"]
+        res.meta = arr["meta"]
+        res.overall_status = _overall(res.status)
+    try:
+        extra = {"compliance_study": _named(project, "compliance_studies", request.study)}
+    except KeyError:
+        extra = {}
+    return _run(ComplianceRunResult, project, request, extra, body, progress, cancel)  # type: ignore
+
+
 RUNNERS: dict[str, tuple[Callable[..., RunResult], type]] = {
     "sweep": (run_sweep, SweepRequest), "vehicle_motion": (run_vehicle_motion, VehicleMotionRequest),
     "loads": (run_loads, LoadsRequest), "design": (run_design, DesignRequest),
-    "tolerance": (run_tolerance, ToleranceRequest), "clearance": (run_clearance, ClearanceRequest)}
+    "tolerance": (run_tolerance, ToleranceRequest), "clearance": (run_clearance, ClearanceRequest),
+    "arb": (run_arb, ARBRequest), "compliance": (run_compliance, ComplianceRequest)}
 __all__ = ["SweepRequest", "VehicleMotionRequest", "LoadsRequest", "DesignRequest", "ToleranceRequest",
            "ClearanceRequest", "run_sweep", "run_vehicle_motion", "run_loads", "run_design", "run_tolerance",
-           "run_clearance", "project_vehicle", "RUNNERS", "RUN_OK"]
+           "run_clearance", "project_vehicle", "RUNNERS", "RUN_OK", "ARBRequest", "ComplianceRequest", "run_arb",
+           "run_compliance"]

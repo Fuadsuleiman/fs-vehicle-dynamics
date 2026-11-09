@@ -88,10 +88,17 @@ class Axle:
     wheel_centre_height_mm: float
     kappa_design: float
     hardpoint_file: HardpointFile | None = None
+    arb: Any = None                         # suspkin.arb.ARBSpec (axle file frame) or None
+    arb_roll_stiffness_Nmm_per_rad: float = 0.0
 
 
-def axle_from_file(hf: HardpointFile, spring_rate: float | None = None) -> Axle:
-    """Axle data from a hardpoint file (both corners of a symmetric axle, or a single left corner)."""
+_FROM_FILE = object()
+
+
+def axle_from_file(hf: HardpointFile, spring_rate: float | None = None, arb: Any = _FROM_FILE) -> Axle:
+    """Axle data from a hardpoint file (both corners of a symmetric axle, or a single left corner). ``arb``: an
+    ``suspkin.arb.ARBSpec`` in the file's frame, None for no bar, default the file's own ARB rows; its roll
+    stiffness K_bar R_A² T² (s05) is added to ``roll_stiffness_Nmm_per_rad`` (springs + ARB)."""
     left = [c for c in hf.corners.values() if c.side == "left"] or list(hf.corners.values())
     model = build_corner(left[0])
     k = spring_rate if spring_rate is not None else hf.vehicle_value("spring_rate_N_per_mm")
@@ -102,10 +109,18 @@ def axle_from_file(hf: HardpointFile, spring_rate: float | None = None) -> Axle:
     hr = heave_roll_centre(model, pose=pose)
     T = float(hr.track_contact_mm)
     kw = (k or math.nan) * mo.motion_ratio ** 2
+    if arb is _FROM_FILE:
+        from suspkin.arb.model import arb_from_file
+        arb = arb_from_file(hf)
+    k_arb = 0.0
+    if arb is not None:
+        from suspkin.arb.kinematics import corner_arb_outputs
+        ra = corner_arb_outputs(arb, model, pose)["arb_rate_deg_per_mm"] * math.pi / 180.0
+        k_arb = arb.stiffness.k_Nmm_per_rad * ra * ra * T * T
     return Axle(hf.axle or "front", model, CadFrame.from_file(hf), {cid: c.side for cid, c in hf.corners.items()},
                 T, float(hr.krc.z) if hr.krc is not None else math.nan, mo.motion_ratio, float(k or math.nan), kw,
-                0.5 * kw * T * T, float(model.system.state(pose.q).pt("WC")[2]),
-                design_condition(model), hf)
+                0.5 * kw * T * T + k_arb, float(model.system.state(pose.q).pt("WC")[2]),
+                design_condition(model), hf, arb, k_arb)
 
 
 @dataclass
@@ -658,6 +673,8 @@ def run_cases(axles: Mapping[str, Axle], vehicle: Vehicle, cases: Sequence[LoadC
                     if (b, rk) != (0.0, 0.0) or case.pose == "deflected" or case.bump_mm is not None:
                         jobs.append((case, t, "envelope", b, rk))
     poses: dict[tuple[str, float, float], Pose] = {}
+    arb_case = _arb_case_poses(axles, tl_all := {case.name: tyre_loads(vehicle, case, corners) for case in cases},
+                               cases, vehicle)
 
     def tcfg(axle: str) -> TransmissionConfig:
         if isinstance(transmission, TransmissionConfig):
@@ -676,7 +693,12 @@ def run_cases(axles: Mapping[str, Axle], vehicle: Vehicle, cases: Sequence[LoadC
                                   vehicle.drive_reaction.get(t.axle, "outboard"))
         it = 0
         src = "envelope" if kind == "envelope" else ("explicit" if case.bump_mm is not None else case.pose)
-        if kind == "case" and case.pose == "deflected" and case.bump_mm is None:
+        ac = arb_case.get((case.name, t.axle))
+        if kind == "case" and case.pose == "deflected" and case.bump_mm is None and ac is not None:
+            pose, it, st = ac["poses"][t.side]
+            b = (float(a.model.system.state(pose.q).pt("WC")[2]) - a.model.design_driver_values["wheel_centre_z"]
+                 if pose is not None and pose.ok else math.nan)
+        elif kind == "case" and case.pose == "deflected" and case.bump_mm is None:
             pose, it, st = deflected_pose(a, t.load, t.side, t.static_load or PatchLoad((0.0, 0.0, t.static_fz_N)),
                                           rack, reaction=reaction)
             b = (float(a.model.system.state(pose.q).pt("WC")[2]) - a.model.design_driver_values["wheel_centre_z"]
@@ -691,9 +713,21 @@ def run_cases(axles: Mapping[str, Axle], vehicle: Vehicle, cases: Sequence[LoadC
             cl.status, cl.message = st, f"pose did not solve ({st.value})"
             failed.append(CaseResult(case.name, t.corner, t.axle, t.side, b, rack, src, t, cl, it))
             continue
+        pls = []
+        if a.arb is not None:                            # drop-link force from the bar twist (suspkin.arb.loads)
+            from suspkin.arb.loads import drop_link_point_load
+            other = "right" if t.side == "left" else "left"
+            th_o = ac["theta"][other] if ac is not None else 0.0
+            pl, _ = drop_link_point_load(a.arb, a.model, pose.q, th_o, t.side)
+            if pl is None:
+                cl = corner_loads(a.model, np.full(a.model.system.n, np.nan), t.load, side=t.side)
+                cl.status, cl.message = Status.TRAVEL_LIMIT, "the ARB drop link cannot assemble at this pose"
+                failed.append(CaseResult(case.name, t.corner, t.axle, t.side, b, rack, src, t, cl, it))
+                continue
+            pls.append(pl)
         cl = corner_loads(a.model, pose.q, t.load, side=t.side, reaction=reaction, cad=a.cad,
                           travel={"bump_mm": b, "rack_mm": rack}, kappa_design=a.kappa_design,
-                          idealisation=idealisation, transmission=tcfg(t.axle))
+                          idealisation=idealisation, transmission=tcfg(t.axle), point_loads=pls)
         cl.placards += [p.split(":")[0] for p in t.placards]
         cl.warnings += t.placards
         cr = CaseResult(case.name, t.corner, t.axle, t.side, b, rack, src, t, cl, it)
@@ -701,6 +735,46 @@ def run_cases(axles: Mapping[str, Axle], vehicle: Vehicle, cases: Sequence[LoadC
     envd = load_envelope(results)
     st = Status.OK if not failed else Status.SUBROUTINE_FAILED
     return LoadsRun(vehicle, list(cases), results, envd, failed, st)
+
+
+def _arb_case_poses(axles: Mapping[str, Axle], tl_all: Mapping[str, Mapping[str, CornerTyreLoad]],
+                    cases: Sequence[LoadCase], vehicle: Vehicle) -> dict[tuple[str, str], dict[str, Any]]:
+    """For every case and every axle with an anti-roll bar: both corners' case poses solved together
+    (``arb.loads.deflected_axle_poses``) for a deflected case, else the ride/explicit pose, and each side's lever
+    angle there (rad, template). A corner the case does not load keeps its static load."""
+    from suspkin.arb.kinematics import lever_state
+    from suspkin.arb.loads import deflected_axle_poses
+    out: dict[tuple[str, str], dict[str, Any]] = {}
+    for case in cases:
+        tl = tl_all[case.name]
+        for an, a in axles.items():
+            if a.arb is None:
+                continue
+            by_side = {sd: cid for cid, sd in a.corners.items()}
+            if set(by_side) != {"left", "right"}:
+                continue
+            loads: dict[str, tuple[PatchLoad, PatchLoad]] = {}
+            for sd, cid in by_side.items():
+                t = tl.get(cid)
+                mu_ = vehicle.unsprung_mass_front_kg if an == "front" else vehicle.unsprung_mass_rear_kg
+                stat_fz = 0.5 * vehicle.mass_kg * G * (vehicle.front_weight_fraction if an == "front"
+                                                       else 1 - vehicle.front_weight_fraction)
+                static = PatchLoad((0.0, 0.0, stat_fz), body_force=(0.0, 0.0, -mu_ * G))
+                loads[sd] = (t.load, t.static_load or static) if t is not None else (static, static)
+            rack = case.rack_mm if "rack_travel" in a.model.drivers else 0.0
+            reaction = TorqueReaction(vehicle.brake_reaction.get(an, "outboard"),
+                                      vehicle.drive_reaction.get(an, "outboard"))
+            if case.pose == "deflected" and case.bump_mm is None:
+                poses = deflected_axle_poses(a, loads, rack, reaction)
+            else:
+                b = case.bump_mm if case.bump_mm is not None else 0.0
+                p = _pose_at(a.model, b, rack, None)
+                poses = {"left": (p, 0, p.status), "right": (p, 0, p.status)}
+            theta = {}
+            for sd, (p, _, st) in poses.items():
+                theta[sd] = lever_state(a.arb, a.model, p.q).theta if p is not None and p.ok else 0.0
+            out[(case.name, an)] = {"poses": poses, "theta": theta}
+    return out
 
 
 def load_envelope(results: Sequence[CaseResult]) -> dict[str, dict[str, EnvelopeEntry]]:

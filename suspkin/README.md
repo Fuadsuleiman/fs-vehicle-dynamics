@@ -44,20 +44,34 @@ What it covers (phases 1a, 1b, 2, 3, forces and vehicle):
   placards, per-corner outputs in the body and ground frames, the kinematic RC of the rolled car (homogeneous
   intersection, parallel lines and asymmetry handled), Gerrard's combined RC, roll-centre migration and the roll
   axis, roll steer and roll camber, track and wheelbase change, the pitch centre and anti %, full-axle Ackermann in
-  combined roll and steer, steering-wheel angle, the roll-stiffness split and roll gradient. ULM019:
-  `reports/ulm019_vehicle.md`;
+  combined roll and steer, steering-wheel angle, the roll-stiffness split and the roll gradients (suspension, and body
+  to ground with the tyres in series), the LLTD. ULM019: `reports/ulm019_vehicle.md`, and why the team's 0.83 °/g
+  and the suspension 0.40 °/g differ (the tyres): `reports/ulm019_roll_gradient_check.md`;
+- **anti-roll bars** (`suspkin.arb`): U-bar, T-bar and blade/lever bars on the spreadsheet's four ARB points (the
+  Simscape template's 4-point lever ARB), torsional stiffness from OD/ID/length/G or given, exact lever kinematics,
+  the ARB motion ratio one-sided and in roll, ARB wheel rate, roll stiffness per axle, the drop-link transmission
+  angle placard; wired into the vehicle (couples left and right in roll only; split and gradients) and the load cases
+  (drop-link loads, bar bearing, envelope, FEA CSV). ULM019 parametric study on an assumed geometry:
+  `reports/ulm019_arb.md`;
+- **compliance and elastokinematics** (`suspkin.compliance`): Knapczyk's twists, screws and Cartesian stiffness and
+  compliance (M1/M2/M3 reproduced from the published data), a compliant corner on the forces structure (links, rod
+  ends, spherical bearings, ball joints, chassis brackets, oriented bushes, rack, spring; upright/rocker stiffness as
+  an extension point), linear and nonlinear equilibrium under a contact-patch wrench, compliance steer and camber,
+  lateral stiffness, the deflection screw, a per-element ranking and the stiffness each element needs, kinematic +
+  compliant curves per load case. ULM019 with assumed FS-typical stiffnesses: `reports/ulm019_compliance.md`;
 - **the application layer for a GUI** (`suspkin.app`): a project file with schema versions and migrations, a
-  channel registry (`docs/CHANNELS.md`), run functions for sweeps, vehicle motion, loads, design, tolerance and
-  clearance returning JSON-round-trip results with an inputs hash, progress and cancellation, a results store with
+  channel registry (`docs/CHANNELS.md`), run functions for sweeps, vehicle motion, loads, design, tolerance,
+  clearance, ARB studies and compliance studies returning JSON-round-trip results with an inputs hash, progress and cancellation, a results store with
   run comparison, and `python -m suspkin project new|run|list|compare`.
 
 The hardpoint YAML is the single source of truth: the solver never reads CAD.
 
 `docs/build_notes_phase1a.md`, `docs/build_notes_phase1b.md`, `docs/build_notes_phase2.md` and
-`docs/build_notes_phase3.md`, `docs/build_notes_forces.md` and `docs/build_notes_vehicle.md` (with the GUI
-integration guide) describe the API and the remaining gaps; `docs/CHANNELS.md` lists every output channel;
+`docs/build_notes_phase3.md`, `docs/build_notes_forces.md`, `docs/build_notes_vehicle.md` (with the GUI
+integration guide) and `docs/build_notes_arb_compliance.md` describe the API and the remaining gaps; `docs/CHANNELS.md` lists every output channel;
 `docs/design_format.md` the design-problem and tolerance file formats, `docs/loads_format.md` the load-case file and
-the loads CSV, `docs/clearance_format.md` the clearance envelope, `docs/cad_link.md` the CAD link (and what
+the loads CSV, `docs/clearance_format.md` the clearance envelope, `docs/arb_compliance_format.md` the ARB, ARB-study and
+compliance-study files, `docs/cad_link.md` the CAD link (and what
 the team must provide to import the real ULM019 STEP files).
 
 ## Install
@@ -124,6 +138,10 @@ python -m suspkin project new car --front data/ulm019_front.yaml --rear data/ulm
 python -m suspkin project run car/project.yaml vehicle_motion --set axes.roll=0,1,2,3 --set axes.rack=-10,0,10
 python -m suspkin project list car/project.yaml
 python -m suspkin project compare car/project.yaml RUN_A RUN_B --out diff.md
+python -m suspkin arb studies/ulm019_arb.yaml --option "Front 300" --json arb.json   # bars sized to wheel targets
+python -m suspkin compliance studies/ulm019_compliance.yaml --axle front --no-curves  # compliance steer / camber
+python -m suspkin project run car/project.yaml vehicle_motion --roll-gradient --set load_cases=ulm019
+python -m suspkin project run car/project.yaml arb --set study=ulm019 --set "options=Front 300"  # after --arb-study ulm019=PATH
 ```
 
 ```python

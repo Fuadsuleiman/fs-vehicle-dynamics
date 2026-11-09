@@ -10,8 +10,13 @@
     python -m suspkin cad-export corner.yaml --out points.step [--csv points.csv]
     python -m suspkin export-tables corner.yaml --out dir/
     python -m suspkin loads corner.yaml --cases cases.yaml --out loads.csv [--envelope-rows] [--json run.json]
+    python -m suspkin arb study.yaml [--option NAME ...] [--no-loads] [--json run.json]
+    python -m suspkin compliance study.yaml [--axle front|rear ...] [--no-curves] [--json run.json]
     python -m suspkin project new DIR --front F.yaml --rear R.yaml [--name N] [--cases NAME=PATH ...]
+                                      [--arb-study NAME=PATH ...] [--compliance-study NAME=PATH ...]
     python -m suspkin project run project.yaml KIND [--request req.yaml] [--set key=value ...] [--label L]
+    python -m suspkin project run project.yaml vehicle_motion --roll-gradient [--set load_cases=NAME]
+    python -m suspkin project run project.yaml arb --set study=NAME [--set options=A,B] [--set loads=false]
     python -m suspkin project list project.yaml [--kind KIND]
     python -m suspkin project compare project.yaml RUN_A RUN_B [--out diff.md] [--tol T]
 
@@ -19,7 +24,8 @@ Exit codes: 0 success; 1 the input was rejected (hardpoint, import, problem or t
 printed); 2 the sweep ran but at least one point did not solve (the CSV marks those rows with their status), or
 the design run did not converge to a feasible design meeting every target (the status is printed and the best
 design found is still written), or a tolerance travel point did not solve, or the clearance check found a clash,
-a pair below its required clearance or an unsolved grid point, or a load case did not solve at some pose.
+a pair below its required clearance or an unsolved grid point, or a load case did not solve at some pose, or
+an ARB option's drop-link load case did not solve, or a compliance axle did not solve.
 ``project run`` exits 0 for OK, 2 for PARTIAL / FAILED / CANCELLED and 1 for INPUT_ERROR; the run record is saved
 in the project's results folder either way and its id printed.
 """
@@ -30,6 +36,19 @@ import sys
 from pathlib import Path
 
 from suspkin.model.hardpoints import HardpointError
+
+PROJECT_SECTION_FLAGS = (("load_cases", "--cases"), ("design_problems", "--design"),
+                         ("clearance_envelopes", "--envelope"), ("arb_studies", "--arb-study"),
+                         ("compliance_studies", "--compliance-study"))
+#: the roll-stiffness scalars that ``project run vehicle_motion --roll-gradient`` prints (label, key, format)
+ROLL_GRADIENT_LINES = (("roll stiffness front / rear (N·m/deg, suspension)", ("k_phi_front_Nmm_per_rad",
+                                                                              "k_phi_rear_Nmm_per_rad"), "nmdeg"),
+                       ("front share of roll stiffness (%)", ("front_share_pct",), ".1f"),
+                       ("roll gradient, suspension (deg/g, rigid tyres)", ("roll_gradient_suspension_deg_per_g",), ".3f"),
+                       ("roll gradient, s05 series form (deg/g)", ("roll_gradient_series_deg_per_g",), ".3f"),
+                       ("roll gradient, body to ground (deg/g, tyres)", ("roll_gradient_body_ground_deg_per_g",), ".3f"),
+                       ("LLTD front (%, rigid tyres / tyres)", ("lltd_front_pct", "lltd_front_tyres_pct"), ".1f"),
+                       ("stiffness margin K/(W_s h2)", ("stiffness_margin",), ".1f"))
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -110,6 +129,16 @@ def _parser() -> argparse.ArgumentParser:
                     help="wishbone / rocker mount split written for the pickups (s09; default truss)")
     lo.add_argument("--envelope-rows", action="store_true", help="also write every envelope pose")
     lo.add_argument("--json", help="also write the full run as JSON")
+    ab = sub.add_parser("arb", help="anti-roll bar study: bars sized to wheel targets, split, roll gradients (s05)")
+    ab.add_argument("study", help="ARB study YAML (schema suspkin.arbstudy/1)")
+    ab.add_argument("--option", action="append", metavar="NAME", help="run only this option (repeatable; default all)")
+    ab.add_argument("--no-loads", action="store_true", help="skip the drop-link loads of the study's load cases")
+    ab.add_argument("--json", help="also write every option's results as JSON")
+    co = sub.add_parser("compliance", help="compliance study: compliance steer / camber, ranking, curves (s09)")
+    co.add_argument("study", help="compliance study YAML (schema suspkin.compliance/1)")
+    co.add_argument("--axle", action="append", choices=("front", "rear"), help="this axle only (repeatable)")
+    co.add_argument("--no-curves", action="store_true", help="skip the kinematic + compliant curves of the load cases")
+    co.add_argument("--json", help="also write every axle's results as JSON")
     pr = sub.add_parser("project", help="project file, runs, results store (the GUI application layer)")
     ps = pr.add_subparsers(dest="pcmd", required=True)
     pn = ps.add_parser("new", help="create a project folder with project.yaml and runs/")
@@ -117,13 +146,16 @@ def _parser() -> argparse.ArgumentParser:
     pn.add_argument("--name", default="")
     pn.add_argument("--front", required=True, help="front axle hardpoint YAML")
     pn.add_argument("--rear", required=True, help="rear axle hardpoint YAML")
-    for sec, flag in (("load_cases", "--cases"), ("design_problems", "--design"),
-                      ("clearance_envelopes", "--envelope")):
+    for sec, flag in PROJECT_SECTION_FLAGS:
         pn.add_argument(flag, action="append", default=[], metavar="NAME=PATH", help=f"add to {sec}")
     pn.add_argument("--tolerance", action="append", default=[], metavar="NAME=PATH[:AXLE]", help="add a tolerance spec")
     prn = ps.add_parser("run", help="run one kind and save the record")
     prn.add_argument("project")
-    prn.add_argument("kind", choices=("sweep", "vehicle_motion", "loads", "design", "tolerance", "clearance"))
+    prn.add_argument("kind", choices=("sweep", "vehicle_motion", "loads", "design", "tolerance", "clearance", "arb",
+                                      "compliance"))
+    prn.add_argument("--roll-gradient", action="store_true",
+                     help="vehicle_motion: add the roll-stiffness split and the labelled roll gradients (suspension, "
+                          "s05 series, body to ground with tyres) and print them")
     prn.add_argument("--request", help="YAML/JSON mapping of request fields")
     prn.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
                      help="request field (a,b,c = list; axes.roll=0,1,2 for a mapping entry)")
@@ -373,15 +405,103 @@ def _request(kind: str, a: argparse.Namespace):  # noqa: ANN202
             d[key] = v
     if a.label:
         d["label"] = a.label
+    if getattr(a, "roll_gradient", False):
+        d["roll_stiffness"] = True
     unknown = set(d) - fields
     if unknown:
         raise ValueError(f"unknown request field(s) {sorted(unknown)} for {kind} (fields: {sorted(fields)})")
     for k in ("bump", "steer"):
         if isinstance(d.get(k), list):
             d[k] = tuple(d[k])
-    if kind == "loads" and "axles" in d and isinstance(d["axles"], str):
-        d["axles"] = [d["axles"]]
+    for k in ("axles", "options"):          # one name on the command line is a one-element list, not its letters
+        if k in d and isinstance(d[k], (str, int, float)):
+            d[k] = [str(d[k])]
     return cls(**d)
+
+
+def _print_roll_gradient(v: dict) -> None:
+    import math
+    nmdeg = 1e-3 * math.pi / 180.0
+    for label, keys, fmt in ROLL_GRADIENT_LINES:
+        if not all(k in v for k in keys):
+            continue
+        vals = [v[k] * nmdeg if fmt == "nmdeg" else v[k] for k in keys]
+        print(f"{label}: " + " / ".join(f"{x:.1f}" if fmt == "nmdeg" else f"{x:{fmt}}" for x in vals))
+
+
+def _arb(a: argparse.Namespace) -> int:
+    import json
+    import math
+
+    from suspkin.arb.study import load_arb_study, run_arb_study
+
+    st = load_arb_study(a.study)
+    rows = run_arb_study(st, a.option, loads=not a.no_loads)
+    if a.json:
+        from suspkin.forces.structure import _jsonable
+        Path(a.json).write_text(json.dumps(_jsonable([r.to_dict() for r in rows]), allow_nan=False, default=str))
+
+    def g(x: float, n: int = 1) -> str:
+        return "-" if x is None or not math.isfinite(x) else f"{x:.{n}f}"
+    print("option | bar F/R at wheels (N·m/deg) | K_phi F/R (N·m/deg) | split F (%) | grad susp / body-ground "
+          "(deg/g) | LLTD F (%) | bar (N·m/deg at the bar, solid mm)")
+    bad = 0
+    for r in rows:
+        bars = []
+        for ax, d in r.axle.items():
+            if math.isfinite(d.get("solid_od_mm", math.nan)):
+                bars.append(f"{ax} {g(d['k_bar_Nm_per_deg'], 2)}, {g(d['solid_od_mm'])} mm")
+        ro = r.roll
+        print(f"{r.name} | {g(r.target_front_Nm_per_deg, 0)} / {g(r.target_rear_Nm_per_deg, 0)} | "
+              f"{g(ro['k_phi_front_Nm_per_deg'], 0)} / {g(ro['k_phi_rear_Nm_per_deg'], 0)} | "
+              f"{g(ro['front_share_pct'])} | {g(ro['roll_gradient_suspension_deg_per_g'], 3)} / "
+              f"{g(ro['roll_gradient_body_ground_deg_per_g'], 3)} | {g(ro['lltd_front_tyres_pct'])} | "
+              f"{'; '.join(bars) or 'no bar'}")
+        for p in r.placards:
+            print(f"  placard: {p}")
+        if r.drop_link.get("failed_solves"):
+            bad += 1
+            print(f"  {int(r.drop_link['failed_solves'])} load-case solve(s) failed")
+    if a.json:
+        print(f"json -> {a.json}")
+    return 2 if bad else 0
+
+
+def _compliance(a: argparse.Namespace) -> int:
+    import json
+    import math
+
+    from suspkin.compliance.study import lateral_steer_effect, load_compliance_study, run_compliance_study
+
+    st = load_compliance_study(a.study)
+    res = run_compliance_study(st, a.axle, curves=not a.no_curves)
+    if a.json:
+        from suspkin.forces.structure import _jsonable
+        Path(a.json).write_text(json.dumps(_jsonable({k: r.to_dict() for k, r in res.items()}), allow_nan=False,
+                                           default=str))
+    rows = (("steer_fy_inboard_deg_per_kN", "compliance steer, Fy inboard (deg/kN, + toe-in)", 4),
+            ("camber_fy_inboard_deg_per_kN", "compliance camber, Fy inboard (deg/kN, + top out)", 4),
+            ("steer_fx_braking_deg_per_kN", "compliance steer, braking Fx (deg/kN)", 4),
+            ("camber_fx_braking_deg_per_kN", "compliance camber, braking Fx (deg/kN)", 4),
+            ("steer_mz_deg_per_Nm", "compliance steer, Mz (deg/(N·m))", 5),
+            ("lateral_stiffness_patch_N_per_mm", "lateral stiffness at the contact point (N/mm)", 0))
+    for ax, r in res.items():
+        print(f"{ax}: status {r.status}")
+        for k, lab, n in rows:
+            v = r.coefficients.get(k, math.nan)
+            print(f"  {lab}: {v:.{n}f}")
+        sf = r.coefficients.get("steer_fy_inboard_deg_per_kN", math.nan)
+        print(f"  lateral-force compliance {lateral_steer_effect(ax, sf)}; target |steer| <= {st.target:g} deg/kN: "
+              + ", ".join(f"{ld} {'meets' if abs(r.coefficients[f'steer_{ld}_deg_per_kN']) <= st.target else 'exceeds'}"
+                          for ld in ("fy_inboard", "fx_braking")))
+        top = next(iter(r.ranking.get("fy_inboard", {}).items()), None)
+        if top:
+            print(f"  largest share under Fy: {top[0]} ({top[1]:+.4f} deg/kN)")
+        for p in r.placards:
+            print(f"  placard: {p}")
+    if a.json:
+        print(f"json -> {a.json}")
+    return 0 if all(r.status == "OK" for r in res.values()) else 2
 
 
 def _project(a: argparse.Namespace) -> int:
@@ -389,9 +509,11 @@ def _project(a: argparse.Namespace) -> int:
     from suspkin.app.runs import RUNNERS
     if a.pcmd == "new":
         secs: dict = {}
-        for sec, items in (("load_cases", a.cases), ("design_problems", a.design), ("clearance_envelopes", a.envelope)):
-            for it in items:
+        for sec, flag in PROJECT_SECTION_FLAGS:
+            for it in getattr(a, flag.lstrip("-").replace("-", "_")):
                 k, _, v = it.partition("=")
+                if not k or not v:
+                    raise ValueError(f"{flag} {it!r}: expected NAME=PATH")
                 secs.setdefault(sec, {})[k] = v
         for it in a.tolerance:
             k, _, v = it.partition("=")
@@ -404,12 +526,18 @@ def _project(a: argparse.Namespace) -> int:
     store = ResultsStore(proj)
     if a.pcmd == "run":
         fn = RUNNERS[a.kind][0]
+        if a.roll_gradient and a.kind != "vehicle_motion":
+            raise ValueError("--roll-gradient applies to the vehicle_motion run only")
         res = fn(proj, _request(a.kind, a))
         path = store.save(res)
         print(f"{res.run_id} {res.kind} {res.overall_status} {len(res.outputs)} channels "
               f"{res.timings.get('total_s', 0.0):.1f} s -> {path}")
         if res.message:
             print(res.message)
+        if a.roll_gradient and "roll_gradient_suspension_deg_per_g" in res.outputs:
+            _print_roll_gradient({k: float(v) for k, v in res.outputs.items() if getattr(v, "ndim", 1) == 0})
+            for w in res.meta.get("roll_stiffness", {}).get("warnings", []):
+                print(f"warning: {w}")
         return {"OK": 0, "INPUT_ERROR": 1}.get(res.overall_status, 2)
     if a.pcmd == "list":
         print("run_id        kind            status      created                      label")
@@ -434,7 +562,8 @@ def main(argv: list[str] | None = None) -> int:
     a = _parser().parse_args(argv)
     cmds = {"sweep": _sweep, "import-xlsx": _import, "design": _design, "tolerance": _tolerance,
             "clearance": _clearance, "cad-import": _cad_import, "cad-export": _cad_export,
-            "export-tables": _export_tables, "loads": _loads, "project": _project}
+            "export-tables": _export_tables, "loads": _loads, "arb": _arb, "compliance": _compliance,
+            "project": _project}
     from suspkin.app.project import ProjectError
     try:
         return cmds[a.cmd](a)

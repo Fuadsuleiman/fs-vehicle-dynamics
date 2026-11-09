@@ -1,0 +1,26 @@
+# Inputs of the team's steady-state roll model (Team/ulm019_roll_model.m, version 2, as called by
+# Team/ulm019_roll_baseline.m and Team/ulm019_vehicle_params.m), re-derived by hand from the team's own sources
+# (read-only) for the roll-gradient check (reports/ulm019_roll_gradient_check.md). SI units as in the MATLAB.
+schema: suspkin.reference/1
+source: >
+  Team/ulm019_build_vehicle.m sections 2, 9 and 12 (mass, CG, unsprung CG, tracks, tyre rate from the Setup sheet);
+  Team/Results/ULM019/knc_front_template_metrics.csv and knc_rear_template_metrics.csv ("Roll Stiffness",
+  N*m/deg, +/-2 deg roll, wheel centre; the MATLAB doubles it: "springs only, axle");
+  Team/Results/ULM019/roll_baseline_today.csv (RCfront_mm, RCrear_mm from ulm019_indep_kinematics).
+inputs:
+  mass_kg: 380.0                     # Setup: total mass with driver
+  corner_weights_kg: [85.9, 86.2, 104.1, 103.8]
+  unsprung_kg: [19.5, 19.5]
+  cg_height_m: 0.25                  # Setup: CG height above ground (the team's K&C ground)
+  wheelbase_m: 1.5498                # x0F - x0R (F01, R01)
+  loaded_radius_m: [0.2255, 0.2234]  # Setup: loaded tyre radius front / rear
+  wc_cad_up_m: [0.2179, 0.2181]      # F01 Y and R01 Y (= R03 Y -17.05 + 235.15) along the CAD up axis
+  track_cp_m: [1.20934, 1.15510]     # 2 * F03 y, 2 * R03 y
+  roll_stiffness_knc_Nm_per_deg: [421.487824643616, 326.653497471302]   # knc_*_template_metrics.csv
+  rc_height_m: [0.0269256846551562, 0.0783473863731237]                 # roll_baseline_today.csv
+  tyre_rate_N_per_mm: 88.37          # Setup: tyre vertical stiffness
+expected:                            # Team/Results/ULM019/roll_baseline_today.csv and arb_decision_table.csv
+  KrollF_Nmdeg: 482.410988594654
+  KrollR_Nmdeg: 399.593228117703
+  RollGrad_degpg: 0.828525038976813
+  FrontLT_pct: 49.1698997460303

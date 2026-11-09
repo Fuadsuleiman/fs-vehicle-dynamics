@@ -152,6 +152,22 @@ class VehicleModel:
     hardpoint_files: dict[str, HardpointFile] = field(default_factory=dict)
     offsets: dict[str, Arr] = field(default_factory=dict)
     name: str = ""
+    #: anti-roll bars by axle ('front' | 'rear'), left-template points in this vehicle's body frame (suspkin.arb)
+    arbs: dict[str, Any] = field(default_factory=dict)
+
+    def with_arb(self, axle: str, spec: Any, shift: bool = True) -> "VehicleModel":
+        """A copy of the vehicle with ``spec`` (``suspkin.arb.ARBSpec`` in the axle file's reference frame, or None to
+        remove) on ``axle``; the spec is translated by the axle's offset into the body frame when ``shift``. The ARB adds
+        no constraint: the corners and their solutions are shared with this vehicle."""
+        from dataclasses import replace as _replace
+        if axle not in ("front", "rear"):
+            raise VehicleError(f"unknown axle '{axle}' (front | rear)")
+        arbs = dict(self.arbs)
+        if spec is None:
+            arbs.pop(axle, None)
+        else:
+            arbs[axle] = spec.shifted(self.offsets.get(axle, np.zeros(3))) if shift else spec
+        return _replace(self, arbs=arbs)
 
     # --------------------------------------------------------------- geometry
     def axle_corners(self, axle: str) -> tuple[str, str]:
@@ -298,7 +314,7 @@ def build_vehicle(front: HardpointFile | str | Path | Mapping[str, Any],
                   rear: HardpointFile | str | Path | Mapping[str, Any],
                   offsets: Mapping[str, Sequence[float]] | None = None, c_factor: float | None = None,
                   ref_point: Sequence[float] | None = None, tyre: Any = None, name: str = "",
-                  ground_fit: bool = True) -> VehicleModel:
+                  ground_fit: bool = True, arbs: Mapping[str, Any] | None = None) -> VehicleModel:
     """Build the four-corner vehicle from a front and a rear axle hardpoint file (path, dict or HardpointFile).
 
     Each file holds the left corner (its right partner is mirrored) or both corners. ``offsets`` {'front' |
@@ -308,6 +324,8 @@ def build_vehicle(front: HardpointFile | str | Path | Mapping[str, Any],
     (default: design ground, y = 0, mid-wheelbase). ``tyre`` is ``RigidTyre()`` (default) or ``LinearTyre``.
     ``ground_fit`` False keeps the design ground normal at the body e_z and puts each corner's static contact
     height in its ground level (no design pitch; for exact comparisons with the body-fixed corner outputs).
+    ``arbs`` {'front' | 'rear': ``suspkin.arb.ARBSpec`` in that axle file's reference frame}; by default each file's
+    own ARB rows (``suspkin.arb.arb_from_file``; blank rows = no ARB).
     Raises VehicleError / HardpointError for bad input (user-facing boundary).
     """
     fh, rh = _as_file(front), _as_file(rear)
@@ -331,6 +349,12 @@ def build_vehicle(front: HardpointFile | str | Path | Mapping[str, Any],
     vm.tyre = tyre or RigidTyre()
     vm.vehicle_data = {**dict(rh.vehicle), **dict(fh.vehicle)}
     vm.c_factor = c_factor if c_factor is not None else fh.vehicle_value("c_factor_mm_per_rev")
+    from suspkin.arb.model import arb_from_file
+    given = dict(arbs or {})
+    for axle, hf in (("front", fh), ("rear", rh)):
+        spec = given[axle] if axle in given else arb_from_file(hf)
+        if spec is not None:
+            vm.arbs[axle] = spec.shifted(offs[axle])
     _fit_ground(vm, ref_point, ground_fit)
     return vm
 
