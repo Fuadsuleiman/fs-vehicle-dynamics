@@ -175,8 +175,8 @@ def files() -> dict[str, dict]:
            "multilink_knapczyk_five_rod.yaml": knapczyk(), "multilink_blundell_4_10_two_arms.yaml": blundell_as_multilink(),
            "trailing_arm_dixon.yaml": trailing(), "semi_trailing_arm_dixon.yaml": semi_trailing()}
     out.update({f"{k}.yaml": v for k, v in dw_variants().items()})
-    from_tpl = four_link()
-    out["multilink_four_link.yaml"] = from_tpl
+    out["multilink_four_link.yaml"] = four_link()
+    out.update(dixon_axles())
     return out
 
 
@@ -189,6 +189,72 @@ def four_link() -> dict:
                        "rear", "RL", {"suspension": "multilink", "layout": "four_link",
                                       "steering": {"type": "fixed_toe_link"}, "damper": {"attach": "A1"}},
                        pts, 270.0)
+
+
+def _axle_doc(name: str, source: str, topology: dict, points: dict, note: str = "", symmetric: bool = True) -> dict:
+    doc = {"schema": "suspkin.axle/1", "name": name, "source": source, "axle": "rear", "conventions": CONV_MM,
+           "symmetric": symmetric, "topology": topology, "points": {k: _r(v) for k, v in points.items()},
+           "wheel": {"loaded_radius": 300.0}}
+    if note:
+        doc["provenance"] = {"note": note}
+    return doc
+
+
+_WHEELS = {"WC_L": [0.0, 680.0, 300.0], "SP_L": [0.0, 580.0, 300.0]}
+_SPRINGS = {"SS_L": [0.0, 450.0, 300.0], "SC_L": [0.0, 450.0, 600.0]}
+
+
+def dixon_axles() -> dict[str, dict]:
+    """Dixon §13.9–13.11 rigid axles 1 (four-link) and 2 (three-link + Panhard, asymmetric) (TC-DIX-11), in mm, with
+    wheel centres (0, ±680, 300), loaded radius 300 and assumed coil springs (for the load path) at y = ±450. Axle 2's
+    Panhard replaced by a Watt's linkage at the same height, and a Hotchkiss (leaf) axle, as further examples."""
+    B1 = {"P1": [600, 300, 250], "P2": [300, 200, 400], "P3": [300, -200, 400], "P4": [600, -300, 250]}
+    A1 = {"P5": [100, 500, 200], "P6": [50, 70, 400], "P7": [50, -70, 400], "P8": [100, -500, 200]}
+    B2 = {"P1": [600, 500, 250], "P2": [300, 0, 500], "P3": [-100, -400, 350], "P4": [600, -500, 250]}
+    A2 = {"P5": [100, 350, 200], "P6": [50, 0, 500], "P7": [-100, 400, 320], "P8": [100, -350, 200]}
+    springs = [{"name": "L", "axle": "SS_L", "chassis": "SC_L"}, {"name": "R", "axle": "SS_R", "chassis": "SC_R"}]
+    sp = {"SS_L": _SPRINGS["SS_L"], "SC_L": _SPRINGS["SC_L"], "SS_R": [0.0, -450.0, 300.0], "SC_R": [0.0, -450.0, 600.0]}
+    wh = {"WC_L": [0, 680, 300], "SP_L": [0, 580, 300], "WC_R": [0, -680, 300], "SP_R": [0, -580, 300]}
+    links = [{"type": "link", "name": n, "chassis": c, "axle": a} for n, c, a in
+             (("lower_left", "P1", "P5"), ("upper_left", "P2", "P6"), ("upper_right", "P3", "P7"),
+              ("lower_right", "P4", "P8"))]
+    a1 = _axle_doc("Dixon rigid axle 1: triangulated four-link (TC-DIX-11)", "Dixon (2009) §13.9-13.11, Tables 13.9.1",
+                   {"suspension": "solid_axle", "locators": links, "springs": springs}, {**B1, **A1, **wh, **sp},
+                   "Dixon's points in mm; springs assumed", symmetric=False)
+    links2 = [{"type": "link", "name": "lower_left", "chassis": "P1", "axle": "P5"},
+              {"type": "link", "name": "upper_centre", "chassis": "P2", "axle": "P6"},
+              {"type": "panhard", "name": "panhard", "chassis": "P3", "axle": "P7"},
+              {"type": "link", "name": "lower_right", "chassis": "P4", "axle": "P8"}]
+    a2 = _axle_doc("Dixon rigid axle 2: three-link + Panhard rod (TC-DIX-11)", "Dixon (2009) §13.9-13.11",
+                   {"suspension": "solid_axle", "locators": links2, "springs": springs}, {**B2, **A2, **wh, **sp},
+                   "Dixon's points in mm (P3-P7 the Panhard rod, asymmetric); springs assumed", symmetric=False)
+    watts_pts = {k: v for k, v in {**B2, **A2, **wh, **sp}.items() if k not in ("P3", "P7")}
+    watts_pts.update(WB=[-100, 0, 335], WE1=[-100, 0, 415], WE2=[-100, 0, 255], WC1=[-100, -400, 415],
+                     WC2=[-100, 400, 255])
+    links3 = [links2[0], links2[1], links2[3],
+              {"type": "watts", "name": "watts", "pivot": "WB", "pivot_axis": [1, 0, 0], "ends": ["WE1", "WE2"],
+               "chassis": ["WC1", "WC2"]}]
+    a3 = _axle_doc("Three-link + Watt's linkage (Dixon axle 2 with the Panhard replaced)", "Dixon axle 2 links; Watt's "
+                   "linkage assumed (pivot at the Panhard's centre-plane height)",
+                   {"suspension": "solid_axle", "locators": links3, "springs": springs}, watts_pts,
+                   "Watt's crank vertical, 80 mm arms, rods 400 mm to each side", symmetric=False)
+    eye, seat = np.array([700.0, 500.0, 330.0]), np.array([0.0, 500.0, 230.0])
+    piv = seat + 0.75 * (eye - seat)
+    leaf_pts = {"LE_L": piv, "LS_L": seat, **_WHEELS, **_SPRINGS}
+    leaf = _axle_doc("Hotchkiss (leaf-spring) axle, SAE three-link front-half equivalent", "leaf geometry assumed; "
+                     "equivalent link from the seat to 0.75 of the front half length (SAE three-link rule)",
+                     {"suspension": "solid_axle",
+                      "locators": [{"type": "leaf", "side": "left", "eye": "LE_L", "seat": "LS_L"},
+                                   {"type": "leaf", "side": "right", "eye": "LE_R", "seat": "LS_R"}],
+                      "springs": springs}, leaf_pts, "front eye (700, ±500, 330), axle seat (0, ±500, 230)")
+    tb = _axle_doc("Twist-beam axle (example)", "assumed geometry",
+                   {"suspension": "twist_beam", "bush_left": "B_L", "bush_right": "B_R", "shear_centre": "S",
+                    "springs": springs},
+                   {"B_L": [450.0, 550.0, 320.0], "S": [250.0, 0.0, 290.0], "WC_L": [0.0, 750.0, 300.0],
+                    "SP_L": [0.0, 650.0, 300.0], "SS_L": [-30.0, 560.0, 260.0], "SC_L": [-30.0, 560.0, 560.0]},
+                   "bushes 450 mm ahead of the wheel centres, shear centre 250 mm ahead on the centreline")
+    return {"solid_axle_dixon_four_link.yaml": a1, "solid_axle_dixon_panhard.yaml": a2,
+            "solid_axle_watts.yaml": a3, "solid_axle_hotchkiss_leaf.yaml": leaf, "twist_beam.yaml": tb}
 
 
 def main(argv: list[str] | None = None) -> int:

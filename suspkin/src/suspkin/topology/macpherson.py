@@ -27,9 +27,9 @@ import numpy as np
 from suspkin.model.hardpoints import CornerHardpoints, Issue, Topology
 from suspkin.solver.constraints import Parallel, cross_rows
 from suspkin.status import Status
-from suspkin.topology.base import (DAMPER_POINTS, STEER_POINTS, WHEEL_POINTS, CornerTopology, GrublerCount,
+from suspkin.topology.base import (STEER_POINTS, WHEEL_POINTS, CornerTopology, GrublerCount,
                                    check_axis_offset, check_lengths, damper_rows, distance, finish_corner, form_b,
-                                   parse_damper, parse_steering, revolute, steering_rows, wheel_setup)
+                                   parse_steering, revolute, steering_rows, wheel_setup)
 from suspkin.geometry.primitives import column_normalised_cond
 
 POINTS = {
