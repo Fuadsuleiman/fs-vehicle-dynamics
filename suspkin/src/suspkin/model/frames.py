@@ -19,9 +19,12 @@ FRAMES: dict[str, Arr] = {
     "BLUNDELL_BOOK": np.diag([-1.0, -1.0, 1.0]),
     # SAE J670e / Gillespie / Milliken (X forward, Y right, Z down): 180° about X
     "SAE": np.diag([1.0, -1.0, -1.0]),
-    # Creo CAD frame of the team car (BUILD.md): +Z forward, +Y up, +X car left -> x = Z, y = X, z = Y
-    "CREO_ULM019": np.array([[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]),
+    # a CAD frame with +Z forward, +Y up, +X to the car's left -> x = Z, y = X, z = Y (any other CAD convention:
+    # frame CAD_AXES with cad_axes {forward, up}, or suspkin.io.convert)
+    "Z_FORWARD_Y_UP": np.array([[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]),
 }
+#: legacy name of the Z_FORWARD_Y_UP frame, kept so existing files load (the ULM019 example adapter writes it)
+FRAMES["CREO_ULM019"] = FRAMES["Z_FORWARD_Y_UP"]
 
 #: Length scale to mm (s01: 1000 for m, 25.4 for in, 304.8 for ft).
 UNITS: dict[str, float] = {"mm": 1.0, "m": 1000.0, "in": 25.4, "ft": 304.8}

@@ -52,17 +52,14 @@ from suspkin.outputs.pose import Pose, solve_pose
 from suspkin.outputs.transmission import TransmissionConfig, transmission_config
 from suspkin.status import Status
 
+from suspkin.library import default as _library_default
+
 SCHEMA = "suspkin.loadcases/1"
 G = 9.81
 
 #: Tool defaults used when neither the cases file nor the Setup sheet gives a value (all stated in outputs).
-TOOL_DEFAULTS: dict[str, Any] = {
-    "mu": 1.7, "lateral_split": "proportional", "longitudinal_split": "proportional",
-    "brake_front_fraction": "ideal", "drive_front_fraction": 0.0,
-    "pneumatic_trail_mm": 0.0, "air_density_kg_m3": 1.2, "aero_balance_front": 0.5, "cla_m2": 0.0,
-    "brake_reaction": {"front": "outboard", "rear": "outboard"},
-    "drive_reaction": {"front": "outboard", "rear": "outboard"},
-}
+#: Read from the options library (suspkin/library/defaults.yaml ``load_cases``): nothing car-specific in the code.
+TOOL_DEFAULTS: dict[str, Any] = dict(_library_default("load_cases"))
 
 
 class LoadCaseError(ValueError):

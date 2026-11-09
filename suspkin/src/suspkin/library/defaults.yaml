@@ -1,0 +1,32 @@
+# Tool defaults (suspkin.library/1): every value the code uses when the user gives none. Nothing car-specific lives
+# in the source: change a default here (or in your own copy, SUSPKIN_LIBRARY=/path/to/dir) and the outputs state it.
+schema: suspkin.library/1
+library: defaults
+load_cases:                       # suspkin.forces.cases.TOOL_DEFAULTS
+  mu: 1.7
+  lateral_split: proportional
+  longitudinal_split: proportional
+  brake_front_fraction: ideal
+  drive_front_fraction: 0.0
+  pneumatic_trail_mm: 0.0
+  air_density_kg_m3: 1.2
+  aero_balance_front: 0.5
+  cla_m2: 0.0
+  brake_reaction: {front: outboard, rear: outboard}
+  drive_reaction: {front: outboard, rear: outboard}
+transmission:                     # suspkin.outputs.transmission placards (deg from toggle, D36)
+  warning_deg: 20.0
+  critical_deg: 10.0
+clearance:                        # suspkin.clearance.scene envelope defaults (all assumptions)
+  rim_preset: fs_13in             # rims.yaml
+  diameters_mm: {wishbone: 19.0, tie_rod: 16.0, toe_link: 16.0, pushrod: 16.0, pullrod: 16.0, damper: null}
+  rod_end: {diameter_mm: 22.0, points: [TRO, TRI, PO, PI]}
+compliance:                       # suspkin.compliance.model.CompliantSpec defaults (classes from bearings/brackets)
+  link_tube: {od_mm: 15.88, wall_mm: 0.89, E_MPa: 205000.0}     # 5/8 in x 0.035 in steel tube
+  rod_end: rod_end_steel
+  inboard_bearing: spherical_bearing
+  ball_joint: ball_joint_race
+  bracket: double_shear_tab
+  rack_N_per_mm: 10000.0
+arb:
+  material: spring_steel          # arb.yaml materials

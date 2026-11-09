@@ -45,6 +45,7 @@ from typing import Any, Mapping
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
+from suspkin.library import default as _library_default
 from suspkin.model.corner import CornerModel, driver_param
 from suspkin.solver.constraints import Distance
 from suspkin.solver.velocity import factorise
@@ -52,8 +53,8 @@ from suspkin.solver.velocity import factorise
 Arr = NDArray[np.float64]
 
 #: DEFAULT thresholds (deg from toggle). A proposal, like the s12 condition-number thresholds; revise from data.
-DEFAULT_WARNING_DEG = 20.0
-DEFAULT_CRITICAL_DEG = 10.0
+DEFAULT_WARNING_DEG = float(_library_default("transmission.warning_deg"))     # suspkin/library/defaults.yaml
+DEFAULT_CRITICAL_DEG = float(_library_default("transmission.critical_deg"))
 
 #: Placard codes.
 WARNING = "TRANSMISSION_WARNING"

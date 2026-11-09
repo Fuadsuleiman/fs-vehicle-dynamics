@@ -28,20 +28,21 @@ from numpy.typing import NDArray
 from suspkin.clearance.geometry import Box, Capsule, Mesh, Revolved, Sphere, read_stl
 from suspkin.model.corner import CornerModel
 
+from suspkin.library import default as _library_default, preset as _library_preset
+
 Arr = NDArray[np.float64]
 
 SCHEMA = "suspkin.envelope/1"
 
-#: ASSUMPTION: capsule diameters per link type (mm): wishbone tube 19, tie rod / toe link / push- and pullrod 16.
-DEFAULT_DIAMETERS: dict[str, float | None] = {"wishbone": 19.0, "tie_rod": 16.0, "toe_link": 16.0, "pushrod": 16.0,
-                                              "pullrod": 16.0, "damper": None}
-#: ASSUMPTION: rod-end body, a 22 mm sphere at each rod end.
-DEFAULT_ROD_END = {"diameter": 22.0, "points": ["TRO", "TRI", "PO", "PI"]}
-#: ASSUMPTION: 13 in rim (ULM019). Bead-seat diameter 13 in = 330.2 mm; inner radius under the bead seat 161 mm
-#: (about 4 mm wall), barrel inner radius 150 mm, 7 in (177.8 mm) between the bead seats, 12 mm flanges, 20 mm
-#: bead seats, 10 mm taper, rim centre plane through the wheel centre (offset 0). Replace with the rim drawing.
-DEFAULT_RIM = {"barrel_radius": 150.0, "flange_radius": 161.0, "width": 177.8, "flange_width": 12.0,
-               "bead_seat_width": 20.0, "taper": 10.0, "offset": 0.0}
+#: ASSUMPTIONS from the options library (suspkin/library/defaults.yaml ``clearance`` and rims.yaml): capsule
+#: diameters per link type (mm), the rod-end sphere, and the generic rim envelope named by ``clearance.rim_preset``
+#: (default: the generic 13 in FS envelope). Replace the rim with the drawing (``rim:`` in the envelope file).
+_CL = _library_default("clearance")
+DEFAULT_DIAMETERS: dict[str, float | None] = {k: (None if v is None else float(v))
+                                              for k, v in _CL["diameters_mm"].items()}
+DEFAULT_ROD_END = {"diameter": float(_CL["rod_end"]["diameter_mm"]), "points": list(_CL["rod_end"]["points"])}
+DEFAULT_RIM_PRESET = str(_CL["rim_preset"])
+DEFAULT_RIM = {k: float(v) for k, v in _library_preset("rims", DEFAULT_RIM_PRESET)["rim"].items()}
 
 #: Body of each point: which rigid body carries it (for adjacency rules).
 POINT_BODY = {"LF": "chassis", "LR": "chassis", "UF": "chassis", "UR": "chassis", "DC": "chassis", "RA1": "chassis",

@@ -72,7 +72,8 @@ def _parser() -> argparse.ArgumentParser:
     im.add_argument("path", help="FS_Car_Suspension_Input.xlsx")
     im.add_argument("--out-dir", default=str(Path(__file__).resolve().parents[2] / "data"),
                     help="output folder (default suspkin/data)")
-    im.add_argument("--stem", default="ulm019", help="file stem: <stem>_front.yaml, <stem>_rear.yaml")
+    im.add_argument("--stem", default=None, help="file stem: <stem>_front.yaml, <stem>_rear.yaml (default: the "
+                                                 "importer's own, suspkin.io.import_xlsx)")
     im.add_argument("--alignment", choices=("setup", "cad"), default="setup",
                     help="static camber/toe from the Setup sheet (default) or from the CAD spin-axis points")
     de = sub.add_parser("design", help="design hardpoints from target curves (s08)")
@@ -353,7 +354,7 @@ def _plot(t, png: str) -> None:  # noqa: ANN001
 def _import(a: argparse.Namespace) -> int:
     from suspkin.io.xlsx_import import import_xlsx
 
-    rep = import_xlsx(a.path, a.out_dir, stem=a.stem, alignment=a.alignment)
+    rep = import_xlsx(a.path, a.out_dir, alignment=a.alignment, **({"stem": a.stem} if a.stem else {}))
     for w in rep.warnings:
         print(f"warning: {w}")
     if not rep.ok:

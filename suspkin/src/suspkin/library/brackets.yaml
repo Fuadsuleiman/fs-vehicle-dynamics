@@ -1,0 +1,11 @@
+# Chassis bracket (pickup tab) stiffness classes (suspkin.library/1): isotropic N/mm at the pickup, in series with
+# the bearing. The compliance studies showed the brackets dominate compliance steer on a tube-frame car: measure them.
+schema: suspkin.library/1
+library: brackets
+presets:
+  single_shear_tab:   {label: "single-shear sheet tab on a tube", k_N_per_mm: 3000.0}
+  double_shear_tab:   {label: "double-shear welded tab pair on a node", k_N_per_mm: 10000.0}
+  gusseted_node:      {label: "gusseted double-shear bracket at a node", k_N_per_mm: 20000.0}
+  machined_block:     {label: "machined block / monocoque insert", k_N_per_mm: 40000.0}
+  subframe_rubber:    {label: "road-car subframe on rubber mounts (per pickup, effective)", k_N_per_mm: 2000.0}
+  rigid:              {label: "rigid (kinematic limit)", k_N_per_mm: .inf}

@@ -32,6 +32,8 @@ from typing import Any, Mapping
 import numpy as np
 from numpy.typing import NDArray
 
+from suspkin.library import default as _lib_default, preset as _lib_preset
+
 Arr = NDArray[np.float64]
 INF = math.inf
 SCHEMA = "suspkin.compliance/1"
@@ -47,7 +49,7 @@ class Tube:
 
     od_mm: float
     wall_mm: float
-    E_MPa: float = 205_000.0
+    E_MPa: float = float(_lib_default("compliance.link_tube.E_MPa"))
 
     @property
     def area_mm2(self) -> float:
@@ -76,20 +78,32 @@ class Bearing:
         return cr * (np.eye(3) - P) + ca * P
 
 
+def _default_tube() -> "Tube":
+    t = _lib_default("compliance.link_tube")
+    return Tube(float(t["od_mm"]), float(t["wall_mm"]), float(t["E_MPa"]))
+
+
+def _default_bearing(kind: str) -> "Bearing":
+    """A bearing class of the options library named by defaults.yaml ``compliance.<kind>`` (bearings.yaml)."""
+    b = _lib_preset("bearings", _lib_default(f"compliance.{kind}"))
+    return Bearing(float(b["radial_N_per_mm"]), float(b["axial_N_per_mm"]))
+
+
 @dataclass
 class CompliantSpec:
     """The compliant elements of one corner (module docstring). ``brackets`` maps a chassis point key (LF, LR, UF,
     UR, TRI, RA1, RA2, DC) to a 3 × 3 stiffness (N/mm); ``bushings`` a point key to a 3 × 3 stiffness in series."""
 
-    link_default: Tube | None = field(default_factory=lambda: Tube(15.88, 0.89))
+    link_default: Tube | None = field(default_factory=lambda: _default_tube())
     links: dict[str, Tube | float] = field(default_factory=dict)     # member name -> tube or rate (N/mm; inf rigid)
-    rod_end: Bearing | None = field(default_factory=lambda: Bearing(30_000.0, 5_000.0))
-    inboard_bearing: Bearing | None = field(default_factory=lambda: Bearing(40_000.0, 10_000.0))
-    ball_joint: Bearing | None = field(default_factory=lambda: Bearing(50_000.0, 10_000.0))
-    bracket_default: float = 10_000.0
+    rod_end: Bearing | None = field(default_factory=lambda: _default_bearing("rod_end"))
+    inboard_bearing: Bearing | None = field(default_factory=lambda: _default_bearing("inboard_bearing"))
+    ball_joint: Bearing | None = field(default_factory=lambda: _default_bearing("ball_joint"))
+    bracket_default: float = field(default_factory=lambda: float(_lib_preset(
+        "brackets", _lib_default("compliance.bracket"))["k_N_per_mm"]))
     brackets: dict[str, Arr] = field(default_factory=dict)
     bushings: dict[str, Arr] = field(default_factory=dict)
-    rack_N_per_mm: float = 10_000.0
+    rack_N_per_mm: float = field(default_factory=lambda: float(_lib_default("compliance.rack_N_per_mm")))
     spring_N_per_mm: float | None = None
     upright_N_per_mm: float = INF
     rocker_N_per_mm: float = INF
@@ -140,7 +154,7 @@ def _num(v: Any, name: str, allow_inf: bool = True) -> float:
 def _tube(d: Any, name: str) -> Tube | float:
     if isinstance(d, Mapping):
         return Tube(_num(d.get("od_mm"), f"{name}.od_mm", False), _num(d.get("wall_mm"), f"{name}.wall_mm", False),
-                    _num(d.get("E_MPa", 205_000.0), f"{name}.E_MPa", False))
+                    _num(d.get("E_MPa", _lib_default("compliance.link_tube.E_MPa")), f"{name}.E_MPa", False))
     return _num(d, name)
 
 

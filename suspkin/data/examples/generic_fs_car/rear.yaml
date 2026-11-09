@@ -1,0 +1,46 @@
+# Generic FS car, rear axle: the clean reference car of the setup checker (see front.yaml).
+schema: suspkin.hardpoints/1
+name: generic FS car rear
+axle: rear
+conventions: {frame: ISO8855, units: mm, origin: 'ground, centreline, front axle line'}
+corners:
+- id: RL
+  side: left
+  symmetric_partner: RR
+  topology:
+    suspension: double_wishbone
+    steering: {type: fixed_toe_link}
+    rod: {type: pushrod, attach: lower_wishbone}
+    damper: {attach: rocker}
+  points:
+    LF: [-1400.0, 240.0, 125.15]
+    LR: [-1700.0, 240.0, 119.15]
+    UF: [-1430.0, 290.0, 280.0]
+    UR: [-1670.0, 290.0, 285.0]
+    LBJ: [-1545.0, 570.0, 120.0]
+    UBJ: [-1560.0, 545.0, 330.0]
+    TRO: [-1620.0, 560.0, 150.0]
+    TRI: [-1625.0, 300.0, 144.72]
+    WC: [-1550.0, 600.0, 230.0]
+    SP: [-1550.0, 550.0, 230.0]
+    PO: [-1555.0, 525.0, 135.0]
+    PI: [-1555.0, 285.0, 470.0]
+    RA1: [-1580.0, 255.0, 430.0]
+    RA2: [-1525.0, 257.0, 437.0]
+    RD: [-1550.0, 235.0, 500.0]
+    DC: [-1550.0, 60.0, 470.0]
+  wheel: {loaded_radius: 230.0}
+vehicle:
+  wheelbase_mm: 1550.0
+  cg_height_mm: 280.0
+  max_rack_travel_mm: 25.0
+  damper_travel_mm: [30.0, 30.0]
+  ackermann_intent: pro
+  spring_rate_N_per_mm: 45.0
+  total_mass_kg: 280.0
+  tyre_vertical_stiffness_N_per_mm: 95.0
+  drive: rear
+  front_weight_fraction: 0.47
+  unsprung_mass_kg: [14.0, 14.0]
+  category: fs
+source: made-up example geometry for the setup checker (suspkin)

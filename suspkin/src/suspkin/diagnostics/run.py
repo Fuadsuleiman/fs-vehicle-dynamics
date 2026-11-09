@@ -1,0 +1,145 @@
+"""Entry points of the setup checker: any corner, axle, vehicle or project, any topology."""
+from __future__ import annotations
+
+import time
+from pathlib import Path
+from typing import Any, Iterable, Mapping
+
+import yaml
+
+from suspkin.diagnostics.checks import CHECKS, NotApplicable
+from suspkin.diagnostics.context import CornerContext, VehicleContext
+from suspkin.diagnostics.findings import Finding, Report
+from suspkin.diagnostics.thresholds import Thresholds, load_thresholds
+from suspkin.model.hardpoints import CornerHardpoints, HardpointError, HardpointFile, load_hardpoints, load_hardpoints_dict
+
+
+def _thresholds(preset: str | None, thresholds: Any, category: Any = None) -> Thresholds:
+    """The thresholds object: ``preset`` (else the vehicle's ``category``, else fs) with ``thresholds`` overrides."""
+    if isinstance(thresholds, Thresholds):
+        return thresholds
+    if preset is None and isinstance(category, dict):
+        category = category.get("value")
+    return load_thresholds(preset or (category if isinstance(category, str) else None), thresholds)
+
+
+def _run(ctx: Any, scope: str, report: Report, only: Iterable[str] | None, skip: Iterable[str] = ()) -> None:
+    want = set(only) if only is not None else None
+    for cid, chk in CHECKS.items():
+        if chk.scope != scope or cid in skip or (want is not None and cid not in want):
+            continue
+        key = cid if scope == "vehicle" else f"{cid} [{ctx.label}]"
+        try:
+            found = chk.fn(ctx)
+        except NotApplicable as exc:
+            report.skipped[key] = str(exc)
+            continue
+        except Exception as exc:  # noqa: BLE001 - a check must never crash the report (s12): it becomes a finding
+            found = [Finding(cid, "warning", f"check could not run: {type(exc).__name__}", None, "", "",
+                             {"corner": getattr(ctx, "label", "vehicle")}, str(exc), ["report this input to the tool "
+                                                                                       "maintainers"], chk.reference)]
+        report.evaluated.append(key)
+        report.findings += found
+
+
+def diagnose_corner(corner: CornerHardpoints, hf: HardpointFile | None = None, preset: str | None = None,
+                    thresholds: Any = None, vehicle: Mapping[str, Any] | None = None, only: Iterable[str] | None = None,
+                    axle: str | None = None) -> Report:
+    """Every corner check on one corner (any corner topology). ``preset`` fs | club_race | road; ``thresholds`` a
+    YAML path or mapping of overrides; ``vehicle`` extra vehicle-block values (wheelbase_mm, cg_height_mm,
+    ackermann_intent, damper_travel_mm, …); ``only`` a subset of check ids."""
+    th = _thresholds(preset, thresholds, (vehicle or {}).get("category") or (hf.vehicle.get("category") if hf else None))
+    ctx = CornerContext(corner, th, hf, axle, dict(vehicle or {}))
+    rep = Report(f"{(hf.name + ' ') if hf and hf.name else ''}{corner.corner_id}".strip(),
+                 meta={"preset": th.preset, "travel": th.travel(), "topology": corner.topology.suspension})
+    t0 = time.perf_counter()
+    _run(ctx, "corner", rep, only)
+    rep.meta["time_s"] = time.perf_counter() - t0
+    return rep
+
+
+def diagnose_file(hf: HardpointFile, preset: str | None = None, thresholds: Any = None,
+                  vehicle: Mapping[str, Any] | None = None, only: Iterable[str] | None = None) -> Report:
+    """Corner checks on the left corner of a hardpoint file (both corners when they are typed separately)."""
+    th = _thresholds(preset, thresholds, (vehicle or {}).get("category") or hf.vehicle.get("category"))
+    rep = Report(hf.name or hf.path, meta={"preset": th.preset, "travel": th.travel()})
+    seen = []
+    for c in hf.corners.values():
+        if any(c.points is s.points for s in seen):
+            continue                                   # a symmetric partner: same geometry, checked once
+        seen.append(c)
+        rep.merge(diagnose_corner(c, hf, thresholds=th, vehicle=vehicle, only=only))
+    return rep
+
+
+def diagnose_vehicle(front: HardpointFile | str | Path, rear: HardpointFile | str | Path, preset: str | None = None,
+                     thresholds: Any = None, vehicle: Mapping[str, Any] | None = None,
+                     only: Iterable[str] | None = None, corners: bool = True) -> Report:
+    """Vehicle checks (symmetry, roll stiffness split, roll gradient) plus, with ``corners``, every corner check on
+    the front and rear corners."""
+    f = front if isinstance(front, HardpointFile) else load_hardpoints(front)
+    r = rear if isinstance(rear, HardpointFile) else load_hardpoints(rear)
+    th = _thresholds(preset, thresholds, (vehicle or {}).get("category") or f.vehicle.get("category"))
+    rep = Report(f"vehicle ({f.name or 'front'} / {r.name or 'rear'})", meta={"preset": th.preset, "travel": th.travel()})
+    ctx = VehicleContext(f, r, th, dict(vehicle or {}))
+    if corners:
+        for hf in (f, r):
+            veh = {**ctx.vehicle}
+            rep.merge(diagnose_file(hf, thresholds=th, vehicle=veh, only=only))
+    _run(ctx, "vehicle", rep, only)
+    return rep
+
+
+def diagnose_axle(path_or_hp: Any, preset: str | None = None, thresholds: Any = None,
+                  only: Iterable[str] | None = None) -> Report:
+    """Checks of an axle topology (solid axle, twist beam): mobility, assembly over heave × roll, roll centre,
+    roll steer, motion ratio (``suspkin.diagnostics.axle_checks``)."""
+    from suspkin.diagnostics.axle_checks import diagnose_axle as _d
+    return _d(path_or_hp, _thresholds(preset, thresholds), only)
+
+
+def diagnose_path(path: str | Path, preset: str | None = None, thresholds: Any = None,
+                  only: Iterable[str] | None = None) -> Report:
+    """Check whatever ``path`` is: a project (suspkin.project/1: the whole vehicle), a hardpoint file (its corners)
+    or an axle file (suspkin.axle/1). Input errors become a critical ``input.load`` finding, never an exception."""
+    p = Path(path)
+    try:
+        doc = yaml.safe_load(p.read_text())
+    except (OSError, yaml.YAMLError) as exc:
+        return _load_error(str(p), f"cannot read {p}: {exc}")
+    schema = doc.get("schema") if isinstance(doc, dict) else None
+    try:
+        if schema == "suspkin.axle/1":
+            return diagnose_axle(p, preset, thresholds, only)
+        if schema == "suspkin.project/1" or (isinstance(doc, dict) and "corners" in doc and isinstance(doc["corners"], dict)):
+            from suspkin.app.project import load_project
+            proj = load_project(p)
+            veh = {k: v for k, v in (proj.vehicle or {}).items()}
+            ct = doc.get("check_thresholds")
+            if thresholds is None and ct:
+                thresholds = proj.base_dir / ct
+            return diagnose_vehicle(proj.corners["front"], proj.corners["rear"], preset, thresholds, veh, only)
+        hf = load_hardpoints_dict(doc, str(p))
+        return diagnose_file(hf, preset, thresholds, None, only)
+    except HardpointError as exc:
+        rep = _load_error(str(p), "the hardpoint file does not validate")
+        for i in exc.issues:
+            rep.findings.append(Finding("input.load", "critical", i.message, i.status.value, "", "valid input",
+                                        {"corner": "file", "pose": "input"}, "The file was rejected before any check "
+                                        "could run; the message names the key.", ["fix the named key and rerun"],
+                                        "docs/hardpoint_format.md"))
+        return rep
+    except Exception as exc:  # noqa: BLE001 - every other input problem is reported, never raised
+        return _load_error(str(p), f"{type(exc).__name__}: {exc}")
+
+
+def _load_error(subject: str, msg: str) -> Report:
+    rep = Report(subject)
+    rep.findings.append(Finding("input.load", "critical", msg, None, "", "", {"corner": "file", "pose": "input"},
+                                "The input could not be loaded, so nothing was checked.", ["fix the file and rerun"],
+                                "docs/hardpoint_format.md"))
+    rep.evaluated.append("input.load")
+    return rep
+
+
+__all__ = ["diagnose_corner", "diagnose_file", "diagnose_vehicle", "diagnose_axle", "diagnose_path"]

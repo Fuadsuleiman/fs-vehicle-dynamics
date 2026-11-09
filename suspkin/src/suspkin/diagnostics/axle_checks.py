@@ -1,0 +1,120 @@
+"""Checks of the axle topologies (solid axle, twist beam; ``suspkin.topology.axle``)."""
+from __future__ import annotations
+
+import math
+from typing import Any, Iterable
+
+import numpy as np
+
+from suspkin.diagnostics.findings import Finding, Report
+from suspkin.diagnostics.thresholds import Thresholds
+from suspkin.status import Status
+
+REF = {"axle.mobility": "s06 Grübler / rank", "axle.assembly": "s06 Algorithm C", "axle.roll_centre": "s03 rigid axles",
+       "axle.roll_steer": "s02 roll steer, Gillespie solid-axle roll steer", "axle.bump_steer": "s04 bump steer",
+       "axle.motion_ratio": "s05 motion ratio"}
+
+
+def diagnose_axle(path_or_hp: Any, th: Thresholds, only: Iterable[str] | None = None) -> Report:
+    """Run the axle checks; ``path_or_hp`` an axle file path or ``AxleHardpoints``."""
+    from suspkin.topology.axle import AxleError, AxleHardpoints, axle_sweep, build_axle, load_axle
+    want = set(only) if only is not None else None
+    rep = Report(str(path_or_hp), meta={"preset": th.preset, "travel": th.travel()})
+    try:
+        ah = path_or_hp if isinstance(path_or_hp, AxleHardpoints) else load_axle(path_or_hp)
+    except AxleError as exc:
+        for i in exc.issues:
+            rep.findings.append(Finding("input.load", "critical", i.message, i.status.value, "", "valid input",
+                                        {"corner": "axle", "pose": "input"}, "The axle file was rejected.",
+                                        ["fix the named key"], "docs/TOPOLOGIES.md"))
+        return rep
+    rep.subject = ah.name or str(path_or_hp)
+    rep.meta["topology"] = ah.suspension
+    m = build_axle(ah)
+    w = {"corner": ah.axle, "pose": "design"}
+
+    def run(cid: str) -> bool:
+        if want is None or cid in want:
+            rep.evaluated.append(cid)
+            return True
+        return False
+    if run("axle.mobility"):
+        mr = m.mobility_report()
+        for iss in mr.issues:
+            rep.findings.append(Finding("axle.mobility", "critical", iss.message[:120], float(mr.numerical_mobility), "DOF",
+                                        f"{mr.grubler.mobility} DOF", w, "The axle's locators over- or under-constrain "
+                                        "it: it binds in roll or wanders. " + iss.message,
+                                        ["remove the duplicated locator or add the missing one"], REF["axle.mobility"]))
+    t = th.travel()
+    lo, hi = -float(t.get("rebound_mm", 25.0)), float(t.get("bump_mm", 25.0))
+    roll = float(t.get("roll_deg", 2.0))
+    H, L = _vnum(ah, "cg_height_mm"), _vnum(ah, "wheelbase_mm")
+    anti = None
+    if math.isfinite(H) and math.isfinite(L):
+        from suspkin.outputs.instant import AntiConfig
+        anti = AntiConfig(H, L, drive={"front": "none", "rear": "solid_axle"}, brakes={"front": "outboard",
+                                                                                         "rear": "solid_axle"})
+    tab = axle_sweep(m, heave=(lo, hi, (hi - lo) / 4.0), roll=(-roll, roll, roll), anti=anti)
+    if run("axle.assembly"):
+        bad = [i for i, s in enumerate(tab.status) if s is not Status.OK]
+        if bad:
+            r = tab.row(bad[0])
+            rep.findings.append(Finding("axle.assembly", "critical", f"the axle does not assemble at {len(bad)} poses",
+                                        r["status"], "", f"heave {lo:g} … {hi:g} mm, roll ±{roll:g}°",
+                                        {"corner": ah.axle, "pose": f"heave {r['heave_mm']:+g} mm, roll {r['roll_deg']:+g}°"},
+                                        "A locator reaches full stretch or the linkage toggles inside the design travel.",
+                                        ["lengthen or re-angle the locator that limits", "reduce the requested travel"],
+                                        REF["axle.assembly"]))
+    z = tab.select(heave_mm=0.0, roll_deg=0.0)
+    key = "rc_height_rear_mm" if ah.axle == "rear" else "rc_height_front_mm"
+    if run("axle.roll_centre") and len(z):
+        h = float(z["roll_centre_z_mm"][0]) if math.isfinite(z["roll_centre_z_mm"][0]) else float(z["krc_z_mm"][0])
+        a, b = th.range(key)
+        if math.isfinite(h) and not a <= h <= b:
+            rep.findings.append(Finding("axle.roll_centre", "warning", "axle roll-centre height outside the preset range",
+                                        h, "mm", th.text(key, "mm"), w,
+                                        "The roll-centre height of the axle (Gillespie: where the roll axis crosses the "
+                                        "axle plane: the Panhard height, the Watt's pivot, the link intersections) sets "
+                                        "the geometric load transfer and the roll moment arm.",
+                                        ["move the lateral locator (Panhard / Watt's pivot) up or down",
+                                         "change the upper/lower link convergence (four-link)"], REF["axle.roll_centre"]))
+    if run("axle.roll_steer") and len(z):
+        v = float(z["roll_steer_deg_per_deg"][0])
+        a, b = th.range("axle_roll_steer_deg_per_deg")
+        if math.isfinite(v) and not a <= v <= b:
+            rep.findings.append(Finding("axle.roll_steer", "warning", "large axle roll steer", v, "deg/deg",
+                                        th.text("axle_roll_steer_deg_per_deg", "deg/deg"), w,
+                                        "The axle steers as the body rolls (an inclined roll axis): a rear axle that "
+                                        "steers into the turn causes oversteer. + = the axle steers left in a right-side-"
+                                        "down roll.", ["level the roll axis (equalise the link-pair intersection "
+                                                       "heights)"], REF["axle.roll_steer"]))
+    if run("axle.bump_steer") and len(z):
+        for side in ("L", "R"):
+            v = float(z[f"bump_steer_deg_per_m_{side}"][0])
+            a, b = th.range("bump_steer_deg_per_m")
+            if math.isfinite(v) and not a <= v <= b:
+                rep.findings.append(Finding("axle.bump_steer", "warning", f"single-wheel bump steer ({side})", v, "deg/m",
+                                            th.text("bump_steer_deg_per_m", "deg/m"), {"corner": side, "pose": "design"},
+                                            "One wheel over a bump steers the axle (toe change).",
+                                            ["re-angle the locating links in side view"], REF["axle.bump_steer"]))
+    if run("axle.motion_ratio") and len(z):
+        for side in ("L", "R"):
+            v = float(z[f"spring_mr_heave_{side}"][0])
+            a, b = th.range("motion_ratio")
+            if math.isfinite(v) and not a <= v <= b:
+                rep.findings.append(Finding("axle.motion_ratio", "warning", f"spring motion ratio ({side})", v, "-",
+                                            th.text("motion_ratio"), {"corner": side, "pose": "design"},
+                                            "Spring travel per wheel travel in heave; wheel rate = k·MR².",
+                                            ["move the spring seat along the axle"], REF["axle.motion_ratio"]))
+    rep.meta["table_rows"] = len(tab)
+    _ = np
+    return rep
+
+
+def _vnum(ah: Any, key: str) -> float:
+    v = (ah.vehicle or {}).get(key)
+    v = v.get("value") if isinstance(v, dict) else v
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return math.nan

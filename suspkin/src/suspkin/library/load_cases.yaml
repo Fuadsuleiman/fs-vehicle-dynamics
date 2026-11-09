@@ -1,0 +1,35 @@
+# Quasi-static load-case sets per category (suspkin.library/1), in g at the CG (s05 weight transfer) plus the bump
+# impact factors and friction. A starting point: replace with your own data (logged accelerations, a tyre model).
+schema: suspkin.library/1
+library: load_cases
+presets:
+  fs:
+    label: "Formula Student / FSAE: slicks, light car"
+    mu: 1.7
+    cases:
+      - {name: static_1g}
+      - {name: cornering, ay_g: 1.6}
+      - {name: braking, ax_g: -1.6}
+      - {name: acceleration, ax_g: 1.0}
+      - {name: combined, ax_g: -1.0, ay_g: 1.2}
+      - {name: bump_3g, vertical_g: 3.0}
+  club_race:
+    label: "club racing / track day: semi-slicks or slicks"
+    mu: 1.4
+    cases:
+      - {name: static_1g}
+      - {name: cornering, ay_g: 1.3}
+      - {name: braking, ax_g: -1.3}
+      - {name: acceleration, ax_g: 0.6}
+      - {name: combined, ax_g: -0.8, ay_g: 1.0}
+      - {name: bump_3g, vertical_g: 3.0}
+  road:
+    label: "road car: street tyres, comfort-oriented impacts"
+    mu: 1.0
+    cases:
+      - {name: static_1g}
+      - {name: cornering, ay_g: 0.9}
+      - {name: braking, ax_g: -1.0}
+      - {name: acceleration, ax_g: 0.5}
+      - {name: combined, ax_g: -0.6, ay_g: 0.7}
+      - {name: pothole_3g, vertical_g: 3.0}
