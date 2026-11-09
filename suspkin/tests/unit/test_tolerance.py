@@ -1,6 +1,7 @@
 """Tolerance stack-up (s07, intervals per s11): interval algebra, consistency with the s07 sensitivities, exit
 gate (d) Monte Carlo against the linear stack-up on ULM019, the inverse allocation, and the CLI."""
 import csv
+import dataclasses
 import os
 
 import numpy as np
@@ -77,9 +78,11 @@ def test_stack_up_uses_the_s07_sensitivities(front):
 def test_gate_d_monte_carlo_confirms_the_linear_stack_up_on_ulm019(axle):
     """s07 Monte Carlo check: N = 400 samples inside the tolerance box, each solved exactly. For every output
     that the flag does not mark, the sample σ equals the linear σ (same uniform sampling) within 4 standard
-    errors σ/√(2N), the mean shift is not significant (the flag includes it), and the exact values at the two linear worst-case vertices are
-    within NONLINEAR_FLAG of ±W. The motion ratio is the output where the second-order term matters (the rocker
-    links are short): the check must flag it."""
+    errors σ/√(2N), the mean shift is not significant (the flag includes it), and the exact values at the two linear
+    worst-case vertices are within NONLINEAR_FLAG of ±W. For every output, the half-difference of the two exact
+    vertex values reproduces W to first order (``_vertex_odd_part_error``), and the same check rejects S × 2.
+    The motion ratio is the output where the second-order term matters (the rocker links are short): the check
+    must flag it."""
     hp = load_hardpoints(ULM_FRONT if axle == "front" else ULM_REAR).corners["FL" if axle == "front" else "RL"]
     m = build_corner(hp)
     spec = _spec(hp, m.drivers, allowed=[])
@@ -87,14 +90,18 @@ def test_gate_d_monte_carlo_confirms_the_linear_stack_up_on_ulm019(axle):
     mc = monte_carlo(st)
     assert mc.n == 400 and mc.n_failed == 0
     W = st.worst_case
-    lo, hi = mc.observed_range
+    # review phase 2 #8: the old range check (observed range within W(1 + nonlinearity)) held by the definition of
+    # the nonlinearity ratio. This one compares W with exact re-solves and fails when S is wrong:
+    err = _vertex_odd_part_error(mc, st)
+    assert np.nanmax(np.where(mc.second_order, err, 0.0)) <= 0.05          # cubic remainder, short MR links
+    assert np.nanmax(np.where(mc.second_order, 0.0, err)) <= 0.01
+    bad = dataclasses.replace(st, S=2.0 * st.S)                             # injected error: S scaled by 2
+    assert np.nanmin(np.where(W < 1e-8, np.inf, _vertex_odd_part_error(mc, bad))) > 0.4
     checked = 0
     for i, o in enumerate(spec.outputs):
         for j in range(len(spec.travel)):
             if W[i, j] < 1e-8:                                  # held by construction (static toe, camber)
                 continue
-            assert lo[i, j] >= -W[i, j] * (1 + mc.nonlinearity_ratio[i, j]) - 1e-12
-            assert hi[i, j] <= W[i, j] * (1 + mc.nonlinearity_ratio[i, j]) + 1e-12
             if mc.second_order[i, j]:
                 continue
             checked += 1
@@ -106,6 +113,20 @@ def test_gate_d_monte_carlo_confirms_the_linear_stack_up_on_ulm019(axle):
     assert mc.second_order[k].any()                          # second-order effect flagged on MR
     for o in ("toe_deg", "camber_deg", "bump_steer_deg_per_m", "krc_height_mm"):
         assert not mc.second_order[spec.outputs.index(o)].any(), o
+
+
+def _vertex_odd_part_error(mc, st):
+    """|½(y(b⁰ + sign(S)t) − y(b⁰ − sign(S)t)) − W| / W per output and travel point, NaN where W is held at 0.
+
+    The two vertices are exact nonlinear solves (``monte_carlo``). Their half-difference is the odd part of the
+    response at the worst-case corner: the linear term Σ|S|t = W plus O(t³), the quadratic term cancels. So it
+    reproduces the linear worst case to first order whatever the curvature, and it uses S only through sign(S):
+    a wrong magnitude of S (or of W) shows up directly. Measured on ULM019: below 5.4e-4 for toe, camber, bump
+    steer and KRC; 3.0e-2 for MR (third-order term of the short rocker links)."""
+    W = st.worst_case
+    half = 0.5 * (mc.vertex_hi - mc.vertex_lo)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return np.where(W < 1e-8, np.nan, np.abs(half - W) / W)
 
 
 def test_allocation_meets_the_bands(front):
