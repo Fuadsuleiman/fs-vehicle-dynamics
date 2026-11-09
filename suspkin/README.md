@@ -6,7 +6,7 @@ equations are link lengths, rigid-body conditions and drivers. From the solved p
 outputs (camber, toe, caster, KPI, scrub, trail, contact points, half-track change, recession, damper length).
 The velocity solution gives exact derivatives with respect to travel.
 
-What it covers (phases 1a, 1b, 2, 3 and forces):
+What it covers (phases 1a, 1b, 2, 3, forces and vehicle):
 
 - hardpoint files in YAML, with a validating loader (`suspkin.model.load_hardpoints`);
 - the point-coordinate corner of s06: double wishbone, pushrod or pullrod to a rocker, damper, and rack
@@ -37,12 +37,25 @@ What it covers (phases 1a, 1b, 2, 3 and forces):
   multipliers with a warning for redundant models, an equilibrium self-check and s12 placards on every solve);
   load cases with quasi-static weight transfer from the Setup sheet (`suspkin.forces.cases`), the load envelope and
   an FEA CSV; the force-based roll centre, jacking, a Morse & Starkey half-vehicle and Gerrard's closed forms
-  (`suspkin.forces.rollcentre`). ULM019 loads: `reports/ulm019_loads.md` (team-estimate inputs).
+  (`suspkin.forces.rollcentre`). ULM019 loads: `reports/ulm019_loads.md` (team-estimate inputs);
+- **vehicle, full-vehicle kinematics:** four corners on one body over a flat ground plane (`suspkin.vehicle`):
+  heave, roll, pitch and a shared front rack in any combination, each corner's travel from its tyre contact staying
+  on the ground (rigid tyre, linear-tyre extension point), N-D motion grids by continuation with statuses and
+  placards, per-corner outputs in the body and ground frames, the kinematic RC of the rolled car (homogeneous
+  intersection, parallel lines and asymmetry handled), Gerrard's combined RC, roll-centre migration and the roll
+  axis, roll steer and roll camber, track and wheelbase change, the pitch centre and anti %, full-axle Ackermann in
+  combined roll and steer, steering-wheel angle, the roll-stiffness split and roll gradient. ULM019:
+  `reports/ulm019_vehicle.md`;
+- **the application layer for a GUI** (`suspkin.app`): a project file with schema versions and migrations, a
+  channel registry (`docs/CHANNELS.md`), run functions for sweeps, vehicle motion, loads, design, tolerance and
+  clearance returning JSON-round-trip results with an inputs hash, progress and cancellation, a results store with
+  run comparison, and `python -m suspkin project new|run|list|compare`.
 
 The hardpoint YAML is the single source of truth: the solver never reads CAD.
 
 `docs/build_notes_phase1a.md`, `docs/build_notes_phase1b.md`, `docs/build_notes_phase2.md` and
-`docs/build_notes_phase3.md` and `docs/build_notes_forces.md` describe the API and the remaining gaps;
+`docs/build_notes_phase3.md`, `docs/build_notes_forces.md` and `docs/build_notes_vehicle.md` (with the GUI
+integration guide) describe the API and the remaining gaps; `docs/CHANNELS.md` lists every output channel;
 `docs/design_format.md` the design-problem and tolerance file formats, `docs/loads_format.md` the load-case file and
 the loads CSV, `docs/clearance_format.md` the clearance envelope, `docs/cad_link.md` the CAD link (and what
 the team must provide to import the real ULM019 STEP files).
@@ -104,6 +117,27 @@ python scripts/phase3_gate_summary.py        # the phase-3 exit-gate numbers
 python -m suspkin loads data/ulm019_front.yaml --cases studies/ulm019_loads.yaml --out front_loads.csv
 python scripts/ulm019_loads_report.py        # regenerates reports/ulm019_loads.md and reports/ulm019_loads/*.csv
 python scripts/forces_gate_summary.py        # the forces gate numbers (Blundell 4.10 ADAMS loads etc.)
+python scripts/ulm019_vehicle_report.py      # regenerates reports/ulm019_vehicle.md (about 30 s)
+python scripts/generate_channels_doc.py      # regenerates docs/CHANNELS.md from the channel registry
+python -m suspkin project new car --front data/ulm019_front.yaml --rear data/ulm019_rear.yaml \
+    --cases ulm019=studies/ulm019_loads.yaml
+python -m suspkin project run car/project.yaml vehicle_motion --set axes.roll=0,1,2,3 --set axes.rack=-10,0,10
+python -m suspkin project list car/project.yaml
+python -m suspkin project compare car/project.yaml RUN_A RUN_B --out diff.md
+```
+
+```python
+from suspkin.vehicle import build_vehicle, solve_motion, VehicleMotion, pose_channels, motion_sweep
+vm = build_vehicle("data/ulm019_front.yaml", "data/ulm019_rear.yaml")
+vp = solve_motion(vm, VehicleMotion(roll_deg=2.0, rack_mm=-10.0))      # roll + = right side down; rack + = +y
+ch = pose_channels(vp)
+print(vp.status, ch["front.krc_y_mm"], ch["front.krc_z_mm"], ch["front.ackermann_pct"], ch["FR.ground_camber_deg"])
+grid = motion_sweep(vm, {"roll": [0, 1, 2, 3], "rack": [-20, -10, 0, 10, 20]})   # continuation, status per point
+
+from suspkin.app import load_project, run_vehicle_motion, VehicleMotionRequest, ResultsStore
+proj = load_project("car/project.yaml")
+res = run_vehicle_motion(proj, VehicleMotionRequest({"roll": [0, 1, 2, 3]}), progress=lambda f, m: None)
+ResultsStore(proj).save(res)                    # JSON record; res.to_dict() / RunResult.from_dict()
 ```
 
 ```python
@@ -160,5 +194,6 @@ this MR is not independent evidence for validating this model (circularity; see 
 - Hardpoint file format: `docs/hardpoint_format.md`; design and tolerance files: `docs/design_format.md`;
   clearance envelope: `docs/clearance_format.md`; CAD link: `docs/cad_link.md`; load cases: `docs/loads_format.md`
 - API and status: `docs/build_notes_phase1a.md`, `docs/build_notes_phase1b.md`, `docs/build_notes_phase2.md`,
-  `docs/build_notes_phase3.md`, `docs/build_notes_forces.md`
+  `docs/build_notes_phase3.md`, `docs/build_notes_forces.md`, `docs/build_notes_vehicle.md`; channels:
+  `docs/CHANNELS.md`
 - Changes: `CHANGELOG.md`

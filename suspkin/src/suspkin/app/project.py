@@ -1,0 +1,265 @@
+"""Project file (``suspkin.project/1``): one YAML (or JSON) document that ties a car's inputs together for the
+GUI: the corner hardpoint files, the vehicle setup, named load cases, design problems, tolerance specs and
+clearance envelopes, and where run records are kept. Paths are relative to the project file.
+
+```yaml
+schema: suspkin.project/1
+schema_version: 1
+name: ULM019
+corners: {front: ../data/ulm019_front.yaml, rear: ../data/ulm019_rear.yaml}
+vehicle:                       # optional setup overrides (forces-branch load-case vehicle block keys)
+  mass_kg: 380.0
+  cg_height_mm: 250.0
+  c_factor_mm_per_rev: 82.0    # rack travel per pinion revolution
+load_cases: {ulm019: ../studies/ulm019_loads.yaml}
+design_problems: {A1: ../reports/ulm019_design_studies/A1_problem.yaml}
+tolerance_specs: {front: {file: ../studies/ulm019_C_tolerance_front.yaml, axle: front}}
+clearance_envelopes: {default: ../studies/ulm019_envelope.yaml}
+results_dir: runs
+```
+
+Schema versions: ``SCHEMA_VERSION`` is the current one; ``MIGRATIONS[v]`` upgrades a version-v document to
+v + 1, and ``load_project`` applies them in order and records them in ``Project.migrations``. Version 0 (the
+pre-release draft) named the corner files ``hardpoints`` and had no ``schema_version``.
+"""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Mapping
+
+import yaml
+
+SCHEMA = "suspkin.project/1"
+SCHEMA_VERSION = 1
+SECTIONS = ("load_cases", "design_problems", "tolerance_specs", "clearance_envelopes")
+VEHICLE_KEYS = {"mass_kg", "cg_height_mm", "front_weight_fraction", "wheelbase_mm", "unsprung_mass_front_kg",
+                "unsprung_mass_rear_kg", "unsprung_cg_front_mm", "unsprung_cg_rear_mm", "mu", "cla_m2",
+                "aero_balance_front", "air_density_kg_m3", "c_factor_mm_per_rev", "ref_point_mm", "spring_rate_front",
+                "spring_rate_rear", "brake_front_fraction", "drive_front_fraction", "tyre_vertical_stiffness_N_per_mm"}
+
+
+class ProjectError(ValueError):
+    """A project file that does not validate; ``issues`` lists every problem found."""
+
+    def __init__(self, source: str, issues: list[str]) -> None:
+        self.source, self.issues = source, list(issues)
+        super().__init__(f"{source}: " + "; ".join(issues))
+
+
+def _v0_to_v1(doc: dict[str, Any]) -> dict[str, Any]:
+    """v0 → v1: ``hardpoints`` renamed ``corners``; ``schema_version`` added."""
+    d = dict(doc)
+    if "hardpoints" in d and "corners" not in d:
+        d["corners"] = d.pop("hardpoints")
+    d["schema_version"] = 1
+    return d
+
+
+#: migration hooks: version -> function(doc) returning the doc at version + 1
+MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {0: _v0_to_v1}
+
+
+def migrate(doc: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """Upgrade a project document to ``SCHEMA_VERSION``; returns (doc, ["0->1", …])."""
+    raw = doc.get("schema_version", 0)
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        raise ProjectError("<project>", [f"schema_version must be a whole number, got {raw!r}"])
+    v = raw
+    done = []
+    while v < SCHEMA_VERSION:
+        if v not in MIGRATIONS:
+            raise ProjectError("<project>", [f"no migration from schema_version {v}"])
+        doc = MIGRATIONS[v](doc)
+        done.append(f"{v}->{v + 1}")
+        v += 1
+    return doc, done
+
+
+@dataclass
+class Project:
+    """A validated project. Paths are absolute; ``raw`` is the (migrated) document as written."""
+
+    name: str
+    path: Path | None
+    corners: dict[str, Path]
+    vehicle: dict[str, Any] = field(default_factory=dict)
+    load_cases: dict[str, Path] = field(default_factory=dict)
+    design_problems: dict[str, Path] = field(default_factory=dict)
+    tolerance_specs: dict[str, dict[str, Any]] = field(default_factory=dict)
+    clearance_envelopes: dict[str, Path] = field(default_factory=dict)
+    results_dir: Path = Path("runs")
+    schema_version: int = SCHEMA_VERSION
+    migrations: list[str] = field(default_factory=list)
+    raw: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def base_dir(self) -> Path:
+        return self.path.parent if self.path is not None else Path.cwd()
+
+    def fingerprint(self) -> dict[str, Any]:
+        """Project identity for the inputs hash: name, schema version, vehicle overrides (paths are hashed by
+        content where a run uses them, so moving the folder does not change a hash)."""
+        return {"name": self.name, "schema_version": self.schema_version, "vehicle": self.vehicle}
+
+    def to_document(self) -> dict[str, Any]:
+        """The document with paths relative to the project file."""
+        def rel(p: Path) -> str:
+            try:
+                return str(Path(p).resolve().relative_to(self.base_dir.resolve()))
+            except ValueError:
+                import os
+                return os.path.relpath(Path(p).resolve(), self.base_dir.resolve())
+        return {"schema": SCHEMA, "schema_version": self.schema_version, "name": self.name,
+                "corners": {k: rel(v) for k, v in self.corners.items()}, "vehicle": dict(self.vehicle),
+                "load_cases": {k: rel(v) for k, v in self.load_cases.items()},
+                "design_problems": {k: rel(v) for k, v in self.design_problems.items()},
+                "tolerance_specs": {k: {**v, "file": rel(v["file"])} for k, v in self.tolerance_specs.items()},
+                "clearance_envelopes": {k: rel(v) for k, v in self.clearance_envelopes.items()},
+                "results_dir": rel(self.results_dir)}
+
+    def save(self, path: str | Path | None = None) -> Path:
+        """Write the project file (YAML, or JSON for a .json path)."""
+        p = Path(path) if path is not None else self.path
+        if p is None:
+            raise ProjectError("<project>", ["no path to save to"])
+        self.path = p.resolve()
+        doc = self.to_document()
+        text = json.dumps(doc, indent=2) if p.suffix == ".json" else yaml.safe_dump(doc, sort_keys=False)
+        p.write_text(text)
+        return p
+
+
+def validate_project(doc: Any, base_dir: Path, source: str = "<project>", check_files: bool = True) -> list[str]:
+    """Every problem with a (migrated) project document, as messages (empty = valid)."""
+    issues: list[str] = []
+    if not isinstance(doc, Mapping):
+        return ["the project file is not a mapping"]
+    if doc.get("schema") != SCHEMA:
+        issues.append(f"schema must be '{SCHEMA}', got {doc.get('schema')!r}")
+    if doc.get("schema_version") != SCHEMA_VERSION:
+        issues.append(f"schema_version must be {SCHEMA_VERSION} after migration, got {doc.get('schema_version')!r}")
+    if not isinstance(doc.get("name"), str) or not doc.get("name"):
+        issues.append("name (text) is missing")
+    known = {"schema", "schema_version", "name", "corners", "vehicle", "results_dir", "notes"} | set(SECTIONS)
+    for k in doc:
+        if k not in known:
+            issues.append(f"unknown key '{k}'")
+    corners = doc.get("corners")
+    if not isinstance(corners, Mapping) or set(corners) != {"front", "rear"}:
+        issues.append("corners must map exactly 'front' and 'rear' to hardpoint files")
+        corners = {}
+
+    def file_ok(where: str, p: Any) -> None:
+        if not isinstance(p, str) or not p:
+            issues.append(f"{where}: a file path (text) is required")
+        elif check_files and not (base_dir / p).is_file():
+            issues.append(f"{where}: file '{p}' not found (relative to {base_dir})")
+
+    for k, v in corners.items():
+        file_ok(f"corners.{k}", v)
+    veh = doc.get("vehicle", {}) or {}
+    if not isinstance(veh, Mapping):
+        issues.append("vehicle must be a mapping")
+    else:
+        for k, v in veh.items():
+            if k not in VEHICLE_KEYS:
+                issues.append(f"vehicle.{k}: unknown key (known: {sorted(VEHICLE_KEYS)})")
+            elif k == "ref_point_mm":
+                if not (isinstance(v, list) and len(v) == 3 and all(isinstance(x, (int, float)) for x in v)):
+                    issues.append("vehicle.ref_point_mm must be [x, y, z] in mm")
+            elif k == "brake_front_fraction" and v == "ideal":
+                pass
+            elif not isinstance(v, (int, float)) or isinstance(v, bool) or v != v:
+                issues.append(f"vehicle.{k} must be a finite number")
+    for sec in SECTIONS:
+        block = doc.get(sec, {}) or {}
+        if not isinstance(block, Mapping):
+            issues.append(f"{sec} must be a mapping name -> file")
+            continue
+        for name, v in block.items():
+            if sec == "tolerance_specs":
+                if not isinstance(v, Mapping) or "file" not in v:
+                    issues.append(f"tolerance_specs.{name} must be {{file: path, axle: front|rear}}")
+                    continue
+                if v.get("axle", "front") not in ("front", "rear"):
+                    issues.append(f"tolerance_specs.{name}.axle must be front or rear")
+                file_ok(f"tolerance_specs.{name}.file", v["file"])
+            else:
+                file_ok(f"{sec}.{name}", v)
+    rd = doc.get("results_dir", "runs")
+    if not isinstance(rd, str) or not rd:
+        issues.append("results_dir must be a folder name")
+    elif Path(rd).is_absolute() or not _inside(base_dir, rd):
+        issues.append(f"results_dir '{rd}' must be a folder inside the project folder (a relative path "
+                      "without '..' leaving it): run records are never written outside the project")
+    return issues
+
+
+def _inside(base_dir: Path, rel: str) -> bool:
+    """True when ``base_dir / rel`` resolves inside ``base_dir`` (results-store path rule)."""
+    b = Path(base_dir).resolve()
+    try:
+        (b / rel).resolve().relative_to(b)
+    except ValueError:
+        return False
+    return True
+
+
+def project_from_dict(doc: Any, base_dir: str | Path = ".", source: str = "<project>", path: Path | None = None,
+                      check_files: bool = True) -> Project:
+    """Migrate, validate and build a ``Project``; raises ``ProjectError`` with every issue."""
+    if not isinstance(doc, Mapping):
+        raise ProjectError(source, ["the project file is not a mapping"])
+    base = Path(base_dir)
+    doc, done = migrate(dict(doc))
+    issues = validate_project(doc, base, source, check_files)
+    if issues:
+        raise ProjectError(source, issues)
+    def ab(p: str) -> Path:
+        return (base / p).resolve()
+    return Project(
+        name=doc["name"], path=path, corners={k: ab(v) for k, v in doc["corners"].items()},
+        vehicle=dict(doc.get("vehicle") or {}),
+        load_cases={k: ab(v) for k, v in (doc.get("load_cases") or {}).items()},
+        design_problems={k: ab(v) for k, v in (doc.get("design_problems") or {}).items()},
+        tolerance_specs={k: {"file": ab(v["file"]), "axle": v.get("axle", "front"),
+                             **{kk: vv for kk, vv in v.items() if kk not in ("file", "axle")}}
+                         for k, v in (doc.get("tolerance_specs") or {}).items()},
+        clearance_envelopes={k: ab(v) for k, v in (doc.get("clearance_envelopes") or {}).items()},
+        results_dir=ab(doc.get("results_dir", "runs")), schema_version=int(doc["schema_version"]), migrations=done,
+        raw=dict(doc))
+
+
+def load_project(path: str | Path) -> Project:
+    """Read a project file (YAML or JSON), migrate and validate it. Raises ``ProjectError``."""
+    p = Path(path).resolve()
+    try:
+        text = p.read_text()
+        doc = json.loads(text) if p.suffix == ".json" else yaml.safe_load(text)
+    except (OSError, yaml.YAMLError, json.JSONDecodeError) as exc:
+        raise ProjectError(str(p), [f"cannot read the project file: {exc}"]) from exc
+    return project_from_dict(doc, p.parent, str(p), p)
+
+
+def new_project(folder: str | Path, name: str, front: str | Path, rear: str | Path,
+                sections: Mapping[str, Mapping[str, Any]] | None = None, vehicle: Mapping[str, Any] | None = None,
+                filename: str = "project.yaml") -> Project:
+    """Create a project folder with ``project.yaml`` and an empty ``runs/`` folder; returns the Project."""
+    folder = Path(folder).resolve()
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "runs").mkdir(exist_ok=True)
+    import os
+    def rel(p: Any) -> Any:
+        if isinstance(p, Mapping):
+            return {**p, "file": rel(p["file"])}
+        return os.path.relpath(Path(p).resolve(), folder)
+    doc: dict[str, Any] = {"schema": SCHEMA, "schema_version": SCHEMA_VERSION, "name": name,
+                           "corners": {"front": rel(front), "rear": rel(rear)}, "vehicle": dict(vehicle or {}),
+                           "results_dir": "runs"}
+    for sec, block in (sections or {}).items():
+        doc[sec] = {k: rel(v) for k, v in block.items()}
+    proj = project_from_dict(doc, folder, str(folder / filename), folder / filename)
+    proj.save(folder / filename)
+    return proj

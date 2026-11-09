@@ -19,8 +19,8 @@ from numpy.typing import ArrayLike, NDArray
 
 from suspkin.geometry.primitives import column_normalised_cond, foot_on_axis
 from suspkin.model.hardpoints import CornerHardpoints, Issue, disc_contact_point
-from suspkin.solver.constraints import (Constraint, Distance, FormB, FormL, MixedDistance, PlaneSphere,
-                                        PointDriver, RackPrismatic, ScalarDriver)
+from suspkin.solver.constraints import (Constraint, Distance, FormB, FormL, GroundContact, MixedDistance,
+                                        PlaneSphere, PointDriver, RackPrismatic, ScalarDriver)
 from suspkin.solver.continuation import ContinuationOptions, SweepPoint, SweepResult, continuation, sweep
 from suspkin.solver.newton import NewtonOptions, NewtonResult, solve_position
 from suspkin.solver.paths import LinearPath, ParameterPath
@@ -37,7 +37,13 @@ DRIVERS: dict[str, str] = {
     "lower_ball_joint_z": "z of LBJ (oracle driver, mm)",
     "rack_travel": "rack travel s along the rack axis (mm)",
     "damper_length": "damper length s_d (mm); Blundell drives the strut this way",
+    "ground_contact": "height n·P of the disc contact point on the ground plane n·r = d (mm; s06 geometric "
+                      "contact-point driver, any ground attitude; parameters gnd:nx, gnd:ny, gnd:nz, gnd:R)",
 }
+
+#: parameters of the ground-contact driver: ground normal seen from the body and the rolling radius
+GROUND_PARAMS = ("gnd:nx", "gnd:ny", "gnd:nz")
+GROUND_RADIUS = "gnd:R"
 
 UPRIGHT = ("LBJ", "UBJ", "TRO")
 
@@ -100,6 +106,9 @@ class CornerModel:
             return X.sc("rack")
         if name == "damper_length":
             return X.sc("s_d")
+        if name == "ground_contact":
+            con = next(c for c in self.system.constraints if isinstance(c, GroundContact))
+            return con.contact_height(X, self.p0)
         raise KeyError(name)
 
     # ------------------------------------------------------------------ solves
@@ -244,9 +253,17 @@ def _on_body(point: str, body: str, P: dict[str, Arr], basis_cond: dict[str, flo
 _POINT_DRIVERS = {"wheel_centre_z": "WC", "contact_point_z": "CP", "lower_ball_joint_z": "LBJ"}
 
 
-def _driver(name: str, P: dict[str, Arr], s_d0: float) -> tuple[Constraint, float]:
-    """Driver row and its design value (s06 driver table): point heights, rack travel, damper length."""
+def _driver(name: str, P: dict[str, Arr], s_d0: float, R_L: float = 0.0,
+            params: dict[str, float] | None = None) -> tuple[Constraint, float]:
+    """Driver row and its design value (s06 driver table): point heights, rack travel, damper length, and the
+    geometric contact point on a ground plane (default n = e_z, R = R_L: s06's Dixon bump driver)."""
     pn = driver_param(name)
+    if name == "ground_contact":
+        assert params is not None
+        params.update({GROUND_PARAMS[0]: 0.0, GROUND_PARAMS[1]: 0.0, GROUND_PARAMS[2]: 1.0, GROUND_RADIUS: R_L})
+        con = GroundContact("WC", "SP", GROUND_PARAMS, pn, GROUND_RADIUS, label="driver ground contact")
+        a = (P["SP"] - P["WC"]) / np.linalg.norm(P["SP"] - P["WC"])
+        return con, float(P["WC"][2] - R_L * np.sqrt(max(0.0, 1.0 - a[2] ** 2)))
     if name in _POINT_DRIVERS:
         pt = _POINT_DRIVERS[name]
         return PointDriver(pt, EZ, pn, label=f"driver z_{pt}"), float(P[pt][2])
@@ -335,7 +352,7 @@ def build_corner(hp: CornerHardpoints, drivers: Sequence[str] | None = None) -> 
         cons.append(MixedDistance("DC", "RD", "s_d", s_d0, label="damper length"))
     design: dict[str, float] = {}
     for d in drivers:
-        con, design[d] = _driver(d, P, s_d0)
+        con, design[d] = _driver(d, P, s_d0, float(R_L), params)
         cons.append(con)
         params[driver_param(d)] = design[d]
     signature = [("UF", "UBJ", "UR", "LBJ"), ("LF", "LBJ", "LR", "UBJ"), ("LBJ", "TRO", "UBJ", "TRI")]

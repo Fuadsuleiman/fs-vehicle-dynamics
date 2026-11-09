@@ -21,6 +21,7 @@ link lengths that vary with travel").
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Callable, Protocol, Sequence
 
@@ -422,7 +423,102 @@ class PointTarget(_Base):
         return out
 
 
-DRIVER_TYPES = (PointDriver, ScalarDriver, PointTarget)
+def _contact_grad(C, S, n, R):  # noqa: ANN001, ANN202 - complex-safe (complex-step second derivatives)
+    """Gradient of f = n·C − R √(1 − (n·a)²), a = (S − C)/|S − C|, with respect to (C, S, n, R)."""
+    u = S - C
+    L = np.sqrt(u @ u)
+    a = u / L
+    c = n @ a
+    s = np.sqrt(1.0 - c * c)
+    k = R * c / s                       # ∂f/∂c
+    dc_du = (n - c * a) / L             # ∂c/∂u
+    gC = n - k * dc_du
+    gS = k * dc_du
+    gn = C + k * a
+    gR = -s
+    return gC, gS, gn, gR
+
+
+@dataclass
+class GroundContact(_Base):
+    """Geometric contact-point driver on a ground plane of any attitude (s06 driver table, "Geometric contact
+    point", generalised from n = e_z to the ground normal n seen from the body, s01 "Body-referenced and
+    ground-referenced angles"):
+
+        Φ = n·P_disc − d = n·C − R √(1 − (n·a)²) − d,   a = (SP − C)/|SP − C|
+
+    i.e. the lowest point along n of the rigid disc of radius R in the wheel plane (s02 "Contact point",
+    P = C + R û_P) lies on the plane n·r = d. With n = e_z this is s06's z_WC − R_L √(1 − u_z²) − z* (row
+    1 − c on z_WC and c on z_SP). Parameters (all may vary along a path): the unit normal ``n_params``
+    (n_x, n_y, n_z), the plane offset ``target_param`` d (mm) and the effective rolling radius ``r_param``
+    R (mm; R_L for a rigid tyre, R_L − tyre deflection for the linear-tyre extension). Row scale 1 (mm).
+
+    The row depends on q and p jointly (n·C), so Φ_qp ≠ 0 and Φ_pp has cross terms: ``gamma_full`` returns
+    the complete γ = −d²Φ/ds² along (q′, p′) − Φ_p p″ by a complex-step derivative of the analytic gradient
+    (exact to round-off), and the system uses it instead of the constant-Hessian rule.
+    """
+
+    wc: str
+    sp: str
+    n_params: tuple[str, str, str]
+    target_param: str
+    r_param: str
+    label: str = ""
+
+    def __post_init__(self) -> None:
+        self.m = 1
+        self.n_params = tuple(self.n_params)  # type: ignore[assignment]
+        self.params = (*self.n_params, self.target_param, self.r_param)
+        self.label = self.label or f"ground contact {self.wc}"
+
+    def _n(self, p: dict[str, float]) -> Arr:
+        return np.array([p[k] for k in self.n_params], dtype=float)
+
+    def contact_height(self, X: StateAccess, p: dict[str, float]) -> float:
+        """n·P_disc (mm): the driven coordinate (its value at design is the driver's design value)."""
+        C, S, n = X.pt(self.wc), X.pt(self.sp), self._n(p)
+        a = (S - C) / np.linalg.norm(S - C)
+        c = float(n @ a)
+        return float(n @ C) - p[self.r_param] * math.sqrt(max(0.0, 1.0 - c * c))
+
+    def residual(self, X: StateAccess, p: dict[str, float]) -> Arr:
+        return np.array([self.contact_height(X, p) - p[self.target_param]])
+
+    def jacobian(self, X: StateAccess, p: dict[str, float]) -> list[tuple[str, Arr]]:
+        gC, gS, _, _ = _contact_grad(X.pt(self.wc), X.pt(self.sp), self._n(p), p[self.r_param])
+        return [(self.wc, gC[None, :]), (self.sp, gS[None, :])]
+
+    def dphi_dp(self, X: StateAccess, p: dict[str, float]) -> dict[str, Arr]:
+        _, _, gn, gR = _contact_grad(X.pt(self.wc), X.pt(self.sp), self._n(p), p[self.r_param])
+        out = {k: np.array([float(gn[i])]) for i, k in enumerate(self.n_params)}
+        out[self.target_param] = np.array([-1.0])
+        out[self.r_param] = np.array([float(gR)])
+        return out
+
+    def _second(self, X: StateAccess, V: StateAccess, p: dict[str, float], dp: dict[str, float]) -> float:
+        """d²Φ/ds² along (q′, p′) by complex step on the analytic gradient (h = 1e-20: exact to round-off)."""
+        h = 1e-20
+        C, S, n, R = X.pt(self.wc), X.pt(self.sp), self._n(p), p[self.r_param]
+        dC, dS = V.pt(self.wc), V.pt(self.sp)
+        dn = np.array([dp.get(k, 0.0) for k in self.n_params], dtype=float)
+        dR = float(dp.get(self.r_param, 0.0))
+        g = _contact_grad(C + 1j * h * dC, S + 1j * h * dS, n + 1j * h * dn, R + 1j * h * dR)
+        val = g[0] @ dC + g[1] @ dS + g[2] @ dn + g[3] * dR
+        return float(np.imag(val) / h)
+
+    def gamma_q(self, X: StateAccess, V: StateAccess) -> Arr:  # pragma: no cover - the system calls gamma_full
+        raise NotImplementedError("GroundContact needs the parameters: use gamma_full")
+
+    def gamma_full(self, X: StateAccess, V: StateAccess, p: dict[str, float], dp: dict[str, float],
+                   ddp: dict[str, float]) -> Arr:
+        """γ = −(d²Φ/ds² at fixed q″, p″) − Φ_p p″ for Φ_q q″ = γ."""
+        g = -self._second(X, V, p, dp)
+        for k, col in self.dphi_dp(X, p).items():
+            g -= float(col[0]) * float(ddp.get(k, 0.0))
+        return np.array([g])
+
+
+DRIVER_TYPES = (PointDriver, ScalarDriver, PointTarget, GroundContact)
 
 
 def is_driver(c: object) -> bool:
