@@ -2,6 +2,8 @@
 second difference along a straight path (constant-Hessian rule, s06), parameter derivatives, row selection."""
 from __future__ import annotations
 
+import math
+
 import numpy as np
 import pytest
 
@@ -85,10 +87,12 @@ def test_linear_driver_value_jacobian_and_nu():
     assert np.allclose(S.nu(q, {"drv:heave": 0.0}, {"drv:heave": 1.0}), [1.0])
 
 
-@pytest.mark.parametrize("bad", [0.0])
-def test_dot_rank_loss_at_zero_angle_s06(bad):
-    """s06 "Where each form loses rank": d(u·v)/dθ = −sin θ is 0 at θ = 0 (the dot form must sit near 90°)."""
-    th = bad
-    u, v = np.array([1.0, 0, 0]), np.array([np.cos(th), np.sin(th), 0])
-    dv = np.array([-np.sin(th), np.cos(th), 0])
-    assert abs(u @ dv) < 1e-15
+@pytest.mark.parametrize("theta,expect", [(0.0, 0.0), (math.pi / 4, math.sqrt(0.5)), (math.pi / 2, 1.0)])
+def test_dot_row_loses_rank_near_zero_angle_s06(theta, expect):
+    """s06 "Where each form loses rank": the dot row's derivative along the relative rotation is −sin θ, so the
+    library's Dot Jacobian applied to a rotation of v about z is 0 at θ = 0 and 1 at 90° (s06 our-check values)."""
+    fixed = {"U": np.array([1.0, 0.0, 0.0])}
+    S = ConstraintSystem(["V"], [], fixed, [Dot(("U",), ("V",), "c")], {"c": 0.0})
+    v = np.array([math.cos(theta), math.sin(theta), 0.0])
+    dv = np.array([-math.sin(theta), math.cos(theta), 0.0])          # d v / d θ
+    assert abs(abs(float((S.jacobian(v, {"c": 0.0}) @ dv)[0])) - expect) < 1e-12

@@ -1,23 +1,64 @@
 # suspkin
 
-suspkin is the team's suspension kinematics tool. It solves one corner of a double-wishbone suspension in
-natural (point) coordinates: the Cartesian coordinates of every moving hardpoint are the unknowns, and the
-equations are link lengths, rigid-body conditions and drivers. From the solved points it computes the wheel
-outputs (camber, toe, caster, KPI, scrub, trail, contact points, half-track change, recession, damper length).
-The velocity solution gives exact derivatives with respect to travel.
+suspkin is a **general-purpose suspension kinematics and vehicle-dynamics tool for any car**. It solves suspensions in
+natural (point) coordinates: the Cartesian coordinates of every moving hardpoint are the unknowns, and the equations
+are link lengths, rigid-body conditions, joints of the s06 constraint library and drivers. From the solved points it
+computes the wheel outputs (camber, toe, caster, KPI, scrub, trail, contact points, half-track change, recession,
+damper length), roll centres, anti-geometry, motion ratios, steering, loads and compliance, with exact derivatives
+from the velocity solution.
 
-What it covers (phases 1a, 1b, 2, 3, forces and vehicle):
+It is made for the user who brings a car, picks options, and wants to be told what is wrong with the setup and why:
+
+- **Topologies** (`suspkin.topology`, `docs/TOPOLOGIES.md`): double wishbone (pushrod, pullrod or direct-acting),
+  MacPherson strut, multilink (Knapczyk five-rod, four-link, any custom set of links and A-arms), trailing and
+  semi-trailing arm; at axle level the solid axle (four-link, three-link + Panhard, Watt's linkage, Hotchkiss leaf
+  equivalent) and the twist beam. Each has a point schema with validation, a Grübler count checked against the
+  Jacobian rank (redundant elements named), drivers, outputs, link loads and a working example in `data/examples/`.
+- **Setup checker** (`suspkin.diagnostics`, `python -m suspkin check CAR`): 26 corner and vehicle checks plus 6 axle
+  checks on any corner, axle or
+  vehicle (toggle and transmission angles, assembly over the travel, Ackermann against the declared intent, bump steer
+  and its linearity, camber compensation, roll-centre height / migration / ground crossing, swing-arm length, anti
+  %, motion ratio and its progression, damper stroke, scrub, trail, KPI, caster, roll-stiffness split, roll gradient
+  with and without tyres, compliance steer and camber, clearance clashes, left/right asymmetry, suspicious inputs,
+  tolerance-sensitive points, mobility and redundancy). Every finding gives the measured value and the threshold,
+  where it occurs, why it matters, the usual remedies and the theory section. Thresholds are presets for FS/FSAE,
+  club racing and road cars, all editable.
+- **Options libraries** (`suspkin.library`, editable YAML): generic rim and tyre envelopes (10 and 13 in FS, 15–18 in
+  road and race; your measurements take priority), rod-end, bearing, bushing and bracket stiffness classes, ARB
+  materials and types, load-case sets per category, checker thresholds, and every tool default. The source holds no
+  car-specific constant (a test greps for them).
+- **Any input**: per-topology templates in YAML, CSV or XLSX, a new-vehicle wizard
+  (`python -m suspkin project new DIR --wizard`), and a frame/units converter for any CAD axis convention
+  (`python -m suspkin convert`, `suspkin.io.convert`). The ULM019 workbook importer is one example adapter; ULM019 is
+  the test car, not a dependency.
+
+### Any car in five steps
+
+```bash
+python -m suspkin project new mycar --wizard            # topology, units, CAD forward/up axes, format
+#   edit mycar/front.yaml and rear.yaml (or the .xlsx and: python -m suspkin template import front.xlsx --out front.yaml)
+python -m suspkin check mycar/project.yaml --markdown mycar/check.md     # findings: what is wrong and why
+python -m suspkin sweep mycar/front.yaml --bump -30 30 --step 5 --out front.csv
+python -m suspkin project run mycar/project.yaml vehicle_motion --roll-gradient
+python -m suspkin project run mycar/project.yaml diagnostics             # the same checks through suspkin.app
+```
+
+`python -m suspkin topologies` lists the topologies, `python -m suspkin library list` the presets,
+`python -m suspkin check data/examples/generic_fs_car/project.yaml` runs the checker on the clean reference car.
+
+What else it covers (phases 1a, 1b, 2, 3, forces, vehicle, ARB and compliance; the worked examples use the test car
+ULM019):
 
 - hardpoint files in YAML, with a validating loader (`suspkin.model.load_hardpoints`);
-- the point-coordinate corner of s06: double wishbone, pushrod or pullrod to a rocker, damper, and rack
-  steering or a fixed toe link;
+- the point-coordinate corner of s06 (double wishbone, pushrod or pullrod to a rocker, damper, rack steering or a
+  fixed toe link) and the other topologies above, built from the same constraint library;
 - Newton's method with the s06 safeguards (Algorithm N), continuation through travel (Algorithm C),
   velocity and acceleration solves, and a closed-form oracle;
 - the s02–s05 outputs (wheel geometry, instant centres, kinematic roll centre, roll camber and steer,
   anti-geometry, motion ratio, steering and Ackermann) and s07 hardpoint sensitivities, checked against
   Blundell & Harty's §4.10 ADAMS results and textbook cases;
-- the team spreadsheet importer, a sweep API and command line, and the ULM019 cross-check against the team's
-  Simscape and MATLAB results (`reports/ulm019_crosscheck.md`);
+- an example adapter for one team's spreadsheet (the ULM019 workbook importer), a sweep API and command line, and
+  the ULM019 cross-check against that team's Simscape and MATLAB results (`reports/ulm019_crosscheck.md`);
 - **phase 2, the design tool:** tolerance stack-up of every hardpoint coordinate (`suspkin.tolerance`: worst-case
   intervals per s11, RSS beside it, Monte Carlo check of the linearisation, ranked contributors, tolerances needed
   for an allowed output band) and design from targets (`suspkin.design`: bounded least squares or SQP on chosen
@@ -68,7 +109,8 @@ The hardpoint YAML is the single source of truth: the solver never reads CAD.
 
 `docs/build_notes_phase1a.md`, `docs/build_notes_phase1b.md`, `docs/build_notes_phase2.md` and
 `docs/build_notes_phase3.md`, `docs/build_notes_forces.md`, `docs/build_notes_vehicle.md` (with the GUI
-integration guide) and `docs/build_notes_arb_compliance.md` describe the API and the remaining gaps; `docs/CHANNELS.md` lists every output channel;
+integration guide), `docs/build_notes_arb_compliance.md` and `docs/build_notes_general.md` (topologies, checker,
+libraries, generic input) describe the API and the remaining gaps; `docs/TOPOLOGIES.md` the topologies and their files; `docs/CHANNELS.md` lists every output channel;
 `docs/design_format.md` the design-problem and tolerance file formats, `docs/loads_format.md` the load-case file and
 the loads CSV, `docs/clearance_format.md` the clearance envelope, `docs/arb_compliance_format.md` the ARB, ARB-study and
 compliance-study files, `docs/cad_link.md` the CAD link (and what

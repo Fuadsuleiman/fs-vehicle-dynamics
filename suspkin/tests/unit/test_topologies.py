@@ -475,3 +475,20 @@ def test_unknown_topology_and_axle_topology_in_a_corner_file_are_explained():
     doc["corners"][0]["topology"]["suspension"] = "solid_axle"
     with pytest.raises(HardpointError, match="axle topology"):
         load_hardpoints_dict(doc)
+
+
+def test_vehicle_with_macpherson_front_and_semi_trailing_rear_rolls_symmetrically():
+    """The new topologies in the four-wheel vehicle model (ground-contact drivers, body roll): FL(+φ) = FR(−φ) for
+    every physical output, the front KRC height is even in φ and its y odd; the semi-trailing rear has no steering
+    axis (NaN caster), the MacPherson front does."""
+    from suspkin.vehicle import VehicleMotion, build_vehicle, pose_channels, solve_motion
+    vm = build_vehicle(_ex("macpherson_blundell_2_3_2.yaml"), _ex("semi_trailing_arm_dixon.yaml"),
+                       offsets={"rear": (-2500.0, 0.0, 0.0)})
+    a = pose_channels(solve_motion(vm, VehicleMotion(heave_mm=-5.0, roll_deg=2.0)))
+    b = pose_channels(solve_motion(vm, VehicleMotion(heave_mm=-5.0, roll_deg=-2.0)))
+    for k in ("camber_deg", "toe_deg", "kpi_deg", "caster_deg", "motion_ratio", "half_track_change_mm"):
+        for left, right in (("FL", "FR"), ("RL", "RR")):
+            if f"{left}.{k}" in a and math.isfinite(a[f"{left}.{k}"]):
+                assert abs(a[f"{left}.{k}"] - b[f"{right}.{k}"]) < 1e-9, (k, left)
+    assert abs(a["front.krc_z_mm"] - b["front.krc_z_mm"]) < 1e-9 and abs(a["front.krc_y_mm"] + b["front.krc_y_mm"]) < 1e-9
+    assert math.isnan(a["RL.caster_deg"]) and math.isfinite(a["FL.caster_deg"])

@@ -2,6 +2,37 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
+## 0.8.0 (2026-11-09): a general-purpose tool for any car
+
+- **Topology library** `suspkin.topology`: corner topologies are pluggable definitions (point schema, validation,
+  Grübler count, build from the s06 constraint library); the double wishbone is unchanged bit-for-bit (every golden
+  file and every earlier test passes unchanged). New: `macpherson` (cylindrical strut through a spherical top mount),
+  `multilink` (`five_link`, `four_link`, `custom` links and A-arms; design virtual kingpin, D47), `trailing_arm` and
+  `semi_trailing_arm`; axle level (`suspkin.topology.axle`, `suspkin.axle/1` files): `solid_axle` (link, Panhard,
+  Watt's, leaf-equivalent locators) and `twist_beam` (D48), with heave / roll drivers, per-wheel and axle outputs,
+  roll centre and roll steer. `topology.forces.link_loads` / `axle_link_loads`: multiplier link loads for any topology.
+- **[output definition]** for the new topologies only: the steering axis is LBJ → strut top mount (MacPherson) or the
+  design virtual kingpin (multilink); trailing arms have none (caster, KPI, scrub, trail NaN). The double wishbone's
+  outputs are unchanged.
+- Constraint library (`solver.constraints`): `UnitVector`, `Dot` (dot-1/dot-2, universal), `Parallel` (parallel-1/2,
+  cylindrical, s06 row selection `cross_rows`), `Spherical`, `PointOnPlane`, `prismatic`, `LinearDriver`.
+- **Setup checker** `suspkin.diagnostics` (26 corner and vehicle checks, 6 axle checks; findings with severity / measured / threshold / where / why /
+  remedies / theory reference), presets `fs`, `club_race`, `road`; `python -m suspkin check`; `app.run_diagnostics`.
+- **Options libraries** `suspkin.library` (rims, bearings, brackets, arb, load_cases, thresholds, defaults; user copy
+  via `SUSPKIN_LIBRARY`): the clearance envelope defaults, compliance stiffness classes, ARB material, load-case tool
+  defaults and transmission placards now read from it (same values).
+- Generic input: `suspkin.io.convert` (any CAD axis convention), `suspkin.io.templates` (YAML / CSV / XLSX per
+  topology), `project new --wizard`, `template`, `convert`, `library`, `axle`, `topologies` commands; frame name
+  `Z_FORWARD_Y_UP` (the old `CREO_ULM019` name still loads); `import-xlsx --stem` defaults to the adapter's own stem.
+- App: `run_diagnostics` / `DiagnosticsRequest`, `run_axle` / `AxleRequest`, result kinds `diagnostics` and `axle`,
+  project section `axles`, project key `check_thresholds`, vehicle keys for the checker (`max_rack_travel_mm`,
+  `damper_travel_mm`, `damper_stroke_mm`, `ackermann_intent`, `drive`, `category`); every new channel registered.
+- Examples `data/examples/` (Blundell §2.3.2 and Dixon strut MacPherson, Knapczyk five-rod, Blundell §4.10 as a
+  multilink, four-link, Dixon trailing and semi-trailing arms, direct-acting and pullrod double wishbones, Dixon's rigid
+  axles, Watt's, Hotchkiss, twist beam, the clean generic FS car); `scripts/make_topology_examples.py`.
+- Docs: `docs/TOPOLOGIES.md`, `docs/build_notes_general.md`, deviations D47–D50, README. Tests: 1023 passed, 10
+  skipped (917 earlier tests unchanged; 106 new).
+
 ## 0.7.0 (2026-11-09): anti-roll bars, compliance and elastokinematics, the roll-gradient check
 
 - **[output definition]** `vehicle.static.roll_stiffness`: `roll_gradient_deg_per_g` is now labelled the
