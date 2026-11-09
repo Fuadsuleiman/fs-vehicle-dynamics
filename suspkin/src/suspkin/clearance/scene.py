@@ -103,6 +103,18 @@ def rim_profile(p: Mapping[str, float]) -> Arr:
     return np.array([(t + off, r) for t, r in pts])
 
 
+def _num(v: Any, where: str, minimum: float | None = None) -> float:
+    """A finite number (mm), optionally >= ``minimum``; EnvelopeError otherwise (review phase 3 #6)."""
+    try:
+        x = float(v)
+    except (TypeError, ValueError) as exc:
+        raise EnvelopeError(f"{where}: must be a number, got {v!r}") from exc
+    if not np.isfinite(x) or (minimum is not None and x < minimum):
+        raise EnvelopeError(f"{where}: must be a finite number" + (f" >= {minimum:g}" if minimum is not None else "")
+                            + f", got {v!r}")
+    return x
+
+
 def _vec(v: Any, n: int, where: str) -> Arr:
     try:
         a = np.asarray(v, float).reshape(-1)
@@ -135,7 +147,7 @@ def envelope_from_dict(doc: Mapping[str, Any] | None, base_dir: str | Path = "."
     for k, v in (doc.get("links") or {}).items():
         if k not in DEFAULT_DIAMETERS:
             raise EnvelopeError(f"links.{k}: unknown link type (known: {sorted(DEFAULT_DIAMETERS)})")
-        if v is not None and not (float(v) > 0):
+        if v is not None and not (_num(v, f"links.{k}") > 0):
             raise EnvelopeError(f"links.{k}: diameter must be > 0 (or null to skip the link)")
         env.diameters[k] = None if v is None else float(v)
     re_ = doc.get("rod_ends", {})
@@ -143,24 +155,30 @@ def envelope_from_dict(doc: Mapping[str, Any] | None, base_dir: str | Path = "."
         env.rod_end_diameter = None
     else:
         if "diameter" in re_:
-            env.rod_end_diameter = None if re_["diameter"] is None else float(re_["diameter"])
+            env.rod_end_diameter = None if re_["diameter"] is None else _num(re_["diameter"], "rod_ends.diameter")
+            if env.rod_end_diameter is not None and env.rod_end_diameter <= 0:
+                raise EnvelopeError("rod_ends.diameter must be > 0 (or null to skip the rod ends)")
         env.rod_end_points = list(re_.get("points", env.rod_end_points))
     rim = doc.get("rim", {})
     if rim is None:
         env.rim_profile = None
     else:
         if "profile" in rim:
-            prof = np.asarray(rim["profile"], float)
-            if prof.ndim != 2 or prof.shape[1] != 2 or len(prof) < 2 or np.any(np.diff(prof[:, 0]) < 0) \
+            try:
+                prof = np.asarray(rim["profile"], float)
+            except (TypeError, ValueError) as exc:
+                raise EnvelopeError("rim.profile: list of [t, r] (mm) pairs") from exc
+            if prof.ndim != 2 or not np.all(np.isfinite(prof)) or prof.shape[1] != 2 or len(prof) < 2 or np.any(np.diff(prof[:, 0]) < 0) \
                     or np.any(prof[:, 1] <= 0):
                 raise EnvelopeError("rim.profile: list of [t, r] (mm) with t non-decreasing and r > 0")
-            env.rim_profile = prof + np.array([float(rim.get("offset", 0.0)), 0.0])
-            env.rim_params = {"profile": "explicit", "offset": float(rim.get("offset", 0.0))}  # type: ignore
+            off = _num(rim.get("offset", 0.0), "rim.offset")
+            env.rim_profile = prof + np.array([off, 0.0])
+            env.rim_params = {"profile": "explicit", "offset": off}  # type: ignore
         else:
             unknown = set(rim) - set(DEFAULT_RIM)
             if unknown:
                 raise EnvelopeError(f"rim: unknown keys {sorted(unknown)} (known: {sorted(DEFAULT_RIM)} or profile)")
-            env.rim_params.update({k: float(v) for k, v in rim.items()})
+            env.rim_params.update({k: _num(v, f"rim.{k}") for k, v in rim.items()})
             env.rim_profile = rim_profile(env.rim_params)
     cal = doc.get("caliper")
     if cal is not None:
@@ -174,11 +192,11 @@ def envelope_from_dict(doc: Mapping[str, Any] | None, base_dir: str | Path = "."
     req = doc.get("required", {})
     if isinstance(req, (int, float)):
         req = {"default": req}
-    env.required = {"default": 0.0, **{str(k): float(v) for k, v in req.items()}}
+    env.required = {"default": 0.0, **{str(k): _num(v, f"required.{k}") for k, v in req.items()}}
     if doc.get("pairs") not in (None, "auto"):
         env.pairs = [tuple(map(str, p)) for p in doc["pairs"]]  # type: ignore[misc]
     env.ignore = [tuple(map(str, p)) for p in doc.get("ignore") or []]  # type: ignore[misc]
-    env.trim_mm = float(doc.get("trim_mm", env.trim_mm))
+    env.trim_mm = _num(doc.get("trim_mm", env.trim_mm), "trim_mm", 0.0)
     env.sweep = {k: [float(x) for x in v] for k, v in (doc.get("sweep") or {}).items()}
     env.assumptions = [str(a) for a in doc.get("assumptions") or []] or default_assumptions(env)
     return env
@@ -196,6 +214,8 @@ def _chassis_item(item: Any, base: Path, where: str) -> ChassisItem:
     from suspkin.model.frames import UNITS
 
     f = base / str(item.get("file", ""))
+    if not f.is_file():
+        raise EnvelopeError(f"{where}.file: no such file {f}")
     units = str(item.get("units", "mm"))
     if units not in UNITS:
         raise EnvelopeError(f"{where}.units must be one of {sorted(UNITS)}")

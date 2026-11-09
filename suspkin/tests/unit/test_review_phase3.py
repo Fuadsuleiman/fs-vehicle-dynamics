@@ -204,3 +204,28 @@ def test_damper_travel_is_from_static_when_the_grid_excludes_zero(tmp_path):
     assert part["wheel_travel_mm"][0] == 5.0
     assert part["damper_travel_mm"][0] == pytest.approx(full["damper_travel_mm"][i], abs=1e-6)
     assert part["damper_travel_mm"][0] > 5.0          # MR ≈ 1.07: about 5.37 mm of compression at +5 mm
+
+
+# ---------------------------------------------------------------------------------------------- input robustness
+
+@pytest.mark.parametrize("doc", [
+    {"links": {"wishbone": "abc"}},
+    {"rim": {"offset": float("nan")}},
+    {"rim": {"barrel_radius": float("inf")}},
+    {"rim": {"width": "wide"}},
+    {"rim": {"profile": [[0, 1], [1]]}},
+    {"rim": {"profile": [[0, 150], [10, float("nan")]]}},
+    {"rod_ends": {"diameter": -3}},
+    {"rod_ends": {"diameter": "x"}},
+    {"required": {"rim": "abc"}},
+    {"required": {"rim": float("nan")}},
+    {"trim_mm": -1},
+    {"chassis": [{"name": "t", "type": "mesh", "file": "missing.stl"}]},
+])
+def test_bad_envelope_values_are_envelope_errors(doc, tmp_path):
+    """Review #6: these raised a bare ValueError / FileNotFoundError (a traceback from the CLI) or were accepted
+    (a NaN rim offset gave NaN clearances reported as 'below required')."""
+    from suspkin.clearance.scene import EnvelopeError, envelope_from_dict
+
+    with pytest.raises(EnvelopeError):
+        envelope_from_dict({"schema": "suspkin.envelope/1", **doc}, tmp_path)
