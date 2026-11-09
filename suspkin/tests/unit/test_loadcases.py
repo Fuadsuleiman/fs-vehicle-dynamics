@@ -203,3 +203,11 @@ def test_loads_cli(tmp_path):
     far.write_text(yaml.safe_dump(d3))
     assert main(["loads", ULM_F, "--cases", str(far), "--out", str(out)]) == 2
     assert ",status," in out.read_text()
+
+
+def test_committed_fea_csv_is_current():
+    """Regeneration check (not evidence): reports/ulm019_loads/front_loads.csv equals a fresh run."""
+    run, meta = run_loads_file(ULM_F, CASES)
+    meta = {**meta, "corner file": "data/ulm019_front.yaml", "cases file": "studies/ulm019_loads.yaml"}
+    committed = open(os.path.join(ROOT, "reports", "ulm019_loads", "front_loads.csv")).read()
+    assert loads_csv(run, False, meta) == committed
