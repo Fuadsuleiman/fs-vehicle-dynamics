@@ -19,6 +19,10 @@
     python -m suspkin project run project.yaml arb --set study=NAME [--set options=A,B] [--set loads=false]
     python -m suspkin project list project.yaml [--kind KIND]
     python -m suspkin project compare project.yaml RUN_A RUN_B [--out diff.md] [--tol T]
+    python -m suspkin project new DIR --wizard [--defaults]
+    python -m suspkin check PROJECT-OR-FILE [--preset fs|club_race|road] [--thresholds T.yaml] [--markdown R.md]
+    python -m suspkin topologies | template TOPOLOGY --out F | convert IN --out OUT | library list | axle A.yaml
+    (suspkin/cli_general.py)
 
 Exit codes: 0 success; 1 the input was rejected (hardpoint, import, problem or tolerance file; the problems are
 printed); 2 the sweep ran but at least one point did not solve (the CSV marks those rows with their status), or
@@ -145,15 +149,18 @@ def _parser() -> argparse.ArgumentParser:
     pn = ps.add_parser("new", help="create a project folder with project.yaml and runs/")
     pn.add_argument("folder")
     pn.add_argument("--name", default="")
-    pn.add_argument("--front", required=True, help="front axle hardpoint YAML")
-    pn.add_argument("--rear", required=True, help="rear axle hardpoint YAML")
+    pn.add_argument("--front", help="front axle hardpoint YAML (not with --wizard)")
+    pn.add_argument("--rear", help="rear axle hardpoint YAML (not with --wizard)")
+    pn.add_argument("--wizard", action="store_true", help="new vehicle: ask the topologies, units, CAD frame and axis "
+                                                          "directions and write the templates and the project")
+    pn.add_argument("--defaults", action="store_true", help="with --wizard: accept every default (non-interactive)")
     for sec, flag in PROJECT_SECTION_FLAGS:
         pn.add_argument(flag, action="append", default=[], metavar="NAME=PATH", help=f"add to {sec}")
     pn.add_argument("--tolerance", action="append", default=[], metavar="NAME=PATH[:AXLE]", help="add a tolerance spec")
     prn = ps.add_parser("run", help="run one kind and save the record")
     prn.add_argument("project")
     prn.add_argument("kind", choices=("sweep", "vehicle_motion", "loads", "design", "tolerance", "clearance", "arb",
-                                      "compliance"))
+                                      "compliance", "diagnostics", "axle"))
     prn.add_argument("--roll-gradient", action="store_true",
                      help="vehicle_motion: add the roll-stiffness split and the labelled roll gradients (suspension, "
                           "s05 series, body to ground with tyres) and print them")
@@ -170,6 +177,8 @@ def _parser() -> argparse.ArgumentParser:
     pc.add_argument("run_b")
     pc.add_argument("--out", help="write the markdown report here")
     pc.add_argument("--tol", type=float, default=0.0)
+    from suspkin.cli_general import add_parsers
+    add_parsers(sub)
     return ap
 
 
@@ -508,6 +517,13 @@ def _compliance(a: argparse.Namespace) -> int:
 def _project(a: argparse.Namespace) -> int:
     from suspkin.app import ResultsStore, load_project, new_project
     from suspkin.app.runs import RUNNERS
+    if a.pcmd == "new" and a.wizard:
+        from suspkin.cli_general import wizard
+        pp = wizard(a.folder, a.defaults, a.name)
+        print(f"wrote {pp} and the front / rear templates; edit them, then: python -m suspkin check {pp}")
+        return 0
+    if a.pcmd == "new" and (not a.front or not a.rear):
+        raise ValueError("project new needs --front and --rear hardpoint files, or --wizard")
     if a.pcmd == "new":
         secs: dict = {}
         for sec, flag in PROJECT_SECTION_FLAGS:
@@ -565,6 +581,8 @@ def main(argv: list[str] | None = None) -> int:
             "clearance": _clearance, "cad-import": _cad_import, "cad-export": _cad_export,
             "export-tables": _export_tables, "loads": _loads, "arb": _arb, "compliance": _compliance,
             "project": _project}
+    from suspkin.cli_general import HANDLERS
+    cmds.update(HANDLERS)
     from suspkin.app.project import ProjectError
     try:
         return cmds[a.cmd](a)

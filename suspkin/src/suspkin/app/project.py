@@ -36,7 +36,7 @@ import yaml
 SCHEMA = "suspkin.project/1"
 SCHEMA_VERSION = 1
 SECTIONS = ("load_cases", "design_problems", "tolerance_specs", "clearance_envelopes", "arb_studies",
-            "compliance_studies")
+            "compliance_studies", "axles")
 VEHICLE_KEYS = {"mass_kg", "cg_height_mm", "front_weight_fraction", "wheelbase_mm", "unsprung_mass_front_kg",
                 "unsprung_mass_rear_kg", "unsprung_cg_front_mm", "unsprung_cg_rear_mm", "mu", "cla_m2",
                 "aero_balance_front", "air_density_kg_m3", "c_factor_mm_per_rev", "ref_point_mm", "spring_rate_front",
@@ -103,6 +103,8 @@ class Project:
     clearance_envelopes: dict[str, Path] = field(default_factory=dict)
     arb_studies: dict[str, Path] = field(default_factory=dict)
     compliance_studies: dict[str, Path] = field(default_factory=dict)
+    #: axle-topology files (suspkin.axle/1: solid axle, twist beam) by name, for run_axle and the checker
+    axles: dict[str, Path] = field(default_factory=dict)
     results_dir: Path = Path("runs")
     schema_version: int = SCHEMA_VERSION
     migrations: list[str] = field(default_factory=list)
@@ -134,6 +136,7 @@ class Project:
                 **({"arb_studies": {k: rel(v) for k, v in self.arb_studies.items()}} if self.arb_studies else {}),
                 **({"compliance_studies": {k: rel(v) for k, v in self.compliance_studies.items()}}
                    if self.compliance_studies else {}),
+                **({"axles": {k: rel(v) for k, v in self.axles.items()}} if self.axles else {}),
                 "results_dir": rel(self.results_dir)}
 
     def save(self, path: str | Path | None = None) -> Path:
@@ -253,6 +256,7 @@ def project_from_dict(doc: Any, base_dir: str | Path = ".", source: str = "<proj
         clearance_envelopes={k: ab(v) for k, v in (doc.get("clearance_envelopes") or {}).items()},
         arb_studies={k: ab(v) for k, v in (doc.get("arb_studies") or {}).items()},
         compliance_studies={k: ab(v) for k, v in (doc.get("compliance_studies") or {}).items()},
+        axles={k: ab(v) for k, v in (doc.get("axles") or {}).items()},
         results_dir=ab(doc.get("results_dir", "runs")), schema_version=int(doc["schema_version"]), migrations=done,
         raw=dict(doc))
 

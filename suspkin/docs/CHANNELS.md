@@ -373,5 +373,60 @@ In a vehicle run a corner channel is emitted as `FL.<name>` (FR, RL, RR) and an 
 | `design.objective` | - | - | ≥ 0 | objective f at the best local solution | s08 |
 | `design.kkt_residual` | - | - | magnitude | independent KKT residual | s08 |
 | `design.n_evaluations` | - | - | count | model evaluations | s08 |
+| `diagnostics.measured` | finding units | - | as the finding (labels name the check) | measured value of each finding of the setup checker (NaN when not numeric); unit, threshold, why and remedies in meta.findings | suspkin.diagnostics |
+| `diagnostics.severity` | - | - | 0 info, 1 warning, 2 critical | severity level of each finding | suspkin.diagnostics |
+| `diagnostics.n_critical` | - | - | count | number of critical findings | suspkin.diagnostics |
+| `diagnostics.n_warning` | - | - | count | number of warnings | suspkin.diagnostics |
+| `diagnostics.n_info` | - | - | count | number of info findings | suspkin.diagnostics |
+| `diagnostics.n_checks` | - | - | count | checks evaluated (per corner) | suspkin.diagnostics |
+| `axle.heave_mm` | mm | body | + wheels up relative to the body (mean wheel-centre height) | axle heave from design | suspkin.topology.axle |
+| `axle.roll_deg` | deg | body | + right side down (body roll, s01) | body roll relative to the axle | suspkin.topology.axle |
+| `axle.camber_deg_L` | deg | body | + top out (physical, both wheels) | camber (left wheel) | suspkin.topology.axle |
+| `axle.toe_deg_L` | deg | body | + toe-in (physical, both wheels) | toe (left wheel) | suspkin.topology.axle |
+| `axle.wc_x_mm_L` | mm | body | + forward | wheel-centre x (left wheel) | suspkin.topology.axle |
+| `axle.wc_y_mm_L` | mm | body | + left | wheel-centre y (left wheel) | suspkin.topology.axle |
+| `axle.wc_z_mm_L` | mm | body | + up | wheel-centre z (left wheel) | suspkin.topology.axle |
+| `axle.half_track_change_mm_L` | mm | body | + outward | half-track change at the disc contact point (left wheel) | suspkin.topology.axle |
+| `axle.wheel_recession_mm_L` | mm | body | + rearward | wheel-centre recession (left wheel) | suspkin.topology.axle |
+| `axle.bump_camber_deg_per_m_L` | deg/m | body | + camber gain toward top out in bump | single-wheel bump camber (the other wheel held) (left wheel) | suspkin.topology.axle |
+| `axle.bump_steer_deg_per_m_L` | deg/m | body | + toe-in in bump | single-wheel bump steer (the other wheel held) (left wheel) | suspkin.topology.axle |
+| `axle.svic_x_mm_L` | mm | body | + forward | side-view instant centre x (heave column) (left wheel) | suspkin.topology.axle |
+| `axle.svic_z_mm_L` | mm | body | + up | side-view instant centre z (heave column) (left wheel) | suspkin.topology.axle |
+| `axle.anti_driving_pct_L` | % | body | 100 % = no pitch from the tractive force | anti-squat (rear) / anti-lift (front), solid-axle drive (left wheel) | suspkin.topology.axle |
+| `axle.anti_braking_pct_L` | % | body | 100 % = no pitch from the brake force | anti-dive (front) / anti-lift (rear) (left wheel) | suspkin.topology.axle |
+| `axle.spring_length_mm_L` | mm | body | length | spring/damper length (left wheel) | suspkin.topology.axle |
+| `axle.spring_mr_single_wheel_L` | - | - | + spring shortens when this wheel bumps | spring motion ratio, single-wheel bump (left wheel) | suspkin.topology.axle |
+| `axle.spring_mr_heave_L` | - | - | + spring shortens in heave | spring motion ratio in heave (left wheel) | suspkin.topology.axle |
+| `axle.camber_deg_R` | deg | body | + top out (physical, both wheels) | camber (right wheel) | suspkin.topology.axle |
+| `axle.toe_deg_R` | deg | body | + toe-in (physical, both wheels) | toe (right wheel) | suspkin.topology.axle |
+| `axle.wc_x_mm_R` | mm | body | + forward | wheel-centre x (right wheel) | suspkin.topology.axle |
+| `axle.wc_y_mm_R` | mm | body | + left | wheel-centre y (right wheel) | suspkin.topology.axle |
+| `axle.wc_z_mm_R` | mm | body | + up | wheel-centre z (right wheel) | suspkin.topology.axle |
+| `axle.half_track_change_mm_R` | mm | body | + outward | half-track change at the disc contact point (right wheel) | suspkin.topology.axle |
+| `axle.wheel_recession_mm_R` | mm | body | + rearward | wheel-centre recession (right wheel) | suspkin.topology.axle |
+| `axle.bump_camber_deg_per_m_R` | deg/m | body | + camber gain toward top out in bump | single-wheel bump camber (the other wheel held) (right wheel) | suspkin.topology.axle |
+| `axle.bump_steer_deg_per_m_R` | deg/m | body | + toe-in in bump | single-wheel bump steer (the other wheel held) (right wheel) | suspkin.topology.axle |
+| `axle.svic_x_mm_R` | mm | body | + forward | side-view instant centre x (heave column) (right wheel) | suspkin.topology.axle |
+| `axle.svic_z_mm_R` | mm | body | + up | side-view instant centre z (heave column) (right wheel) | suspkin.topology.axle |
+| `axle.anti_driving_pct_R` | % | body | 100 % = no pitch from the tractive force | anti-squat (rear) / anti-lift (front), solid-axle drive (right wheel) | suspkin.topology.axle |
+| `axle.anti_braking_pct_R` | % | body | 100 % = no pitch from the brake force | anti-dive (front) / anti-lift (rear) (right wheel) | suspkin.topology.axle |
+| `axle.spring_length_mm_R` | mm | body | length | spring/damper length (right wheel) | suspkin.topology.axle |
+| `axle.spring_mr_single_wheel_R` | - | - | + spring shortens when this wheel bumps | spring motion ratio, single-wheel bump (right wheel) | suspkin.topology.axle |
+| `axle.spring_mr_heave_R` | - | - | + spring shortens in heave | spring motion ratio in heave (right wheel) | suspkin.topology.axle |
+| `axle.axle_roll_deg` | deg | body | + right-hand about +x (left side up) | axle roll relative to the body (Dixon R = Rz Rx Ry) | suspkin.topology.axle |
+| `axle.axle_steer_deg` | deg | body | + axle points left (yaw +z) | axle steer relative to the body | suspkin.topology.axle |
+| `axle.axle_pitch_deg` | deg | body | + right-hand about +y | axle pitch (wind-up) relative to the body | suspkin.topology.axle |
+| `axle.axle_sway_mm` | mm | body | + left | axle-centre lateral displacement | suspkin.topology.axle |
+| `axle.axle_surge_mm` | mm | body | + forward | axle-centre longitudinal displacement | suspkin.topology.axle |
+| `axle.roll_centre_y_mm` | mm | body | + left | roll centre: instant roll axis at the axle plane, y | suspkin.topology.axle |
+| `axle.roll_centre_z_mm` | mm | body | + up | roll centre: instant roll axis at the axle plane, height (Gillespie construction) | suspkin.topology.axle |
+| `axle.roll_axis_inclination_deg` | deg | body | + axis rises forward | side-view inclination of the instant roll axis | suspkin.topology.axle |
+| `axle.roll_scrub_height_mm` | mm | body | + up | Dixon's roll-velocity RC height: mean lateral contact-point scrub per rad of roll | suspkin.topology.axle |
+| `axle.roll_steer_deg_per_deg` | deg/deg | body | + axle steers left per degree of body roll (right side down) | axle roll steer | suspkin.topology.axle |
+| `axle.roll_camber_deg_per_deg` | deg/deg | body | + left camber toward top out per degree of body roll | roll camber (body frame) | suspkin.topology.axle |
+| `axle.track_change_mm` | mm | body | + wider | track change at the contact points | suspkin.topology.axle |
+| `axle.beam_twist_deg` | deg | body | relative rotation of the halves about y | twist-beam twist | suspkin.topology.axle |
+| `axle.krc_y_mm` | mm | body | + left | twist beam: kinematic RC of the two swing-arm lines, y (s03) | suspkin.topology.axle |
+| `axle.krc_z_mm` | mm | body | + up | twist beam: kinematic RC height (s03) | suspkin.topology.axle |
 
-345 channels.
+400 channels.

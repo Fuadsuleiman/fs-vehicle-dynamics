@@ -26,7 +26,7 @@ check = ["python-fcl>=0.7", "trimesh>=4"]   # optional extra cross-checks of the
 where = ["src"]
 
 [tool.setuptools.package-data]
-suspkin = ["py.typed"]
+suspkin = ["py.typed", "library/*.yaml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

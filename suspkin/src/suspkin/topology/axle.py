@@ -459,7 +459,10 @@ def _build_twist_beam(ah: AxleHardpoints, P: dict[str, Arr]) -> AxleModel:
     spr, springs = _springs(top, P, fixed, moving, scalars)
     drv, design = _drivers(P, params)
     cons += spr + drv
-    sig = [(BL, S, "WC_L", BR), (BR, S, "WC_R", BL)]
+    # branch: the shear centre on its side of the bush axis (a fixed point above the left bush makes the tetrad); the
+    # halves' own tetrads would flip legitimately in roll, when a wheel centre crosses the B_L, S, B_R plane
+    fixed["B_UP"] = P[BL] + np.array([0.0, 0.0, 100.0])
+    sig = [(BL, BR, S, "B_UP")]
     system = ConstraintSystem(moving, scalars, fixed, cons, params, sig, upright_keys=bodies["left"])
     vals: dict[str, Any] = {k: P[k] for k in moving}
     for s in top.get("springs") or []:

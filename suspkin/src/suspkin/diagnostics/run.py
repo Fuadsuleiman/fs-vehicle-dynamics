@@ -63,12 +63,14 @@ def diagnose_file(hf: HardpointFile, preset: str | None = None, thresholds: Any 
     """Corner checks on the left corner of a hardpoint file (both corners when they are typed separately)."""
     th = _thresholds(preset, thresholds, (vehicle or {}).get("category") or hf.vehicle.get("category"))
     rep = Report(hf.name or hf.path, meta={"preset": th.preset, "travel": th.travel()})
+    t0 = time.perf_counter()
     seen = []
     for c in hf.corners.values():
         if any(c.points is s.points for s in seen):
             continue                                   # a symmetric partner: same geometry, checked once
         seen.append(c)
         rep.merge(diagnose_corner(c, hf, thresholds=th, vehicle=vehicle, only=only))
+    rep.meta["time_s"] = time.perf_counter() - t0
     return rep
 
 
@@ -123,6 +125,13 @@ def diagnose_path(path: str | Path, preset: str | None = None, thresholds: Any =
         return diagnose_file(hf, preset, thresholds, None, only)
     except HardpointError as exc:
         rep = _load_error(str(p), "the hardpoint file does not validate")
+        hint = units_hint(doc)
+        if hint:
+            rep.findings.append(Finding("input.plausibility", "critical", hint, None, "", "a corner spans hundreds of mm",
+                                        {"corner": "file", "pose": "input"}, "Every link came out shorter than 1 mm: the "
+                                        "coordinates are almost certainly in metres (or inches) while conventions.units "
+                                        "says mm.", ["set conventions.units to the units the points were typed in"],
+                                        "s01 units, s06 input check 1"))
         for i in exc.issues:
             rep.findings.append(Finding("input.load", "critical", i.message, i.status.value, "", "valid input",
                                         {"corner": "file", "pose": "input"}, "The file was rejected before any check "
@@ -131,6 +140,28 @@ def diagnose_path(path: str | Path, preset: str | None = None, thresholds: Any =
         return rep
     except Exception as exc:  # noqa: BLE001 - every other input problem is reported, never raised
         return _load_error(str(p), f"{type(exc).__name__}: {exc}")
+
+
+def units_hint(doc: Any) -> str:
+    """A units diagnosis for a rejected file: the points of a corner spanning less than 5 units in a file labelled mm
+    (a car typed in metres), or more than 20 000 (micrometres)."""
+    import numpy as np
+    try:
+        units = str(doc["conventions"]["units"])
+        spans = []
+        for c in doc["corners"]:
+            pts = np.array([np.asarray(v, float) for v in c["points"].values()])
+            spans.append(float(np.max(np.ptp(pts, axis=0))))
+    except (KeyError, TypeError, ValueError, IndexError):
+        return ""
+    if not spans:
+        return ""
+    s = max(spans)
+    if units == "mm" and s < 5.0:
+        return f"the corner spans only {s:.3g} mm: the points look like metres (conventions.units says mm)"
+    if units == "m" and s > 20.0:
+        return f"the corner spans {s:.3g} m: the points look like mm (conventions.units says m)"
+    return ""
 
 
 def _load_error(subject: str, msg: str) -> Report:
