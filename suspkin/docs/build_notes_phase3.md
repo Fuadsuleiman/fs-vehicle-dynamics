@@ -155,7 +155,8 @@ Then: `python -m suspkin cad-import car.step --map names.yaml --out data/ulm019.
 ## 7. Gaps
 
 1. **Assumed geometry.** Every clearance number uses the assumed 13 in rim, link and rod-end sizes; no caliper, disc,
-   hub, upright body or tyre is modelled. The rim offset is the largest unknown.
+   hub, upright body or tyre is modelled. The largest unknown is the axial position of the rim's inboard edge
+   (width and flange thickness; F01 is the rim mid-plane per the sheet), then its lip radius (review phase 3).
 2. **Named coordinate systems** are not read (D28); hardpoints must be exported as points. Datum-point export from
    Creo was not tested with a real Creo file: the fixtures are generated with OpenCascade.
 3. **No real CAD regression car.** The regression set is Blundell §4.10 and ULM019 from their YAMLs; a past car STEP
