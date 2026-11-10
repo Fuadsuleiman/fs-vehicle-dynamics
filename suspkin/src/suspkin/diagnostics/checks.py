@@ -119,6 +119,28 @@ REMEDIES: dict[str, dict[str, list[str]]] = {
                       "check against camber_recovery: both come from the same lines"],
         "semi_trailing_arm": ["change the pivot-axis sweep and slope (P1, P2)",
                               "check against camber_recovery: both come from the same lines"],
+        "trailing_arm": ["a pure trailing arm's front-view swing arm is at infinity (pivot axis P1-P2 square to the "
+                         "car): tilt or sweep the axis for a finite one", "check against camber_recovery: both come "
+                         "from the same axis"],
+    },
+    "bump_steer": {
+        "double_wishbone": ["raise or lower the inner tie-rod (rack) point or the outer steering-arm point: bump steer "
+                            "is most sensitive to their heights", "align the tie rod with the instant axis of the arms "
+                            "(front view)", "use the design studies (suspkin design) to hold bump steer while moving "
+                            "the points"],
+        "macpherson": ["raise or lower the inner tie-rod point (TRI) or the steering-arm point (TRO): the tie rod should "
+                       "follow the arc of TRO about the lower arm and the strut", "align the tie rod with the line "
+                       "from the strut's instant centre (front view)", "use the design studies (suspkin design) to "
+                       "hold bump steer while moving TRI / TRO"],
+        "multilink": ["raise or lower the toe-link / tie-rod ends (TRI, TRO): the toe link sets the toe change of a "
+                      "multilink", "change the other links' lengths and inner heights only together with the toe "
+                      "link", "use the design studies (suspkin design) to hold bump steer while moving the points"],
+        "trailing_arm": ["a trailing arm has no tie rod: its toe change in bump comes from the pivot axis P1-P2; "
+                         "square the axis to the car's centreline in plan view (any sweep steers the wheel in bump)",
+                         "check P1 and P2 for a typing error in x or y"],
+        "semi_trailing_arm": ["a semi-trailing arm has no tie rod: its toe change in bump comes from the pivot axis "
+                              "sweep (plan view) and slope (P1, P2); reduce the sweep or tilt the axis to cancel it",
+                              "check P1 and P2 for a typing error"],
     },
     "anti": {
         "double_wishbone": ["tilt the arms' side-view instant centre lines (raise/lower the front or rear inner pivots)",
@@ -163,10 +185,14 @@ REMEDIES: dict[str, dict[str, list[str]]] = {
 
 
 def remedies(ctx: CornerContext, key: str) -> list[str]:
-    """The remedies of ``key`` for the corner's topology (``REMEDIES``; the double-wishbone text otherwise)."""
+    """The remedies of ``key`` for the corner's topology (``REMEDIES``). A topology with no entry gets a generic text
+    naming its own points, never another topology's parts (review parity F8)."""
     name = getattr(getattr(getattr(ctx, "hp", None), "topology", None), "suspension", None) or "double_wishbone"
     table = REMEDIES[key]
-    return list(table.get(name, table["double_wishbone"]))
+    if name in table:
+        return list(table[name])
+    return [f"change the {name} points that set this output (docs/TOPOLOGIES.md lists them); suspkin design can "
+            "move them against a target", "check the points for a typing error"]
 
 def _need_model(ctx: CornerContext):  # noqa: ANN202
     if ctx.model is None:
@@ -274,10 +300,7 @@ def chk_bump_steer(ctx: CornerContext) -> list[Finding]:
                   "bump steer outside the target band",
                   "Toe change with wheel travel steers the car over bumps and in roll (roll steer). Large values make the "
                   "car nervous on uneven roads and change the balance with ride height; + means toe-in in bump.",
-                  ["raise or lower the inner tie-rod (rack) point or the outer steering-arm point: bump steer is most "
-                   "sensitive to their heights", "align the tie rod with the instant axis of the arms (front view)",
-                   "use the design studies (suspkin design) to hold bump steer while moving the points"],
-                  _where(ctx), critical_key="bump_steer_critical_deg_per_m")
+                  remedies(ctx, "bump_steer"), _where(ctx), critical_key="bump_steer_critical_deg_per_m")
 
 
 @check("steering.bump_steer_linearity", "corner", "bump-steer curve linearity over the travel",

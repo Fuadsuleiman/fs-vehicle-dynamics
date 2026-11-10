@@ -405,3 +405,37 @@ def test_f7_design_min_clearance_to_the_rim_without_a_wheel_spec_is_a_named_inpu
         load_problem(p)
     r = subprocess.run([sys.executable, "-m", "suspkin", "design", str(p)], capture_output=True, text=True, cwd=ROOT)
     assert r.returncode != 0 and "needs a rim" in (r.stdout + r.stderr)
+
+
+# ------------------------------------------------------------------------------------------------ F8
+
+@pytest.mark.parametrize("topology", ["macpherson", "multilink", "trailing_arm", "semi_trailing_arm"])
+def test_f8_every_remedy_names_the_topologys_own_parts(topology):
+    """F8: the bump-steer remedy said "inner tie-rod (rack) point" on trailing arms (no tie rod), and a trailing arm's
+    swing-arm remedy fell back to the double-wishbone "upper/lower arm length ratio". No remedy of a non-double-
+    wishbone corner may now name double-wishbone parts; trailing arms never name a tie rod."""
+    from types import SimpleNamespace
+
+    from suspkin.diagnostics.checks import REMEDIES, remedies
+    ctx = SimpleNamespace(hp=SimpleNamespace(topology=SimpleNamespace(suspension=topology)))
+    for key in REMEDIES:
+        text = " ".join(remedies(ctx, key)).lower()
+        assert "upper/lower arm" not in text and "rocker" not in text and "wishbone" not in text, (key, text)
+        if topology.endswith("trailing_arm"):
+            assert "tie-rod (rack)" not in text and "inner tie-rod" not in text, (key, text)
+    if topology.endswith("trailing_arm"):
+        assert "pivot axis" in " ".join(remedies(ctx, "bump_steer"))
+        assert "pivot axis" in " ".join(remedies(ctx, "swing_arm")) or "P1" in " ".join(remedies(ctx, "swing_arm"))
+
+
+def test_f8_semi_trailing_bump_steer_finding_names_the_pivot_axis():
+    """End to end: a semi-trailing arm with its axis swept hard steers in bump; the finding's remedy names the pivot
+    axis, not a tie rod."""
+    from suspkin.diagnostics import diagnose_file
+    from suspkin.model import load_hardpoints_dict
+    d = _doc("semi_trailing_arm_dixon.yaml")
+    rep = diagnose_file(load_hardpoints_dict(d), only=["steering.bump_steer"], preset="fs")
+    hits = [f for f in rep.findings if f.id == "steering.bump_steer"]
+    assert hits, rep.skipped
+    text = " ".join(hits[0].remedies)
+    assert "pivot axis" in text and "tie-rod (rack)" not in text
