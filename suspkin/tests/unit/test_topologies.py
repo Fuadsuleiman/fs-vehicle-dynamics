@@ -453,12 +453,16 @@ def test_every_corner_topology_template_loads_builds_and_matches_grubler(name):
     assert link_loads(m, pose.q, (0.0, 0.0, 3000.0)).status in (Status.OK, Status.REDUNDANT_CONSTRAINTS)
 
 
-def test_non_double_wishbone_corners_are_refused_by_the_dw_structure_with_a_pointer():
+def test_non_double_wishbone_corner_loads_equal_the_generic_link_loads():
+    """corner_loads on a MacPherson (parity phase: forces.generic) carries the same spring, rack and strut side load
+    as topology.forces.link_loads on the same constraint system (two recoveries of one multiplier solve)."""
     from suspkin.forces.structure import PatchLoad, corner_loads
     _, c = _corner("macpherson_blundell_2_3_2.yaml")
     m = build_corner(c)
-    r = corner_loads(m, m.q0, PatchLoad(force=(0, 0, 1000.0)))
-    assert r.status is Status.INPUT_OUT_OF_RANGE and "link_loads" in r.message
+    r = corner_loads(m, m.q0, PatchLoad(force=(0, 0, 1000.0), patch="locked"))
+    g = link_loads(m, m.q0, (0, 0, 1000.0), at="locked")
+    assert r.ok and r.spring_force_compression_N == pytest.approx(g.spring_force_compression_N["s_d"], rel=1e-9)
+    assert r.extras["strut_side_load_N"] == pytest.approx(g.strut_side_load_N, rel=1e-9)
 
 
 def test_topology_examples_are_current():

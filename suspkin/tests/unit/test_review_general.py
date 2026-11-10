@@ -29,17 +29,17 @@ NON_DW = ("macpherson_blundell_2_3_2.yaml", "multilink_four_link.yaml", "semi_tr
 
 @pytest.mark.parametrize("name", NON_DW)
 def test_loads_structure_on_another_topology_says_not_supported(name):
-    """The s09 corner structure (truss arms, brackets, pickups, FEA CSV) is double-wishbone only: building it for a
-    MacPherson, multilink or trailing-arm corner raises TopologyNotSupported naming the topology and the generic
-    alternative, not KeyError('UF'); corner_loads itself keeps returning a failed result with that reason."""
+    """The double-wishbone s09 structure (truss arms, brackets, rocker truss) refuses another topology by name, not
+    KeyError('UF'); corner_loads itself now solves every topology on its own constraint system (parity phase,
+    tests/unit/test_parity_loads.py): OK with a spring, SINGULAR_JACOBIAN with the reason without one."""
     from suspkin.forces.structure import PatchLoad, build_structure, corner_loads
     from suspkin.status import Status
     m = build_corner(_corner(name))
     with pytest.raises(TopologyNotSupported, match=m.topology_name) as ei:
         build_structure(m, m.q0)
-    assert "link_loads" in str(ei.value)
+    assert "corner_loads" in str(ei.value)
     r = corner_loads(m, m.q0, PatchLoad(force=(0.0, 0.0, 1000.0)))
-    assert r.status is Status.INPUT_OUT_OF_RANGE and "link_loads" in r.message
+    assert r.status in (Status.OK, Status.SINGULAR_JACOBIAN) and "'UF'" not in r.message
 
 
 @pytest.mark.parametrize("name", NON_DW)
@@ -65,9 +65,11 @@ def test_cli_loads_and_clearance_name_the_topology(tmp_path, capsys):
                                                  "front_weight_fraction": 0.6, "mu": 1.0},
                                      "cases": [{"name": "static_1g"}]}))
     f = os.path.join(EX, "macpherson_blundell_2_3_2.yaml")
-    assert main(["loads", f, "--cases", str(cases), "--out", str(tmp_path / "l.csv")]) == 1
+    rc = main(["loads", f, "--cases", str(cases), "--out", str(tmp_path / "l.csv")])
     out = capsys.readouterr().out
-    assert "not supported for topology macpherson" in out and "'UF'" not in out
+    assert "'UF'" not in out
+    if rc == 1:                                   # parity phase: loads run on a MacPherson; any input error is named
+        assert "vehicle value" in out or "spring" in out
     assert main(["clearance", f]) == 1
     out = capsys.readouterr().out
     assert "not supported for topology macpherson" in out and "'UF'" not in out

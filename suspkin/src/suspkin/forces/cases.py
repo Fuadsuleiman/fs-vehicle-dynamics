@@ -836,6 +836,10 @@ def loads_csv(run: LoadsRun, envelope_rows: bool = False, meta: Mapping[str, Any
         "TRANSMISSION_CRITICAL), so every load of that solve is near a toggle and unreliable for sizing",
         "# loads are team-estimate based (Setup sheet) and quasi-static; see the run report for every assumption",
     ]
+    if any(r.loads.extras for r in run.results + run.failed):
+        head.append("# record quantity: a named topology value in axial_N, unit in the name (MacPherson: the strut side "
+                    "load strut_side_load_N and the strut bending moment at the knuckle clamp "
+                    "strut_bending_moment_SL_Nmm)")
     for k, v in (meta or {}).items():
         head.append(f"# {k}: {v}")
     buf.write("\n".join(head) + "\n")
@@ -864,6 +868,8 @@ def loads_csv(run: LoadsRun, envelope_rows: bool = False, meta: Mapping[str, Any
             w.writerow(base + ["pickup", pk.label, pk.point, pk.idealisation, ""] + _vec(pk.position_mm) +
                        _vec(pk.force_N) + _vec(pk.position_cad) + _vec(pk.force_cad_N) + ["chassis", "suspension"]
                        + tail)
+        for name, val in L.extras.items():           # topology quantities (MacPherson strut side load, bending)
+            w.writerow(base + ["quantity", name, "", "", f"{val:.3f}"] + [""] * 14 + tail)
     return buf.getvalue()
 
 
