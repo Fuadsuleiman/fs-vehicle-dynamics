@@ -180,6 +180,8 @@ def clearance_sweep(corner: Any, env: Envelope | str | Path | None = None, bump:
     from suspkin.sweeps import _follow, _model_of
 
     model, hf, src = _model_of(corner, corner_id)
+    from suspkin.model.corner import require_topology
+    require_topology(model, "the clearance check (link capsules by double-wishbone point names)")
     env = env if isinstance(env, Envelope) else load_envelope(env)
     rack = "rack_travel" in model.drivers
     bumps = _axis(bump if bump is not None else env.sweep.get("bump"), (-30.0, 30.0, 5.0))

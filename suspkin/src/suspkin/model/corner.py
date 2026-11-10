@@ -53,6 +53,25 @@ def driver_param(name: str) -> str:
     return f"drv:{name}"
 
 
+class TopologyNotSupported(ValueError):
+    """An analysis that does not (yet) support the corner's suspension topology (review general #1): raised before
+    it would read a point the topology lacks, so the user gets the reason instead of a KeyError or a wrong result."""
+
+
+def require_topology(model_or_hp: object, analysis: str, supported: tuple[str, ...] = ("double_wishbone",),
+                     alternative: str = "") -> None:
+    """Raise ``TopologyNotSupported`` when the corner (a ``CornerModel`` or ``CornerHardpoints``) is not one of
+    ``supported`` topologies; the message names the analysis, the topology and ``alternative`` (what to use)."""
+    name = getattr(model_or_hp, "topology_name", None)
+    if name is None:
+        hp = getattr(model_or_hp, "hardpoints", model_or_hp)
+        name = getattr(getattr(hp, "topology", None), "suspension", "double_wishbone")
+    if name in supported:
+        return
+    msg = f"{analysis} is not supported for topology {name} (supported: {', '.join(supported)})"
+    raise TopologyNotSupported(msg + (f"; {alternative}" if alternative else ""))
+
+
 @dataclass
 class CornerModel:
     """A corner ready to solve: the constraint system, design coordinates and design parameters.

@@ -255,6 +255,10 @@ def build_structure(model: CornerModel, q: ArrayLike, arm_model: str = "truss", 
     and the ball joint, s09 / Blundell's strut mount; singular when the end lies in the arm's plane) or 'plate'
     (rigidly on the arm triangle by a Form B row, the arm acting as a plate: always regular, its share goes to the
     pickups directly and the legs carry the ball-joint path only). Raises ValueError for unknown names."""
+    from suspkin.model.corner import require_topology
+    require_topology(model, "the s09 corner structure (corner_loads: truss arms, brackets, pickups, FEA CSV; the "
+                     "compliance corner)", alternative="use suspkin.topology.forces.link_loads for the member, joint, "
+                     "spring and rack loads of any corner topology")
     if arm_model not in ("truss", "rigid"):
         raise ValueError("arm_model must be 'truss' or 'rigid'")
     if bracket not in ("truss", "plate"):

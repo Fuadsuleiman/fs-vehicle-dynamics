@@ -299,6 +299,8 @@ def upright_frame(X: Any, spin_sign: float) -> tuple[Arr, Arr]:
 
 def links_of(model: CornerModel) -> list[tuple[str, str, str, str, str]]:
     """(name, end i, end j, link type, body) of every two-force link and wishbone leg of the corner."""
+    from suspkin.model.corner import require_topology
+    require_topology(model, "the clearance scene (link capsules by double-wishbone point names)")
     top = model.hardpoints.topology
     out = [("lower_front", "LF", "LBJ", "wishbone", "lower_wishbone"),
            ("lower_rear", "LR", "LBJ", "wishbone", "lower_wishbone"),

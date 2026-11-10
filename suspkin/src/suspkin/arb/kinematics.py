@@ -71,6 +71,12 @@ class LeverState:
 def _body_alpha(spec: ARBSpec, model: CornerModel) -> tuple[tuple[str, str, str], Arr]:
     names = BODY_POINTS[spec.attach]
     hp = model.hardpoints
+    X0p = model.system.all_points(model.q0)
+    if any(n not in X0p for n in names):
+        from suspkin.model.corner import TopologyNotSupported
+        raise TopologyNotSupported(f"an ARB drop link on the {spec.attach} is not supported for topology "
+                                   f"{model.topology_name}: the {spec.attach} body is defined by the double-wishbone "
+                                   f"points {names}, missing from this corner")
     if spec.attach == "rocker" and hp.topology.rod is None:
         raise ValueError("ARB drop link on the rocker, but the corner has no rocker")
     X0 = model.system.all_points(model.q0)
