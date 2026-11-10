@@ -92,15 +92,18 @@ def _dmr(m: CornerModel, q: Arr, p: Mapping[str, float]) -> float:
 
 def tie_rod_toggle_angle(m: CornerModel, q: Arr, p: Mapping[str, float] | None = None) -> float:
     """Tie-rod transmission angle μ (deg): the angle of the tie rod TRI→TRO out of the plane that holds the
-    steering axis LBJ→UBJ and the steering arm (the perpendicular from that axis to TRO).
+    steering axis L→U (s02: LBJ→UBJ, LBJ→strut top, the multilink virtual kingpin) and the steering arm (the perpendicular from that axis to TRO).
 
     μ = asin(|d̂·t̂|) with d = TRO − TRI and t̂ = û × r⊥ the direction in which TRO moves when the upright
     steers about the axis. The tie-rod row d·(v_TRO − v_TRI) = 0 then gives ṡ (d·e_rack) = ω |r⊥| (d·t̂), so
     μ = 0 is the toggle (the rack is stationary while the wheel still steers, s04/s06 "singularities"). With
     the wheel centre held the upright turns about the instant steer axis rather than LBJ–UBJ, so μ is the
     geometric (kingpin-axis) measure; ``rack_per_steer`` is the exact velocity measure. 90° is ideal."""
+    keys = getattr(m, "steer_axis_keys", ("LBJ", "UBJ"))
+    if keys is None or "TRO" not in m.system.all_points(q):
+        return math.nan                              # no steering axis or no steer link (trailing arms)
     X = m.system.state(q)
-    L, U, T = X.pt("LBJ"), X.pt("UBJ"), X.pt("TRO")
+    L, U, T = X.pt(keys[0]), X.pt(keys[1]), X.pt("TRO")   # s02 L, U of the topology (review general #2)
     tri = X.pt("TRI")
     u = (U - L) / np.linalg.norm(U - L)
     r = T - L

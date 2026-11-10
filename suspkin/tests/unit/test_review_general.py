@@ -89,3 +89,38 @@ def test_double_wishbone_loads_still_run():
     from suspkin.forces.structure import PatchLoad, corner_loads
     m = build_corner(next(iter(load_hardpoints(os.path.join(EX, "double_wishbone_pullrod.yaml")).corners.values())))
     assert corner_loads(m, m.q0, PatchLoad(force=(0.0, 0.0, 1000.0))).ok
+
+
+# ------------------------------------------------------------------------------------------- review #2
+
+def test_tie_rod_toggle_angle_uses_the_topology_steering_axis():
+    """sensitivity.tie_rod_toggle_angle (the design 'toggle' constraint, measure kingpin) read UBJ: KeyError on a
+    MacPherson. It now uses the model's s02 steering axis (LBJ -> strut top mount) and is NaN without one."""
+    from suspkin.sensitivity import tie_rod_toggle_angle
+    m = build_corner(_corner("macpherson_blundell_2_3_2.yaml"))
+    X = m.system.state(m.q0)
+    L, U, T, tri = X.pt("LBJ"), X.pt("ST"), X.pt("TRO"), X.pt("TRI")
+    u = (U - L) / np.linalg.norm(U - L)
+    r = T - L
+    t = np.cross(u, r - (r @ u) * u)
+    d = T - tri
+    ref = math.degrees(math.asin(abs(d @ t) / (np.linalg.norm(d) * np.linalg.norm(t))))
+    assert tie_rod_toggle_angle(m, m.q0) == pytest.approx(ref, abs=1e-12)
+    mt = build_corner(_corner("semi_trailing_arm_dixon.yaml"))
+    assert math.isnan(tie_rod_toggle_angle(mt, mt.q0))
+
+
+def test_design_toggle_constraint_runs_on_a_macpherson(tmp_path):
+    from suspkin.design import load_problem, run_design
+    p = tmp_path / "d.yaml"
+    p.write_text(yaml.safe_dump({
+        "schema": "suspkin.design/1", "name": "mac toggle", "corner": "FL",
+        "hardpoints": os.path.join(EX, "macpherson_blundell_2_3_2.yaml"),
+        "variables": {"TRI": {"z": [-5, 5]}},
+        "targets": [{"name": "bs", "output": "toe_deg", "travel": {"wheel_centre_z": {"range": [-20, 20], "n": 3}},
+                     "values": "hold", "tolerance": 0.05}],
+        "constraints": [{"type": "toggle", "rack": 10, "min_angle_deg": 2}],
+        "options": {"multistart": 0, "method": "slsqp"}}))
+    res = run_design(load_problem(p))
+    from suspkin.design.run import DesignStatus
+    assert res.status is DesignStatus.CONVERGED, res.message
