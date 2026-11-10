@@ -206,3 +206,27 @@ def test_clearance_check_includes_the_rim():
     d["corners"][0]["points"]["TRO"][2] = 400.0          # the BAD_FRONT 'steering arm into the rim' car
     rep = diagnose_file(load_hardpoints_dict(d), only=["clearance.clash"])
     assert any("rim" in f.data.get("pair", "") for f in rep.findings), [f.title for f in rep.findings]
+
+
+# ------------------------------------------------------------------------------------------- review #7
+
+@pytest.mark.parametrize("axle,effect", [("rear", "oversteer"), ("front", "understeer")])
+def test_axle_roll_steer_finding_states_the_handling_effect_by_sign_and_axle(axle, effect):
+    """The axle.roll_steer explanation said 'a rear axle that steers into the turn causes oversteer', the wrong way
+    round (steering towards the inside of the turn is roll understeer at the rear). The finding now gives the
+    effect from the sign and the axle: Dixon's Panhard axle (-0.26 deg/deg: steers right in a left turn) is roll
+    oversteer as a rear axle and roll understeer as a front axle."""
+    from suspkin.diagnostics import diagnose_path
+    d = yaml.safe_load(open(os.path.join(EX, "solid_axle_dixon_panhard.yaml")))
+    d["axle"] = axle
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:
+        p = os.path.join(td, "a.yaml")
+        with open(p, "w") as fh:
+            yaml.safe_dump(d, fh)
+        rep = diagnose_path(p, preset="road", only=["axle.roll_steer"])
+    (f,) = rep.findings
+    assert f.measured < 0 and effect in f.title and effect in f.why
+    other = "understeer" if effect == "oversteer" else "oversteer"
+    assert other not in f.title
+    assert "into the turn causes oversteer" not in f.why

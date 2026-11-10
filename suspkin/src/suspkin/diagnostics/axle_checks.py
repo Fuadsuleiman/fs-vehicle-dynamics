@@ -82,12 +82,23 @@ def diagnose_axle(path_or_hp: Any, th: Thresholds, only: Iterable[str] | None = 
         v = float(z["roll_steer_deg_per_deg"][0])
         a, b = th.range("axle_roll_steer_deg_per_deg")
         if math.isfinite(v) and not a <= v <= b:
-            rep.findings.append(Finding("axle.roll_steer", "warning", "large axle roll steer", v, "deg/deg",
-                                        th.text("axle_roll_steer_deg_per_deg", "deg/deg"), w,
-                                        "The axle steers as the body rolls (an inclined roll axis): a rear axle that "
-                                        "steers into the turn causes oversteer. + = the axle steers left in a right-side-"
-                                        "down roll.", ["level the roll axis (equalise the link-pair intersection "
-                                                       "heights)"], REF["axle.roll_steer"]))
+            # review general #7: in a right-side-down roll (a left turn) v > 0 steers the axle left, towards the
+            # inside of the turn: roll understeer at the rear, roll oversteer at the front (and the other way round)
+            inside = v > 0
+            effect = ("understeer" if inside else "oversteer") if ah.axle != "front" else \
+                ("oversteer" if inside else "understeer")
+            way = "inside" if inside else "outside"
+            rep.findings.append(Finding("axle.roll_steer", "warning", f"large axle roll steer (roll {effect})", v,
+                                        "deg/deg", th.text("axle_roll_steer_deg_per_deg", "deg/deg"), w,
+                                        "The axle steers as the body rolls (Gillespie: the side-view inclination of "
+                                        "the roll axis). + = the axle steers left in a right-side-down roll (a left "
+                                        f"turn). This {ah.axle or 'rear'} axle steers towards the {way} of the turn: "
+                                        f"roll {effect}. A rear axle steering towards the outside, or a front axle "
+                                        "towards the inside, adds oversteer; the opposite adds understeer. Some roll "
+                                        "understeer is often intended.",
+                                        ["level the roll axis in side view (equalise the link-pair intersection or "
+                                         "leaf-eye heights) to reduce it", "incline it the other way to change its "
+                                         "sign"], REF["axle.roll_steer"], {"effect": f"roll {effect}"}))
     if run("axle.bump_steer") and len(z):
         for side in ("L", "R"):
             v = float(z[f"bump_steer_deg_per_m_{side}"][0])
