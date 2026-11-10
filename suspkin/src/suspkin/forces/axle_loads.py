@@ -155,6 +155,13 @@ def axle_loads(model: Any, q: ArrayLike, loads: Mapping[str, PatchLoad], *, driv
         propshaft_mx = mx
     elif drive == "live_axle":
         applied["propshaft_reaction_Nmm"] = "not included (no final_drive_ratio)"
+    arb_links = _arb_drop_links(model, q, L) if getattr(model.hardpoints, "arb", None) is not None else []
+    for lk in arb_links:
+        if not lk["ok"]:
+            return _failed(None, _M, "axle", travel, Status.TRAVEL_LIMIT, f"ARB: {lk['message']}", "truss", "truss")
+        Q += generalised_force(L, q, lk["f"], lk["D"], lk["carrier"])
+        scale += abs(lk["N"])
+        applied[f"arb_droplink_{lk['side']}_N"] = lk["N"]
     tors = model.notes.get("beam_torsion")
     theta = math.nan
     if tors is not None and "left" in model.bodies:
@@ -236,6 +243,17 @@ def axle_loads(model: Any, q: ArrayLike, loads: Mapping[str, PatchLoad], *, driv
                 labels.setdefault(k, c.label)
     for k in [x for x in chassis if x.startswith("windup@")]:
         Pall[k] = Pall[k.split("@")[1]]
+    for lk in arb_links:                             # the bar passes the drop-link force to the chassis (bearings)
+        key = f"arb_lever_{lk['side']}"
+        chassis[key], labels[key], Pall[key] = -lk["f"], "ARB bar (resultant at the lever end, via the bearings)", lk["L"]
+        members.append(MemberForce(f"arb_drop_link_{lk['side']}", "two_force", "arb", f"ARB_D_{lk['side']}",
+                                   f"ARB_L_{lk['side']}", float(lk["N"]), float(np.linalg.norm(lk["L"] - lk["D"])),
+                                   "ARB drop link (tension +)"))
+        joints.append(JointForce(f"arb_drop_link_{lk['side']}_on_axle", f"ARB_D_{lk['side']}", "axle", "arb drop link",
+                                 lk["D"], lk["f"], cad.vector(lk["f"]), cad.point(lk["D"])))
+        extras[f"arb_droplink_{lk['side']}_N"] = float(lk["N"])
+    if arb_links:
+        extras["arb_twist_deg"] = math.degrees(arb_links[0]["twist"])
     pickups = {ide: [PickupForce(k, labels.get(k, k), Pall[k] if k not in fixed else fixed[k], f,
                                  cad.point(Pall[k] if k not in fixed else fixed[k]), cad.vector(f), "unique")
                      for k, f in chassis.items()] for ide in IDEALISATIONS}
@@ -271,6 +289,33 @@ def axle_loads(model: Any, q: ArrayLike, loads: Mapping[str, PatchLoad], *, driv
     return res
 
 
+def _arb_drop_links(model: Any, q: Arr, L: Any) -> list[dict[str, Any]]:
+    """Drop-link forces of an axle file's anti-roll bar at the pose ``q`` (review parity F4): the bar twist
+    θ_tw = θ_L + θ_R (``arb.kinematics.axle_level_arb``: the right lever measured about the mirrored axis), the
+    restoring torque −K θ_tw on each lever about its own axis, and from lever equilibrium the drop-link tension
+    N = −T / (ê·(ρ × û_LD)) (``arb.kinematics.drop_link_forces``). The force on the axle body at D is N û (û from D
+    to the lever end L)."""
+    from suspkin.arb.kinematics import _rigid_bodies, attachment_points, lever_state, mirrored_spec
+    spec = model.hardpoints.arb
+    out = []
+    states = {}
+    for side, sp in (("left", spec), ("right", mirrored_spec(spec, model))):
+        states[side] = (sp, lever_state(sp, model, q))
+    tw = states["left"][1].theta + states["right"][1].theta
+    K = spec.stiffness.k_Nmm_per_rad
+    for side, (sp, st) in states.items():
+        if not st.ok:
+            out.append({"ok": False, "message": st.message, "side": side})
+            continue
+        den = float(sp.axis @ np.cross(st.rho, -st.u))
+        N = (K * tw) / den if den != 0.0 else math.inf
+        names = set(attachment_points(sp.attach, model))
+        body = next(b for b in _rigid_bodies(model).values() if names <= b)
+        out.append({"ok": True, "side": side, "N": N, "f": N * st.u, "D": st.D, "L": st.L, "twist": tw,
+                    "carrier": [k for k in body if k in L.points]})
+    return out
+
+
 def axle_spring_rates(model: Any, rates: Mapping[str, float] | float | None = None) -> dict[str, float]:
     """Spring rate (N/mm) per spring of an axle: ``rates`` (one value for all, or {name: rate}), else the leaf model
     (``topology.stiffness.leaf_rate``), else the axle file's ``vehicle.spring_rate_N_per_mm`` (number or mapping by
@@ -289,10 +334,11 @@ def axle_spring_rates(model: Any, rates: Mapping[str, float] | float | None = No
     return out
 
 
-def axle_roll_stiffness(model: Any, pose: Any, rates: Mapping[str, float]) -> dict[str, float]:
-    """s05 general form: K_φ = Σ k_i (∂x_i/∂φ)² (+ K_t (∂θ/∂φ)² of a twist beam), N·mm/rad, from the roll column of
-    the solved axle; with the spring-only, beam-only parts and the heave wheel rate per side (s05: for a beam axle
-    the spring rate with the spring track)."""
+def axle_roll_stiffness(model: Any, pose: Any, rates: Mapping[str, float], arb: Any = None) -> dict[str, float]:
+    """s05 general form: K_φ = Σ k_i (∂x_i/∂φ)² (+ K_t (∂θ/∂φ)² of a twist beam) (+ K_bar (∂θ_tw/∂φ)² of an
+    anti-roll bar, ``arb.kinematics.axle_level_arb``; default the axle file's own ``arb`` block, review parity F4),
+    N·mm/rad, from the roll column of the solved axle; with the spring-only, beam-only and ARB parts and the heave
+    wheel rate per side (s05: for a beam axle the spring rate with the spring track)."""
     S = model.system
     dphi = -1.0 / model.track_wc                     # body roll per unit roll driver (rad/mm), s01
     qr, qh = pose.qd["roll"], pose.qd["heave"]
@@ -307,8 +353,13 @@ def axle_roll_stiffness(model: Any, pose: Any, rates: Mapping[str, float]) -> di
     if tors is not None:
         _, rate = beam_twist(model, pose.q, qr)
         kb = tors.value * (rate / dphi) ** 2
-    return {"k_phi_springs_Nmm_per_rad": ks, "k_phi_beam_Nmm_per_rad": kb, "k_phi_Nmm_per_rad": ks + kb,
-            "heave_rate_N_per_mm": kh}
+    ka = 0.0
+    spec = arb if arb is not None else getattr(model.hardpoints, "arb", None)
+    if spec is not None:
+        from suspkin.arb.kinematics import axle_level_arb
+        ka = float(axle_level_arb(spec, model, pose)["k_phi_Nmm_per_rad"])
+    return {"k_phi_springs_Nmm_per_rad": ks, "k_phi_beam_Nmm_per_rad": kb, "k_phi_arb_Nmm_per_rad": ka,
+            "k_phi_Nmm_per_rad": ks + kb + ka, "heave_rate_N_per_mm": kh}
 
 
 __all__ = ["axle_loads", "axle_spring_rates", "axle_roll_stiffness", "beam_twist", "cad_frame", "DRIVES"]
@@ -325,7 +376,7 @@ def axle_from_axle_file(ah: Any, spring_rates: Mapping[str, float] | float | Non
                         name: str | None = None) -> Any:
     """A ``forces.cases.Axle`` for an axle-level topology (``suspkin.axle/1``): its ``model`` is the AxleModel. Track
     (contact), kinematic RC height, heave motion ratio, spring rate, roll stiffness by the s05 general form (springs,
-    leaf rates and the twist-beam torsion), wheel-centre height; ``kappa_design`` of the locked structure."""
+    leaf rates, the twist-beam torsion and the file's anti-roll bar), wheel-centre height; ``kappa_design`` of the locked structure."""
     from suspkin.forces.cases import Axle, LoadCaseError
     from suspkin.topology.axle import axle_outputs, build_axle, load_axle, solve_axle
     if isinstance(ah, (str, bytes)) or hasattr(ah, "__fspath__"):
@@ -354,6 +405,8 @@ def axle_from_axle_file(ah: Any, spring_rates: Mapping[str, float] | float | Non
     a = Axle(an, model, cad_frame(ah), {cid: sd for cid, sd in zip(corner_ids(an), ("left", "right"))}, T,
              float(rc) if rc is not None else math.nan, mr_v, k_mean, 0.5 * ks["heave_rate_N_per_mm"],
              ks["k_phi_Nmm_per_rad"], float(0.5 * (X.pt("WC_L")[2] + X.pt("WC_R")[2])), kap, None)
+    a.arb = getattr(ah, "arb", None)
+    a.arb_roll_stiffness_Nmm_per_rad = ks["k_phi_arb_Nmm_per_rad"]
     a.spring_rates = rates                          # type: ignore[attr-defined]
     a.drive = dict(ah.vehicle.get("drive") or {})   # type: ignore[attr-defined]
     return a

@@ -78,6 +78,8 @@ class AxleHardpoints:
     source: str = ""
     vehicle: dict[str, Any] = field(default_factory=dict)
     conventions: dict[str, Any] = field(default_factory=dict)
+    #: the anti-roll bar's left half (``suspkin.arb.ARBSpec``, reference frame) from the file's ``arb`` block, or None
+    arb: Any = None
 
 
 # ------------------------------------------------------------------------------------------------ loading
@@ -219,9 +221,50 @@ def axle_from_dict(doc: Any, source: str = "<dict>") -> AxleHardpoints:
             twist_beam_torsion(top.get("beam"), 1.0)
     except StiffnessSpecError as exc:
         raise AxleError(source, [Issue(Status.INPUT_OUT_OF_RANGE, f"stiffness: {exc}")]) from None
+    arb = _axle_arb(doc.get("arb"), top, P, conv, source) if doc.get("arb") is not None else None
     return AxleHardpoints(str(doc.get("name", "")), str(doc.get("axle", "rear")), top["suspension"], dict(top), P,
                           float(R_L), tuple(warns), source, dict(doc.get("vehicle") or {}),
-                          dict(doc.get("conventions") or {}))
+                          dict(doc.get("conventions") or {}), arb)
+
+
+def _axle_arb(block: Any, top: Mapping[str, Any], P: Mapping[str, Arr], conv: Any, source: str) -> Any:
+    """The ``arb`` block of an axle file (review parity F4): a ``suspkin.arb/1`` mapping for the bar's LEFT half
+    (``points: {rocker_end, lever_end, junction, bearing}`` in the file's frame and units, ``stiffness``,
+    ``type``); ``attach`` defaults to ``axle`` on a solid axle; a twist beam needs ``points:A,B,C`` of its left half
+    (mirrored onto the right half by ``arb.kinematics.mirrored_attach``). Raises ``AxleError``."""
+    from suspkin.arb.model import POINT_KEYS, ARBError, arb_from_dict
+    if not isinstance(block, Mapping):
+        raise AxleError(source, [Issue(Status.INPUT_OUT_OF_RANGE, "arb must be a mapping (suspkin.arb/1 form)")])
+    d = dict(block)
+    d.setdefault("attach", "axle" if top["suspension"] == "solid_axle" else "")
+    d.setdefault("schema", "suspkin.arb/1")
+    att = str(d["attach"])
+    if top["suspension"] == "twist_beam" and not att.startswith("points:"):
+        raise AxleError(source, [Issue(Status.INPUT_OUT_OF_RANGE, "arb on a twist beam: attach must be "
+                                       "'points:A,B,C' (three points of the left half, e.g. points:WC_L,SP_L,SS_L)")])
+    if att.startswith("points:"):
+        miss = [n for n in att[7:].split(",") if n not in P]
+        if miss:
+            raise AxleError(source, [Issue(Status.INPUT_OUT_OF_RANGE, f"arb attach: points {miss} are not in points")])
+    pts = d.get("points")
+    if not isinstance(pts, Mapping) or set(POINT_KEYS) - set(pts):
+        raise AxleError(source, [Issue(Status.INPUT_OUT_OF_RANGE, f"arb.points must give {list(POINT_KEYS)}")])
+    try:
+        ref = to_reference({k: pts[k] for k in POINT_KEYS}, conv[0], conv[1], conv[2])
+    except (TypeError, ValueError):
+        raise AxleError(source, [Issue(Status.INPUT_OUT_OF_RANGE, "arb.points must be [x, y, z] each")]) from None
+    d["points"] = {k: [float(x) for x in v] for k, v in ref.items()}
+    if isinstance(d.get("stiffness"), Mapping) and "at_wheels_Nm_per_deg" in d["stiffness"]:
+        raise AxleError(source, [Issue(Status.INPUT_OUT_OF_RANGE, "arb.stiffness on an axle file: give "
+                                       "at_bar_Nm_per_deg or bar {od_mm, ...} (at_wheels sizing is corner-only)")])
+    try:
+        spec = arb_from_dict(d, f"{source}: arb")
+    except ARBError as exc:
+        raise AxleError(source, [Issue(Status.INPUT_OUT_OF_RANGE, str(exc))]) from None
+    if not math.isfinite(spec.stiffness.k_Nmm_per_rad):
+        raise AxleError(source, [Issue(Status.INPUT_OUT_OF_RANGE, "arb.stiffness on an axle file: give "
+                                       "at_bar_Nm_per_deg or bar {od_mm, ...} (at_wheels sizing is corner-only)")])
+    return spec
 
 
 def _locator_links(loc: Mapping[str, Any]) -> list[tuple[str, str]]:

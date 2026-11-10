@@ -2,6 +2,7 @@
 its fix (docs/build_notes_parity2.md lists the fix commit per finding)."""
 from __future__ import annotations
 
+import copy
 import os
 
 import numpy as np
@@ -206,3 +207,88 @@ def test_f3_twist_beam_arb_points_without_a_mirror_or_across_halves_are_refused(
     D = np.asarray(doc["points"]["SS_L"], float)
     with pytest.raises(TopologyNotSupported, match="not all on one body|not on one rigid body"):
         axle_level_arb(_bar(D, "points:WC_L,WC_R,SS_L"), m, solve_axle(m))
+
+
+# ------------------------------------------------------------------------------------------------ F4
+
+def _axle_with_bar(name="solid_axle_dixon_panhard.yaml", k_Nm_deg=400.0):
+    doc = _doc(name)
+    P = doc["points"]
+    D = (np.asarray(P["SS_L"], float) + [150.0, 0.0, 0.0]).tolist()
+    r = 150.0
+    doc["arb"] = {"type": "u_bar", "points": {"rocker_end": D, "lever_end": [D[0], D[1], D[2] + 150.0],
+                                              "junction": [D[0] + r, D[1], D[2] + 150.0],
+                                              "bearing": [D[0] + r, D[1] - 300.0, D[2] + 150.0]},
+                  "stiffness": {"at_bar_Nm_per_deg": k_Nm_deg}}
+    return doc, D, r
+
+
+def test_f4_axle_file_arb_enters_the_roll_stiffness_and_the_mixed_roll_split(tmp_path):
+    """F4: an axle-level end never included its ARB. With an ``arb`` block the axle's K_φ = springs + K_bar
+    (2 y_D / r)² (closed form at design for a vertical drop link on a horizontal lever, review test of the parity
+    phase), and ``mixed_roll_split`` sees it."""
+    from suspkin.arb.model import NMDEG_TO_NMMRAD
+    from suspkin.forces.axle_loads import axle_from_axle_file
+    from suspkin.forces.cases import vehicle_from
+    from suspkin.vehicle.axle_end import mixed_roll_split
+    doc, D, r = _axle_with_bar()
+    doc["vehicle"] = {"spring_rate_N_per_mm": 40.0}
+    p0 = tmp_path / "plain.yaml"
+    d0 = dict(doc)
+    d0.pop("arb")
+    p0.write_text(yaml.safe_dump(d0))
+    p1 = tmp_path / "bar.yaml"
+    p1.write_text(yaml.safe_dump(doc))
+    a0, a1 = axle_from_axle_file(str(p0)), axle_from_axle_file(str(p1))
+    K = 400.0 * NMDEG_TO_NMMRAD
+    k_bar = K * (2.0 * D[1] / r) ** 2
+    assert a1.arb_roll_stiffness_Nmm_per_rad == pytest.approx(k_bar, rel=1e-9)
+    assert a1.roll_stiffness_Nmm_per_rad == pytest.approx(a0.roll_stiffness_Nmm_per_rad + k_bar, rel=1e-9)
+    front = copy.copy(a0)
+    front.name = "front"
+    v = vehicle_from({"mass_kg": 1400.0, "cg_height_mm": 550.0, "front_weight_fraction": 0.5, "mu": 1.0,
+                      "wheelbase_mm": 2600.0, "unsprung_mass_front_kg": 40.0, "unsprung_mass_rear_kg": 60.0},
+                     {"front": front, "rear": a1})
+    s0 = mixed_roll_split(front, a0, v)
+    s1 = mixed_roll_split(front, a1, v)
+    assert s1["k_phi_rear_Nmm_per_rad"] == pytest.approx(s0["k_phi_rear_Nmm_per_rad"] + k_bar, rel=1e-9)
+    assert s1["front_share_pct"] < s0["front_share_pct"]
+
+
+@pytest.mark.parametrize("roll", (2.0, -1.5))
+def test_f4_axle_arb_drop_link_loads_by_virtual_work(roll):
+    """The bar's drop-link forces act on the axle: at a rolled pose with no tyre load the locked springs hold the
+    bar alone, Σ F_s (−∂ℓ_s/∂v) = −K θ_tw ∂θ_tw/∂v (virtual work of ½ K θ_tw²) for v = heave and roll; the whole
+    axle balances with the bar's reactions as chassis pickups."""
+    from suspkin.arb.kinematics import axle_level_arb
+    doc, _, _ = _axle_with_bar()
+    m = build_axle(axle_from_dict(doc, "bar"))
+    pose = solve_axle(m, roll_deg=roll)
+    r = axle_loads(m, pose.q, {})
+    assert r.ok, r.message
+    a = axle_level_arb(m.hardpoints.arb, m, pose)
+    K = m.hardpoints.arb.stiffness.k_Nmm_per_rad
+    dphi = -1.0 / m.track_wc
+    rates = {"heave": a["twist_per_heave_rad_per_mm"], "roll": a["twist_per_roll"] * dphi}
+    for col in ("heave", "roll"):
+        lhs = sum(-mf.axial_N * -float(pose.qd[col][m.system.index(m.springs[mf.name.split("_", 1)[1]])])
+                  for mf in r.members if mf.body == "spring")
+        assert lhs == pytest.approx(-K * a["twist_rad"] * rates[col], rel=1e-7, abs=1e-6)
+    assert max(max(v) for v in r.equilibrium.values()) < 1e-10
+    assert abs(r.extras["arb_droplink_left_N"]) > 1.0 and np.sign(r.extras["arb_droplink_left_N"]) == \
+        -np.sign(r.extras["arb_droplink_right_N"])
+    assert {p.point for p in r.pickups["truss"]} >= {"arb_lever_left", "arb_lever_right"}
+
+
+def test_f4_axle_arb_block_errors_are_named():
+    from suspkin.topology.axle import AxleError
+    doc, _, _ = _axle_with_bar("twist_beam.yaml")
+    with pytest.raises(AxleError, match="points:A,B,C"):
+        axle_from_dict(doc, "tb")
+    doc["arb"]["attach"] = "points:WC_L,SP_L,NOPE"
+    with pytest.raises(AxleError, match="NOPE"):
+        axle_from_dict(doc, "tb")
+    doc, _, _ = _axle_with_bar()
+    doc["arb"]["stiffness"] = {"at_wheels_Nm_per_deg": 300.0}
+    with pytest.raises(AxleError, match="at_bar_Nm_per_deg"):
+        axle_from_dict(doc, "x")
