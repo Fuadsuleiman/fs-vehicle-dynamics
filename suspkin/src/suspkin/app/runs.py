@@ -314,7 +314,10 @@ def run_loads(project: Project, request: LoadsRequest, progress: Any = None, can
     def body(res: RunResult, rep: Reporter, tm: Timer) -> None:
         path = _named(project, "load_cases", request.cases)
         cf = load_cases(path)
-        axles = {ax: axle_from_file(load_hardpoints(p)) for ax, p in project.corners.items()}
+        from suspkin.forces.axle_loads import axle_from_axle_file
+        from suspkin.vehicle.model import is_axle_file
+        axles = {ax: (axle_from_axle_file(p, name=ax) if is_axle_file(p) else axle_from_file(load_hardpoints(p)))
+                 for ax, p in project.corners.items()}         # an axle file is an axle-level end (parity 2)
         over = {k: v for k, v in project.vehicle.items() if k not in ("c_factor_mm_per_rev", "ref_point_mm",
                                                                       "spring_rate_front", "spring_rate_rear",
                                                                       "tyre_vertical_stiffness_N_per_mm")}

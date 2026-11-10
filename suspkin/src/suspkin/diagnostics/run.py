@@ -168,6 +168,10 @@ def diagnose_path(path: str | Path, preset: str | None = None, thresholds: Any =
             ct = doc.get("check_thresholds")
             if thresholds is None and ct:
                 thresholds = proj.base_dir / ct
+            from suspkin.vehicle.model import is_axle_file
+            ends = {ax: f for ax, f in proj.corners.items() if is_axle_file(f)}
+            if ends:                                   # a solid axle / twist beam as a vehicle end (parity 2)
+                return _diagnose_mixed(proj, ends, preset, thresholds, veh, only)
             return diagnose_vehicle(proj.corners["front"], proj.corners["rear"], preset, thresholds, veh, only)
         hf = load_hardpoints_dict(doc, str(p))
         return diagnose_file(hf, preset, thresholds, None, only)
@@ -188,6 +192,28 @@ def diagnose_path(path: str | Path, preset: str | None = None, thresholds: Any =
         return rep
     except Exception as exc:  # noqa: BLE001 - every other input problem is reported, never raised
         return _load_error(str(p), f"{type(exc).__name__}: {exc}")
+
+
+def _diagnose_mixed(proj: Any, ends: Mapping[str, Any], preset: str | None, thresholds: Any,
+                    veh: Mapping[str, Any], only: Iterable[str] | None) -> Report:
+    """A project whose front or rear is an axle file: the corner end's corner checks and the axle end's axle checks;
+    the vehicle checks (symmetry, roll split, gradient) are built for two corner ends and are reported as not
+    applicable, naming ``vehicle.axle_end.mixed_roll_split`` and the vehicle run's roll stiffness (parity 2)."""
+    cat = veh.get("category")
+    th = _with_source(_thresholds(preset, thresholds, cat), _preset_source(preset, thresholds, cat))
+    rep = Report(f"vehicle {proj.name}", meta={"preset": th.preset, "travel": th.travel(),
+                                               "preset_source": getattr(th, "preset_source", "")})
+    for ax, f in proj.corners.items():
+        if ax in ends:
+            rep.merge(diagnose_axle(f, None, th, only))
+        else:
+            rep.merge(diagnose_file(load_hardpoints(f), thresholds=th, vehicle=dict(veh), only=only))
+    for cid, chk in CHECKS.items():
+        if chk.scope == "vehicle" and (only is None or cid in set(only)):
+            rep.skipped[cid] = ("the vehicle checks need two corner ends; this car has an axle-level end (the roll "
+                                "split and gradient of a mixed car: project run vehicle_motion with roll_stiffness, "
+                                "or vehicle.axle_end.mixed_roll_split)")
+    return rep
 
 
 def units_hint(doc: Any) -> str:

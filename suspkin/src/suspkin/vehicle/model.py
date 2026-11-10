@@ -154,6 +154,20 @@ class VehicleModel:
     name: str = ""
     #: anti-roll bars by axle ('front' | 'rear'), left-template points in this vehicle's body frame (suspkin.arb)
     arbs: dict[str, Any] = field(default_factory=dict)
+    #: axle-level ends ('front' | 'rear' -> ``vehicle.axle_end.AxleEnd``: a solid axle or twist beam in the body
+    #: frame); their wheels are not in ``corners`` (parity 2)
+    axle_ends: dict[str, Any] = field(default_factory=dict)
+
+    def wheel_names(self) -> tuple[str, ...]:
+        """The four wheel names (FL, FR, RL, RR): corner wheels and axle-end wheels."""
+        return CORNERS
+
+    def axle_end_of(self, wheel: str) -> Any:
+        """The axle end carrying ``wheel``, or None for a corner wheel."""
+        for e in self.axle_ends.values():
+            if wheel in e.wheels:
+                return e
+        return None
 
     def with_arb(self, axle: str, spec: Any, shift: bool = True) -> "VehicleModel":
         """A copy of the vehicle with ``spec`` (``suspkin.arb.ARBSpec`` in the axle file's reference frame, or None to
@@ -176,6 +190,9 @@ class VehicleModel:
 
     def design_contact(self, name: str) -> Arr:
         """Static disc contact point of a corner in the body frame (mm, along the design ground normal)."""
+        e = self.axle_end_of(name) if self.axle_ends else None
+        if e is not None:
+            return e.design_contact(name, self.n0)
         c = self.corners[name]
         X = c.model.system.state(c.model.q0)
         C, S = X.pt("WC"), X.pt("SP")
@@ -186,6 +203,9 @@ class VehicleModel:
         return c.to_vehicle(P)
 
     def design_wheel_centre(self, name: str) -> Arr:
+        e = self.axle_end_of(name) if self.axle_ends else None
+        if e is not None:
+            return e.design_wheel_centre(name)
         c = self.corners[name]
         return c.to_vehicle(c.model.system.state(c.model.q0).pt("WC"))
 
@@ -247,7 +267,9 @@ class VehicleModel:
                 "design_ground_roll_deg": math.degrees(math.atan2(n[1], n[2])),
                 "ground_level_residual_mm": {k: v - self.d0 for k, v in self.levels.items()},
                 "ref_point_mm": self.ref_point.tolist(), "c_factor_mm_per_rev": self.c_factor,
-                "offsets_mm": {k: v.tolist() for k, v in self.offsets.items()}}
+                "offsets_mm": {k: v.tolist() for k, v in self.offsets.items()},
+                **({"axle_ends": {k: {"topology": e.model.topology_name, "wheels": list(e.wheels), "source": e.source}
+                                  for k, e in self.axle_ends.items()}} if self.axle_ends else {})}
 
 
 def con_radius(model: CornerModel) -> float:
@@ -268,12 +290,32 @@ def _motion_tuple(m: VehicleMotion | Sequence[complex]) -> tuple[Any, Any, Any, 
 
 # ------------------------------------------------------------------------------------------------ building
 
-def _as_file(f: HardpointFile | str | Path | Mapping[str, Any]) -> HardpointFile:
-    if isinstance(f, HardpointFile):
+def _as_file(f: HardpointFile | str | Path | Mapping[str, Any]) -> Any:
+    """A ``HardpointFile``, or for an axle file (``suspkin.axle/1``) its ``AxleHardpoints`` (parity 2)."""
+    from suspkin.topology.axle import SCHEMA as AXLE_SCHEMA, AxleHardpoints, axle_from_dict, load_axle
+    if isinstance(f, (HardpointFile, AxleHardpoints)):
         return f
     if isinstance(f, Mapping):
+        if f.get("schema") == AXLE_SCHEMA:
+            return axle_from_dict(dict(f))
         return load_hardpoints_dict(dict(f))
+    if is_axle_file(f):
+        return load_axle(f)
     return load_hardpoints(f)
+
+
+def is_axle_file(path: str | Path) -> bool:
+    """True when ``path`` is a ``suspkin.axle/1`` YAML file (read only its schema line)."""
+    import yaml as _yaml
+    from suspkin.topology.axle import SCHEMA as AXLE_SCHEMA
+    p = Path(path)
+    if p.suffix.lower() not in (".yaml", ".yml") or not p.exists():
+        return False
+    try:
+        doc = _yaml.safe_load(p.read_text())
+    except (OSError, _yaml.YAMLError):
+        return False
+    return isinstance(doc, Mapping) and doc.get("schema") == AXLE_SCHEMA
 
 
 def _shifted(hp: CornerHardpoints, dv: Arr) -> CornerHardpoints:
@@ -282,11 +324,18 @@ def _shifted(hp: CornerHardpoints, dv: Arr) -> CornerHardpoints:
                    extra_points={k: v + dv for k, v in hp.extra_points.items()})
 
 
-def axle_offset(front: HardpointFile, other: HardpointFile) -> Arr:
+def _cad_of(f: Any) -> CadFrame:
+    if isinstance(f, HardpointFile):
+        return CadFrame.from_file(f)
+    from suspkin.forces.axle_loads import cad_frame
+    return cad_frame(f)
+
+
+def axle_offset(front: Any, other: Any) -> Arr:
     """Translation that brings ``other``'s reference frame into ``front``'s (both ISO 8855): through each file's
-    CAD frame and origin offset (s01 r = s R (r_src − o_src)). Raises VehicleError when the two frames are not
-    the same axes (a rotation between them is not a valid vehicle input)."""
-    fa, fb = CadFrame.from_file(front), CadFrame.from_file(other)
+    CAD frame and origin offset (s01 r = s R (r_src − o_src)). Either may be an axle file. Raises VehicleError when
+    the two frames are not the same axes (a rotation between them is not a valid vehicle input)."""
+    fa, fb = _cad_of(front), _cad_of(other)
 
     def to_front(r: Arr) -> Arr:
         cad = fb.point(r)
@@ -338,20 +387,31 @@ def build_vehicle(front: HardpointFile | str | Path | Mapping[str, Any],
         if v.shape != (3,) or not np.all(np.isfinite(v)) or abs(v[1]) > 1e-12:
             raise VehicleError(f"offset of the {k} axle must be a finite (dx, 0, dz) vector, got {v.tolist()}")
     corners: dict[str, VehicleCorner] = {}
+    ends: dict[str, Any] = {}
     for axle, hf, names in (("front", fh, ("FL", "FR")), ("rear", rh, ("RL", "RR"))):
+        if not isinstance(hf, HardpointFile):            # an axle file: solid axle or twist beam (parity 2)
+            from suspkin.vehicle.axle_end import axle_end_from_file
+            ends[axle] = axle_end_from_file(hf, axle, offs[axle])
+            continue
         for nm, side in zip(names, ("left", "right")):
             hp = _shifted(_pick(hf, side), offs[axle])
             drivers = ("ground_contact", "rack_travel") if hp.topology.steering == "rack" else ("ground_contact",)
             corners[nm] = VehicleCorner(nm, axle, side, build_corner(hp, drivers), side == "right",
                                         source=hf.path or hf.name)
-    vm = VehicleModel(corners, EZ.copy(), 0.0, {k: 0.0 for k in corners}, np.zeros(3), name=name or
+    vm = VehicleModel(corners, EZ.copy(), 0.0, {k: 0.0 for k in CORNERS}, np.zeros(3), name=name or
                       f"{fh.name} + {rh.name}", hardpoint_files={"front": fh, "rear": rh}, offsets=offs)
+    vm.axle_ends = ends
     vm.tyre = tyre or RigidTyre()
     vm.vehicle_data = {**dict(rh.vehicle), **dict(fh.vehicle)}
-    vm.c_factor = c_factor if c_factor is not None else fh.vehicle_value("c_factor_mm_per_rev")
+    vm.c_factor = c_factor if c_factor is not None else (fh.vehicle_value("c_factor_mm_per_rev")
+                                                          if isinstance(fh, HardpointFile) else None)
     from suspkin.arb.model import arb_from_file
     given = dict(arbs or {})
     for axle, hf in (("front", fh), ("rear", rh)):
+        if axle in ends:
+            if given.get(axle) is not None:
+                raise VehicleError(f"arbs: a bar on the {axle} axle file goes in its own arb block (topology.axle)")
+            continue                                   # an axle file's bar is its own arb block (axle_end)
         spec = given[axle] if axle in given else arb_from_file(hf)
         if spec is not None:
             vm.arbs[axle] = spec.shifted(offs[axle])
@@ -371,6 +431,10 @@ def _fit_ground(vm: VehicleModel, ref_point: Sequence[float] | None, fit: bool =
     s = float(np.linalg.norm(n))
     vm.n0, vm.d0 = n / s, float(z0 / s)
     for k in CORNERS:            # re-evaluate with the fitted normal: the disc lowest point along n0
+        e = vm.axle_end_of(k) if vm.axle_ends else None
+        if e is not None:
+            vm.levels[k] = float(vm.n0 @ e.design_contact(k, vm.n0))
+            continue
         c = vm.corners[k]
         nt = M @ vm.n0 if c.mirrored else vm.n0
         X = c.model.system.state(c.model.q0)

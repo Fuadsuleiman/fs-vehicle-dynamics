@@ -20,7 +20,7 @@ ARB).
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Mapping
 
 import numpy as np
@@ -146,4 +146,189 @@ def mixed_roll_split(front: Any, rear: Any, vehicle: Any) -> dict[str, Any]:
             "krc_front_mm": zf, "krc_rear_mm": zr, "stiffness_margin": margin, "warnings": warnings}
 
 
-__all__ = ["AxleEndPose", "axle_end_pose", "ground_in_body", "mixed_roll_split"]
+# ------------------------------------------------------------------------------------------------ in the vehicle
+
+@dataclass
+class AxleEnd:
+    """A solid axle or twist beam as one end of a ``VehicleModel`` (parity 2, TOPOLOGIES gap 3): its model is built
+    from the axle file with every point (and the ARB block's points) translated into the vehicle's body frame by
+    ``offset`` (``vehicle.model.axle_offset`` of the two files' frames); ``wheels`` the corner names of its left and
+    right wheel (RL, RR or FL, FR). The axle is not steered: the rack motion does not act on it."""
+
+    name: str
+    wheels: tuple[str, str]
+    model: Any
+    offset: Any
+    source: str = ""
+
+    def design_wheel_centre(self, wheel: str) -> Any:
+        X = self.model.system.state(self.model.q0)
+        return np.asarray(X.pt(f"WC_{self._side(wheel)}"), float)
+
+    def design_contact(self, wheel: str, n: Any) -> Any:
+        """Disc contact point of a wheel at design along the ground normal ``n`` (body frame)."""
+        from suspkin.outputs.wheel import contact_point_disc
+        X = self.model.system.state(self.model.q0)
+        s = self._side(wheel)
+        C = X.pt(f"WC_{s}")
+        a = X.pt(f"SP_{s}") - C
+        P, _, _ = contact_point_disc(C, a / np.linalg.norm(a), self.model.loaded_radius, np.asarray(n, float))
+        return np.asarray(P, float)
+
+    def _side(self, wheel: str) -> str:
+        return "L" if wheel == self.wheels[0] else "R"
+
+
+@dataclass
+class AxleEndSolution:
+    """An axle end at a vehicle body motion: the contact-driven configuration ``q`` (both wheels on the ground
+    plane seen from the body), the axle's own pose at that configuration (``topology.axle.AxlePose``, exact velocity
+    columns), its ``axle_outputs`` channels, status and placards."""
+
+    name: str
+    q: Any
+    pose: Any
+    outputs: dict[str, float]
+    status: Status
+    message: str = ""
+    warnings: list[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return self.status is Status.OK and self.pose is not None
+
+
+def axle_end_from_file(ah: Any, name: str, offset: Any, source: str = "") -> AxleEnd:
+    """An ``AxleEnd`` from a loaded axle file (``topology.axle.AxleHardpoints``) translated by ``offset`` (mm)."""
+    from dataclasses import replace as _replace
+
+    from suspkin.topology.axle import build_axle
+    off = np.asarray(offset, float)
+    pts = {k: np.asarray(v, float) + off for k, v in ah.points.items()}
+    arb = ah.arb.shifted(off) if getattr(ah, "arb", None) is not None else None
+    model = build_axle(_replace(ah, points=pts, arb=arb))
+    wheels = ("FL", "FR") if name == "front" else ("RL", "RR")
+    return AxleEnd(name, wheels, model, off, source or ah.source)
+
+
+def _vehicle_contact(vm: Any, end: AxleEnd, motion: Any) -> tuple[ConstraintSystem, dict[str, float]]:
+    """The axle's contact system for a body motion: the vehicle's ground plane seen from the body (n_B, d_B) with
+    each wheel's design ground level (``VehicleModel.levels``)."""
+    n, d = vm.ground_plane(motion)
+    n = np.real(np.asarray(n, complex)).astype(float)
+    d = float(np.real(d))
+    S, p = _contact_system(end.model, n, d)
+    for s, w in zip(("L", "R"), end.wheels):
+        p[f"gnd:d_{s}"] = d + (vm.levels[w] - vm.d0)
+    return ConstraintSystem(S.points, S.scalars, S.fixed, S.constraints, p, list(S.signature),
+                            upright_keys=S.upright_keys), p
+
+
+def solve_axle_end(vm: Any, end: AxleEnd, motion: Any, start: AxleEndSolution | None = None,
+                   start_motion: Any = None, step_mm: float = 2.0) -> AxleEndSolution:
+    """The axle end at a vehicle ``motion`` (``vehicle.VehicleMotion``): the s06 contact driver on each wheel
+    replaces the axle's heave and roll drivers (D55 as ``axle_end_pose``, here on the vehicle's fitted ground and
+    reference point), stepped from ``start`` (default the design) along the straight motion line in steps of about
+    ``step_mm`` of equivalent wheel travel (s06 continuation by parameter steps); then the axle's own pose and
+    outputs at the solved configuration. Never raises."""
+    from suspkin.topology.axle import axle_outputs, solve_axle
+    from suspkin.vehicle.model import VehicleMotion
+    m0 = start_motion if (start is not None and start.ok and start_motion is not None) else VehicleMotion()
+    q = np.asarray(start.q if (start is not None and start.ok and start_motion is not None) else end.model.q0, float)
+    v0, v1 = m0.vector(), motion.vector()
+    dv = v1 - v0
+    dv[3] = 0.0                                             # not steered
+    W = max(abs(float(vm.design_contact(k)[1])) for k in vm.wheel_names())
+    L = max(abs(dv[0]), abs(dv[1]) * math.pi / 180 * W, abs(dv[2]) * math.pi / 180 * 2000.0, 1e-12)
+    steps = max(1, int(math.ceil(L / step_mm)))
+    for k in range(1, steps + 1):
+        mk = VehicleMotion.from_vector(v0 + (v1 - v0) * (k / steps))
+        S, p = _vehicle_contact(vm, end, mk)
+        r = solve_position(S, q, p)
+        if not r.ok:
+            return AxleEndSolution(end.name, q, None, {}, r.status,
+                                   f"axle {end.name}: contact solve failed at {k}/{steps} of the motion: {r.message}")
+        q = r.q
+    model = end.model
+    X = model.system.state(q)
+    zl, zr = float(X.pt("WC_L")[2]), float(X.pt("WC_R")[2])
+    heave = 0.5 * (zl + zr) - model.design_driver_values["heave"]
+    drv = (zl - zr) - model.design_driver_values["roll"]
+    phi = -math.degrees(math.asin(max(-1.0, min(1.0, drv / model.track_wc))))
+    kw = {"windup_mm": 0.0} if "windup" in model.drivers else {}
+    pose = solve_axle(model, q, heave, phi, **kw)
+    if not pose.ok:
+        return AxleEndSolution(end.name, q, None, {}, pose.status, pose.message)
+    return AxleEndSolution(end.name, q, pose, axle_outputs(pose), Status.OK)
+
+
+#: per-wheel channels of an axle end in a vehicle run (corner channel names, ``<wheel>.<name>``)
+AXLE_WHEEL_KEYS = ("camber_deg", "toe_deg", "wc_x_mm", "wc_y_mm", "wc_z_mm", "half_track_change_mm",
+                   "wheel_recession_mm")
+
+
+def axle_end_channels(vm: Any, sol: AxleEndSolution, motion: Any, gradients: bool = True,
+                      h: float = 1e-3) -> dict[str, float]:
+    """Channels of a solved axle end in a vehicle run: per wheel ``<wheel>.<corner channel>`` (camber, toe-in and
+    steer in vehicle signs, wheel centre and disc contact point in the body frame, bump, half-track change,
+    recession, status) and, with ``gradients``, d(camber, toe, steer)/d(heave, roll, pitch) by central differences
+    of re-solved axle ends at motion ± h (rack: 0, the axle is not steered); per axle ``<axle>.axle.<axle channel>``
+    (every ``axle_outputs`` channel) and ``<axle>.krc_y_mm`` / ``<axle>.krc_z_mm`` (the axle's roll centre: the
+    instant roll axis at the axle plane, the twist beam's swing-arm RC; body frame) for the roll axis."""
+    from suspkin.outputs.wheel import contact_point_disc
+    from suspkin.vehicle.model import MOTION_VARS, VehicleMotion
+    out: dict[str, float] = {}
+    if not sol.ok:
+        return out
+    end = vm.axle_ends[sol.name]
+    o = sol.outputs
+    X = end.model.system.state(sol.q)
+    n, _ = vm.ground_plane(motion)
+    n = np.real(np.asarray(n, complex)).astype(float)
+
+    def wheel_vals(oo: Mapping[str, float]) -> dict[str, dict[str, float]]:
+        res = {}
+        for s, w in zip(("L", "R"), end.wheels):
+            v = {k: float(oo[f"{k}_{s}"]) for k in AXLE_WHEEL_KEYS if f"{k}_{s}" in oo}
+            v["steer_deg"] = -v["toe_deg"] if s == "L" else v["toe_deg"]     # yaw sense (s01)
+            res[w] = v
+        return res
+    base = wheel_vals(o)
+    for s, w in zip(("L", "R"), end.wheels):
+        v = dict(base[w])
+        C = X.pt(f"WC_{s}")
+        a = X.pt(f"SP_{s}") - C
+        P, _, _ = contact_point_disc(C, a / np.linalg.norm(a), end.model.loaded_radius, n)
+        v.update({"cp_x_mm": float(P[0]), "cp_y_mm": float(P[1]), "cp_z_mm": float(P[2]),
+                  "bump_wc_mm": float(C[2] - end.design_wheel_centre(w)[2]), "status_ok": 1.0})
+        for k, val in v.items():
+            out[f"{w}.{k}"] = val
+    if gradients:
+        steps = {"heave": h, "roll": h, "pitch": h}
+        for i, var in enumerate(MOTION_VARS):
+            if var == "rack":
+                for w in end.wheels:
+                    for k in ("camber_deg", "toe_deg", "steer_deg"):
+                        out[f"{w}.{k}_per_rack"] = 0.0
+                continue
+            vals = []
+            for sg in (1.0, -1.0):
+                mv = motion.vector()
+                mv[i] += sg * steps[var]
+                r = solve_axle_end(vm, end, VehicleMotion.from_vector(mv), sol, motion, step_mm=10.0)
+                vals.append(wheel_vals(r.outputs) if r.ok else None)
+            if vals[0] is None or vals[1] is None:
+                continue
+            for w in end.wheels:
+                for k in ("camber_deg", "toe_deg", "steer_deg"):
+                    out[f"{w}.{k}_per_{var}"] = (vals[0][w][k] - vals[1][w][k]) / (2 * steps[var])
+    for k, val in o.items():
+        out[f"{sol.name}.axle.{k}"] = float(val)
+    solid = "axle" in end.model.bodies
+    out[f"{sol.name}.krc_y_mm"] = float(o.get("roll_centre_y_mm" if solid else "krc_y_mm", math.nan))
+    out[f"{sol.name}.krc_z_mm"] = float(o.get("roll_centre_z_mm" if solid else "krc_z_mm", math.nan))
+    return out
+
+
+__all__ = ["AxleEnd", "AxleEndPose", "AxleEndSolution", "AXLE_WHEEL_KEYS", "axle_end_channels", "axle_end_from_file",
+           "axle_end_pose", "ground_in_body", "mixed_roll_split", "solve_axle_end"]
