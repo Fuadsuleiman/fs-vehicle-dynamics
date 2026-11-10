@@ -2,7 +2,33 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
-## Unreleased (2026-11-10): parity, every analysis on every topology
+## Unreleased (2026-11-10): parity 2, review fixes, axle ends in the vehicle, compliance everywhere
+
+- **Review parity fixes** (`docs/review_parity.md`, `docs/build_notes_parity2.md`, `tests/unit/test_review_parity.py`):
+  **[output definition]** the live-axle propshaft reaction sign (m_x = −σ ΣT / i with T = +R F_x; F1, D57); ARB
+  attachments resolve to the named body or are refused (`arm` on trailing arms, `strut` / `knuckle` on MacPherson
+  only, `points:A,B,C` on one rigid body; F2); a twist-beam `points:A,B,C` bar mirrored onto the right half (F3);
+  an axle file's `arb` block in the roll stiffness, the mixed roll split and the loads (F4); the bad cars made
+  minimal with the intended check the highest-severity finding and severities in the co-fire declarations (F5,
+  review general #10); **[output definition]** leaf-rate inputs `graduated_leaves_incl_master` /
+  `extra_full_leaves` and a U-bolt clamp (the old keys refused; F6); `pair_distances` / `build_scene` use the car's
+  rim, a rim pair without a wheel spec and a design `min_clearance` to the rim are named input errors (F7);
+  topology-aware bump-steer and trailing-arm remedies (F8); missing spring rates named (F9); the s05 stiffness margin
+  in `mixed_roll_split` (F10); strengthened tests (F11); `template` leaves `vehicle.category` to the user
+  (`--category`) and the checker says when it used the default preset (F13); strut bending labelled at SL, the
+  coaxial-spring assumption stated, a non-numeric axle point reported once (F14).
+- **Axle files as vehicle ends** (D59): `build_vehicle`, `solve_motion` / `motion_sweep`, `pose_channels` (wheels as
+  corner channels, `<axle>.axle.*`), the static roll split, the project vehicle run, `run_loads` and the checker on a
+  mixed car (MacPherson + twist beam, double wishbone + four-link tested).
+- **Compliance on every topology** (`compliance.generic`, D58): the compliant-element assembly from each topology's
+  constraints; the compliance study on MacPherson, multilink, trailing arms and axle files (`AxleCompliance`).
+- **Axle-level clearance** (`clearance.axle`) and **axle-level design from targets** (`design.axle`) (D60); the
+  `clearance` and `design` commands and `run_clearance` take axle files.
+- **Validation merged** from `suspkin/validation` (Chrono::Vehicle adapter, Knapczyk & Maniowski rig, RACE demo,
+  OpenSus; `tests/validation/`, unchanged: every validation number reproduces).
+- The double wishbone is unchanged (golden files untouched, every double-wishbone output bit-identical).
+
+## Parity (2026-11-10): every analysis on every topology
 
 - **Loads / FEA on every topology**: `forces.corner_loads` solves MacPherson, multilink and trailing-arm corners on
   their own constraint system (`forces.generic`; pickups in vehicle and CAD frames with the truss / spherical-inline /

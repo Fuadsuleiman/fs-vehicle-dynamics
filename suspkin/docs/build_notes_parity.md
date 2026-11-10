@@ -123,6 +123,7 @@ LBJ → UBJ exactly (2.8e-14 deg over ±40 mm against the double wishbone).
 
 ## 11. Tests
 
-`pytest` from `suspkin/`: see the commit message of the final commit for the count. New files: `test_parity_loads.py`,
+`pytest` from `suspkin/`: 1152 passed, 10 skipped at db983f5 (the commit message's 1140 was stale; review parity
+F14, measured again in parity 2). New files: `test_parity_loads.py`,
 `test_parity_axle_loads.py`, `test_parity_clearance.py`, `test_parity_arb.py`, `test_parity_multilink_steer.py`,
 `test_parity_vehicle.py`, `test_parity_checker.py`; extended `test_diagnostics.py` (bad cars with all checks).

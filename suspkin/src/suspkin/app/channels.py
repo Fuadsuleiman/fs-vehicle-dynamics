@@ -492,7 +492,9 @@ def channels_markdown() -> str:
              "mm and degrees, bump positive (wheel up relative to the body), roll positive right side down, pitch "
              "positive nose down, steer positive to the left on both wheels, toe-in and camber-top-out positive.", "",
              "In a vehicle run a corner channel is emitted as `FL.<name>` (FR, RL, RR) and an axle channel as "
-             "`front.<name>` / `rear.<name>`. Right-wheel values keep their physical sign (toe-in, camber); only "
+             "`front.<name>` / `rear.<name>`; an axle-level end (solid axle, twist beam) gives its wheels as corner "
+             "channels and its axle channels as `rear.axle.<name>` (the `axle.*` entries). Right-wheel values keep "
+             "their physical sign (toe-in, camber); only "
              "yaw-sense steer and lateral coordinates change sign. `*` matches one dynamic name (a member, pickup "
              "or clearance pair). Frames: body = vehicle body axes; ground = measured against the ground plane "
              "(ground normal seen from the body); chassis = force on the chassis in body axes; - = none.", ""]

@@ -26,7 +26,7 @@ with the s01 sign rule; the asymmetric Panhard axle mirrored in y; a MacPherson 
 and the generic multiplier loads are checked by virtual work (spring force = f·v_P / MR) and, on the double wishbone,
 against the forces module to 1e-9.
 
-## Support matrix: topology × analysis (parity phase, `docs/build_notes_parity.md`)
+## Support matrix: topology × analysis (parity 2, `docs/build_notes_parity2.md`)
 
 **yes** = supported and verified against an independent reference (the test file is named); **partial** = supported
 with the stated limit; **no** = refused with a named reason (never a KeyError or a silent wrong number).
@@ -34,15 +34,25 @@ with the stated limit; **no** = refused with a named reason (never a KeyError or
 | Analysis | Double wishbone (all variants) | MacPherson | Multilink (4 / 5 / custom) | Trailing / semi-trailing arm | Solid axle (four-link, Panhard, Watt's, leaf) | Twist beam |
 |---|---|---|---|---|---|---|
 | Kinematics, sweeps, outputs, sensitivities | yes | yes | yes | yes (no steering axis) | yes (`axle_sweep`) | yes |
-| Loads / FEA (`corner_loads`, cases, envelope, CSV, transmission placard) | yes (s09 structure, ADAMS) | yes: + strut side load and strut bending at SL (`test_parity_loads`) | yes: Blundell as multilink = ADAMS to 0.043 N | yes (needs a spring/damper) | yes, axle-level: both wheels, Panhard / Watt's lateral, live-axle drive + propshaft reaction, leaf wind-up (`test_parity_axle_loads`) | yes: bushes, beam torsion moment |
-| Stiffness models | springs, ARB | springs, ARB | springs, ARB | springs, ARB | springs, **leaf rate** (multi-leaf formula, Castigliano) | springs, **beam torsion** G J / L (Saint-Venant) |
-| Compliance (`CompliantCorner`, study) | yes | **no** (TopologyNotSupported) | **no** | **no** | **no** | **no** |
-| Clearance (scene, sweep, checker; rim from the wheel spec) | yes | yes: strut tube, arm legs, tie rod, rim (`test_parity_clearance`) | yes: links, A-arm legs, toe link, rim | yes: arm legs, rim | **no** axle scene (axle tube, locators) | **no** |
-| ARB (lever, roll stiffness, drop-link loads) | yes (rocker, arms, upright) | yes: lower arm, strut/knuckle (`test_parity_arb`) | yes: any A-arm, carrier | yes: the arm | yes: on the axle body, θ_tw = θ_L + θ_R (closed form) | partial: `points:A,B,C` on one half (kinematics only, not verified by a test) |
-| Design (targets, toggle constraint, tolerance) | yes | yes (toggle on LBJ → ST) | yes (rack or toe link; toggle on the virtual kingpin) | yes (no toggle: not steered) | **no** | **no** |
+| Loads / FEA (`corner_loads`, cases, envelope, CSV, transmission placard) | yes (s09 structure, ADAMS) | yes: + strut side load and strut bending at SL (`test_parity_loads`) | yes: Blundell as multilink = ADAMS to 0.043 N | yes (needs a spring/damper) | yes, axle-level: both wheels, Panhard / Watt's lateral (hand free bodies), live-axle drive + propshaft reaction (sign by a hand free body, review parity F1), leaf wind-up, the axle file's ARB drop links (`test_parity_axle_loads`, `test_review_parity`) | yes: bushes, beam torsion moment, ARB drop links |
+| Stiffness models | springs, ARB | springs, ARB | springs, ARB | springs, ARB | springs, **leaf rate** (standard counts, clamp; F6), ARB (`arb` block) | springs, **beam torsion** G J / L, ARB (`arb` block) |
+| Compliance (study, ranking, 6 × 6) | yes (s09 structure, `CompliantCorner`) | yes: generic assembly (`compliance.generic`; Maxwell, rigid limit, tie rod by hand: `test_parity2_compliance`) | yes (a link by hand) | yes (a single bush by hand) | yes: `AxleCompliance` per wheel and coupling (a locator by hand) | yes (the spring by hand; bushes as nodes) |
+| Clearance (scene, sweep, checker; rim from the wheel spec) | yes | yes: strut tube, arm legs, tie rod, rim (`test_parity_clearance`) | yes: links, A-arm legs, toe link, rim | yes: arm legs, rim | yes: axle tube, locators, Panhard / Watt's, leaf links, both rims over heave × roll (`clearance.axle`; tube vs box by hand: `test_parity2_axle_clearance_design`); not in the checker | yes: arms, cross beam, rims (not in the checker) |
+| ARB (lever, roll stiffness, drop-link loads) | yes (rocker, arms, upright) | yes: lower arm, strut / knuckle (MacPherson names only, F2) | yes: any A-arm, carrier | yes: the arm (`arm` on trailing arms only) | yes: on the axle body, θ_tw = θ_L + θ_R; the axle file's `arb` block in the roll stiffness, the roll split and the loads (F4) | yes: `points:A,B,C` of the left half, mirrored onto the right half (closed form, F3) |
+| Design (targets, toggle constraint) | yes | yes (toggle on LBJ → ST) | yes (rack or toe link; toggle on the virtual kingpin) | yes (no toggle: not steered) | yes: axle points against axle outputs over heave × roll, min clearance (`design.axle`) | yes (as the solid axle) |
+| Tolerance stack-up | yes | yes | yes | yes | **no** (corner files only) | **no** |
 | Steering | rack / toe link | rack / toe link | rack / toe link, **instant kingpin per pose** (`instant_kingpin`) | none | none (a steered solid axle is not modelled) | none |
-| Vehicle | four-wheel model (heave, roll, pitch, rack) | yes (corner end) | yes (corner end) | yes (corner end) | partial: as an end in heave / roll / pitch (`vehicle.axle_end`), roll split and load transfer of a mixed car (`mixed_roll_split`, load cases); **not** in `build_vehicle` / `motion_sweep` / the app vehicle run | partial: as the solid axle |
-| Setup checker | 26 checks | geometry, steering, RC, MR, clearance, remedies named for the strut | same, remedies for links | same, remedies for the pivot axis | 6 axle checks | 6 axle checks |
+| Vehicle | four-wheel model (heave, roll, pitch, rack) | yes (corner end) | yes (corner end) | yes (corner end) | yes: an end of `build_vehicle` / `motion_sweep` / the app vehicle run, per-wheel and axle channels, the roll split (against `axle_end_pose` and the four-corner car: `test_parity2_vehicle`); not steered | yes (as the solid axle) |
+| Setup checker | 26 checks | geometry, steering, RC, MR, clearance, remedies named for the strut | same, remedies for links | same, remedies for the pivot axis (no tie rod) | 6 axle checks; a mixed project: corner + axle checks, vehicle checks not applicable (named) | 6 axle checks |
+
+### Remaining gaps
+
+1. The tolerance stack-up on an axle file (corner files only).
+2. A steered solid axle (beam axle with a drag link and track rod): not modelled; the rack does not act on an axle end.
+3. Axle-level clearance is not one of the checker's checks (the sweep, CLI and app run it).
+4. Ball joints are rigid in the generic compliance assembly (their compliance is the links' rod ends); the double
+   wishbone's s09 structure keeps its split ball joints.
+5. The pitch centre is not given for a vehicle with an axle end (the axle's SVIC channels are).
 
 ## Double wishbone (`double_wishbone`)
 
@@ -136,6 +146,14 @@ wheel: {loaded_radius: 300}
   at its seat (D52). Counts as in Bhandari §10.17: `graduated_leaves_incl_master` = the master leaf plus the graduated
   leaves (≥ 1), `extra_full_leaves` = full-length leaves besides the master (≥ 0); `span_mm` eye to eye, the optional
   U-bolt spacing `clamp_length_mm` shortens it by `clamp_factor` (default 2/3) of itself.
+- **ARB block** of an axle file: `arb: {type, points: {rocker_end, lever_end, junction, bearing}, stiffness:
+  {at_bar_Nm_per_deg | bar: {...}}, attach}` (the suspkin.arb/1 form, the file's frame and units, the bar's LEFT half;
+  `attach` defaults to `axle` on a solid axle, a twist beam needs `points:A,B,C` of its left half); the right half
+  is the mirror image. Its K_bar (∂θ_tw/∂φ)² is in the axle's roll stiffness and its drop-link forces in the loads.
+- **Wheel block** of an axle file: `loaded_radius`, and `rim_preset` / `rim` for the clearance rims (D53).
+- **As a vehicle end**: a project's `corners: {front: corner.yaml, rear: axle.yaml}` (either end); the axle file's
+  points are in its own frame and are brought into the front file's frame like a rear corner file (`axle_offset`:
+  give the CAD coordinates, not a shifted origin).
 - **Vehicle block** of an axle file (loads): `spring_rate_N_per_mm` (number or {spring: rate}), `drive: {type:
   live_axle | inboard, final_drive_ratio, pinion_sense}`.
 

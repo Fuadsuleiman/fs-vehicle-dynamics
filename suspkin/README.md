@@ -20,9 +20,14 @@ It is made for the user who brings a car, picks options, and wants to be told wh
   reactions, leaf wind-up) and twist beams, mixed with corner axles in the load cases; clearance from any topology's
   links, arms and strut **with the car's own rim** (`wheel: {rim_preset: …}` or `wheel.rim`; no wheel spec = the rim is
   reported as not checked, never assumed); ARBs on any moving body (`attach: lower_arm | strut | arm_A1 | axle |
-  points:A,B,C`); twist-beam torsion and leaf-spring rate models; the instant multilink kingpin; an axle as a vehicle
-  end in heave / roll / pitch and the roll split of mixed cars. Not yet: compliance beyond the double wishbone,
-  axle-level clearance, an axle end inside the four-wheel motion sweep.
+  points:A,B,C`, and an `arb` block in an axle file); twist-beam torsion and leaf-spring rate models; the instant
+  multilink kingpin. Parity 2 (`docs/build_notes_parity2.md`): **an axle file is a vehicle end** (a project's
+  `corners: {rear: solid_axle.yaml}`: `build_vehicle`, the heave / roll / pitch motion sweeps, the vehicle run with
+  the roll split, `run_loads`, the checker), **compliance on every topology** (`compliance.generic`: the compliant
+  element assembly from each topology's own constraints, with the study, ranking and 6 × 6 on MacPherson,
+  multilink, trailing arms, solid axles and twist beams), **axle-level clearance** (axle tube, locators, rims over
+  heave × roll) and **axle-level design from targets** (`python -m suspkin design` on an axle problem). Not yet:
+  the tolerance study on axle files, a steered solid axle (`docs/TOPOLOGIES.md` lists the gaps).
 - **Setup checker** (`suspkin.diagnostics`, `python -m suspkin check CAR`): 26 corner and vehicle checks plus 6 axle
   checks on any corner, axle or
   vehicle (toggle and transmission angles, assembly over the travel, Ackermann against the declared intent, bump steer
@@ -146,7 +151,10 @@ pytest
 ```
 
 `tests/unit/` holds the package tests. `tests/reference/` holds the theory reference's test-case YAMLs and
-reader scripts, copied unchanged apart from paths (see `tests/reference/README.md`).
+reader scripts, copied unchanged apart from paths (see `tests/reference/README.md`). `tests/validation/` holds the
+validation against public sources (Chrono::Vehicle templates, Knapczyk & Maniowski's rig, the RACE demo, OpenSus;
+`docs/build_notes_validation.md`, `reports/validation_public_sources.md`). The independent reviews and their
+regression tests: `docs/review_*.md`, `tests/unit/test_review_*.py`.
 
 ## Quick start
 

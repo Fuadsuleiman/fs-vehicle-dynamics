@@ -2,7 +2,7 @@
 
 Generated from `suspkin.app.channels.REGISTRY` by `python scripts/generate_channels_doc.py`; do not edit by hand. Conventions are those of the theory reference s01: ISO 8855 axes (x forward, y left, z up), mm and degrees, bump positive (wheel up relative to the body), roll positive right side down, pitch positive nose down, steer positive to the left on both wheels, toe-in and camber-top-out positive.
 
-In a vehicle run a corner channel is emitted as `FL.<name>` (FR, RL, RR) and an axle channel as `front.<name>` / `rear.<name>`. Right-wheel values keep their physical sign (toe-in, camber); only yaw-sense steer and lateral coordinates change sign. `*` matches one dynamic name (a member, pickup or clearance pair). Frames: body = vehicle body axes; ground = measured against the ground plane (ground normal seen from the body); chassis = force on the chassis in body axes; - = none.
+In a vehicle run a corner channel is emitted as `FL.<name>` (FR, RL, RR) and an axle channel as `front.<name>` / `rear.<name>`; an axle-level end (solid axle, twist beam) gives its wheels as corner channels and its axle channels as `rear.axle.<name>` (the `axle.*` entries). Right-wheel values keep their physical sign (toe-in, camber); only yaw-sense steer and lateral coordinates change sign. `*` matches one dynamic name (a member, pickup or clearance pair). Frames: body = vehicle body axes; ground = measured against the ground plane (ground normal seen from the body); chassis = force on the chassis in body axes; - = none.
 
 ## Grid coordinates
 
