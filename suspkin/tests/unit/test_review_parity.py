@@ -337,3 +337,71 @@ def test_f6_leaf_inputs_are_validated(bad, match):
     from suspkin.topology.stiffness import StiffnessSpecError, leaf_rate
     with pytest.raises(StiffnessSpecError, match=match):
         leaf_rate({"span_mm": 1200.0, "width_mm": 60.0, "thickness_mm": 7.0, **bad})
+
+
+# ------------------------------------------------------------------------------------------------ F7
+
+ULM_F = os.path.join(ROOT, "data", "ulm019_front.yaml")
+
+
+def _ulm_front_model():
+    from suspkin.model import build_corner, load_hardpoints
+    return build_corner(load_hardpoints(ULM_F).corners["FL"])
+
+
+def test_f7_pair_distances_and_build_scene_never_use_a_silent_generic_rim():
+    """F7: ``pair_distances`` / ``build_scene`` with the default envelope used the generic 13 in rim on a corner with
+    no wheel spec (ULM019). Now the scene has no rim, no ~rim pair, and a pair that names the rim is a named input
+    error."""
+    from suspkin.clearance import load_envelope, pair_distances
+    from suspkin.clearance.check import RimNotChecked
+    from suspkin.clearance.scene import Pair, build_scene
+    m = _ulm_front_model()
+    env = load_envelope(None)
+    assert "rim" not in {it.name for it in build_scene(m, m.q0, env)}
+    d = pair_distances(m, m.q0, env)
+    assert d and not [k for k in d if "rim" in k.split("~")]
+    with pytest.raises(RimNotChecked, match="needs a rim: the corner has no wheel spec"):
+        pair_distances(m, m.q0, env, [Pair("rod_end_TRO", "rim")])
+
+
+def test_f7_the_rim_comes_from_the_wheel_spec_in_pair_distances():
+    """With a wheel spec the API uses the car's rim: a 10 in rim on the generic FS car is closer to the links than
+    the 13 in one (the same pair, a different number), and equals an envelope that names that rim explicitly."""
+    from suspkin.clearance import envelope_from_dict, load_envelope, pair_distances
+    from suspkin.model import build_corner, load_hardpoints_dict
+    doc = _fs_front()
+    m13 = build_corner(next(iter(load_hardpoints_dict(doc).corners.values())))
+    doc["corners"][0]["wheel"]["rim_preset"] = "fs_10in"
+    m10 = build_corner(next(iter(load_hardpoints_dict(doc).corners.values())))
+    env = load_envelope(None)
+    d13, d10 = pair_distances(m13, m13.q0, env), pair_distances(m10, m10.q0, env)
+    k = "tie_rod~rim"
+    assert d10[k][0] < d13[k][0] - 5.0
+    named = envelope_from_dict({"schema": "suspkin.envelope/1", "rim": {"preset": "fs_10in"}})
+    assert pair_distances(m13, m13.q0, named)[k][0] == pytest.approx(d10[k][0], abs=1e-9)
+
+
+def _fs_front():
+    with open(os.path.join(EX, "generic_fs_car", "front.yaml")) as fh:
+        return yaml.safe_load(fh)
+
+
+def test_f7_design_min_clearance_to_the_rim_without_a_wheel_spec_is_a_named_input_error(tmp_path):
+    """F7: ``min_clearance: rod_end_TRO~rim`` on ULM019 (no wheel spec) gave a bare KeyError ('input error:
+    'rod_end_TRO~rim''). Now a DesignInputError says that the pair needs a rim, and the CLI prints it."""
+    import subprocess
+    import sys
+
+    from suspkin.design import load_problem
+    from suspkin.design.problem import DesignInputError
+    prob = {"schema": "suspkin.design/1", "hardpoints": ULM_F, "corner": "FL",
+            "variables": {"F11": {"z": [-5, 5]}},
+            "targets": [{"output": "toe_deg", "travel": {"wheel_centre_z": [-10, 0, 10]}, "values": "hold"}],
+            "constraints": [{"type": "min_clearance", "pair": "rod_end_TRO~rim", "min": 3.0}]}
+    p = tmp_path / "p.yaml"
+    p.write_text(yaml.safe_dump(prob))
+    with pytest.raises(DesignInputError, match="needs a rim: the corner has no wheel spec"):
+        load_problem(p)
+    r = subprocess.run([sys.executable, "-m", "suspkin", "design", str(p)], capture_output=True, text=True, cwd=ROOT)
+    assert r.returncode != 0 and "needs a rim" in (r.stdout + r.stderr)

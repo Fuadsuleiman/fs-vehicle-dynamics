@@ -442,7 +442,10 @@ def point_body(model: CornerModel, key: str) -> str:
 
 
 def build_scene(model: CornerModel, q: Arr, env: Envelope) -> list[Item]:
-    """Every primitive of the envelope at coordinates ``q`` (solved pose), in the reference frame."""
+    """Every primitive of the envelope at coordinates ``q`` (solved pose), in the reference frame. The rim is the
+    car's own (``resolve_rim``: the envelope's rim, else the corner's wheel spec, else no rim), never a silent generic
+    rim (review parity F7)."""
+    env = resolve_rim(env, getattr(model, "hardpoints", None))
     X = model.system.state(q)
     items: list[Item] = []
     for name, i, j, kind, body in links_of(model):

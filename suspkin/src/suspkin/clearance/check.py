@@ -24,8 +24,8 @@ from numpy.typing import NDArray
 
 from suspkin import __version__
 from suspkin.clearance.geometry import distance
-from suspkin.clearance.scene import (Envelope, Item, Pair, auto_pairs, build_scene, load_envelope, resolve_rim,
-                                     trimmed)
+from suspkin.clearance.scene import (Envelope, EnvelopeError, Item, Pair, auto_pairs, build_scene, load_envelope,
+                                     resolve_rim, trimmed)
 from suspkin.model.corner import CornerModel
 from suspkin.solver.continuation import ContinuationOptions
 from suspkin.status import Status
@@ -149,15 +149,32 @@ def _p(x: Arr | None) -> str:
 
 def pair_distances(model: CornerModel, q: Arr, env: Envelope, pairs: Sequence[Pair] | None = None
                    ) -> dict[str, tuple[float, Arr, Arr]]:
-    """Signed clearance (mm) and closest points of every pair at coordinates ``q``."""
+    """Signed clearance (mm) and closest points of every pair at coordinates ``q``. The rim is the car's own
+    (``scene.resolve_rim``); without a wheel spec there is no rim and a pair naming it raises ``RimNotChecked``
+    (review parity F7)."""
+    env = resolve_rim(env, getattr(model, "hardpoints", None))
     items = build_scene(model, q, env)
     by = {it.name: it for it in items}
     prs = auto_pairs(model, items, env) if pairs is None else pairs
     out = {}
     for p in prs:
+        missing = [n for n in (p.a, p.b) if n not in by]
+        if missing:
+            raise rim_error(p.name) if "rim" in missing else EnvelopeError(
+                f"pair {p.name}: {missing} not in the scene of this corner")
         d = distance(trimmed(by[p.a], p.trim_a), trimmed(by[p.b], p.trim_b))
         out[p.name] = (d.value, d.point_a, d.point_b)
     return out
+
+
+class RimNotChecked(EnvelopeError):
+    """A clearance pair names the rim, but the corner has no wheel spec and the envelope names no rim (D53)."""
+
+
+def rim_error(pair: str) -> RimNotChecked:
+    """The named input error for a rim pair without a rim (review parity F7)."""
+    return RimNotChecked(f"pair {pair} needs a rim: the corner has no wheel spec (give wheel.rim_preset or wheel.rim "
+                         "in the hardpoint file, or a rim in the envelope file); clearance to the rim is not checked")
 
 
 def scene_items(model: CornerModel, q: Arr, env: Envelope) -> list[Item]:

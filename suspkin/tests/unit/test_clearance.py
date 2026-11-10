@@ -275,7 +275,7 @@ def test_design_min_clearance_constraint(tmp_path):
 
     root = os.path.join(os.path.dirname(__file__), "..", "..")
     m = build_corner(load_hardpoints(os.path.join(root, ULM_F)).corners["FL"])
-    env = load_envelope(None)
+    env = envelope_from_dict({"schema": "suspkin.envelope/1", "rim": {"preset": "fs_13in"}})   # the assumed rim (D53)
     c0 = pair_distances(m, m.q0, env)["rod_end_TRO~rim"][0]
     prob = {"schema": "suspkin.design/1", "hardpoints": os.path.abspath(os.path.join(root, ULM_F)), "corner": "FL",
             "variables": {"F11": {"x": [-10, 10], "y": [-10, 10], "z": [-10, 10]}, "F10": {"z": [-10, 10]}},
