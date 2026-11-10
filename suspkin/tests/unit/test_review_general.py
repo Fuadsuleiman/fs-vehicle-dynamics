@@ -263,3 +263,22 @@ def test_blundell_4_10_as_a_multilink_reproduces_the_book_adams_values_tc_blu_01
            "contact_point_rise_mm": w.contact_locked_rise_mm, "delta_half_track_Pk_mm": w.half_track_change_locked_mm}
     exp = {k: case["expected"][k] for k in got}
     assert not compare(exp, got, case["tolerance"])
+
+
+def test_options_library_yaml_has_no_ulm019_specific_constants():
+    """The grep test (test_library) scans Python constants only, but the defaults now live in the library YAML
+    files: scan them too (numbers outside comments, and any 'ulm' text)."""
+    import pathlib
+    import re
+
+    from test_library import ULM019_NUMBERS
+    bad = []
+    for p in sorted((pathlib.Path(ROOT) / "src" / "suspkin").rglob("*.yaml")):
+        for i, line in enumerate(p.read_text().splitlines(), 1):
+            code = line.split("#")[0]
+            if "ulm" in code.lower():
+                bad.append(f"{p.name}:{i} {code.strip()}")
+            bad += [f"{p.name}:{i} {m}" for m in re.findall(r"(?<![\w.])-?\d+\.?\d*(?![\w.])", code)
+                    if float(m) in ULM019_NUMBERS]
+    assert not bad, bad
+
