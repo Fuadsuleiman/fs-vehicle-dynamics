@@ -94,7 +94,7 @@ takes about 1–4 s; the clean car's whole project (four corners and the vehicle
 | `motion_ratio.level`, `.progression` | MR, dMR/dz (falling rate) | `motion_ratio(_critical)`, `dmr_dz_per_m` |
 | `damper.stroke` | damper travel needed vs `vehicle.damper_travel_mm` / `damper_stroke_mm` | – (critical) |
 | `compliance.steer_camber` | Δtoe, Δcamber per kN of Fy, library stiffness classes (double wishbone) | `compliance_*_deg_per_kN` |
-| `clearance.clash` | links / rod ends vs the generic rim envelope (double wishbone) | `clearance_required_mm` |
+| `clearance.clash` | links / rod ends vs each other and the generic rim envelope of the preset (double wishbone) | `clearance_required_mm`, `clearance_rim_preset` |
 | `tolerance.sensitive_points` | coordinates whose ±t moves bump steer / camber gain beyond a limit | `sensitivity_*` |
 | `input.plausibility` | far points, units, side swap, very short links, coincident points, ground vs R_L | `plausible_coordinate_mm`, `short_link_warning_mm`, `wheel_centre_vs_radius_mm` |
 | `vehicle.symmetry` | max left/right point difference | `asymmetry_*_mm` |
@@ -107,10 +107,10 @@ as such), the preset chosen by `--preset`, else `vehicle.category`, else fs; ove
 project's `check_thresholds`), unknown keys rejected.
 
 Tests (`test_diagnostics.py`): the clean generic FS car (`data/examples/generic_fs_car/`, made-up geometry tuned with
-the checker) has **no finding at all** on its four corners and the vehicle, with every check evaluated; for every
+the checker) has **no finding at all** on its corners (the symmetric partners share the left corners' points and are checked once) and the vehicle, with every check evaluated; for every
 check a bad car (the clean car with one change, e.g. the inner tie rod 8 mm high, the pushrod nearly along the rocker
 arm, a front-steer tie rod for compliance, the steering arm in the rim) triggers it at the expected severity and the
-clean car does not; the axle checks on Dixon's axles; a meta-test fails when a check is registered without a bad car.
+clean car does not (other checks can fire on the bad car too: docs/review_general.md #10); the axle checks on Dixon's axles; a meta-test fails when a check is registered without a bad car.
 On ULM019 (the test car) the checker reproduces the earlier reviews' findings on its own: the tie-rod toggle inside
 ±30 mm rack (`assembly.range`), the damper running out of rebound travel, bump steer 4.8 deg/m, 12 % camber
 compensation, TRI z the most tolerance-sensitive coordinate.
@@ -161,3 +161,7 @@ check is added without its test.
 8. `test_core_suite_map.py` still lists TC-DIX-07 and TC-DIX-11 as "n/a: not a double-wishbone corner" (the file was
    left unchanged); both are now covered by `test_topologies.py` and `test_axle_topologies.py`.
 9. Code health: no ruff in the environment (pyflakes clean on the new packages); no mypy run.
+10. Independent review (docs/review_general.md): fixed the rim missing from the checker's clearance scene, the
+    'not supported for topology X' errors of the double-wishbone-only analyses, the MacPherson toggle-angle KeyError,
+    unknown check ids, left-handed frame matrices, the axle roll-steer sign wording; open: topology-aware remedies,
+    bad cars that fire only their own check, `mu` default by category, axle build errors as named findings.

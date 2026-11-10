@@ -1,6 +1,7 @@
 # Generic FS car, front axle: the CLEAN reference car of the setup checker (tests/unit/test_diagnostics.py).
 # Made-up geometry (not any team's car), tuned so every fs-preset check passes; every vehicle value is an
-# assumption. Each test makes ONE deliberate change to it and expects exactly that check to fire.
+# assumption. Each test makes ONE deliberate change to it and expects that check to fire (other checks can
+# fire too: a moved point changes several outputs; docs/review_general.md #10).
 schema: suspkin.hardpoints/1
 name: generic FS car front
 axle: front
