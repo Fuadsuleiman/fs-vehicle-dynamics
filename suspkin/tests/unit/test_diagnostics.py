@@ -274,27 +274,48 @@ def _axle_rep(doc, only=None, preset="road", thresholds=None):
     return diagnose_axle(axle_from_dict(doc), load_thresholds(preset, thresholds), only)
 
 
-def test_axle_checks_clean_four_link_and_bad_axles():
-    """Axle topologies (road preset): the Dixon four-link is clean; the Panhard axle's inclined roll axis gives roll
-    steer and single-wheel bump steer; a duplicated link makes it redundant; a raised upper link pair lifts the RC
-    out of range; an inclined spring drops the motion ratio; a huge travel fails to assemble."""
+#: axle bad cars (review parity F5): the clean Dixon four-link with one change, run with ALL axle checks; the intended
+#: check is the highest-severity finding and any co-finding is declared with its allowed severity and physics
+AXLE_BAD = {
+    # a link duplicated: one locator fewer, the axle keeps a third freedom (redundant + mechanism)
+    "axle.mobility": (lambda d: d["points"].update(P3=list(d["points"]["P2"]), P7=list(d["points"]["P6"])), "critical",
+                      {"axle.assembly": ("critical", "the third freedom makes the pose solve jump branch"),
+                       "axle.roll_centre": ("warning", "outputs of an undetermined mechanism (minimum-norm pose)"),
+                       "axle.roll_steer": ("warning", "outputs of an undetermined mechanism (minimum-norm pose)"),
+                       "axle.bump_steer": ("warning", "outputs of an undetermined mechanism (minimum-norm pose)")}),
+    # every locator point 200 mm higher: the roll centre rises with them (Gillespie's construction)
+    "axle.roll_centre": (lambda d: [d["points"][k].__setitem__(2, d["points"][k][2] + 200.0)
+                                    for k in ("P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8")], "warning", {}),
+    # the spring chassis seats 350 mm inboard: an inclined spring, MR drops
+    "axle.motion_ratio": (lambda d: d["points"].update(SC_L=[0.0, 100.0, 330.0], SC_R=[0.0, -100.0, 330.0]),
+                          "warning", {}),
+}
+
+
+@pytest.mark.parametrize("cid", sorted(AXLE_BAD))
+def test_axle_bad_cars_with_all_checks(cid):
     four = yaml.safe_load(open(os.path.join(EX, "solid_axle_dixon_four_link.yaml")))
-    assert not _axle_rep(four).findings
+    assert not _axle_rep(four).findings                  # the clean axle
+    change, sev, declared = AXLE_BAD[cid]
+    d = copy.deepcopy(four)
+    change(d)
+    found = [(f.id, f.severity) for f in _axle_rep(d).findings]
+    assert (cid, sev) in found, found
+    for i, s_ in found:
+        if i != cid:
+            assert i in declared and SEVERITY_RANK[s_] <= SEVERITY_RANK[declared[i][0]] <= SEVERITY_RANK[sev], \
+                (cid, i, s_)
+
+
+def test_axle_checks_panhard_example_and_travel():
+    """Axle topologies (road preset): the Panhard axle's inclined roll axis gives roll steer and single-wheel bump
+    steer; a huge travel fails to assemble (the only finding)."""
+    four = yaml.safe_load(open(os.path.join(EX, "solid_axle_dixon_four_link.yaml")))
     pan = yaml.safe_load(open(os.path.join(EX, "solid_axle_dixon_panhard.yaml")))
     ids = {f.id for f in _axle_rep(pan).findings}
     assert {"axle.roll_steer", "axle.bump_steer"} <= ids
-    dup = copy.deepcopy(four)
-    dup["points"]["P3"], dup["points"]["P7"] = list(dup["points"]["P2"]), list(dup["points"]["P6"])
-    assert any(f.id == "axle.mobility" and f.severity == "critical" for f in _axle_rep(dup, ["axle.mobility"]).findings)
-    hi = copy.deepcopy(four)
-    for k in ("P2", "P3", "P6", "P7"):
-        hi["points"][k][2] += 300.0
-    assert any(f.id == "axle.roll_centre" for f in _axle_rep(hi, ["axle.roll_centre"]).findings)
-    inc = copy.deepcopy(four)
-    inc["points"]["SC_L"], inc["points"]["SC_R"] = [0.0, 100.0, 330.0], [0.0, -100.0, 330.0]
-    assert any(f.id == "axle.motion_ratio" for f in _axle_rep(inc, ["axle.motion_ratio"]).findings)
-    rep = _axle_rep(four, ["axle.assembly"], thresholds={"travel": {"bump_mm": 400.0, "rebound_mm": 400.0}})
-    assert any(f.id == "axle.assembly" for f in rep.findings)
+    rep = _axle_rep(four, thresholds={"travel": {"bump_mm": 400.0, "rebound_mm": 400.0}})
+    assert {(f.id, f.severity) for f in rep.findings} == {("axle.assembly", "critical")}
 
 
 def test_every_registered_check_has_a_bad_car():
