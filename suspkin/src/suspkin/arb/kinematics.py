@@ -70,12 +70,47 @@ class LeverState:
 
 #: carrier-like attachments (the wheel carrier, a MacPherson strut tube or knuckle, a trailing arm)
 CARRIER_BODIES = ("upright", "carrier", "knuckle", "strut", "arm")
+#: the topologies on which a carrier alias names the wheel carrier (None = every corner topology). 'knuckle' and
+#: 'strut' are the MacPherson knuckle / strut tube (rigid together); 'arm' is the trailing or semi-trailing arm,
+#: which is the carrier itself. Elsewhere the alias is refused by name (review parity F2: 'arm' on a double
+#: wishbone or a MacPherson used to put the bar on the knuckle silently).
+CARRIER_ALIASES: dict[str, tuple[str, ...] | None] = {
+    "upright": None, "carrier": None, "knuckle": ("macpherson",), "strut": ("macpherson",),
+    "arm": ("trailing_arm", "semi_trailing_arm")}
+
+
+def corner_attachments(model: Any) -> list[str]:
+    """The ARB drop-link bodies this corner has, by name (besides 'points:A,B,C')."""
+    from suspkin.forces.generic import arm_bodies
+    name = getattr(model, "topology_name", "double_wishbone")
+    X0 = model.system.all_points(model.q0)
+    out = {a for a, tops in CARRIER_ALIASES.items() if tops is None or name in tops}
+    out |= set(arm_bodies(model))
+    if name == "double_wishbone":
+        out |= {b for b, pts in BODY_POINTS.items() if all(k in X0 for k in pts)}
+    return sorted(out)
+
+
+def _rigid_bodies(model: Any) -> dict[str, set[str]]:
+    """The rigid moving bodies of a corner or axle model as point-name sets (for 'points:A,B,C'): an axle's bodies;
+    a corner's carrier (``upright_keys``), every arm on a chassis axis (its moving point and two pivots) and the
+    double-wishbone bodies of ``BODY_POINTS`` that the corner has."""
+    if hasattr(model, "bodies"):
+        return {k: set(v) for k, v in model.bodies.items()}
+    from suspkin.forces.generic import arm_bodies
+    X0 = model.system.all_points(model.q0)
+    out = {"carrier": {k for k in model.upright_keys if k in X0}}
+    out.update({k: set(v) for k, v in arm_bodies(model).items()})
+    if getattr(model, "topology_name", "double_wishbone") == "double_wishbone":
+        out.update({k: set(v) for k, v in BODY_POINTS.items() if all(p in X0 for p in v)})
+    return out
 
 
 def attachment_points(spec_attach: str, model: Any) -> tuple[str, str, str]:
     """The three points of the body a drop link attaches to, for any topology (parity phase): the double-wishbone
-    bodies by name (``BODY_POINTS``); 'points:A,B,C' (generic); the wheel carrier ('upright', 'carrier', 'knuckle',
-    'strut', 'arm' of a trailing arm), as its best-conditioned basis (s06 Form B); an arm on a chassis axis
+    bodies by name (``BODY_POINTS``); 'points:A,B,C' (generic); the wheel carrier ('upright' / 'carrier' on any
+    corner, 'knuckle' / 'strut' on a MacPherson only, 'arm' on a trailing / semi-trailing arm only: ``CARRIER_ALIASES``,
+    review parity F2), as its best-conditioned basis (s06 Form B); an arm on a chassis axis
     ('lower_arm', 'arm_A1', ...: its two pivots and its ball joint); 'axle' of a solid axle. TopologyNotSupported
     names the bodies the corner has when the attachment does not exist on it."""
     from suspkin.model.corner import TopologyNotSupported
@@ -87,6 +122,13 @@ def attachment_points(spec_attach: str, model: Any) -> tuple[str, str, str]:
         missing = [n for n in names if n not in X0]
         if missing:
             raise TopologyNotSupported(f"ARB attachment points {missing} are not points of this {name} corner")
+        if len(set(names)) != 3:
+            raise TopologyNotSupported(f"ARB attachment {spec_attach}: three distinct points are needed")
+        bodies = _rigid_bodies(model)
+        if not any(set(names) <= b for b in bodies.values()):
+            raise TopologyNotSupported(f"ARB attachment {spec_attach}: the three points are not on one rigid body of "
+                                       f"this {name} {'axle' if hasattr(model, 'bodies') else 'corner'} (bodies: "
+                                       f"{ {k: sorted(v) for k, v in bodies.items()} })")
         return names  # type: ignore[return-value]
     if name == "double_wishbone" and spec_attach in BODY_POINTS and not hasattr(model, "bodies"):
         return BODY_POINTS[spec_attach]
@@ -95,15 +137,22 @@ def attachment_points(spec_attach: str, model: Any) -> tuple[str, str, str]:
             return best_basis(X0, [k for k in model.bodies["axle"] if k in X0])[0]
         raise TopologyNotSupported(f"an ARB on the {spec_attach} of a {name} axle is not supported (use attach: axle "
                                    "on a solid axle, or 'points:A,B,C')")
-    if spec_attach in CARRIER_BODIES:
-        return best_basis(X0, [k for k in model.upright_keys if k in X0])[0]
+    if spec_attach in CARRIER_ALIASES:
+        tops = CARRIER_ALIASES[spec_attach]
+        if tops is None or name in tops:
+            return best_basis(X0, [k for k in model.upright_keys if k in X0])[0]
+        what = {"arm": "a trailing / semi-trailing arm", "knuckle": "the MacPherson knuckle",
+                "strut": "the MacPherson strut tube"}[spec_attach]
+        raise TopologyNotSupported(
+            f"ARB attach: {spec_attach!r} means {what}, which a {name} corner does not have: this corner's bodies are "
+            f"{corner_attachments(model)} or 'points:A,B,C' (use 'upright' / 'carrier' for the wheel carrier)")
     from suspkin.forces.generic import arm_bodies
     arms = arm_bodies(model)
     if spec_attach in arms:
         M, A, B = arms[spec_attach]
         return (A, B, M)
     raise TopologyNotSupported(f"an ARB drop link on the {spec_attach} is not supported for topology {name}: its bodies "
-                               f"are {sorted(set(CARRIER_BODIES) | set(arms))} or 'points:A,B,C'")
+                               f"are {corner_attachments(model)} or 'points:A,B,C'")
 
 
 def _body_alpha(spec: ARBSpec, model: CornerModel) -> tuple[tuple[str, str, str], Arr]:
@@ -356,24 +405,68 @@ __all__ = ["ARBSummary", "BODY_POINTS", "LeverState", "arb_summary", "axle_arb_o
            "transmission_placard", "DEFAULT_CRITICAL_DEG", "DEFAULT_WARNING_DEG"]
 
 
-def mirrored_spec(spec: ARBSpec) -> ARBSpec:
-    """The bar's right-hand half: every point mirrored in y (s01), same stiffness and attachment."""
+def _mirror_name(n: str, pool: set[str]) -> str | None:
+    """The mirror partner of a point name: ``*_L`` <-> ``*_R`` (and the model's internal ``AL`` <-> ``AR``); a name with
+    no side suffix is its own partner (a centreline point such as the shear centre S)."""
+    for a, b in (("_L", "_R"), ("_R", "_L")):
+        if n.endswith(a):
+            m = n[: -len(a)] + b
+            return m if m in pool else None
+    if n in ("AL", "AR"):
+        return {"AL": "AR", "AR": "AL"}[n]
+    return n if n in pool else None
+
+
+def mirrored_attach(attach: str, model: Any) -> str:
+    """The attachment of the bar's right-hand half on an axle model. ``axle`` stays ``axle`` (one rigid body).
+    'points:A,B,C' maps each name to its mirror partner (``_L`` <-> ``_R``), and the mapped points must lie on the
+    mirror body: a twist-beam left half's points map onto the right half (review parity F3: the right drop link used
+    to stay rigid to the left half). Raises ``TopologyNotSupported`` when the points span two bodies or have no
+    mirror partner."""
+    from suspkin.model.corner import TopologyNotSupported
+    if not attach.startswith("points:"):
+        return attach
+    names = attach[7:].split(",")
+    bodies = getattr(model, "bodies", {})
+    pool = set(model.system.all_points(model.q0))
+    on = [b for b, pts in bodies.items() if all(n in pts for n in names)]
+    if not on:
+        raise TopologyNotSupported(f"ARB attachment {attach}: the points are not all on one body of the axle (bodies "
+                                   f"{ {b: sorted(v) for b, v in bodies.items()} })")
+    mapped = [_mirror_name(n, pool) for n in names]
+    if any(m is None for m in mapped):
+        raise TopologyNotSupported(f"ARB attachment {attach}: no mirror partner for "
+                                   f"{[n for n, m in zip(names, mapped) if m is None]} (name the left-half points "
+                                   "*_L with *_R partners, or give the right half explicitly)")
+    mirror_body = {"left": "right", "right": "left"}
+    want = [mirror_body.get(b, b) for b in on]
+    if not any(all(m in bodies[b] for m in mapped) for b in want):
+        raise TopologyNotSupported(f"ARB attachment {attach}: the mirrored points {mapped} are not on the mirror body "
+                                   f"{want}")
+    return "points:" + ",".join(m for m in mapped if m is not None)
+
+
+def mirrored_spec(spec: ARBSpec, model: Any = None) -> ARBSpec:
+    """The bar's right-hand half: every point mirrored in y (s01), same stiffness; the attachment mirrored onto the
+    mirror body (``mirrored_attach``) when ``model`` is given."""
     from dataclasses import replace
     M = np.diag([1.0, -1.0, 1.0])
+    attach = spec.attach if model is None else mirrored_attach(spec.attach, model)
     return replace(spec, rocker_end=M @ spec.rocker_end, lever_end=M @ spec.lever_end, junction=M @ spec.junction,
-                   bearing=M @ spec.bearing)
+                   bearing=M @ spec.bearing, attach=attach)
 
 
 def axle_level_arb(spec: ARBSpec, model: Any, pose: Any) -> dict[str, float]:
     """An anti-roll bar on an axle-level topology (parity phase): ``spec`` is the left half (drop link from the bar
     lever to the axle body, ``attach: axle``, or 'points:A,B,C' of either twist-beam half); the right half is its
-    mirror image on the same axle. Lever angles θ_L and θ_R (θ_R measured about the mirrored axis is −θ on the left
+    mirror image on the same axle, attached to the mirror body (``mirrored_attach``: the twist beam's other half). Lever angles θ_L and θ_R (θ_R measured about the mirrored axis is −θ on the left
     template, so θ_tw = θ_L + θ_R,phys: a reflection reverses the sense of rotation), their rates along the solved
     heave and roll columns, and the bar's roll stiffness K (∂θ_tw/∂φ)² (s05, the velocity form), N·mm/rad."""
+    rspec = mirrored_spec(spec, model)
     left = lever_state(spec, model, pose.q, pose.qd["roll"])
-    right = lever_state(mirrored_spec(spec), model, pose.q, pose.qd["roll"])
+    right = lever_state(rspec, model, pose.q, pose.qd["roll"])
     lh = lever_state(spec, model, pose.q, pose.qd["heave"])
-    rh = lever_state(mirrored_spec(spec), model, pose.q, pose.qd["heave"])
+    rh = lever_state(rspec, model, pose.q, pose.qd["heave"])
     dphi = -1.0 / model.track_wc
     tw = left.theta + right.theta
     dtw_dphi = (left.rate + right.rate) / dphi

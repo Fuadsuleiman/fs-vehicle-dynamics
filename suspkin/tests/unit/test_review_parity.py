@@ -95,3 +95,114 @@ def test_f1_live_axle_drive_torque_reaction_sign_against_a_hand_free_body(name, 
     assert np.sign(dR) == sigma and np.sign(dL) == -sigma           # σ = +1: right spring compression rises
     assert dR == pytest.approx(sigma * 300000.0 / 900.0, rel=1e-9)
     assert dL == pytest.approx(-dR, rel=1e-9)
+
+
+# ------------------------------------------------------------------------------------------------ F2, F3
+
+def _corner(name):
+    from suspkin.model import build_corner, load_hardpoints
+    return build_corner(next(iter(load_hardpoints(os.path.join(EX, name)).corners.values())))
+
+
+def _bar(D, attach, lever=150.0):
+    from suspkin.arb.model import ARBSpec, BarStiffness
+    D = np.asarray(D, float)
+    return ARBSpec("u_bar", D, D + [0.0, 0.0, 150.0], D + [lever, 0.0, 150.0], D + [lever, -300.0, 150.0],
+                   BarStiffness(1e6, "test"), attach)
+
+
+@pytest.mark.parametrize("name,attach", [
+    ("double_wishbone_direct_acting.yaml", "arm"), ("double_wishbone_direct_acting.yaml", "strut"),
+    ("double_wishbone_direct_acting.yaml", "knuckle"), ("macpherson_blundell_2_3_2.yaml", "arm"),
+    ("multilink_four_link.yaml", "arm"), ("multilink_four_link.yaml", "strut"),
+    ("trailing_arm_dixon.yaml", "strut"), ("trailing_arm_dixon.yaml", "knuckle")])
+def test_f2_carrier_alias_on_the_wrong_topology_is_refused_by_name(name, attach):
+    """F2: 'arm' (a trailing arm), 'strut' / 'knuckle' (MacPherson) used to resolve silently to the wheel carrier on any
+    topology; now refused, naming the corner's real bodies."""
+    from suspkin.arb.kinematics import lever_state
+    from suspkin.model.corner import TopologyNotSupported
+    m = _corner(name)
+    spec = _bar(m.system.all_points(m.q0)["WC"] + [0.0, -100.0, 0.0], attach)
+    with pytest.raises(TopologyNotSupported, match=f"attach: '{attach}' means") as ei:
+        lever_state(spec, m, m.q0)
+    assert "upright" in str(ei.value) and "points:A,B,C" in str(ei.value)
+    if name.startswith("double_wishbone"):
+        assert "lower_wishbone" in str(ei.value) and "'arm'" not in str(ei.value).split("bodies are")[1]
+
+
+@pytest.mark.parametrize("name,attach,body", [
+    ("macpherson_blundell_2_3_2.yaml", "strut", "carrier"), ("macpherson_blundell_2_3_2.yaml", "knuckle", "carrier"),
+    ("macpherson_blundell_2_3_2.yaml", "lower_arm", "lower_arm"), ("trailing_arm_dixon.yaml", "arm", "carrier"),
+    ("semi_trailing_arm_dixon.yaml", "arm", "carrier"), ("multilink_four_link.yaml", "arm_A1", "arm_A1"),
+    ("double_wishbone_direct_acting.yaml", "lower_wishbone", "lower_wishbone")])
+def test_f2_attachment_resolves_to_the_named_body(name, attach, body):
+    """The resolved three points belong to the named body: the alias on its own topology is the carrier, an arm
+    name is that arm (its moving point and two pivots)."""
+    from suspkin.arb.kinematics import _rigid_bodies, attachment_points
+    m = _corner(name)
+    pts = attachment_points(attach, m)
+    assert set(pts) <= _rigid_bodies(m)[body]
+
+
+def test_f2_points_on_two_bodies_are_refused():
+    from suspkin.arb.kinematics import attachment_points
+    from suspkin.model.corner import TopologyNotSupported
+    m = _corner("macpherson_blundell_2_3_2.yaml")
+    with pytest.raises(TopologyNotSupported, match="not on one rigid body"):
+        attachment_points("points:LF,TRO,WC", m)
+
+
+def _twist_beam_closed_form(doc, D, r):
+    """Twist-beam ARB in roll, by hand. In pure roll each half turns about its bush → shear-centre axis (the
+    semi-trailing-arm equivalence, D48): half L turns about e = (S − B_L)/|S − B_L| through B_L. The roll driver is
+    z_L − z_R of the wheel centres, so per unit driver the left wheel centre rises by ½: ω = ½ / (e × (WC_L − B_L))_z,
+    and the left drop-link point rises by v_D = ω (e × (D − B_L))_z; the right half mirrors it (−v_D).
+    The bar (lever radius r along +x from the drop link, bar axis along −y on the left half, vertical drop link):
+    θ_L' = −v_D / r on the left template and θ_R' = −v_D / r on the mirrored right half, so θ_tw = θ_L + θ_R changes
+    by −2 v_D / r per unit driver; body roll per unit driver is dφ = −1 / T_wc. Hence
+    dθ_tw/dφ = 2 v_D T_wc / r and K_φ = K (dθ_tw/dφ)²."""
+    P = {k: np.asarray(v, float) for k, v in doc["points"].items()}
+    B, S, WC = P["B_L"], P["S"], P["WC_L"]
+    e = (S - B) / np.linalg.norm(S - B)
+    w = 0.5 / np.cross(e, WC - B)[2]
+    vD = w * np.cross(e, D - B)[2]
+    T = 2.0 * WC[1]
+    return 2.0 * vD * T / r
+
+
+def test_f3_twist_beam_arb_points_use_the_correct_half_closed_form_roll_stiffness():
+    """F3: the right drop link of a 'points:A,B,C' bar on a twist beam used to stay rigid to the LEFT half (K_φ about
+    4x off with ok = 1). Now the attachment is mirrored onto the right half; dθ_tw/dφ and K_φ match the closed form,
+    the two drop-link points mirror each other in roll (v_D,z left = −right), and heave gives no twist."""
+    from suspkin.arb.kinematics import axle_level_arb, lever_state, mirrored_spec
+    doc = _doc("twist_beam.yaml")
+    m = build_axle(axle_from_dict(doc, "twist_beam.yaml"))
+    D = np.asarray(doc["points"]["SS_L"], float) + [60.0, 0.0, 0.0]
+    r = 150.0
+    spec = _bar(D, "points:WC_L,SP_L,SS_L", lever=r)    # bar axis r ahead of the lever end: ρ = −r e_x
+    pose = solve_axle(m)
+    rspec = mirrored_spec(spec, m)
+    assert rspec.attach == "points:WC_R,SP_R,SS_R"
+    left = lever_state(spec, m, pose.q, pose.qd["roll"])
+    right = lever_state(rspec, m, pose.q, pose.qd["roll"])
+    assert left.v_D[2] == pytest.approx(-right.v_D[2], rel=1e-9)
+    a = axle_level_arb(spec, m, pose)
+    ref = _twist_beam_closed_form(doc, D, r)
+    assert a["ok"] == 1.0
+    assert a["twist_per_roll"] == pytest.approx(ref, rel=1e-9)
+    assert a["k_phi_Nmm_per_rad"] == pytest.approx(1e6 * ref ** 2, rel=1e-9)
+    assert abs(a["twist_per_heave_rad_per_mm"]) < 1e-12
+    h = 0.01                                           # and a central difference of the solved twist
+    tp = axle_level_arb(spec, m, solve_axle(m, roll_deg=h))["twist_rad"]
+    tm = axle_level_arb(spec, m, solve_axle(m, roll_deg=-h))["twist_rad"]
+    assert a["twist_per_roll"] == pytest.approx((tp - tm) / (2 * np.radians(h)), rel=1e-6)
+
+
+def test_f3_twist_beam_arb_points_without_a_mirror_or_across_halves_are_refused():
+    from suspkin.arb.kinematics import axle_level_arb
+    from suspkin.model.corner import TopologyNotSupported
+    doc = _doc("twist_beam.yaml")
+    m = build_axle(axle_from_dict(doc, "twist_beam.yaml"))
+    D = np.asarray(doc["points"]["SS_L"], float)
+    with pytest.raises(TopologyNotSupported, match="not all on one body|not on one rigid body"):
+        axle_level_arb(_bar(D, "points:WC_L,WC_R,SS_L"), m, solve_axle(m))
