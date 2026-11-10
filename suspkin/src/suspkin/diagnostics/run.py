@@ -100,6 +100,20 @@ def diagnose_axle(path_or_hp: Any, preset: str | None = None, thresholds: Any = 
     return _d(path_or_hp, _thresholds(preset, thresholds), only)
 
 
+def validate_check_ids(only: Iterable[str] | str | None) -> list[str] | None:
+    """``only`` as a list, or ValueError naming the unknown check ids (review general #4: a typo must not run
+    nothing and read as a clean car)."""
+    if only is None:
+        return None
+    from suspkin.diagnostics.axle_checks import REF as _AXLE_IDS
+    only = [only] if isinstance(only, str) else list(only)
+    known = set(CHECKS) | set(_AXLE_IDS)
+    bad = [c for c in only if c not in known]
+    if bad:
+        raise ValueError(f"unknown check id(s) {bad}; known: {sorted(known)}")
+    return only
+
+
 def diagnose_path(path: str | Path, preset: str | None = None, thresholds: Any = None,
                   only: Iterable[str] | None = None) -> Report:
     """Check whatever ``path`` is: a project (suspkin.project/1: the whole vehicle), a hardpoint file (its corners)
@@ -110,13 +124,10 @@ def diagnose_path(path: str | Path, preset: str | None = None, thresholds: Any =
     except (OSError, yaml.YAMLError) as exc:
         return _load_error(str(p), f"cannot read {p}: {exc}")
     schema = doc.get("schema") if isinstance(doc, dict) else None
-    if only is not None:                               # review general #4: a typo must not read as a clean car
-        from suspkin.diagnostics.axle_checks import REF as _AXLE_IDS
-        only = [only] if isinstance(only, str) else list(only)
-        known = set(CHECKS) | set(_AXLE_IDS)
-        bad = [c for c in only if c not in known]
-        if bad:
-            return _load_error(str(p), f"unknown check id(s) {bad}; known: {sorted(known)}")
+    try:
+        only = validate_check_ids(only)
+    except ValueError as exc:
+        return _load_error(str(p), str(exc))
     try:
         if schema == "suspkin.axle/1":
             veh = doc.get("vehicle") if isinstance(doc.get("vehicle"), dict) else {}
@@ -182,4 +193,4 @@ def _load_error(subject: str, msg: str) -> Report:
     return rep
 
 
-__all__ = ["diagnose_corner", "diagnose_file", "diagnose_vehicle", "diagnose_axle", "diagnose_path"]
+__all__ = ["validate_check_ids", "diagnose_corner", "diagnose_file", "diagnose_vehicle", "diagnose_axle", "diagnose_path"]

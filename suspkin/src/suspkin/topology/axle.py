@@ -679,7 +679,7 @@ def axle_outputs(pose: AxlePose, anti: Any = None) -> dict[str, float]:
         out["krc_y_mm"], out["krc_z_mm"] = rc.y, rc.z
         dphi = 1.0 / T
         out["roll_steer_deg_per_deg"] = -float(tw_r["L"][1].omega[2] + tw_r["R"][1].omega[2]) * 0.5 / dphi
-    # roll camber (body frame, outer = left in a right-down roll): d camber_L / d φ
+    # roll camber (body frame) of the LEFT wheel, d camber_L / d φ: the inner wheel in a right-side-down roll (left turn)
     i_r = -1.0 / T                                   # dφ/d(roll driver), rad per mm
     a = _side_wheel(X, X0, None, "L", m.loaded_radius)[0]
     adot = np.cross(tw_r["L"][1].omega, a)

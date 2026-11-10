@@ -629,8 +629,10 @@ def run_diagnostics(project: Project, request: DiagnosticsRequest, progress: Any
     1 warning, 2 critical); scalars ``diagnostics.n_critical`` / ``n_warning`` / ``n_info`` / ``n_checks``. The full
     findings (why, remedies, threshold, theory reference) are in ``meta['findings']``."""
     from suspkin.diagnostics import diagnose_axle, diagnose_vehicle
+    from suspkin.diagnostics.run import validate_check_ids
 
     def body(res: RunResult, rep: Reporter, tm: Timer) -> None:
+        validate_check_ids(request.only)              # an unknown id is an input error (review general #4)
         th = request.thresholds
         if th is None and project.raw.get("check_thresholds"):
             th = project.raw["check_thresholds"]

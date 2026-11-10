@@ -230,3 +230,14 @@ def test_axle_roll_steer_finding_states_the_handling_effect_by_sign_and_axle(axl
     other = "understeer" if effect == "oversteer" else "oversteer"
     assert other not in f.title
     assert "into the turn causes oversteer" not in f.why
+
+
+def test_run_diagnostics_with_an_unknown_check_id_is_an_input_error(tmp_path):
+    """The app run had the same hole as the CLI (review #4): DiagnosticsRequest(only=('typo',)) ran nothing and
+    returned OK with zero findings."""
+    from suspkin.app import DiagnosticsRequest, new_project, run_diagnostics
+    car = os.path.join(EX, "generic_fs_car")
+    proj = new_project(tmp_path / "car", "generic", os.path.join(car, "front.yaml"), os.path.join(car, "rear.yaml"),
+                       vehicle={"category": "fs"})
+    r = run_diagnostics(proj, DiagnosticsRequest(only=("steering.bumpsteer",), axles=False))
+    assert r.overall_status == "INPUT_ERROR" and "steering.bumpsteer" in r.message
