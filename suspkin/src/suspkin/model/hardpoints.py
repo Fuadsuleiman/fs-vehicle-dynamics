@@ -482,6 +482,14 @@ def load_hardpoints_dict(doc: Any, source: str = "<dict>") -> HardpointFile:
     issues: list[Issue] = []
     if not isinstance(doc, Mapping):
         raise HardpointError(source, [Issue(Status.INPUT_OUT_OF_RANGE, "file is not a YAML mapping")])
+    if doc.get("schema") == "suspkin.axle/1":       # review general #9: name the gap, not only the schema
+        susp = (doc.get("topology") or {}).get("suspension") if isinstance(doc.get("topology"), Mapping) else None
+        raise HardpointError(source, [Issue(Status.INPUT_OUT_OF_RANGE,
+                                            f"an axle-topology file ({susp or 'suspkin.axle/1'}) where a corner "
+                                            "hardpoint file is expected: corner analyses and the four-wheel vehicle "
+                                            "model are not supported for axle topologies (solid_axle, twist_beam) "
+                                            "yet; use python -m suspkin axle FILE, python -m suspkin check FILE, or "
+                                            "the project's axles: section (run_axle)")])
     if doc.get("schema") != SCHEMA:
         issues.append(Issue(Status.INPUT_OUT_OF_RANGE, f"schema must be '{SCHEMA}', got {doc.get('schema')!r}"))
     conv = doc.get("conventions")

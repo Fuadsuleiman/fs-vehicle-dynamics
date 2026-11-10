@@ -291,3 +291,19 @@ def test_trailing_arm_rc_at_infinity_in_roll_is_info_not_a_warning():
     rep = diagnose_path(os.path.join(EX, "trailing_arm_dixon.yaml"), only=["roll_centre.lateral_migration"])
     (f,) = rep.findings
     assert f.severity == "info" and "trailing" in f.why
+
+
+# ------------------------------------------------------------------------------------------- review #9
+
+def test_axle_topology_file_where_corners_are_expected_says_not_supported(tmp_path, capsys):
+    """A solid axle or twist beam used as a vehicle end (project corners, sweep, vehicle run) is not supported yet;
+    the error said only "schema must be 'suspkin.hardpoints/1'" and then that 'corners' is missing. It now names
+    the gap and the commands that do take the file."""
+    from suspkin.__main__ import main
+    from suspkin.model.hardpoints import HardpointError
+    f = os.path.join(EX, "solid_axle_dixon_panhard.yaml")
+    with pytest.raises(HardpointError, match="not supported .*solid_axle") as ei:
+        load_hardpoints(f)
+    assert "python -m suspkin axle" in str(ei.value)
+    assert main(["sweep", f, "--out", str(tmp_path / "s.csv")]) == 1
+    assert "not supported" in capsys.readouterr().out
