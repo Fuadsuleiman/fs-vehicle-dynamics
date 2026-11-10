@@ -124,3 +124,20 @@ def test_design_toggle_constraint_runs_on_a_macpherson(tmp_path):
     res = run_design(load_problem(p))
     from suspkin.design.run import DesignStatus
     assert res.status is DesignStatus.CONVERGED, res.message
+
+
+# ------------------------------------------------------------------------------------------- review #3
+
+def test_explicit_left_handed_or_non_rotation_frame_is_rejected():
+    """frames.to_reference / frame_rotation took any 3x3 matrix: a left-handed CAD frame given as a matrix mirrored
+    the car silently (left wheel to the right). A matrix that is not a proper rotation is now an input error that
+    points to the mirrored-export option; proper rotations and the named frames are unchanged."""
+    from suspkin.model.frames import FRAMES, frame_rotation, rotation_from_axes, to_reference
+    with pytest.raises(ValueError, match="left-handed"):
+        to_reference({"WC": [0.0, 600.0, 250.0]}, np.diag([1.0, -1.0, 1.0]), "mm")
+    with pytest.raises(ValueError, match="rotation"):
+        frame_rotation(np.diag([2.0, 1.0, 1.0]))
+    R = rotation_from_axes("-X", "+Z")
+    assert np.array_equal(frame_rotation(R), R)
+    for name, M in FRAMES.items():
+        assert np.array_equal(frame_rotation(name), M)

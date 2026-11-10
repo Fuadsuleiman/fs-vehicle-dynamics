@@ -60,7 +60,15 @@ def frame_rotation(frame: str | ArrayLike) -> Arr:
     """R for a named frame of ``FRAMES`` or an explicit 3x3 rotation (returned as an array)."""
     if isinstance(frame, str):
         return FRAMES[frame]
-    return np.asarray(frame, dtype=float)
+    R = np.asarray(frame, dtype=float)
+    # an explicit matrix must be a proper rotation (review general #3): a left-handed one would mirror the car
+    if R.shape != (3, 3) or not np.all(np.isfinite(R)) or np.max(np.abs(R @ R.T - np.eye(3))) > 1e-9:
+        raise ValueError("frame matrix must be a 3x3 rotation (orthonormal rows)")
+    if np.linalg.det(R) < 0.0:
+        raise ValueError("frame matrix is left-handed (det = -1): it would mirror the car left to right; give the "
+                         "right-handed rotation and mirror the lateral axis explicitly (suspkin.io.convert "
+                         "mirror_lateral / python -m suspkin convert --mirror)")
+    return R
 
 
 def to_reference(points: dict[str, ArrayLike], frame: str | ArrayLike, units: str,
