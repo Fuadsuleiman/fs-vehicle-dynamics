@@ -77,6 +77,7 @@ class AxleHardpoints:
     warnings: tuple[str, ...] = ()
     source: str = ""
     vehicle: dict[str, Any] = field(default_factory=dict)
+    conventions: dict[str, Any] = field(default_factory=dict)
 
 
 # ------------------------------------------------------------------------------------------------ loading
@@ -209,8 +210,18 @@ def axle_from_dict(doc: Any, source: str = "<dict>") -> AxleHardpoints:
                 issues.append(Issue(Status.INPUT_OUT_OF_RANGE, f"locator {i} {c}-{ax} shorter than 1 mm: zero-length link"))
     if issues:
         raise AxleError(source, issues)
+    from suspkin.topology.stiffness import StiffnessSpecError, leaf_rate, twist_beam_torsion
+    try:                                             # stiffness specs checked at the boundary (parity phase)
+        for i, loc in enumerate(top.get("locators") or []):
+            if loc.get("type") == "leaf" and loc.get("rate") is not None:
+                leaf_rate(loc["rate"])
+        if top["suspension"] == "twist_beam":
+            twist_beam_torsion(top.get("beam"), 1.0)
+    except StiffnessSpecError as exc:
+        raise AxleError(source, [Issue(Status.INPUT_OUT_OF_RANGE, f"stiffness: {exc}")]) from None
     return AxleHardpoints(str(doc.get("name", "")), str(doc.get("axle", "rear")), top["suspension"], dict(top), P,
-                          float(R_L), tuple(warns), source, dict(doc.get("vehicle") or {}))
+                          float(R_L), tuple(warns), source, dict(doc.get("vehicle") or {}),
+                          dict(doc.get("conventions") or {}))
 
 
 def _locator_links(loc: Mapping[str, Any]) -> list[tuple[str, str]]:
@@ -323,10 +334,35 @@ def build_axle(ah: AxleHardpoints) -> AxleModel:
     """Build the natural-coordinate model of an axle (module docstring). Raises ``ValueError`` only for a programming
     error; geometric problems are reported by ``AxleModel.mobility_report`` and the diagnostics."""
     P = {k: v.copy() for k, v in ah.points.items()}
-    _wheel_points(P, ah.loaded_radius)
-    if ah.suspension == "solid_axle":
-        return _build_solid(ah, P)
-    return _build_twist_beam(ah, P)
+    try:
+        _wheel_points(P, ah.loaded_radius)
+        if ah.suspension == "solid_axle":
+            return _build_solid(ah, P)
+        return _build_twist_beam(ah, P)
+    except (np.linalg.LinAlgError, ZeroDivisionError, FloatingPointError, ValueError) as exc:
+        raise AxleError(ah.source or ah.name, [Issue(Status.COLLINEAR_POINTS, _degenerate_message(ah, exc))]) from None
+
+
+def _degenerate_message(ah: AxleHardpoints, exc: Exception) -> str:
+    """Input error for a geometric degeneracy while building an axle (review general #14): name the likely points
+    (coincident or collinear points of one body, a zero-length or degenerate link) instead of a raw LinAlgError."""
+    P = ah.points
+    keys = list(P)
+    close = [(a, b, float(np.linalg.norm(P[a] - P[b]))) for i, a in enumerate(keys) for b in keys[i + 1:]
+             if np.linalg.norm(P[a] - P[b]) < 1.0]
+    hints = [f"{a} and {b} are {d:.3g} mm apart" for a, b, d in close[:6]]
+    top = ah.topology
+    if ah.suspension == "twist_beam":
+        S, BL, BR = top.get("shear_centre", "S"), top.get("bush_left", "B_L"), top.get("bush_right", "B_R")
+        for side, bush in (("L", BL), ("R", BR)):
+            a, b = P[S] - P[bush], P[f"WC_{side}"] - P[bush]
+            if np.linalg.norm(np.cross(a, b)) < 1e-6 * max(1.0, np.linalg.norm(a) * np.linalg.norm(b)):
+                hints.append(f"the {side} half's bush {bush}, shear centre {S} and wheel centre WC_{side} are "
+                             "collinear (the half has no defined plane)")
+    msg = (f"the {ah.suspension} geometry is degenerate ({type(exc).__name__}: {exc}); "
+           + ("; ".join(hints) if hints else "check for coincident or collinear points on one body and for links "
+              "whose ends coincide") + "; move the named points apart")
+    return msg
 
 
 def _build_solid(ah: AxleHardpoints, P: dict[str, Arr]) -> AxleModel:
@@ -392,6 +428,15 @@ def _build_solid(ah: AxleHardpoints, P: dict[str, Arr]) -> AxleModel:
         bodies_j["inplane"] = 1
         P["PN"] = P["AC"] + np.array([100.0, 0.0, 0.0])
         axle_pts.append("PN")
+    leaf_springs = []
+    for lc in leaves:                                # a leaf with a rate is also the spring (topology.stiffness)
+        if lc.get("rate") is not None:
+            side = str(lc.get("side", lc["seat"]))
+            top_pt = f"LEAFTOP_{lc['seat']}"
+            P[top_pt] = P[lc["seat"]] + np.array([0.0, 0.0, 1000.0])
+            leaf_springs.append({"name": f"leaf_{side}", "axle": lc["seat"], "chassis": top_pt})
+    if leaf_springs:
+        top = dict(top, springs=list(top.get("springs") or []) + leaf_springs)
     for s in top.get("springs") or []:
         axle_pts.append(s["axle"])
     axle_pts = list(dict.fromkeys(axle_pts))
@@ -425,9 +470,12 @@ def _build_solid(ah: AxleHardpoints, P: dict[str, Arr]) -> AxleModel:
     g = GrublerCount(n_bodies, {k: v for k, v in bodies_j.items() if v}, idle,
                      "axle body + locator links (one idle spin each); leaf wind-up held by a driver")
     drivers = ("heave", "roll") + (("windup",) if leaves else ())
+    from suspkin.topology.stiffness import leaf_rate
+    rates = {f"leaf_{lc.get('side', lc['seat'])}": leaf_rate(lc["rate"]) for lc in leaves if lc.get("rate") is not None}
     return AxleModel(ah, system, q0, dict(params), drivers, design, ah.loaded_radius,
                      float(np.linalg.norm(P["WC_L"] - P["WC_R"])), {"axle": tuple(axle_pts)}, springs, g, basis,
-                     {"basis": b3, "locators": [lc["type"] for lc in top["locators"]]})
+                     {"basis": b3, "locators": [lc["type"] for lc in top["locators"]], "spring_models": rates,
+                      "spring_points": {str(x.get("name")): (x["axle"], x["chassis"]) for x in top.get("springs") or []}})
 
 
 def _build_twist_beam(ah: AxleHardpoints, P: dict[str, Arr]) -> AxleModel:
@@ -471,9 +519,12 @@ def _build_twist_beam(ah: AxleHardpoints, P: dict[str, Arr]) -> AxleModel:
     q0 = system.pack(vals)
     g = GrublerCount(2, {"spherical": 3, "inplane": 1}, 0, "beam halves on two bushes, shared shear centre, one "
                                                           "bending constraint (D48)")
+    from suspkin.topology.stiffness import twist_beam_torsion
+    tors = twist_beam_torsion(top.get("beam"), float(np.linalg.norm(P[BL] - P[BR])))
     return AxleModel(ah, system, q0, dict(params), ("heave", "roll"), design, ah.loaded_radius,
                      float(np.linalg.norm(P["WC_L"] - P["WC_R"])), bodies, springs, g, basis,
-                     {"bushes": (BL, BR), "shear_centre": S})
+                     {"bushes": (BL, BR), "shear_centre": S, "beam_torsion": tors,
+                      "spring_points": {str(x.get("name")): (x["axle"], x["chassis"]) for x in top.get("springs") or []}})
 
 
 # ------------------------------------------------------------------------------------------------ solve

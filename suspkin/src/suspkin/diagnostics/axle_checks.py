@@ -30,7 +30,15 @@ def diagnose_axle(path_or_hp: Any, th: Thresholds, only: Iterable[str] | None = 
         return rep
     rep.subject = ah.name or str(path_or_hp)
     rep.meta["topology"] = ah.suspension
-    m = build_axle(ah)
+    try:
+        m = build_axle(ah)
+    except AxleError as exc:                         # degenerate geometry, named (review general #14)
+        for i in exc.issues:
+            rep.findings.append(Finding("input.load", "critical", i.message[:120], i.status.value, "", "valid input",
+                                        {"corner": "axle", "pose": "input"}, i.message,
+                                        ["move the named points apart (coincident or collinear points of one body)"],
+                                        "docs/TOPOLOGIES.md"))
+        return rep
     w = {"corner": ah.axle, "pose": "design"}
 
     def run(cid: str) -> bool:

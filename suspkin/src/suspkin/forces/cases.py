@@ -659,9 +659,19 @@ def run_cases(axles: Mapping[str, Axle], vehicle: Vehicle, cases: Sequence[LoadC
     results: list[CaseResult] = []
     failed: list[CaseResult] = []
     jobs: list[tuple[LoadCase, CornerTyreLoad, str, float, float]] = []
+    from suspkin.forces.axle_loads import is_axle_level, run_axle_case
+    level = {an for an in use if is_axle_level(axles[an])}   # solid axles, twist beams: both wheels together
     for case in cases:
         tl = tyre_loads(vehicle, case, corners)
+        for an in sorted(level):
+            ids = set(axles[an].corners)
+            if case.corners and not ids & set(case.corners):
+                continue
+            for cr in run_axle_case(axles[an], case, {c: t for c, t in tl.items() if c in ids}, env):
+                (results if cr.loads.ok else failed).append(cr)
         for cid, t in tl.items():
+            if t.axle in level:
+                continue
             a = axles[t.axle]
             racks = env["rack_mm"] if "rack_travel" in a.model.drivers else [0.0]
             jobs.append((case, t, "case", case.bump_mm if case.bump_mm is not None else 0.0, case.rack_mm))
@@ -745,7 +755,7 @@ def _arb_case_poses(axles: Mapping[str, Axle], tl_all: Mapping[str, Mapping[str,
     for case in cases:
         tl = tl_all[case.name]
         for an, a in axles.items():
-            if a.arb is None:
+            if a.arb is None or hasattr(a.model, "bodies"):
                 continue
             by_side = {sd: cid for cid, sd in a.corners.items()}
             if set(by_side) != {"left", "right"}:
@@ -896,8 +906,21 @@ def axles_from_files(paths: Mapping[str, str | Path]) -> dict[str, Axle]:
     """Load the axle files named in a cases file ({axle: path})."""
     out = {}
     for name, p in paths.items():
-        out[name] = axle_from_file(load_hardpoints(p))
+        out[name] = load_axle_any(p, name)
     return out
+
+
+def load_axle_any(path: str | Path, name: str | None = None) -> Axle:
+    """An ``Axle`` from a corner hardpoint file (``suspkin.hardpoints/1``) or an axle-level file (``suspkin.axle/1``:
+    solid axle, twist beam), by its schema."""
+    try:
+        doc = yaml.safe_load(Path(path).read_text())
+    except (OSError, yaml.YAMLError):
+        doc = None
+    if isinstance(doc, dict) and doc.get("schema") == "suspkin.axle/1":
+        from suspkin.forces.axle_loads import axle_from_axle_file
+        return axle_from_axle_file(path, name=name)
+    return axle_from_file(load_hardpoints(path))
 
 
 def run_loads_file(corner_file: str | Path, cases_file: str | Path, idealisation: str = "truss",
@@ -909,13 +932,14 @@ def run_loads_file(corner_file: str | Path, cases_file: str | Path, idealisation
     own ``axle`` name. Returns (run, meta) where meta holds the inputs' names for the CSV header.
     Raises LoadCaseError / HardpointError for bad input files (user-facing boundary)."""
     cf = load_cases(cases_file)
-    hf = load_hardpoints(corner_file)
+    own = load_axle_any(corner_file)
     paths = dict(cf.axles)
-    name = hf.axle or "front"
+    name = own.name if own.hardpoint_file is None else (own.hardpoint_file.axle or "front")
+    own.name = name
     paths[name] = str(Path(corner_file).resolve())
     axles: dict[str, Axle] = {}
     for an, p in paths.items():
-        axles[an] = axle_from_file(hf if an == name else load_hardpoints(p))
+        axles[an] = own if an == name else load_axle_any(p, an)
     v = vehicle_from(cf.vehicle, axles)
     tc = {an: transmission_config(cf.placards, a.hardpoint_file.vehicle if a.hardpoint_file else None,
                                   source="cases file placards" if cf.placards else "vehicle block")
