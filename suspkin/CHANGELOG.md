@@ -2,6 +2,43 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
+## Unreleased (2026-11-10): CAD pick engine, independent-review fixes
+
+The review is in `theory/notes/review_pick/review_pick.md`. Each finding has a regression test in
+`tests/unit/test_cad_pick_review.py`, and each of those tests fails on 1c26bf3.
+
+- **Relocation never re-targets a pick and never reports a moved part as unchanged** (HIGH-1, HIGH-2).
+  - A face reference stores its part's placement, and a face is matched by its **part-local** signature.
+  - An edited feature is `changed: re-pick needed`. A clevis's sibling bore is no longer taken: it was "moved
+    32 mm".
+  - Hit points follow the part's rigid motion, rotation included.
+  - The re-snapped point must equal the mapped old point.
+  - Any rotation or translation of the owning part reports `moved`, with `rotation_deg`. A 90° bracket was
+    "unchanged".
+  - A rename at the same placement is `renamed, verify`, never assigned.
+  - A cylinder end survives an axis reversed on re-export (LOW-3).
+- **Rear-corner origin** (HIGH-3): `axle_line='WC'` is refused on a rear corner, and `validate` requires a rear
+  x_WC of minus a wheelbase. The origin stays on the front axle line (s01).
+- **Frame references** (MEDIUM-1, LOW-10):
+  - a ground plane normal must be within 0.5° of up, and a centre plane normal within 0.5° of lateral;
+  - the only keys allowed are `ground='CP'` and a front corner's `axle_line='WC'`.
+- **Picks loader** (MEDIUM-2): `validate_picks_doc` schema check, and every point goes through `assign`. A missing
+  or mismatched status, an unknown key or a fit stored as exact is refused.
+- **One picks file, one STEP** (MEDIUM-3):
+  - every recipe records `step_sha256`;
+  - `assign`, the combinations and `snap --picks` refuse a pick from another file;
+  - `apply` refuses a changed or missing STEP unless `--force`.
+- **Fits** (MEDIUM-4, LOW-2): degenerate fits are refused (radius above 10× the face size). `residual_max_mm` is
+  the dense maximum (grid, edges, local refinement); RMS is documented as parameter-weighted.
+- **Low:**
+  - mirrored placements give outward triangles (LOW-1);
+  - combinations and a non-integer `edge` return statuses instead of raising (LOW-4);
+  - `relocate` on a malformed document returns `{error}` (LOW-5);
+  - csys: a product name shared by several products, or mixed length units, is reported instead of guessed
+    (LOW-6, LOW-7);
+  - axle topologies are named as unsupported (LOW-8);
+  - `assign_extra`, `set_alignment` and `set_lengths` are exported (LOW-9).
+
 ## Unreleased (2026-11-10): CAD pick engine (`suspkin.cad.pick`)
 
 - **Hardpoints picked on exact STEP geometry**, the headless engine of a click-to-pick GUI (`docs/cad_pick.md`).

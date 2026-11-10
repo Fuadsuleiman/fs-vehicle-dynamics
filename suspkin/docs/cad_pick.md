@@ -69,6 +69,7 @@ Each face has its own vertices, and faces are not welded, so a face can be highl
 | `instance` | instance path: the instance (or part) names from the root, joined by `/`, e.g. `CAR/SUSPENSION/CORNER/LBJ_BEARING` |
 | `occurrence` | 1 for a unique path. Identical parts under the same names count 1, 2, … in file order |
 | `face` | 1-based face index within the part (OpenCascade's indexed face map of the part, fixed for a given part definition) |
+| `placement` | the instance's global placement (4 × 4, mm). With it, `local_signature` gives the face's signature in part-local coordinates, which relocation verifies |
 | `signature` | `surface`, `params` (sphere/cylinder `radius`, cone `semi_angle` (rad) and `ref_radius`, torus `major_radius` / `minor_radius`, B-spline degrees and pole counts, tessellated triangle count), `area` (mm²), `centroid`, `position` (sphere `centre`, cylinder `origin` + `axis`, cone `apex` + `axis`, torus `centre` + `axis`, plane `origin` + `normal`). All values are global |
 
 `FaceRef.to_dict()` / `FaceRef.from_dict()` give plain YAML/JSON.
@@ -88,7 +89,7 @@ from the face is refused ("wrong face or wrong frame?"). **`snap` never raises.*
 | `axis` | (origin, unit direction) for the axis modes, cone, torus and circle |
 | `plane` | (origin, unit normal) for `plane_point` |
 | `radius`, `residual_rms_mm`, `residual_max_mm`, `gap_mm` | where they apply |
-| `recipe` | how to recompute the pick: face reference, mode, hit, end, edge, or the inputs of a two-pick combination. `save_picks` and `relocate` use it |
+| `recipe` | how to recompute the pick: face reference (with placement), mode, hit, end, edge, or the inputs of a two-pick combination, plus the snapped `point` and the `step_sha256` of the file the pick was made on. `save_picks` and `relocate` use it. A pick belongs to exactly one STEP file |
 | `details` | e.g. `axial_extent`, `length_mm`, `extent_from`, `within_face`, `hit_to_face_mm`, `edge`, `minor_radius`, `semi_angle_deg` |
 
 ### Modes and the accuracy each guarantees
@@ -111,6 +112,17 @@ stores with about 12 significant digits. Measured values are in section 7.
 | `cylinder_fit` | any | – | least-squares axis at the mid-plane of the sampled extent | **fit**: residuals reported. The mid-plane comes from surface samples |
 | `circle_fit` | any edge | `hit_point` or `edge` | least-squares circle on the edge | **fit**: residuals reported |
 
+Fit residuals:
+
+- `residual_rms_mm` is the RMS over the fitting samples, which are a uniform UV grid kept inside the face. It is
+  parameter-weighted, not area-weighted.
+- `residual_max_mm` is the **dense** maximum: an 81 × 81 UV grid, 400 samples per boundary edge, then a bounded
+  local refinement from the three worst points. A tessellated face uses every triangulation node.
+  `details.max_from` says which.
+- A **degenerate fit** is refused. That means a fitted radius more than 10× the sampled size, for example a sphere
+  or cylinder fitted to a nearly flat face, or a circle to a nearly straight edge. Such a fit has a tiny RMS and a
+  meaningless centre.
+
 Two-pick combinations (inputs are `SnapResult`s). Each is exact when both inputs are exact, and otherwise a fit
 that carries the larger residual:
 
@@ -131,7 +143,8 @@ Refusals are clear and never guessed:
 
 ## 3. Pick session and checklist: `PickSession(topology, *, corner_id='FL', side='left', axle='front', step=None, name='', symmetric_partner=None, vehicle=None)`
 
-`topology` is a corner topology name (its template's topology block is used, and `status()['topology_note']` says
+The session covers the five **corner** topologies. Axle topologies (`solid_axle`, `twist_beam`, `suspkin.axle/1`
+files) are refused with a message saying so. `topology` is a corner topology name (its template's topology block is used, and `status()['topology_note']` says
 so) or a topology block exactly as in a hardpoint file. The block's vectors (`steering.axis`) are in vehicle axes
 (ISO 8855). The checklist comes from the topology library and is **not hard-coded**:
 
@@ -142,7 +155,9 @@ so) or a topology block exactly as in a hardpoint file. The block's vectors (`st
 
 | call | does |
 |---|---|
-| `assign(key, snap_result)` | assigns a successful pick. `KEY_R` assigns a right-side partner, used only by the symmetry check. Returns `{ok, message}`. A refused snap, an unknown key or an unused key is not assigned |
+| `assign(key, snap_result)` | assigns a successful pick. `KEY_R` assigns a right-side partner, used only by the symmetry check. Returns `{ok, message}`. Not assigned: a refused snap; an unknown or unused key; a status that does not match the recipe's mode (a fit can never be exact); a pick made on **another STEP file** (its `step_sha256` differs from the session's: relocate first) |
+| `assign_extra(key, snap_result)` | an extra point (anti-roll bar pickup, sensor), written to `extra_points` |
+| `set_alignment(camber_deg, toe_deg)`, `set_lengths({"I-J": mm})` | the stated static alignment and the user-typed lengths, written to the corner's `alignment` and `lengths` and checked by the loader (s06 check 4) |
 | `unassign(key)` | `{ok, message}` |
 | `status()` | `required` / `optional` / `right_side`: per key `{state: assigned|missing, status, mode, point, residual_rms_mm, description}`. Also `missing`, `assigned`, `unused`, `fits`, `frame` (`frame not set` / `frame incomplete: …` / `frame set`), `wheel` and `complete` |
 | `set_frame(...)` | the CAD-to-vehicle frame (below). Returns `{ok, message}`. Never raises |
@@ -175,8 +190,23 @@ validation and export say so. The axes are given as exactly one of:
 
 The origin is given as `origin` (a CAD point) or as all of `ground` (a point on the ground plane: a `plane_point`
 on a ground plate, or `'CP'`), `centreline` (a point on the car's centre plane) and `axle_line` (a point on the
-front axle line: `'WC'` for a front corner; a rear corner needs a front-axle point). Each reference is a CAD point,
-a `SnapResult` or the key of an assigned point. Until the references resolve, the status is "frame incomplete".
+front axle line: `'WC'` for a front corner; a rear corner needs a front-axle point). Each reference is a CAD point or
+a `SnapResult`. Only these hardpoint keys are allowed:
+
+- `ground='CP'` (the tyre-bottom point);
+- `axle_line='WC'`, **for a front corner only**.
+
+Any other key, or a typo, is refused at once. Until the references resolve, the status is "frame incomplete". The
+references are checked:
+
+- a ground pick that carries a plane must have its normal within 0.5° of the frame's up axis;
+- a centre-plane pick must have its normal within 0.5° of the lateral axis;
+- a pick from another STEP file is refused.
+
+**Rear corners:** s01 puts x = 0 on the **front** axle line for the whole car. A rear corner therefore cannot use
+its own WC as `axle_line` (refused, with the reason). Give a point on the front axle line, for example the front
+wheel centre from the front assembly, or the origin itself. `validate` also requires a rear WC at x = −(a wheelbase
+in 1525–2000 mm), so a rear file with its origin on the rear axle is never exported.
 
 `suggest_frame` infers the axes from picks:
 
@@ -215,26 +245,48 @@ The YAML is the normal `suspkin.hardpoints/1`, written by the CAD link's writer:
 
 ## 4. Picks file and relocation
 
-`save_picks(session, path)` writes `schema: suspkin.picks/1`. The file holds the `step` (file, sha256, units), the
-`corner` (id, side, axle, name, symmetric_partner), the `topology` block, the `frame` (preset or codes or rotation,
-and the origin references, a snap reference with its recipe), `wheel`, `vehicle`, and `points`. Each point is
-stored as {point, status, mode, residuals, recipe, axis, plane}. `load_picks(path)` reads it back.
+`save_picks(session, path)` writes `schema: suspkin.picks/1`. It holds `step` (file and **sha256**: the file binds
+to one STEP), `corner`, `topology`, `frame`, `wheel`, `vehicle`, `alignment`, `lengths`, `points` and
+`extra_points`. Each pick is stored as {point, status, mode, residuals, radius, axis, plane, recipe}.
 
-`relocate(picks, new_step, tol_mm=1e-6)` finds every pick (and every frame reference) in a revised STEP file. For
-each face, in order:
+`load_picks(path)` validates the document first (`validate_picks_doc`): unknown keys, a missing status, a status
+that does not match the recipe, a mode that differs from the recipe and a missing sha256 are all refused. Every
+point then goes through `assign`, so a fit never loads as exact and a pick from another STEP file never loads.
 
-1. the same instance path, occurrence and face index, verified by the full signature (same surface type, parameters
-   and area: the same shape; centroid and axis or normal: the same place);
-2. otherwise, the faces of the instance(s) with that path are searched: a unique full-signature match (the part was
-   renumbered or reordered), then a unique intrinsic match (the same face, moved);
-3. otherwise "not found". **Two or more equally good candidates are "ambiguous" and are never chosen**: the
-   candidates are listed.
+`relocate(picks, new_step, tol_mm=1e-6)` finds every pick (and every frame reference) in a revised STEP file. It
+**never re-targets a pick to another feature, and never reports a moved part as unchanged.** Every face
+reference stores the face's signature and its part's global placement, so the face's **part-local** signature is
+known (centroid, axis, normal and centre in the part's own coordinates). For each face:
 
-The pick is then recomputed with its own mode. A stored hit point moves with the face's centroid, which is exact
-for a translated part. Each point is reported as `unchanged` (within `tol_mm`), `moved` ("moved 2.000 mm", with
-`distance_mm`), `not found`, `ambiguous` or `refused` (the face was found, but the mode no longer applies, e.g. a
-sphere remodelled as a B-spline is not the same shape). The result holds `points`, `frame`, `summary` and `session`:
-a new `PickSession` with the found points, the others left for the user to pick again.
+1. **Same instance path:** the faces whose part-local signature matches (the same surface type, parameters and area
+   at the same place in the part). The face index is verified, not trusted, so a renumbered face is still found.
+   When several placed copies of the part carry the face, the copy at the old placement wins; otherwise the pick
+   is **ambiguous**.
+2. **The instance still exists but no face matches:** **changed: re-pick needed**. The feature was edited (resized,
+   moved within the part, remodelled, e.g. a sphere turned into a B-spline). A sibling feature of the same shape,
+   such as the other bore of a clevis, is never taken in its place.
+3. **No instance with that path:** a face with the same part-local signature in a part at **the same placement** is
+   reported as **renamed, verify**, with the new path and point. It is never assigned: the user picks it again to
+   accept it. Otherwise the result is **not found**.
+
+The found face is then re-snapped with the pick's own mode:
+
+- The stored hit point is mapped through the part's rigid motion, M = T_new · T_old⁻¹, which is exact for rotations
+  too.
+- A cylinder `end` is resolved by position, so it survives an axis reversed on re-export.
+- The re-snapped point must equal M applied to the old point, to 1e-6 mm. Otherwise the pick is **changed**.
+
+Each point is reported as:
+
+- **unchanged** only when the point did not move *and* its part did not move;
+- **moved** for any rotation or translation of the owning part, with `distance_mm` and `rotation_deg` (e.g. "moved
+  40.000 mm (its part rotated 90.000 deg)", or "moved 0.000 mm (its part rotated 40.107 deg)" for a part spun
+  about the point);
+- **changed**, **renamed, verify**, **not found**, **ambiguous** (the candidates listed, never chosen), or
+  **refused**.
+
+The result holds `points`, `frame`, `summary` and `session`, a new `PickSession` with the unchanged and moved points
+only. A malformed picks document gives `{error: …}` instead of raising.
 
 ## 5. Named coordinate systems
 
@@ -248,7 +300,9 @@ link). OCP does expose the STEP entity model. `suspkin.cad.pick.csys` reads it t
 
 `Assembly.csys` lists the candidates (name, instance, occurrence, origin, axes). `csys_point(asm, name,
 instance=None, occurrence=None)` turns one into an exact pick, and the user assigns it like any other. A name placed
-several times is refused until the instance is given. **Tested** on synthetic files with csys entities in a part's
+several times is refused until the instance is given. A csys is not placed when two distinct products share its
+product name (not guessed), or when the file's representation contexts assign different length units (the reader
+scales by one unit). **Tested** on synthetic files with csys entities in a part's
 and in an assembly's representation, in mm and m. **Not yet checked on a real Creo, SolidWorks or CATIA export**:
 a CAD system that writes its datums in another structure (for example only as constructive geometry) shows "no
 named coordinate system" in `csys_note`, and nothing is faked.
@@ -262,14 +316,16 @@ python -m suspkin cad-pick snap car.step --face 12 --mode cylinder_axis_mid [--h
 python -m suspkin cad-pick snap car.step --csys CSYS_LBJ [--picks p.yaml --key LBJ]
 python -m suspkin cad-pick apply p.yaml --out car.yaml [--preset creo | --forward +Z --up +Y]
                                  [--origin X Y Z | --ground X Y Z --centreline X Y Z --axle-line WC]
-                                 [--loaded-radius 230] [--partner rear.yaml]
+                                 [--loaded-radius 230] [--partner rear.yaml] [--force]
 python -m suspkin cad-pick relocate p.yaml car_rev_B.step [--out p_rev_B.yaml] [--report r.md]
 ```
 
 Exit codes:
 
 - 0: success.
-- 1: a snap was refused, or an export was rejected (the reasons are printed and nothing is written).
+- 1: a snap was refused, or an export was rejected (the reasons are printed and nothing is written). `snap --picks`
+  against a STEP file other than the picks file's is refused. `apply` refuses when the STEP file changed or is
+  missing, unless `--force`; run `relocate` first.
 - 2: `relocate` ran, but a pick was not found, was ambiguous or was refused.
 
 ## 7. Accuracy (measured)
@@ -306,24 +362,34 @@ damper eyes) and every point was picked through the API, then exported and solve
 | s06 illustrative pushrod double wishbone | Creo, mm | 17 | 6.4e-12 mm | 1.0e-11 |
 | Blundell & Harty §2.3.2 MacPherson | CATIA, m | 10 | 2.5e-13 mm | 8.5e-11 |
 
-Relocation (tests):
+Relocation (tests in `test_cad_pick.py` and the review regressions in `test_cad_pick_review.py`):
 
-- an unchanged file: every point `unchanged`;
-- the LF bush slid 2 mm: exactly LF `moved 2.000 mm`, the 16 others and both frame references `unchanged`;
-- parts reordered: all found;
-- a part deleted: that point `not found`;
-- the bush replaced by two identical same-named instances: `ambiguous`, two candidates, not chosen;
-- a stale face index: found by the signature search;
-- a sphere remodelled as a B-spline: `not found`.
+| case | result |
+|---|---|
+| unchanged file | every point unchanged |
+| LF bush slid 2 mm | exactly LF `moved 2.000 mm`; the 16 others and both frame references unchanged |
+| parts reordered | all found |
+| part deleted | `not found` |
+| the bush replaced by two same-named copies | `ambiguous`, two candidates, not chosen |
+| stale face index | found by the part-local signature search |
+| sphere remodelled as a B-spline | `changed` |
+| clevis lug thickened (its bore edited), with and without the part moving | LF `changed`; never moved onto the other lug |
+| bracket rotated 90° / 180° | the vertex and the pin both `moved` by the exact rigid motion |
+| ball spun about its own centre | `moved 0.000 mm (its part rotated …)` |
+| general rotation of two parts | each pick found on its own face, `moved` by the exact motion |
+| fillet added | the edited face `changed`, the pin found |
+| part renamed | `renamed, verify`, not assigned |
+| renamed and moved | `not found` |
+| hub axis reversed on re-export | the end pick unchanged |
 
 ## 8. Limits
 
-- Relocation keys on instance paths (names). A renamed part or instance is "not found" and must be picked again.
-- A hit point is carried to the revised part by the face's centroid shift. This is exact for translated parts and
-  approximate for a rotated part. It matters only for hit-dependent modes (`cylinder_axis_at` with a hit,
-  `plane_point`, `vertex`, `circle_centre` with several circles).
-- The face index is OpenCascade's indexed face map. A CAD re-export can renumber faces, and the signature search
-  handles that.
+- A part that was renamed *and* moved is "not found". A rename alone is offered as "renamed, verify". Both are
+  re-picked by the user.
+- A feature edited inside its part is always "changed", even when the edit was tiny. Relocation trades
+  convenience for never guessing.
+- The face index is OpenCascade's indexed face map. A CAD re-export can renumber faces, and the part-local
+  signature search handles that.
 - Tessellated faces: tested on an AP242 file written by OpenCascade, not on a CAD system's export.
 - The GUI itself (viewer, ray casting onto the mesh) is not part of this module. The GUI maps a click to `face_id`
   and the hit point.
