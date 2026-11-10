@@ -241,3 +241,25 @@ def test_run_diagnostics_with_an_unknown_check_id_is_an_input_error(tmp_path):
                        vehicle={"category": "fs"})
     r = run_diagnostics(proj, DiagnosticsRequest(only=("steering.bumpsteer",), axles=False))
     assert r.overall_status == "INPUT_ERROR" and "steering.bumpsteer" in r.message
+
+
+# ------------------------------------------------------------------------------------------- verification (review)
+
+def test_blundell_4_10_as_a_multilink_reproduces_the_book_adams_values_tc_blu_01(part2_cases):
+    """The multilink verification compared Blundell §4.10 written as two A-arms + toe link only with the double
+    wishbone code. This compares it with the book: strut shortened by 100 mm, Blundell's ADAMS toe, camber,
+    contact-point rise, half-track change and initial strut length (TC-BLU-01) within the case tolerance."""
+    from verify_part1 import compare
+
+    from suspkin.outputs import projected_camber_change, projected_toe_change, wheel_outputs
+    case = part2_cases["TC-BLU-01"]
+    m = build_corner(_corner("multilink_blundell_4_10_two_arms.yaml"), drivers=("damper_length",))
+    res = m.sweep(-100.0, 0.0, stops=sorted(set(np.linspace(-100.0, 0.0, 21).tolist())), damper_length=1.0)
+    w0, w = wheel_outputs(m, m.q0), wheel_outputs(m, res.at(-100.0).q)
+    toe = math.degrees(projected_toe_change(w0.spin_axis, w.spin_axis))
+    got = {"strut_length_initial_mm": m.design_driver_values["damper_length"], "delta_toe_deg": toe,
+           "delta_steer_about_z_deg": -toe,
+           "delta_camber_deg": math.degrees(projected_camber_change(w0.spin_axis, w.spin_axis)),
+           "contact_point_rise_mm": w.contact_locked_rise_mm, "delta_half_track_Pk_mm": w.half_track_change_locked_mm}
+    exp = {k: case["expected"][k] for k in got}
+    assert not compare(exp, got, case["tolerance"])
