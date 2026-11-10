@@ -168,3 +168,41 @@ def test_axle_file_category_selects_the_preset(tmp_path):
     p.write_text(yaml.safe_dump(d))
     assert diagnose_path(p).meta["preset"] == "road"
     assert diagnose_path(p, preset="club_race").meta["preset"] == "club_race"
+
+
+# ------------------------------------------------------------------------------------------- review #6
+
+@pytest.mark.parametrize("preset,rim", [("fs", "fs_13in"), ("club_race", "race_17in"), ("road", "road_16in")])
+def test_clearance_check_uses_the_rim_of_the_preset(preset, rim, monkeypatch):
+    """clearance.clash checked every car against the 13 in FS rim envelope, also under the road preset (a road
+    car's larger rim sits closer to the links, so clashes were missed). The rim now comes from the preset's
+    clearance_rim_preset threshold (an overridable default) and the finding names it."""
+    import suspkin.clearance as cl
+    from suspkin.diagnostics import diagnose_file
+    from suspkin.library import preset as lib_preset
+    from suspkin.model import load_hardpoints_dict
+    seen = {}
+    real = cl.clearance_sweep
+
+    def spy(model, env, **kw):
+        seen["rim"] = dict(env.rim_params)
+        seen["assumptions"] = list(env.assumptions)
+        return real(model, env, **kw)
+    monkeypatch.setattr(cl, "clearance_sweep", spy)
+    d = yaml.safe_load(open(os.path.join(EX, "generic_fs_car", "front.yaml")))
+    diagnose_file(load_hardpoints_dict(d), preset=preset, only=["clearance.clash"])
+    want = {k: float(v) for k, v in lib_preset("rims", rim)["rim"].items()}
+    assert seen["rim"] == want and any(rim in a for a in seen["assumptions"])
+
+
+def test_clearance_check_includes_the_rim():
+    """The checker built its Envelope without a rim profile, so the rim was never in the scene: 'the steering arm
+    in the rim' only fired through a link-link pair. A rim pair now fires, and the clean car stays clean."""
+    from suspkin.diagnostics import diagnose_file
+    from suspkin.model import load_hardpoints_dict
+    d = yaml.safe_load(open(os.path.join(EX, "generic_fs_car", "front.yaml")))
+    clean = diagnose_file(load_hardpoints_dict(d), only=["clearance.clash"])
+    assert not clean.findings
+    d["corners"][0]["points"]["TRO"][2] = 400.0          # the BAD_FRONT 'steering arm into the rim' car
+    rep = diagnose_file(load_hardpoints_dict(d), only=["clearance.clash"])
+    assert any("rim" in f.data.get("pair", "") for f in rep.findings), [f.title for f in rep.findings]

@@ -52,6 +52,7 @@ presets:
     compliance_steer_deg_per_kN: [-0.1, 0.1]
     compliance_camber_deg_per_kN: [-0.15, 0.15]
     ackermann_pct: [-30.0, 120.0]
+    clearance_rim_preset: fs_13in   # rims.yaml generic envelope for clearance.clash (give your rim)
   club_race:
     label: "club racing / track day"
     travel: {bump_mm: 40.0, rebound_mm: 40.0, rack_fraction: 1.0, roll_deg: 2.5}
@@ -80,6 +81,7 @@ presets:
     compliance_steer_deg_per_kN: [-0.15, 0.15]
     compliance_camber_deg_per_kN: [-0.25, 0.25]
     ackermann_pct: [-50.0, 100.0]
+    clearance_rim_preset: race_17in   # rims.yaml generic envelope for clearance.clash (give your rim)
   road:
     label: "road car"
     travel: {bump_mm: 70.0, rebound_mm: 70.0, rack_fraction: 1.0, roll_deg: 4.0}
@@ -108,3 +110,4 @@ presets:
     compliance_steer_deg_per_kN: [-0.3, 0.3]
     compliance_camber_deg_per_kN: [-0.4, 0.4]
     ackermann_pct: [-20.0, 120.0]
+    clearance_rim_preset: road_16in   # rims.yaml generic envelope for clearance.clash (give your rim)

@@ -576,8 +576,17 @@ def chk_clearance(ctx: CornerContext) -> list[Finding]:
     from suspkin.clearance.scene import Envelope
     lo, hi = ctx.travel_range()
     steer = (-ctx.rack_max, ctx.rack_max, ctx.rack_max) if (ctx.has_rack and "rack_travel" in m.drivers) else None
-    env = Envelope(required={"default": ctx.th.num("clearance_required_mm")},
-                   assumptions=["generic rim envelope from the options library (defaults.yaml clearance.rim_preset)"])
+    from suspkin.library import preset as _rim
+    rim = str(ctx.th.values.get("clearance_rim_preset", "fs_13in"))   # review general #6: the preset's rim
+    try:
+        rim_params = {k: float(v) for k, v in _rim("rims", rim)["rim"].items()}
+    except Exception as exc:  # noqa: BLE001 - an unknown rim name is the user's threshold file
+        raise NotApplicable(f"clearance_rim_preset '{rim}' is not in the rims library: {exc}") from exc
+    from suspkin.clearance.scene import rim_profile
+    env = Envelope(required={"default": ctx.th.num("clearance_required_mm")}, rim_params=rim_params,
+                   rim_profile=rim_profile(rim_params),     # review general #6: the rim was never in the scene
+                   assumptions=[f"generic rim envelope '{rim}' from the options library (rims.yaml; threshold "
+                                f"clearance_rim_preset of the {ctx.th.preset} preset)"])
     try:
         res = clearance_sweep(m, env, bump=(lo, hi, hi - lo), steer=steer)
     except Exception as exc:  # noqa: BLE001
@@ -590,11 +599,12 @@ def chk_clearance(ctx: CornerContext) -> list[Finding]:
         out.append(Finding("clearance.clash", sev, f"{r.pair}: {'clash' if r.min_mm < 0 else 'below required clearance'}",
                            float(r.min_mm), "mm", f">= {r.required_mm:g} mm", _where(ctx, f"bump {r.bump_mm:+g} mm, rack "
                                                                                        f"{r.rack_mm:+g} mm"),
-                           "Two parts occupy (or nearly occupy) the same space at this pose. The rim is a GENERIC "
-                           "envelope from the library unless you give your own (clearance envelope file).",
+                           "Two parts occupy (or nearly occupy) the same space at this pose. The rim is the GENERIC "
+                           f"'{rim}' envelope from the library (threshold clearance_rim_preset) unless you give your "
+                           "own (clearance envelope file).",
                            ["move the link or its pickup away from the rim / other link",
                             "check with the real rim drawing: put it in an envelope file (rim:)"],
-                           CHECKS["clearance.clash"].reference, {"pair": r.pair}))
+                           CHECKS["clearance.clash"].reference, {"pair": r.pair, "rim_preset": rim}))
     return out
 
 
