@@ -439,3 +439,41 @@ def test_f8_semi_trailing_bump_steer_finding_names_the_pivot_axis():
     assert hits, rep.skipped
     text = " ".join(hits[0].remedies)
     assert "pivot axis" in text and "tie-rod (rack)" not in text
+
+
+# ------------------------------------------------------------------------------------------------ F9
+
+def _cases(pose="deflected"):
+    from suspkin.forces.cases import cases_from_dict
+    return cases_from_dict({"schema": "suspkin.loadcases/1", "vehicle": {
+        "mass_kg": 1400.0, "cg_height_mm": 550.0, "front_weight_fraction": 0.55, "mu": 1.0, "wheelbase_mm": 2600,
+        "track_front_mm": 1500, "roll_stiffness_front": 4e7, "rc_height_front_mm": 80, "unsprung_mass_front_kg": 40,
+        "unsprung_mass_rear_kg": 60, "unsprung_cg_front_mm": 300, "track_rear_mm": 1500, "roll_stiffness_rear": 4e7,
+        "rc_height_rear_mm": 80, "unsprung_cg_rear_mm": 300},
+        "cases": [{"name": "bump", "vertical_g": 2.5, "pose": pose}]})
+
+
+def test_f9_deflected_axle_case_without_spring_rates_names_the_missing_rates(tmp_path):
+    """F9: every axle example with the deflected case failed with only "pose did not solve (INPUT_OUT_OF_RANGE)";
+    the cause is the missing spring rate. The message now names the springs and the key to set."""
+    from suspkin.forces.axle_loads import axle_from_axle_file
+    from suspkin.forces.cases import run_cases, vehicle_from
+    p = tmp_path / "a.yaml"
+    p.write_text(yaml.safe_dump(_doc("solid_axle_dixon_panhard.yaml")))
+    a = axle_from_axle_file(str(p))
+    cf = _cases()
+    run = run_cases({"rear": a}, vehicle_from(cf.vehicle, {"rear": a}), cf.cases, None)
+    assert run.failed
+    msg = run.failed[0].loads.message
+    assert "spring rate" in msg and "['L', 'R']" in msg and "spring_rate_N_per_mm" in msg
+
+
+def test_f9_deflected_corner_case_without_a_spring_rate_names_it():
+    from suspkin.forces.cases import axle_from_file, run_cases, vehicle_from
+    from suspkin.model import load_hardpoints_dict
+    d = _fs_front()
+    d["vehicle"].pop("spring_rate_N_per_mm")
+    a = axle_from_file(load_hardpoints_dict(d))
+    cf = _cases()
+    run = run_cases({"front": a}, vehicle_from(cf.vehicle, {"front": a}), cf.cases, None)
+    assert run.failed and all("needs the spring rate" in r.loads.message for r in run.failed)

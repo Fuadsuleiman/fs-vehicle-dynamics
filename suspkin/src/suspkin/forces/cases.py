@@ -753,6 +753,9 @@ def run_cases(axles: Mapping[str, Axle], vehicle: Vehicle, cases: Sequence[LoadC
         if pose is None or not pose.ok:
             cl = corner_loads(a.model, np.full(a.model.system.n, np.nan), t.load, side=t.side)
             cl.status, cl.message = st, f"pose did not solve ({st.value})"
+            if pose is None and case.pose == "deflected" and not (math.isfinite(a.spring_rate) and a.spring_rate > 0):
+                cl.message = (f"deflected pose needs the spring rate: {a.name} axle has none (set "  # review parity F9
+                              "vehicle.spring_rate_N_per_mm in the hardpoint file, or use pose: ride / bump_mm)")
             failed.append(CaseResult(case.name, t.corner, t.axle, t.side, b, rack, src, t, cl, it))
             continue
         pls = []

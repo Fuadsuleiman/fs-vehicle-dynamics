@@ -464,6 +464,12 @@ def axle_deflected_pose(axle: Any, loads: Mapping[str, PatchLoad], static: Mappi
     return pose, max_iter, Status.NOT_CONVERGED
 
 
+def missing_spring_rates(axle: Any) -> list[str]:
+    """Spring names of an axle-level axle without a finite positive rate (the deflected pose needs them all)."""
+    rates = getattr(axle, "spring_rates", {}) or {}
+    return [n for n in axle.model.springs if not (math.isfinite(rates.get(n, math.nan)) and rates.get(n, 0.0) > 0)]
+
+
 def _drive_kw(drive: Mapping[str, Any] | None) -> dict[str, Any]:
     d = dict(drive or {})
     return {"drive": str(d.get("type", "live_axle")), "final_drive_ratio": d.get("final_drive_ratio"),
@@ -503,6 +509,11 @@ def run_axle_case(axle: Any, case: Any, tyres: Mapping[str, Any], envelope: Mapp
         if pose is None or not pose.ok:
             cl = axle_loads(m, np.full(m.system.n, np.nan), loads, corner_ids=ids, **kw)
             cl.status, cl.message = st, f"pose did not solve ({st.value})"
+            bad = missing_spring_rates(axle)
+            if pose is None and bad:                 # review parity F9: name the missing input
+                cl.message = (f"deflected pose needs every spring rate: none for {bad} (set "
+                              "vehicle.spring_rate_N_per_mm in the axle file, a number or {spring: rate}, or a leaf "
+                              "rate; or use pose: ride / bump_mm)")
         else:
             cl = axle_loads(m, pose.q, loads, cad=axle.cad, travel={"bump_mm": b, "rack_mm": 0.0}, corner_ids=ids,
                             **kw)
