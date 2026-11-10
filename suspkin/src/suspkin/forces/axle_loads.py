@@ -7,10 +7,16 @@ Watt's linkage, leaf-equivalent links) and a twist beam's bushes carry the sum.
 * Tyre wrench per wheel at the disc contact point (vehicle frame, physical: each wheel's own force). The spin torque of
   the free-rolling part of Fx goes to the wheel's inertia, not the axle (D31). Brake torque is reacted on the axle
   (brakes on the axle housing). Drive torque: ``live_axle`` (default): the wheel torque is reacted in the housing (the
-  differential is in it), and with ``final_drive_ratio`` i the propshaft torque reaction on the housing about the
-  pinion axis, m_x = −σ (T_L + T_R)/i with T the wheel torques about +y (σ = ``pinion_sense``, +1 when the
-  propshaft turns clockwise seen from the front), which loads the locators asymmetrically (axle torque roll); ``inboard`` (de Dion, chassis-mounted
-  differential): the drive torque goes to the chassis through the half shafts and is removed from the axle.
+  differential is in it), and with ``final_drive_ratio`` i the propshaft torque on the housing about the pinion
+  axis, m_x = −σ (T_L + T_R)/i. T is the drive torque the half shaft puts on each wheel about +y: forward drive spins
+  the wheel about +y (s01), and a forward tyre force F_x at the patch needs T = +R F_x (R the patch's height below
+  the wheel centre). σ = ``pinion_sense`` is +1 when the propshaft turns clockwise seen from the front, i.e. its spin
+  vector points along −x; the propshaft delivers its torque T_p = ΣT/i along that spin vector to the pinion, so to
+  the axle assembly: m_x = −σ ΣT/i. For σ = +1 the axle is twisted about −x (the classic live-axle effect that
+  unloads the right rear wheel once the body's opposite couple is shared by both axles). With the tyre loads
+  prescribed by the load case, the springs hold the couple: the right spring compression rises and the left one
+  falls by |m_x| / s (review parity F1; ``tests/unit/test_review_parity.py``). ``inboard`` (de Dion, chassis-mounted differential): the drive torque goes
+  to the chassis through the half shafts and is removed from the axle.
 * A twist beam's torsional stiffness (``topology.stiffness``) acts as a known pair of moments ∓K_t θ about the beam
   axis on the two halves at the pose's twist θ (as the ARB drop-link force, D43); the locked springs carry the rest.
 * Pickups: the force on the chassis at every fixed point (link chassis ends, Panhard / Watt's rod ends, leaf eyes,
@@ -115,6 +121,7 @@ def axle_loads(model: Any, q: ArrayLike, loads: Mapping[str, PatchLoad], *, driv
     scale = 0.0
     applied: dict[str, Any] = {"drive": drive, "final_drive_ratio": final_drive_ratio, "topology": model.topology_name}
     T_drive = 0.0
+    propshaft_mx = math.nan
     for side, sd in (("left", "L"), ("right", "R")):
         ld = loads.get(side) or PatchLoad()
         vals = [ld.force, ld.moment, ld.body_force, (ld.fx_brake, ld.fx_drive)]
@@ -126,7 +133,8 @@ def axle_loads(model: Any, q: ArrayLike, loads: Mapping[str, PatchLoad], *, driv
         tau = lambda fx: float(a @ np.cross(d, fx * EX))   # noqa: E731 - spin torque of an Fx part about +a
         tau_free = tau(F[0] - ld.fx_brake - ld.fx_drive)
         tau_in = tau(ld.fx_drive) if drive == "inboard" else 0.0
-        T_drive += float(EY @ np.cross(d, ld.fx_drive * EX))   # wheel drive torque about +y (both wheels alike)
+        # drive torque of the half shaft on the wheel about +y: minus the tyre force's moment about C, = +R F_x
+        T_drive -= float(EY @ np.cross(d, ld.fx_drive * EX))
         Mu = Mo - (tau_free + tau_in) * a
         body = model.bodies.get("axle", model.bodies.get(side))
         carrier = [k for k in body if k in S.points]
@@ -144,6 +152,7 @@ def axle_loads(model: Any, q: ArrayLike, loads: Mapping[str, PatchLoad], *, driv
         Q += rotation_map(L, q, carrier).T @ (mx * EX)
         Mapp += mx * EX
         applied["propshaft_reaction_Nmm"] = mx
+        propshaft_mx = mx
     elif drive == "live_axle":
         applied["propshaft_reaction_Nmm"] = "not included (no final_drive_ratio)"
     tors = model.notes.get("beam_torsion")
@@ -238,6 +247,8 @@ def axle_loads(model: Any, q: ArrayLike, loads: Mapping[str, PatchLoad], *, driv
     # moments about the origin: refer the moment residual to the axle centre's lever (|AC| small near the origin)
     eq = {"structure": (resid, 0.0), "axle": (float(np.linalg.norm(Fw)) / scale, float(np.linalg.norm(Mw)) / (scale * R))}
     extras.update({f"spring_force_compression_{k}_N": v for k, v in spring_f.items()})
+    if math.isfinite(propshaft_mx):
+        extras["propshaft_reaction_Nmm"] = float(propshaft_mx)
     if math.isfinite(theta):
         extras["beam_twist_deg"] = math.degrees(theta)
         extras["beam_torsion_moment_Nmm"] = float(applied["beam_torsion_Nmm"])
