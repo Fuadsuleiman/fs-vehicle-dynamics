@@ -292,3 +292,48 @@ def test_f4_axle_arb_block_errors_are_named():
     doc["arb"]["stiffness"] = {"at_wheels_Nm_per_deg": 300.0}
     with pytest.raises(AxleError, match="at_bar_Nm_per_deg"):
         axle_from_dict(doc, "x")
+
+
+# ------------------------------------------------------------------------------------------------ F6
+
+def test_f6_leaf_counts_follow_the_standard_form_master_in_the_graduated_group():
+    """F6: the standard (Bhandari §10.17 / Shigley) form counts the master leaf in the graduated group, n_f the EXTRA
+    full-length leaves. "Master + 1 extra full + 3 graduated" is n_f = 1, n_g = 4: 3·1 + 2·4 = 11; the old reading
+    (master as a full leaf: 3·2 + 2·3 = 12) overstated the rate by 12/11. Hand value for L 1000, b 50, t 8, E 206 000:
+    k = 4 E b t³ · 11 / (3 L³)."""
+    from suspkin.topology.stiffness import leaf_rate
+    spec = {"span_mm": 1000.0, "width_mm": 50.0, "thickness_mm": 8.0, "extra_full_leaves": 1,
+            "graduated_leaves_incl_master": 4}
+    k = leaf_rate(spec).value
+    assert k == pytest.approx(4 * 206000.0 * 50.0 * 512.0 * 11 / (3 * 1e9), rel=1e-12)
+    assert k == pytest.approx(77.346133333, rel=1e-9)            # N/mm
+    # a single master leaf alone is a uniform-strength plate of one leaf: 2 n_g = 2
+    one = leaf_rate({**spec, "extra_full_leaves": 0, "graduated_leaves_incl_master": 1}).value
+    assert one == pytest.approx(k * 2 / 11, rel=1e-12)
+
+
+def test_f6_leaf_clamp_length_shortens_the_effective_span():
+    """Optional U-bolt clamp: L_e = L − f_c l_c (default f_c = 2/3), k ∝ 1 / L_e³."""
+    from suspkin.topology.stiffness import leaf_rate
+    base = {"span_mm": 1200.0, "width_mm": 60.0, "thickness_mm": 7.0, "extra_full_leaves": 2,
+            "graduated_leaves_incl_master": 3}
+    k0 = leaf_rate(base).value
+    k1 = leaf_rate({**base, "clamp_length_mm": 90.0}).value
+    k2 = leaf_rate({**base, "clamp_length_mm": 90.0, "clamp_factor": 1.0}).value
+    assert k1 == pytest.approx(k0 * (1200.0 / 1140.0) ** 3, rel=1e-12)
+    assert k2 == pytest.approx(k0 * (1200.0 / 1110.0) ** 3, rel=1e-12)
+
+
+@pytest.mark.parametrize("bad,match", [
+    ({"full_leaves": 2, "graduated_leaves": 3}, "ambiguous"),
+    ({"graduated_leaves_incl_master": 0}, ">= 1"),
+    ({"graduated_leaves_incl_master": 2.5}, "whole number"),
+    ({"graduated_leaves_incl_master": 3, "extra_full_leaves": -1}, ">= 0"),
+    ({"graduated_leaves_incl_master": 3, "leaves": 4}, "unknown keys"),
+    ({"extra_full_leaves": 2}, "graduated_leaves_incl_master is required"),
+    ({"graduated_leaves_incl_master": 3, "clamp_length_mm": 2000.0}, "no effective span"),
+])
+def test_f6_leaf_inputs_are_validated(bad, match):
+    from suspkin.topology.stiffness import StiffnessSpecError, leaf_rate
+    with pytest.raises(StiffnessSpecError, match=match):
+        leaf_rate({"span_mm": 1200.0, "width_mm": 60.0, "thickness_mm": 7.0, **bad})

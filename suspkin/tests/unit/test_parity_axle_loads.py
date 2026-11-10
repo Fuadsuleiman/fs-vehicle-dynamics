@@ -181,7 +181,8 @@ def test_leaf_rate_against_castigliano_integration():
     carrying half the seat load): graduated leaves with I(x) = n_g b t³ x/(12 l), full leaves with I = n_f b t³/12."""
     from scipy.integrate import quad
     E, L, b, t, nf, ng = 206000.0, 1200.0, 60.0, 7.0, 2.0, 3.0
-    k = leaf_rate({"span_mm": L, "width_mm": b, "thickness_mm": t, "full_leaves": nf, "graduated_leaves": ng}).value
+    k = leaf_rate({"span_mm": L, "width_mm": b, "thickness_mm": t, "extra_full_leaves": nf,
+                   "graduated_leaves_incl_master": ng}).value
     l, P = L / 2, 1.0                                # unit load at each eye: seat load 2
     I_g = lambda x: ng * b * t ** 3 / 12 * x / l     # noqa: E731
     I_f = nf * b * t ** 3 / 12

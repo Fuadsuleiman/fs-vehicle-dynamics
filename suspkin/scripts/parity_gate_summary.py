@@ -81,8 +81,9 @@ print(f"(4) Panhard axle loads: {', '.join(f'{x.name} {x.axial_N:.1f}' for x in 
       f"equilibrium {max(max(v) for v in ra.equilibrium.values()):.1e}")
 from suspkin.topology.stiffness import leaf_rate  # noqa: E402
 
-k = leaf_rate({"span_mm": 1200.0, "width_mm": 60.0, "thickness_mm": 7.0, "full_leaves": 2, "graduated_leaves": 3})
-print(f"(5) leaf rate (L 1200, b 60, t 7, 2 full + 3 graduated): {k.value:.3f} N/mm")
+k = leaf_rate({"span_mm": 1200.0, "width_mm": 60.0, "thickness_mm": 7.0, "extra_full_leaves": 2,
+               "graduated_leaves_incl_master": 3})
+print(f"(5) leaf rate (L 1200, b 60, t 7, 2 extra full + 3 graduated incl. master): {k.value:.3f} N/mm")
 tb = TA._model("twist_beam.yaml", TA._with_beam)
 p0 = solve_axle(tb)
 _, rr_ = beam_twist(tb, p0.q, p0.qd["roll"])

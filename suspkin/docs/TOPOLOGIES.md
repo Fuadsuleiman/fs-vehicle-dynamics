@@ -131,8 +131,11 @@ wheel: {loaded_radius: 300}
 - **Twist beam**: `topology: {suspension: twist_beam, bush_left: B_L, bush_right: B_R, shear_centre: S, springs: [...]}`,
   D48; optional `beam: {k_Nmm_per_rad} | {J_mm4} | {section: tube, D_mm, d_mm} | {section: open, segments: [[b, t],
   ...]}` (+ `G_MPa`, `length_mm`): the Saint-Venant torsional stiffness K_t = G J / L (D51).
-- **Leaf rate**: a `leaf` locator with `rate: {k_N_per_mm} | {span_mm, width_mm, thickness_mm, full_leaves,
-  graduated_leaves, E_MPa}` is also the axle's spring at its seat (D52).
+- **Leaf rate**: a `leaf` locator with `rate: {k_N_per_mm} | {span_mm, width_mm, thickness_mm,
+  graduated_leaves_incl_master, extra_full_leaves, E_MPa, clamp_length_mm, clamp_factor}` is also the axle's spring
+  at its seat (D52). Counts as in Bhandari §10.17: `graduated_leaves_incl_master` = the master leaf plus the graduated
+  leaves (≥ 1), `extra_full_leaves` = full-length leaves besides the master (≥ 0); `span_mm` eye to eye, the optional
+  U-bolt spacing `clamp_length_mm` shortens it by `clamp_factor` (default 2/3) of itself.
 - **Vehicle block** of an axle file (loads): `spring_rate_N_per_mm` (number or {spring: rate}), `drive: {type:
   live_axle | inboard, final_drive_ratio, pinion_sense}`.
 
