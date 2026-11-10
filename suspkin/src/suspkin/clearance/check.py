@@ -24,7 +24,8 @@ from numpy.typing import NDArray
 
 from suspkin import __version__
 from suspkin.clearance.geometry import distance
-from suspkin.clearance.scene import Envelope, Item, Pair, auto_pairs, build_scene, load_envelope, trimmed
+from suspkin.clearance.scene import (Envelope, Item, Pair, auto_pairs, build_scene, load_envelope, resolve_rim,
+                                     trimmed)
 from suspkin.model.corner import CornerModel
 from suspkin.solver.continuation import ContinuationOptions
 from suspkin.status import Status
@@ -69,6 +70,11 @@ class ClearanceResult:
     envelope: Envelope
     meta: dict[str, Any] = field(default_factory=dict)
     points: dict[str, list[list[tuple[Arr, Arr] | None]]] = field(default_factory=dict)
+
+    @property
+    def rim_checked(self) -> bool:
+        """False when the scene has no rim because the car has no wheel spec (``scene.resolve_rim``)."""
+        return self.envelope.rim_source != "missing"
 
     @property
     def clashes(self) -> list[PairResult]:
@@ -180,9 +186,16 @@ def clearance_sweep(corner: Any, env: Envelope | str | Path | None = None, bump:
     from suspkin.sweeps import _follow, _model_of
 
     model, hf, src = _model_of(corner, corner_id)
-    from suspkin.model.corner import require_topology
-    require_topology(model, "the clearance check (link capsules by double-wishbone point names)")
     env = env if isinstance(env, Envelope) else load_envelope(env)
+    env = resolve_rim(env, model.hardpoints)      # the car's own rim, or none (never a silent generic rim)
+    if model.topology_name != "double_wishbone":
+        import copy as _copy
+        env = _copy.copy(env)
+        d = env.diameters
+        env.assumptions = list(env.assumptions) + [
+            f"{model.topology_name} capsules from its constraints (mm): links {d.get('link')}, arm legs (A-arm) "
+            f"{d.get('wishbone')}, trailing arm {d.get('arm')}, strut {d.get('strut')}, damper "
+            f"{d.get('damper') or 'not checked'}"]
     rack = "rack_travel" in model.drivers
     bumps = _axis(bump if bump is not None else env.sweep.get("bump"), (-30.0, 30.0, 5.0))
     racks = _axis(steer if steer is not None else env.sweep.get("rack"), (-30.0, 30.0, 5.0)) if rack else [0.0]
@@ -222,7 +235,8 @@ def clearance_sweep(corner: Any, env: Envelope | str | Path | None = None, bump:
             "grid": f"bump {bumps[0]:+g}..{bumps[-1]:+g} ({len(bumps)}), rack {racks[0]:+g}..{racks[-1]:+g} "
                     f"({len(racks)})",
             "conventions": "ISO 8855 reference frame (x fwd, y left, z up), mm, left-wheel template; clearance "
-                           "signed, negative = overlap"}
+                           "signed, negative = overlap",
+            "rim": env.rim_source, "topology": model.topology_name}
     return ClearanceResult(bumps, racks, pairs, table, status, results, env, meta, pts)
 
 
@@ -253,9 +267,10 @@ def plot_clearance(res: ClearanceResult, png: str) -> str | None:
 def clearance_output(env: Envelope, pair: str):  # noqa: ANN201
     """An output function (model, q, params) -> signed clearance of ``pair`` (mm) for ``suspkin.design``."""
     def fn(m: CornerModel, q: Arr, p: Mapping[str, float]) -> float:
-        prs = [x for x in auto_pairs(m, build_scene(m, q, env), env) if x.name == pair]
+        e = resolve_rim(env, m.hardpoints)
+        prs = [x for x in auto_pairs(m, build_scene(m, q, e), e) if x.name == pair]
         if not prs:
             raise KeyError(pair)
-        return pair_distances(m, q, env, prs)[pair][0]
+        return pair_distances(m, q, e, prs)[pair][0]
 
     return fn

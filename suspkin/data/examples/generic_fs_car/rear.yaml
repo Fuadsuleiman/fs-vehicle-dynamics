@@ -29,7 +29,7 @@ corners:
     RA2: [-1525.0, 257.0, 437.0]
     RD: [-1550.0, 235.0, 500.0]
     DC: [-1550.0, 60.0, 470.0]
-  wheel: {loaded_radius: 230.0}
+  wheel: {loaded_radius: 230.0, rim_preset: fs_13in}   # the car's rim: the generic 13 in FS envelope (rims.yaml)
 vehicle:
   wheelbase_mm: 1550.0
   cg_height_mm: 280.0

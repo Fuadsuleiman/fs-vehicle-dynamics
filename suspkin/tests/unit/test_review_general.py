@@ -43,11 +43,13 @@ def test_loads_structure_on_another_topology_says_not_supported(name):
 
 
 @pytest.mark.parametrize("name", NON_DW)
-def test_clearance_on_another_topology_says_not_supported(name):
+def test_clearance_runs_on_another_topology(name):
+    """Parity phase: the clearance scene is built from any topology's own constraints (no 'LF' KeyError, no
+    refusal); the example files have no wheel spec, so the rim is reported as not checked."""
     from suspkin.clearance import clearance_sweep
     m = build_corner(_corner(name))
-    with pytest.raises(TopologyNotSupported, match=m.topology_name):
-        clearance_sweep(m, bump=(-10.0, 10.0, 10.0))
+    res = clearance_sweep(m, bump=(-10.0, 10.0, 10.0))
+    assert not res.rim_checked and res.solved
 
 
 def test_compliance_corner_on_another_topology_says_not_supported():
@@ -70,19 +72,20 @@ def test_cli_loads_and_clearance_name_the_topology(tmp_path, capsys):
     assert "'UF'" not in out
     if rc == 1:                                   # parity phase: loads run on a MacPherson; any input error is named
         assert "vehicle value" in out or "spring" in out
-    assert main(["clearance", f]) == 1
+    main(["clearance", f])
     out = capsys.readouterr().out
-    assert "not supported for topology macpherson" in out and "'UF'" not in out
+    assert "'UF'" not in out and "not supported" not in out
 
 
 def test_arb_on_a_body_the_topology_lacks_says_not_supported():
-    """An ARB drop link on the 'upright' of a MacPherson corner (no UBJ): TopologyNotSupported, not KeyError."""
+    """An ARB drop link on a body the corner lacks (the 'upper_wishbone' of a MacPherson): TopologyNotSupported, not
+    KeyError (since the parity phase the MacPherson 'upright' / strut / lower arm are valid attachments)."""
     from suspkin.arb.kinematics import _body_alpha
     from suspkin.arb.model import ARBSpec, BarStiffness
     m = build_corner(_corner("macpherson_blundell_2_3_2.yaml"))
     spec = ARBSpec("u_bar", np.array([0.0, 500.0, 200.0]), np.array([0.0, 500.0, 100.0]),
                    np.array([100.0, 500.0, 100.0]), np.array([100.0, 400.0, 100.0]),
-                   BarStiffness(1e6, "test"), "upright")
+                   BarStiffness(1e6, "test"), "upper_wishbone")
     with pytest.raises(TopologyNotSupported, match="macpherson"):
         _body_alpha(spec, m)
 
@@ -174,11 +177,11 @@ def test_axle_file_category_selects_the_preset(tmp_path):
 
 # ------------------------------------------------------------------------------------------- review #6
 
-@pytest.mark.parametrize("preset,rim", [("fs", "fs_13in"), ("club_race", "race_17in"), ("road", "road_16in")])
-def test_clearance_check_uses_the_rim_of_the_preset(preset, rim, monkeypatch):
-    """clearance.clash checked every car against the 13 in FS rim envelope, also under the road preset (a road
-    car's larger rim sits closer to the links, so clashes were missed). The rim now comes from the preset's
-    clearance_rim_preset threshold (an overridable default) and the finding names it."""
+@pytest.mark.parametrize("rim", ["fs_13in", "race_17in", "road_16in"])
+def test_clearance_check_uses_the_cars_own_rim(rim, monkeypatch):
+    """clearance.clash checked every car against the 13 in FS rim envelope. Since the parity phase the rim is the
+    car's own wheel spec (wheel.rim_preset from the options library, or wheel.rim), whatever the threshold preset,
+    and the finding data name it; without a wheel spec there is no rim and a warning says the rim was not checked."""
     import suspkin.clearance as cl
     from suspkin.diagnostics import diagnose_file
     from suspkin.library import preset as lib_preset
@@ -187,14 +190,27 @@ def test_clearance_check_uses_the_rim_of_the_preset(preset, rim, monkeypatch):
     real = cl.clearance_sweep
 
     def spy(model, env, **kw):
-        seen["rim"] = dict(env.rim_params)
-        seen["assumptions"] = list(env.assumptions)
-        return real(model, env, **kw)
+        res = real(model, env, **kw)
+        seen["rim"] = dict(res.envelope.rim_params)
+        seen["assumptions"] = list(res.envelope.assumptions)
+        return res
     monkeypatch.setattr(cl, "clearance_sweep", spy)
     d = yaml.safe_load(open(os.path.join(EX, "generic_fs_car", "front.yaml")))
-    diagnose_file(load_hardpoints_dict(d), preset=preset, only=["clearance.clash"])
+    d["corners"][0]["wheel"]["rim_preset"] = rim
+    diagnose_file(load_hardpoints_dict(d), preset="road", only=["clearance.clash"])
     want = {k: float(v) for k, v in lib_preset("rims", rim)["rim"].items()}
     assert seen["rim"] == want and any(rim in a for a in seen["assumptions"])
+
+
+def test_clearance_without_a_wheel_spec_says_the_rim_is_not_checked():
+    from suspkin.diagnostics import diagnose_file
+    from suspkin.model import load_hardpoints_dict
+    d = yaml.safe_load(open(os.path.join(EX, "generic_fs_car", "front.yaml")))
+    d["corners"][0]["wheel"].pop("rim_preset")
+    rep = diagnose_file(load_hardpoints_dict(d), only=["clearance.clash"])
+    f = [x for x in rep.findings if "cannot be checked" in x.title]
+    assert len(f) == 1 and f[0].severity == "warning" and "wheel" in " ".join(f[0].remedies)
+    assert not any("rim" in x.data.get("pair", "") for x in rep.findings)
 
 
 def test_clearance_check_includes_the_rim():

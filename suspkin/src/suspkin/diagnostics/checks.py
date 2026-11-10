@@ -64,6 +64,110 @@ def _range(ctx: Any, cid: str, value: float, key: str, unit: str, title: str, wh
                     dict(data or {}))]
 
 
+
+#: topology-aware remedies (review general #11): the parts a remedy names for each topology. The double wishbone
+#: keeps its phase-1 wording; a key missing for a topology falls back to the double-wishbone text.
+REMEDIES: dict[str, dict[str, list[str]]] = {
+    "kpi": {
+        "double_wishbone": ["move the upper ball joint / strut top mount outboard to reduce KPI",
+                            "check the ball-joint points for a typing error if KPI is negative"],
+        "macpherson": ["move the strut top mount (ST) outboard to reduce KPI (the steering axis runs LBJ -> ST)",
+                       "move the lower ball joint (LBJ) inboard, or check ST and LBJ for a typing error if KPI is negative"],
+        "multilink": ["change where the upper and lower links' lines meet (the virtual ball joints): bring the upper "
+                      "virtual joint outboard to reduce KPI", "check the link points for a typing error if KPI is negative"],
+    },
+    "caster": {
+        "double_wishbone": ["move the upper ball joint (or strut top) rearward relative to the lower one for more caster",
+                            "check the x of the ball joints: a sign error in x gives negative caster"],
+        "macpherson": ["move the strut top mount (ST) rearward relative to the lower ball joint for more caster",
+                       "check the x of ST and LBJ: a sign error in x gives negative caster"],
+        "multilink": ["move the upper links' virtual joint rearward relative to the lower one for more caster",
+                      "check the x of the link points: a sign error gives negative caster"],
+    },
+    "camber_recovery": {
+        "double_wishbone": ["shorten the upper arm or raise its inner pivot (shorter front-view swing arm) for more "
+                            "recovery", "reduce roll itself (springs, anti-roll bar) when more camber gain would cost "
+                            "bump camber"],
+        "macpherson": ["incline the strut more (strut top mount ST inboard) or raise the lower-arm inner pivots (LF, LR): a "
+                       "shorter front-view swing arm gives more recovery", "reduce roll itself (springs, anti-roll bar)"],
+        "multilink": ["shorten the upper links or raise their inner points (shorter front-view swing arm) for more "
+                      "recovery", "reduce roll itself (springs, anti-roll bar)"],
+        "trailing_arm": ["a pure trailing arm gives no camber recovery in roll: sweep its pivot axis (semi-trailing) or "
+                         "use another layout", "reduce roll itself (springs, anti-roll bar)"],
+        "semi_trailing_arm": ["increase the pivot-axis sweep (P1-P2 more inclined in plan view) for more recovery",
+                              "reduce roll itself (springs, anti-roll bar)"],
+    },
+    "rc_height": {
+        "double_wishbone": ["raise or lower the inner pivots of the arms (front-view swing-arm lines)",
+                            "set front and rear RC heights together: the roll axis inclination matters as much as "
+                            "either"],
+        "macpherson": ["raise or lower the lower-arm inner pivots (LF, LR) or change the strut inclination (the line "
+                       "perpendicular to the strut through ST)", "set front and rear RC heights together"],
+        "multilink": ["raise or lower the links' inner points (front-view swing-arm lines)",
+                      "set front and rear RC heights together"],
+        "trailing_arm": ["tilt the pivot axis P1-P2 in front view (a pure trailing arm puts the RC on the ground)",
+                         "set front and rear RC heights together"],
+        "semi_trailing_arm": ["change the pivot-axis slope and sweep (P1, P2 heights)",
+                              "set front and rear RC heights together"],
+    },
+    "swing_arm": {
+        "double_wishbone": ["change the upper/lower arm length ratio and the inner pivot heights",
+                            "check against camber_recovery: both come from the same lines"],
+        "macpherson": ["change the strut inclination (top mount ST) and the lower-arm angle (inner pivot heights)",
+                       "check against camber_recovery: both come from the same lines"],
+        "multilink": ["change the upper and lower links' lengths and inner point heights",
+                      "check against camber_recovery: both come from the same lines"],
+        "semi_trailing_arm": ["change the pivot-axis sweep and slope (P1, P2)",
+                              "check against camber_recovery: both come from the same lines"],
+    },
+    "anti": {
+        "double_wishbone": ["tilt the arms' side-view instant centre lines (raise/lower the front or rear inner pivots)",
+                            "state the brake/drive split (vehicle.brake_front_fraction) for the real share"],
+        "macpherson": ["tilt the lower-arm pivot axis in side view (LF vs LR height) or move the strut top mount "
+                       "fore/aft", "state the brake/drive split (vehicle.brake_front_fraction) for the real share"],
+        "multilink": ["tilt the links' side-view lines (raise/lower their front or rear inner points)",
+                      "state the brake/drive split (vehicle.brake_front_fraction) for the real share"],
+        "trailing_arm": ["tilt the pivot axis or raise/lower the pivots P1, P2 relative to the wheel centre",
+                         "state the brake/drive split (vehicle.brake_front_fraction) for the real share"],
+        "semi_trailing_arm": ["raise/lower the pivots P1, P2 relative to the wheel centre",
+                              "state the brake/drive split (vehicle.brake_front_fraction) for the real share"],
+    },
+    "mr_level": {
+        "double_wishbone": ["change the rocker arm lengths (PI and RD distances to the rocker axis)",
+                            "move the damper/rod pickup along the arm (direct acting)"],
+        "macpherson": ["the strut is the spring: its motion ratio is set by its angle to the wheel path; change the strut "
+                       "inclination (ST, SL) or use a spring seat offset", "check SL and ST (a mistyped point gives a "
+                       "negative ratio)"],
+        "multilink": ["move the damper's lower mount (RD) along its arm or on the carrier, closer to the wheel for a "
+                      "higher ratio", "check RD and DC (a negative ratio means the damper extends in bump)"],
+        "trailing_arm": ["move the damper's arm mount (RD) farther from the pivot axis for a higher ratio",
+                         "check RD and DC (a negative ratio means the damper extends in bump)"],
+        "semi_trailing_arm": ["move the damper's arm mount (RD) farther from the pivot axis for a higher ratio",
+                              "check RD and DC (a negative ratio means the damper extends in bump)"],
+    },
+    "mr_progression": {
+        "double_wishbone": ["rotate the rocker on its axis (change the rod and damper angles to the rocker arms)",
+                            "move the damper pickup so it passes through the perpendicular to its rocker arm later "
+                            "in bump"],
+        "macpherson": ["change the strut's angle to the lower arm (ST fore/aft, inboard/outboard): a strut's ratio "
+                       "progression comes from its inclination change", "use a progressive spring if the geometry "
+                       "cannot change"],
+        "multilink": ["move the damper's chassis mount (DC) so the damper passes through the perpendicular to its arm "
+                      "later in bump", "use a progressive spring or a bump rubber"],
+        "trailing_arm": ["move the damper's chassis mount (DC) so the damper is perpendicular to the arm later in bump",
+                         "use a progressive spring or a bump rubber"],
+        "semi_trailing_arm": ["move the damper's chassis mount (DC) so the damper is perpendicular to the arm later in "
+                              "bump", "use a progressive spring or a bump rubber"],
+    },
+}
+
+
+def remedies(ctx: CornerContext, key: str) -> list[str]:
+    """The remedies of ``key`` for the corner's topology (``REMEDIES``; the double-wishbone text otherwise)."""
+    name = getattr(getattr(getattr(ctx, "hp", None), "topology", None), "suspension", None) or "double_wishbone"
+    table = REMEDIES[key]
+    return list(table.get(name, table["double_wishbone"]))
+
 def _need_model(ctx: CornerContext):  # noqa: ANN202
     if ctx.model is None:
         raise NotApplicable(f"the corner does not build: {ctx._cache.get('model_error', '')}")
@@ -273,8 +377,7 @@ def chk_kpi(ctx: CornerContext) -> list[Finding]:
                   "Kingpin inclination with the scrub radius sets the steering self-centring from vertical load and the "
                   "camber lost when steering. Too much makes the wheel jack the car up and lose camber at lock; negative "
                   "KPI (top outboard) is unusual and often a swapped or mistyped point.",
-                  ["move the upper ball joint / strut top mount outboard to reduce KPI",
-                   "check the ball-joint points for a typing error if KPI is negative"], _where(ctx))
+                  remedies(ctx, "kpi"), _where(ctx))
 
 
 @check("geometry.caster", "corner", "caster angle range", "s02 caster")
@@ -284,8 +387,7 @@ def chk_caster(ctx: CornerContext) -> list[Finding]:
     return _range(ctx, "geometry.caster", w.caster_deg, "caster_deg", "deg", "caster outside the preset range",
                   "Caster gives straight-line stability, steering feel and camber gain with steer (outer wheel gains "
                   "negative camber). Negative caster is unstable; very high caster makes the steering heavy.",
-                  ["move the upper ball joint (or strut top) rearward relative to the lower one for more caster",
-                   "check the x of the ball joints: a sign error in x gives negative caster"], _where(ctx))
+                  remedies(ctx, "caster"), _where(ctx))
 
 
 @check("geometry.scrub_radius", "corner", "scrub radius (ground offset) range", "s02 scrub radius")
@@ -326,8 +428,7 @@ def chk_camber_recovery(ctx: CornerContext) -> list[Finding]:
                   "In roll the body leans and takes the wheels with it: without camber gain the outer tyre leans out by "
                   "the full roll angle and loses grip. The figure is the share of body roll the suspension gives back "
                   "as camber on the outer wheel (100 % = the outer wheel stays upright).",
-                  ["shorten the upper arm or raise its inner pivot (shorter front-view swing arm) for more recovery",
-                   "reduce roll itself (springs, anti-roll bar) when more camber gain would cost bump camber"],
+                  remedies(ctx, "camber_recovery"),
                   _where(ctx, "roll 0°"), low_title="little camber compensation in roll",
                   high_title="very large camber compensation in roll (short swing arm)",
                   data={"outer_ground_camber_deg_per_deg": outer})
@@ -349,8 +450,7 @@ def chk_rc_height(ctx: CornerContext) -> list[Finding]:
                   "The roll-centre height splits lateral load transfer between the links (geometric, fast) and the "
                   "springs (elastic, through roll). A high RC reduces roll but jacks the car up and transfers load "
                   "abruptly; a low one gives more roll for the same springs.",
-                  ["raise or lower the inner pivots of the arms (front-view swing-arm lines)",
-                   "set front and rear RC heights together: the roll axis inclination matters as much as either"],
+                  remedies(ctx, "rc_height"),
                   _where(ctx), data={"axle": ctx.axle or "unknown"})
 
 
@@ -430,8 +530,7 @@ def chk_ic_length(ctx: CornerContext) -> list[Finding]:
                   "The front-view swing-arm length sets the camber gain in bump (≈ 1/length) and, with its height, the "
                   "roll centre. A very short swing arm gives large camber and track changes (tyre scrub over bumps); "
                   "a very long one gives almost none.",
-                  ["change the upper/lower arm length ratio and the inner pivot heights",
-                   "check against camber_recovery: both come from the same lines"], _where(ctx))
+                  remedies(ctx, "swing_arm"), _where(ctx))
 
 
 # ================================================================================================ corner: anti
@@ -458,8 +557,7 @@ def chk_anti(ctx: CornerContext) -> list[Finding]:
                       f"{name.capitalize()} is the share of the pitch load transfer the links carry instead of the "
                       "springs (100 % = no pitch from that force). Too much makes the suspension stiff and jacking under "
                       "braking/traction, and over 100 % pitches the car the wrong way; negative values add pitch.",
-                      ["tilt the arms' side-view instant centre lines (raise/lower the front or rear inner pivots)",
-                       "state the brake/drive split (vehicle.brake_front_fraction) for the real share"],
+                      remedies(ctx, "anti"),
                       _where(ctx), critical_key="anti_critical_pct", data={"column": col})
     return out
 
@@ -482,8 +580,7 @@ def chk_mr_level(ctx: CornerContext) -> list[Finding]:
                   "The wheel rate is k·MR²: a low motion ratio needs a very stiff spring and a damper working over a "
                   "tiny stroke (poor resolution, friction dominates); a negative ratio means the damper extends in "
                   "bump (a mistyped point or the wrong rocker side).",
-                  ["change the rocker arm lengths (PI and RD distances to the rocker axis)",
-                   "move the damper/rod pickup along the arm (direct acting)"], _where(ctx), critical_key="motion_ratio_critical",
+                  remedies(ctx, "mr_level"), _where(ctx), critical_key="motion_ratio_critical",
                   low_title="motion ratio low", high_title="motion ratio high")
 
 
@@ -495,8 +592,7 @@ def chk_mr_progression(ctx: CornerContext) -> list[Finding]:
                   "dMR/dz sets how the wheel rate changes with travel: a falling rate (MR drops in bump) softens the "
                   "suspension as it compresses, so it bottoms easily and the platform changes with aero load; a "
                   "strongly rising rate makes the car harsh at full bump.",
-                  ["rotate the rocker on its axis (change the rod and damper angles to the rocker arms)",
-                   "move the damper pickup so it passes through the perpendicular to its rocker arm later in bump"],
+                  remedies(ctx, "mr_progression"),
                   _where(ctx), low_title="falling-rate suspension (MR decreases in bump)",
                   high_title="strongly rising rate")
 
@@ -581,31 +677,36 @@ def chk_compliance(ctx: CornerContext) -> list[Finding]:
     return out
 
 
-@check("clearance.clash", "corner", "clearance clashes against the rim envelope", "clearance (D27)")
+@check("clearance.clash", "corner", "clearance clashes between links, strut, arms and the car's own rim", "clearance (D27)")
 def chk_clearance(ctx: CornerContext) -> list[Finding]:
+    """Every topology (parity phase): link / strut / arm capsules from the corner's own constraints, the rim from the
+    corner's wheel spec (wheel.rim_preset or wheel.rim; review general #1, #6). Without a wheel spec the links are
+    still checked against each other and a warning says that clearance to the rim cannot be checked: the checker
+    never assumes a generic rim."""
     m = _need_model(ctx)
-    if m.topology_name != "double_wishbone":
-        raise NotApplicable(f"the clearance scene covers the double wishbone (not {m.topology_name})")
     from suspkin.clearance import clearance_sweep
-    from suspkin.clearance.scene import Envelope
+    from suspkin.clearance.scene import Envelope, EnvelopeError, resolve_rim
     lo, hi = ctx.travel_range()
     steer = (-ctx.rack_max, ctx.rack_max, ctx.rack_max) if (ctx.has_rack and "rack_travel" in m.drivers) else None
-    from suspkin.library import preset as _rim
-    rim = str(ctx.th.values.get("clearance_rim_preset", "fs_13in"))   # review general #6: the preset's rim
     try:
-        rim_params = {k: float(v) for k, v in _rim("rims", rim)["rim"].items()}
-    except Exception as exc:  # noqa: BLE001 - an unknown rim name is the user's threshold file
-        raise NotApplicable(f"clearance_rim_preset '{rim}' is not in the rims library: {exc}") from exc
-    from suspkin.clearance.scene import rim_profile
-    env = Envelope(required={"default": ctx.th.num("clearance_required_mm")}, rim_params=rim_params,
-                   rim_profile=rim_profile(rim_params),     # review general #6: the rim was never in the scene
-                   assumptions=[f"generic rim envelope '{rim}' from the options library (rims.yaml; threshold "
-                                f"clearance_rim_preset of the {ctx.th.preset} preset)"])
+        env = resolve_rim(Envelope(required={"default": ctx.th.num("clearance_required_mm")}), m.hardpoints)
+    except EnvelopeError as exc:
+        raise NotApplicable(f"the corner's wheel spec names an unknown rim: {exc}") from exc
     try:
         res = clearance_sweep(m, env, bump=(lo, hi, hi - lo), steer=steer)
     except Exception as exc:  # noqa: BLE001
         raise NotApplicable(f"clearance sweep failed: {exc}") from exc
+    rim = env.rim_source
     out = []
+    if not res.rim_checked:
+        out.append(Finding("clearance.clash", "warning", "clearance to the rim cannot be checked: no wheel spec",
+                           math.nan, "mm", "a wheel spec", _where(ctx, "all poses"),
+                           "The corner has no rim: neither wheel.rim_preset (a rims.yaml preset) nor wheel.rim "
+                           "(the rim drawing's parameters or profile) is given, so the links were checked against "
+                           "each other only. The checker does not assume a generic rim.",
+                           ["add wheel: {rim_preset: <preset>} to the corner (python -m suspkin library show rims)",
+                            "or give the rim drawing as wheel.rim (barrel_radius, flange_radius, width, offset, ...)"],
+                           CHECKS["clearance.clash"].reference, {"pair": "", "rim": "missing"}))
     for r in res.results:
         if r.ok:
             continue
@@ -613,12 +714,11 @@ def chk_clearance(ctx: CornerContext) -> list[Finding]:
         out.append(Finding("clearance.clash", sev, f"{r.pair}: {'clash' if r.min_mm < 0 else 'below required clearance'}",
                            float(r.min_mm), "mm", f">= {r.required_mm:g} mm", _where(ctx, f"bump {r.bump_mm:+g} mm, rack "
                                                                                        f"{r.rack_mm:+g} mm"),
-                           "Two parts occupy (or nearly occupy) the same space at this pose. The rim is the GENERIC "
-                           f"'{rim}' envelope from the library (threshold clearance_rim_preset) unless you give your "
-                           "own (clearance envelope file).",
+                           "Two parts occupy (or nearly occupy) the same space at this pose. The rim is the car's own "
+                           f"({rim}); link and strut diameters are the library's generic sizes.",
                            ["move the link or its pickup away from the rim / other link",
-                            "check with the real rim drawing: put it in an envelope file (rim:)"],
-                           CHECKS["clearance.clash"].reference, {"pair": r.pair, "rim_preset": rim}))
+                            "check with the real part drawings (a clearance envelope file)"],
+                           CHECKS["clearance.clash"].reference, {"pair": r.pair, "rim": rim}))
     return out
 
 

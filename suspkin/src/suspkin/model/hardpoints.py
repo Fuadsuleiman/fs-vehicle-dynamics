@@ -118,6 +118,9 @@ class CornerHardpoints:
     stated_lengths: dict[str, float] = field(default_factory=dict)
     #: free-form traceability metadata (e.g. spreadsheet IDs and Source column), not used by the solver
     provenance: dict[str, Any] = field(default_factory=dict)
+    #: the corner's wheel spec beyond the loaded radius: ``rim_preset`` (options library rims.yaml) or ``rim``
+    #: (rim parameters / profile, as in an envelope file), optional ``tyre``; used by the clearance check
+    wheel_spec: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -473,7 +476,9 @@ def validate_corner_dict(block: Mapping[str, Any], conventions: Mapping[str, Any
                               loaded_radius=R_L, static_camber_deg=None if cam is None else float(cam),
                               static_toe_deg=None if toe is None else float(toe), extra_points=X,
                               warnings=tuple(warns), name=str(block.get("name", "")), stated_lengths=lengths,
-                              provenance=dict(block.get("provenance") or {}))
+                              provenance=dict(block.get("provenance") or {}),
+                              wheel_spec={k: v for k, v in (block.get("wheel") or {}).items()
+                                          if k != "loaded_radius"} if isinstance(block.get("wheel"), Mapping) else {})
     return issues, corner
 
 

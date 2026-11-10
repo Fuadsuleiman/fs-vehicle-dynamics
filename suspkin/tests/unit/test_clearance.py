@@ -25,9 +25,13 @@ S = "suspkin.envelope/1"
 
 @pytest.fixture(scope="module")
 def ulm_front():
+    """ULM019 front-left with the ASSUMED generic 13 in FS rim as its wheel spec (the team's file has no rim; since
+    the parity phase the clearance check takes the rim from the car's wheel spec and never assumes one silently)."""
+    import dataclasses
     import os
 
-    return load_hardpoints(os.path.join(os.path.dirname(__file__), "..", "..", ULM_F)).corners["FL"]
+    c = load_hardpoints(os.path.join(os.path.dirname(__file__), "..", "..", ULM_F)).corners["FL"]
+    return dataclasses.replace(c, wheel_spec={"rim_preset": "fs_13in"})
 
 
 def _grid_states(model, bumps, racks):
@@ -244,7 +248,7 @@ def test_pair_distances_and_reports(ulm_front, tmp_path):
     assert all(math.isfinite(v[0]) for v in dd.values())
     res = clearance_sweep(m, env, bump=(-10, 10, 10), steer=(-10, 10, 10))
     md = res.to_markdown("t")
-    assert "Assumptions" in md and "13 in rim" in md and "tie_rod~rim" in md
+    assert "Assumptions" in md and "13 in FS rim" in md and "tie_rod~rim" in md
     res.to_csv(tmp_path / "c.csv")
     txt = (tmp_path / "c.csv").read_text()
     assert "# assumption:" in txt and "min_clearance_mm,limiting_pair" in txt
@@ -277,8 +281,10 @@ def test_design_min_clearance_constraint(tmp_path):
             "variables": {"F11": {"x": [-10, 10], "y": [-10, 10], "z": [-10, 10]}, "F10": {"z": [-10, 10]}},
             "targets": [{"output": "toe_deg", "travel": {"wheel_centre_z": [-20, 0, 20]}, "values": "hold",
                          "tolerance": 0.01}],
-            "constraints": [{"type": "min_clearance", "pair": "rod_end_TRO~rim", "min": round(c0 + 3.0, 3)}],
+            "constraints": [{"type": "min_clearance", "pair": "rod_end_TRO~rim", "min": round(c0 + 3.0, 3),
+                             "envelope": "env.yaml"}],
             "options": {"regularisation": 0.01}}
+    (tmp_path / "env.yaml").write_text("schema: suspkin.envelope/1\nrim: {preset: fs_13in}   # assumed generic rim\n")
     p = tmp_path / "p.yaml"
     p.write_text(yaml.safe_dump(prob))
     P = load_problem(p)
