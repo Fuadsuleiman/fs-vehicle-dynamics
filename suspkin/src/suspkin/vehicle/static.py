@@ -205,7 +205,7 @@ def roll_stiffness(vm: VehicleModel, cases_vehicle: Mapping[str, Any] | None = N
     overrides the files' ``spring_rate_N_per_mm``; ``tyre_rate`` (N/mm per tyre) overrides the files'
     ``tyre_vertical_stiffness_N_per_mm`` for the with-tyres values (NaN fields when neither is known)."""
     axles = {k: axle_from_file(vm.hardpoint_files[k], (spring_rates or {}).get(k)) for k in ("front", "rear")}
-    veh: Vehicle = vehicle_from(dict(cases_vehicle or {}), axles)
+    veh: Vehicle = vehicle_from(dict(cases_vehicle or {}), axles, require_mu=False)   # no friction check here
     vp0 = solve_motion(vm, VehicleMotion())
     warn: list[str] = []
     res: dict[str, dict[str, float]] = {}

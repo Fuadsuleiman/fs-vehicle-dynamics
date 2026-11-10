@@ -353,6 +353,9 @@ def run_loads(project: Project, request: LoadsRequest, progress: Any = None, can
             for pk in L.pickups[L.idealisation]:
                 for c, ax in zip(pk.force_N, "xyz"):
                     put(f"pickup.{pk.label}.F{ax}_N", i, c)
+            if L.ok:
+                for name, val in L.extras.items():   # topology quantities (MacPherson strut side load, axle springs)
+                    put(f"quantity.{name}", i, val)
         for k in cols:
             if len(cols[k]) < n:
                 cols[k] += [math.nan] * (n - len(cols[k]))

@@ -211,3 +211,26 @@ def test_double_wishbone_structure_is_still_double_wishbone_only():
     with pytest.raises(TopologyNotSupported):
         build_structure(m, m.q0)
     assert corner_loads(m, m.q0, PatchLoad(force=(0.0, 0.0, 1000.0))).ok
+
+
+def test_mu_comes_from_the_category_or_the_tyre_spec_never_a_tool_default():
+    """Review general #13: μ is the cases file's, the tyre spec's or the category preset's; a road car gets the road
+    preset's 1.0, not FS's 1.7; without any of them the cases cannot run (named input error)."""
+    from suspkin.forces.cases import LoadCaseError, TOOL_DEFAULTS, axle_from_file, vehicle_from
+    from suspkin.library import preset
+    assert "mu" not in TOOL_DEFAULTS
+    hf = load_hardpoints(os.path.join(EX, "generic_fs_car", "front.yaml"))
+    axles = {"front": axle_from_file(hf)}
+    base = {"mass_kg": 1200.0, "cg_height_mm": 500.0, "front_weight_fraction": 0.6, "wheelbase_mm": 2600.0,
+            "track_rear_mm": 1500.0, "roll_stiffness_rear": 3e7, "rc_height_rear_mm": 100.0,
+            "unsprung_mass_front_kg": 40.0, "unsprung_mass_rear_kg": 40.0, "unsprung_cg_rear_mm": 300.0,
+            "roll_stiffness_front": 4e7}
+    v = vehicle_from(dict(base, category="road"), axles)
+    assert v.mu == preset("load_cases", "road")["mu"] == 1.0 and "road" in v.sources["mu"]
+    v = vehicle_from(dict(base, tyre={"mu": 1.25}), axles)
+    assert v.mu == 1.25 and v.sources["mu"].startswith("tyre spec")
+    assert vehicle_from(base, axles).sources["mu"].startswith("category preset fs")   # the file's vehicle.category
+    import dataclasses
+    bare = dataclasses.replace(axles["front"], hardpoint_file=dataclasses.replace(hf, vehicle={}))
+    with pytest.raises(LoadCaseError, match="no tyre friction mu"):
+        vehicle_from(base, {"front": bare})

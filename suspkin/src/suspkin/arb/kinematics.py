@@ -68,7 +68,50 @@ class LeverState:
         return self.status is Status.OK
 
 
+#: carrier-like attachments (the wheel carrier, a MacPherson strut tube or knuckle, a trailing arm)
+CARRIER_BODIES = ("upright", "carrier", "knuckle", "strut", "arm")
+
+
+def attachment_points(spec_attach: str, model: Any) -> tuple[str, str, str]:
+    """The three points of the body a drop link attaches to, for any topology (parity phase): the double-wishbone
+    bodies by name (``BODY_POINTS``); 'points:A,B,C' (generic); the wheel carrier ('upright', 'carrier', 'knuckle',
+    'strut', 'arm' of a trailing arm), as its best-conditioned basis (s06 Form B); an arm on a chassis axis
+    ('lower_arm', 'arm_A1', ...: its two pivots and its ball joint); 'axle' of a solid axle. TopologyNotSupported
+    names the bodies the corner has when the attachment does not exist on it."""
+    from suspkin.model.corner import TopologyNotSupported
+    from suspkin.topology.base import best_basis
+    name = getattr(model, "topology_name", "double_wishbone")
+    X0 = model.system.all_points(model.q0)
+    if spec_attach.startswith("points:"):
+        names = tuple(spec_attach[7:].split(","))
+        missing = [n for n in names if n not in X0]
+        if missing:
+            raise TopologyNotSupported(f"ARB attachment points {missing} are not points of this {name} corner")
+        return names  # type: ignore[return-value]
+    if name == "double_wishbone" and spec_attach in BODY_POINTS and not hasattr(model, "bodies"):
+        return BODY_POINTS[spec_attach]
+    if hasattr(model, "bodies"):                       # an axle model
+        if spec_attach == "axle" and "axle" in model.bodies:
+            return best_basis(X0, [k for k in model.bodies["axle"] if k in X0])[0]
+        raise TopologyNotSupported(f"an ARB on the {spec_attach} of a {name} axle is not supported (use attach: axle "
+                                   "on a solid axle, or 'points:A,B,C')")
+    if spec_attach in CARRIER_BODIES:
+        return best_basis(X0, [k for k in model.upright_keys if k in X0])[0]
+    from suspkin.forces.generic import arm_bodies
+    arms = arm_bodies(model)
+    if spec_attach in arms:
+        M, A, B = arms[spec_attach]
+        return (A, B, M)
+    raise TopologyNotSupported(f"an ARB drop link on the {spec_attach} is not supported for topology {name}: its bodies "
+                               f"are {sorted(set(CARRIER_BODIES) | set(arms))} or 'points:A,B,C'")
+
+
 def _body_alpha(spec: ARBSpec, model: CornerModel) -> tuple[tuple[str, str, str], Arr]:
+    if getattr(model, "topology_name", "double_wishbone") != "double_wishbone" or spec.attach not in BODY_POINTS:
+        names = attachment_points(spec.attach, model)
+        X0 = model.system.all_points(model.q0)
+        al, _ = FormB.coefficients(spec.rocker_end, X0[names[0]], X0[names[1]], X0[names[2]])
+        return names, al
     names = BODY_POINTS[spec.attach]
     hp = model.hardpoints
     X0p = model.system.all_points(model.q0)
@@ -311,3 +354,30 @@ def drop_link_forces(spec: ARBSpec, left: LeverState, right: LeverState) -> tupl
 __all__ = ["ARBSummary", "BODY_POINTS", "LeverState", "arb_summary", "axle_arb_outputs", "bar_rate_for_roll_stiffness",
            "bump_column", "corner_arb_outputs", "drop_link_forces", "lever_state", "size_bar_for_target",
            "transmission_placard", "DEFAULT_CRITICAL_DEG", "DEFAULT_WARNING_DEG"]
+
+
+def mirrored_spec(spec: ARBSpec) -> ARBSpec:
+    """The bar's right-hand half: every point mirrored in y (s01), same stiffness and attachment."""
+    from dataclasses import replace
+    M = np.diag([1.0, -1.0, 1.0])
+    return replace(spec, rocker_end=M @ spec.rocker_end, lever_end=M @ spec.lever_end, junction=M @ spec.junction,
+                   bearing=M @ spec.bearing)
+
+
+def axle_level_arb(spec: ARBSpec, model: Any, pose: Any) -> dict[str, float]:
+    """An anti-roll bar on an axle-level topology (parity phase): ``spec`` is the left half (drop link from the bar
+    lever to the axle body, ``attach: axle``, or 'points:A,B,C' of either twist-beam half); the right half is its
+    mirror image on the same axle. Lever angles θ_L and θ_R (θ_R measured about the mirrored axis is −θ on the left
+    template, so θ_tw = θ_L + θ_R,phys: a reflection reverses the sense of rotation), their rates along the solved
+    heave and roll columns, and the bar's roll stiffness K (∂θ_tw/∂φ)² (s05, the velocity form), N·mm/rad."""
+    left = lever_state(spec, model, pose.q, pose.qd["roll"])
+    right = lever_state(mirrored_spec(spec), model, pose.q, pose.qd["roll"])
+    lh = lever_state(spec, model, pose.q, pose.qd["heave"])
+    rh = lever_state(mirrored_spec(spec), model, pose.q, pose.qd["heave"])
+    dphi = -1.0 / model.track_wc
+    tw = left.theta + right.theta
+    dtw_dphi = (left.rate + right.rate) / dphi
+    return {"theta_L_rad": left.theta, "theta_R_rad": right.theta, "twist_rad": tw,
+            "twist_per_heave_rad_per_mm": lh.rate + rh.rate, "twist_per_roll": dtw_dphi,
+            "k_phi_Nmm_per_rad": spec.stiffness.k_Nmm_per_rad * dtw_dphi ** 2,
+            "ok": float(left.ok and right.ok)}

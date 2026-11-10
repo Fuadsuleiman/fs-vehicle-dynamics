@@ -275,6 +275,10 @@ _TABLE += [
     ("pickup.*.Fx_N", "N", _H, _R, "force ON the chassis, + forward", "pickup force x (truss idealisation unless stated)", "s09"),
     ("pickup.*.Fy_N", "N", _H, _R, "force ON the chassis, + left", "pickup force y", "s09"),
     ("pickup.*.Fz_N", "N", _H, _R, "force ON the chassis, + up", "pickup force z", "s09"),
+    ("quantity.*", "see name", _H, _R, "unit and sign in the name", "a topology quantity of a load solve (parity "
+     "phase): MacPherson strut_side_load_N (top-mount transverse force on the strut), strut_bending_moment_SL_Nmm "
+     "(strut tube bending at the knuckle clamp), strut_side_load_{x,y,z}_N; axle spring_force_compression_<name>_N, "
+     "leaf_windup_moment_Nmm, beam_twist_deg, beam_torsion_moment_Nmm, beam_bending_row_moment_Nmm (D48)", "s09"),
     # ---------------------------------------------------------------- ARB study run (suspkin.arb.study)
     ("arb.front_rate_deg_per_mm", "deg/mm", _N, _R, "per option", "front one-sided ARB motion ratio R_A", "s05 s09"),
     ("arb.front_twist_per_roll", "deg/deg", _N, _R, "per option", "front bar twist per degree of roll (closed form R_A T)", "s05 s09"),

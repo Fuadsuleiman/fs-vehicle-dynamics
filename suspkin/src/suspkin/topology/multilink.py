@@ -230,7 +230,7 @@ class Multilink(CornerTopology):
                 "wheel": {"loaded_radius": 260.0}}
 
 
-def virtual_kingpin(model, half_length: float = 150.0) -> tuple[tuple[Any, Any] | None, str]:  # noqa: ANN001
+def virtual_kingpin(model, half_length: float = 150.0, q: Any = None) -> tuple[tuple[Any, Any] | None, str]:  # noqa: ANN001
     """Two carrier points on the instant screw axis of the steer input at design (D47): the rack column, or a unit
     change of the steer/toe-link length, with the spring locked (or the wheel-centre height held without one). Points at ± ``half_length`` mm about the axis point
     nearest the wheel centre, ordered lower → upper. None when the axis is within 45° of horizontal."""
@@ -243,7 +243,14 @@ def virtual_kingpin(model, half_length: float = 150.0) -> tuple[tuple[Any, Any] 
     from suspkin.solver.system import ConstraintSystem
     from suspkin.topology.forces import locked_system
 
-    S, q, p = model.system, model.q0, dict(model.p0)
+    S, p = model.system, dict(model.p0)
+    if q is None:
+        q = model.q0
+    else:
+        q = np.asarray(q, float)
+        for d in model.drivers:                      # the driver targets at q (a pose away from design)
+            if d != "ground_contact":
+                p[driver_param(d)] = model.driver_value(q, d)
     held = "spring locked"
     if "s_d" in S.scalars:                          # s02: the steer axis with the strut locked
         L, p = locked_system(S, ["s_d"], p, q)
@@ -279,5 +286,30 @@ def virtual_kingpin(model, half_length: float = 150.0) -> tuple[tuple[Any, Any] 
         f"design virtual kingpin from the {src} (screw pitch {ax.pitch_mm_per_rad:.3g} mm/rad), fixed in the carrier"
 
 
-__all__ = ["Multilink", "LAYOUTS", "virtual_kingpin"]
+def instant_kingpin(model, q: Any) -> dict[str, float]:  # noqa: ANN001
+    """Steering-axis outputs of a multilink from the **instant** virtual kingpin at the pose ``q`` (parity phase, D47
+    extension): the screw axis of the steer input (rack column, or a toe-link length change) at q with the spring
+    locked, instead of the design axis carried by the carrier. Same s02 formulas as ``outputs.wheel``: caster,
+    KPI (deg), scrub radius and trail at the disc contact point (mm). NaN when the axis is unavailable."""
+    from suspkin.outputs.wheel import contact_point_disc, spin_axis
+    out = {"instant_caster_deg": math.nan, "instant_kpi_deg": math.nan, "instant_scrub_radius_mm": math.nan,
+           "instant_trail_mm": math.nan}
+    pts, _ = virtual_kingpin(model, q=q)
+    if pts is None:
+        return out
+    Lp, Up = (np.asarray(v, float) for v in pts)
+    X = model.system.state(q)
+    n, xh, yh = np.array([0.0, 0.0, 1.0]), np.array([1.0, 0.0, 0.0]), np.array([0.0, 1.0, 0.0])
+    u = (Up - Lp) / np.linalg.norm(Up - Lp)
+    un = float(u @ n)
+    P, _, _ = contact_point_disc(X.pt("WC"), spin_axis(model, X), model.loaded_radius)
+    G = Lp + u * float(((P - Lp) @ n) / un)
+    d = G - P
+    out.update({"instant_caster_deg": math.degrees(math.atan2(-float(u @ xh), un)),
+                "instant_kpi_deg": math.degrees(math.atan2(-float(u @ yh), un)),
+                "instant_scrub_radius_mm": -float(d @ yh), "instant_trail_mm": float(d @ xh)})
+    return out
+
+
+__all__ = ["Multilink", "LAYOUTS", "virtual_kingpin", "instant_kingpin"]
 _ = replace

@@ -188,9 +188,44 @@ def _vehicle_value(hfs: Sequence[HardpointFile], key: str) -> tuple[Any, str] | 
     return None
 
 
-def vehicle_from(doc: Mapping[str, Any], axles: Mapping[str, Axle]) -> Vehicle:
+def _mu_from(given: Mapping[str, Any], hfs: Sequence[HardpointFile], src: dict[str, str],
+             required: bool = True) -> float:
+    """Tyre–road friction μ when the cases file gives none (review general #13: no tool-wide value): the tyre spec
+    (``vehicle.tyre.mu`` or ``vehicle.tyre_mu`` of the cases file or a hardpoint file), else the category preset
+    (``vehicle.category`` of the cases file or a hardpoint file: fs, club_race, road; library load_cases.yaml)."""
+    from suspkin.library import preset as _preset
+    blocks = [("cases file", given)] + [(f"hardpoint file {hf.name}", hf.vehicle) for hf in hfs]
+    for where, b in blocks:
+        t = b.get("tyre")
+        mu = t.get("mu") if isinstance(t, Mapping) else b.get("tyre_mu")
+        if isinstance(mu, Mapping):
+            mu = mu.get("value")
+        if mu is not None:
+            src["mu"] = f"tyre spec ({where})"
+            return float(mu)
+    for where, b in blocks:
+        cat = b.get("category")
+        if isinstance(cat, Mapping):
+            cat = cat.get("value")
+        if cat is not None:
+            try:
+                mu = float(_preset("load_cases", str(cat))["mu"])
+            except Exception as exc:  # noqa: BLE001 - an unknown category in a user file
+                raise LoadCaseError(f"vehicle category {cat!r} ({where}) has no load-case preset: {exc}") from None
+            src["mu"] = f"category preset {cat} (load_cases.yaml, {where})"
+            return mu
+    if not required:
+        src["mu"] = "not given (no friction check)"
+        return float("inf")                          # pick() treats NaN as missing; inf: no friction limit checked
+    raise LoadCaseError("no tyre friction mu: give vehicle.mu, a tyre spec (vehicle.tyre.mu) or a vehicle category "
+                        "(fs, club_race, road) whose preset sets it (review general #13: there is no tool-wide mu)")
+
+
+def vehicle_from(doc: Mapping[str, Any], axles: Mapping[str, Axle], require_mu: bool = True) -> Vehicle:
     """Vehicle parameters: the cases file's ``vehicle`` block over the Setup sheet over derived values over
-    ``TOOL_DEFAULTS``. Raises LoadCaseError when a value has no source."""
+    ``TOOL_DEFAULTS``. Raises LoadCaseError when a value has no source. μ comes from the file, the tyre spec or the
+    category preset (``_mu_from``); ``require_mu=False`` (a roll-stiffness run, no friction check) leaves it NaN with
+    the source 'not given' instead of raising."""
     given = dict(doc or {})
     hfs = [a.hardpoint_file for a in axles.values() if a.hardpoint_file is not None]
     src: dict[str, str] = {}
@@ -250,7 +285,7 @@ def vehicle_from(doc: Mapping[str, Any], axles: Mapping[str, Axle]) -> Vehicle:
         roll_stiffness_rear=float(pick("roll_stiffness_rear", None, lambda: ax("rear", "roll_stiffness_Nmm_per_rad"))),
         rc_height_front_mm=float(pick("rc_height_front_mm", None, lambda: ax("front", "krc_height_mm"))),
         rc_height_rear_mm=float(pick("rc_height_rear_mm", None, lambda: ax("rear", "krc_height_mm"))),
-        mu=float(pick("mu")),
+        mu=float(pick("mu", None, lambda: _mu_from(given, hfs, src, require_mu))),
         cla_m2=float(pick("cla_m2", "cla_m2")),
         aero_balance_front=float(pick("aero_balance_front")),
         air_density_kg_m3=float(pick("air_density_kg_m3")),
@@ -269,7 +304,7 @@ def vehicle_from(doc: Mapping[str, Any], axles: Mapping[str, Axle]) -> Vehicle:
 def _check_vehicle(v: Vehicle) -> None:
     nums = {k: x for k, x in asdict(v).items() if isinstance(x, (int, float)) and not isinstance(x, bool)}
     for k, x in nums.items():
-        if not math.isfinite(float(x)):
+        if not math.isfinite(float(x)) and not (k == "mu" and v.sources.get("mu", "").startswith("not given")):
             raise LoadCaseError(f"vehicle value '{k}' is not a finite number ({x})")
     if v.mass_kg <= 0 or v.wheelbase_mm <= 0 or v.track_front_mm <= 0 or v.track_rear_mm <= 0:
         raise LoadCaseError("mass, wheelbase and tracks must be positive")

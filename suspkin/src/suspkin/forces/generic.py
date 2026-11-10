@@ -154,13 +154,22 @@ def generic_corner_loads(model: Any, q: ArrayLike, load: PatchLoad, *, side: str
         Q = Q + generalised_force(L, q, w.body_force, w.wheel_centre, carrier)
     arms = arm_bodies(model)
     Pall = L.all_points(q)
+    car_set = set(carrier)
+    arm_loads: list[tuple[str, Arr, Arr, str, Arr, Arr]] = []      # point loads carried by an arm to its joint
     for pl in pls:
         pos, f = np.asarray(pl.position, float), np.asarray(pl.force, float)
-        if pl.body in ("upright", "carrier", "knuckle"):
+        body = pl.body
+        if body.startswith("points:"):                   # the generic attachment: its points' body
+            pts = body[7:].split(",")
+            body = "upright" if all(k in car_set or k in L.fixed for k in pts) else next(
+                (t for t, (M, a, b) in arms.items() if M in pts), body)
+        if body in ("upright", "carrier", "knuckle", "strut", "arm"):
             Q = Q + generalised_force(L, q, f, pos, carrier)
-        elif pl.body in arms:
-            M, a, b = arms[pl.body]
-            Q = Q + _arm_point_map(L, q, pos, M, Pall[a], Pall[b]).T @ f
+        elif body in arms:
+            M, a, b = arms[body]
+            fM = _arm_point_map(L, q, pos, M, Pall[a], Pall[b]).T @ f
+            Q = Q + fM
+            arm_loads.append((M, Pall[a], fM[L.index(M)], pl.name, pos, f))
         else:
             raise ValueError(f"point load {pl.name}: body must be 'upright' or one of {sorted(arms)}, got {pl.body!r}")
     scale_F = max(float(np.linalg.norm(w.force) + np.linalg.norm(w.body_force))
@@ -265,6 +274,14 @@ def generic_corner_loads(model: Any, q: ArrayLike, load: PatchLoad, *, side: str
     if np.any(f_top):
         side_load = float(np.linalg.norm(f_top))
         bending = float(np.linalg.norm(np.cross(X.pt("ST") - X.pt("SL"), f_top)))
+    # a point load on an arm: the arm passes its share to the ball joint (in the joint force) and the rest to its
+    # pivots; as forces the arm group exerts: fM on the joint point, −f on the loaded point (arm equilibrium)
+    for M, A0, fM, nm, pos, f in arm_loads:
+        for g in axes.values():
+            if M in g["points"] and np.linalg.norm(np.cross(A0 - g["A"], g["e"])) < 1e-6:
+                g["forces"] += [(M, fM), (nm, -f)]
+                Pall[nm] = pos
+                break
     # bodies on fixed axes: chassis wrench split to the two pivots
     axis_pk: dict[str, dict[str, Arr]] = {ide: {} for ide in IDEALISATIONS}
     axis_ide: dict[str, str] = {}
@@ -283,7 +300,8 @@ def generic_corner_loads(model: Any, q: ArrayLike, load: PatchLoad, *, side: str
         Fb_perp = np.cross(Mo, d) / (d @ d)
         Fa_perp = (F - (F @ e) * e) - Fb_perp
         ax = float(F @ e)
-        single = (not g["formL"]) and len(g["points"]) == 1
+        single = (not g["formL"]) and len(g["points"]) == 1 and len(g["forces"]) == len(
+            [k for k, _ in g["forces"] if k in g["points"]])            # a point load on the arm: no truss legs
         if single:
             G = Pall[next(iter(g["points"]))]
             ua, ub = (G - Aa) / np.linalg.norm(G - Aa), (G - Bb) / np.linalg.norm(G - Bb)
@@ -343,7 +361,8 @@ def generic_corner_loads(model: Any, q: ArrayLike, load: PatchLoad, *, side: str
     Fc = Fapp + sum((f for (_, k), f in joint_f.items()), np.zeros(3))
     Mc = Mapp + sum((np.cross(Pall[k] - C, f) for (_, k), f in joint_f.items()), np.zeros(3))
     for pos, f in ext:
-        if any(pl.body in ("upright", "carrier", "knuckle") and np.allclose(pl.position, pos) for pl in pls):
+        if any(pl.body in ("upright", "carrier", "knuckle", "strut", "arm") and np.allclose(pl.position, pos)
+               for pl in pls):
             Fc, Mc = Fc + f, Mc + np.cross(pos - C, f)
     pk_t = {k: f for k, f in list(axis_pk["truss"].items()) + list(chassis.items())}
     Fw = Fapp + sum((f for _, f in ext), np.zeros(3)) - sum(pk_t.values(), np.zeros(3))
