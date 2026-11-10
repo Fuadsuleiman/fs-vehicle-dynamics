@@ -49,88 +49,90 @@ def many(*fns):
     return go
 
 
-#: check id -> (change to the clean front corner, expected severity of the finding)
+#: check id -> (change to the clean front corner, expected severity of the finding). Review parity F5: each bad car is
+#: the clean car with the smallest change that trips its check; where a moved arm would also move the tie rod's
+#: bump-steer line, the tie rod is moved with it (TRI z re-solved for zero bump steer at design, TRO z raised where
+#: the tie rod would otherwise pass the lower rear leg), so bump steer and clearance stay clean.
 BAD_FRONT = {
     "assembly.range": (veh("max_rack_travel_mm", 60.0), "critical"),                 # beyond the tie-rod toggle
-    "linkage.transmission": (point("PI", [-5, 240, 474]), "warning"),                # pushrod nearly along the rocker arm
+    # the rocker arm turned 50° about its axis RA1-RA2 (lever length kept): the rod nears toggle at full rebound; the
+    # damper gets the 50 mm rebound stroke that near-toggle motion ratio needs (stroke = ∫ MR dz), so damper.stroke
+    # does not mask the linkage finding
+    "linkage.transmission": (many(point("PI", [-1.19, 302.64, 435.01]), veh("damper_travel_mm", [30.0, 50.0])),
+                             "warning"),
     "steering.bump_steer": (setp("TRI", 2, 145.0), "critical"),                      # inner tie rod 8 mm high
-    "steering.bump_steer_linearity": (setp("TRI", 1, 430.0), "warning"),             # tie rod far too short
+    # a tie rod far longer than the ideal (rack 30 mm from the centreline), bump steer re-zeroed: the toe curve bends
+    "steering.bump_steer_linearity": (many(setp("TRI", 1, 30.0), setp("TRO", 2, 160.0), setp("TRI", 2, 133.43)),
+                                      "warning"),
     "steering.ackermann": (veh("ackermann_intent", "anti"), "warning"),              # intent contradicts the geometry
-    "geometry.kpi": (many(setp("UBJ", 1, 505.0), setp("TRO", 1, 545.0)), "warning"),  # UBJ 40 mm inboard, arm kept
+    "geometry.kpi": (many(setp("UBJ", 1, 525.0), setp("TRO", 1, 552.0), setp("TRI", 2, 136.35)), "warning"),  # UBJ in
     "geometry.caster": (setp("UBJ", 0, 20.0), "warning"),                            # upper ball joint ahead
-    "geometry.scrub_radius": (many(setp("LBJ", 1, 520.0), setp("UBJ", 1, 495.0)), "warning"),
+    "geometry.scrub_radius": (many(setp("WC", 1, 650.0), setp("SP", 1, 600.0)), "warning"),  # 50 mm wheel offset
     "geometry.trail": (many(setp("LBJ", 0, -15.0), setp("UBJ", 0, -25.0), setp("TRO", 0, -85.0)), "warning"),
-    "geometry.camber_recovery": (many(setp("LF", 2, 190.0), setp("LR", 2, 190.0), setp("TRI", 2, 200.0)), "warning"),
-    "roll_centre.height": (many(setp("LF", 2, 150.0), setp("LR", 2, 156.0), setp("TRI", 2, 166.0)), "warning"),
-    "roll_centre.ground_crossing": (many(setp("LF", 2, 95.0), setp("LR", 2, 101.0)), "warning"),
-    "roll_centre.lateral_migration": (many(setp("UF", 2, 320.0), setp("UR", 2, 320.0)), "critical"),
-    "geometry.ic_length": (many(setp("LF", 2, 190.0), setp("LR", 2, 196.0), setp("TRI", 2, 203.0)), "warning"),
+    # upper inner pivots 35 mm lower: a short front-view swing arm (IC 711 mm inboard of the wheel)
+    "geometry.camber_recovery": (many(setp("UF", 2, 250.0), setp("UR", 2, 245.0), setp("TRO", 2, 160.0),
+                                      setp("TRI", 2, 135.46)), "warning"),
+    # lower inner pivots 38 mm higher: the RC at 155 mm
+    "roll_centre.height": (many(setp("LF", 2, 150.0), setp("LR", 2, 156.0), setp("TRO", 2, 165.0),
+                                setp("TRI", 2, 178.43)), "warning"),
+    # converging arm lines with the IC at the ground (RC 9 mm at ride height, −0.9 mm at full bump)
+    "roll_centre.ground_crossing": (many(setp("UF", 2, 240.0), setp("UR", 2, 235.0), setp("LF", 2, 77.7),
+                                         setp("LR", 2, 83.7), setp("TRO", 2, 160.0), setp("TRI", 2, 104.39)),
+                                    "warning"),
+    "roll_centre.lateral_migration": (many(setp("UF", 2, 320.0), setp("UR", 2, 320.0), setp("TRI", 2, 143.81)),
+                                      "critical"),                                    # parallel swing-arm lines
+    # the swing arm shorter than 600 mm (547 mm), the RC kept below 100 mm by the lower pivots
+    "geometry.ic_length": (many(setp("UF", 2, 210.0), setp("UR", 2, 205.0), setp("LF", 2, 95.0), setp("LR", 2, 101.0),
+                                setp("TRO", 2, 160.0), setp("TRI", 2, 111.58)), "warning"),
     "anti.pitch": (many(setp("UF", 2, 335.0), setp("UR", 2, 250.0)), "critical"),     # upper-arm side-view tilt
     "motion_ratio.level": (point("RD", [0, 252, 450]), "critical"),
     "motion_ratio.progression": (many(point("RD", [0, 215, 495]), setp("DC", 1, 30.0)), "warning"),
     "damper.stroke": (veh("damper_travel_mm", [10.0, 10.0]), "critical"),
     "compliance.steer_camber": (many(setp("TRO", 0, 70.0), setp("TRI", 0, 75.0)), "warning"),   # front steer
     "clearance.clash": (wheel("rim_preset", "fs_10in"), "critical"),                 # a 10 in rim in a 13 in corner
-    "tolerance.sensitive_points": (setp("TRI", 1, 470.0), "warning"),                 # very short tie rod
+    # a short tie rod (inner point at y = 390), bump steer re-zeroed: ±0.5 mm on TRI moves bump steer > 2 deg/m
+    "tolerance.sensitive_points": (many(setp("TRI", 1, 390.0), setp("TRO", 2, 175.0), setp("TRI", 2, 164.34)),
+                                   "warning"),
     "input.plausibility": (wheel("loaded_radius", 265.0), "warning"),                # ground not at z = 0 (R_L)
 }
 
+SEVERITY_RANK = {"info": 0, "warning": 1, "critical": 2}
 
-#: review general #10: each bad car run with ALL checks may fire only its own check and the checks declared here, each
-#: with the physics that couples it (the bad cars are the clean car with the smallest change that trips the check;
-#: where a change cannot avoid other effects, e.g. a rod near toggle implies a huge motion ratio, the coupling is
-#: declared). ``test_bad_car_with_all_checks_fires_only_declared_checks`` enforces it.
-BAD_COFIRE: dict[str, dict[str, str]] = {
-    "assembly.range": {"clearance.clash": "the rack travel that reaches the tie-rod toggle turns the wheel into the "
-                                          "wishbones (full lock beyond the rim clearance)"},
+#: review general #10 / review parity F5: each bad car run with ALL checks may fire only its own check and the checks
+#: declared here, each with the HIGHEST severity it may reach and the physics that forces it (a real defect of the
+#: bad car is not a declaration: it is fixed in the bad car). The intended check must rank at or above every
+#: co-finding; ``BAD_OUTRANKED`` would list a car where physics forces a higher-severity co-finding, with the reason
+#: (none at present). ``test_bad_car_with_all_checks_fires_only_declared_checks`` enforces all of it.
+BAD_COFIRE: dict[str, dict[str, tuple[str, str]]] = {
+    "assembly.range": {"clearance.clash": ("critical", "the rack travel that reaches the tie-rod toggle turns the "
+                                                       "wheel ~70° into the wishbones and the rim")},
     "linkage.transmission": {
-        "assembly.range": "a rod near toggle stops the corner assembling over the travel",
-        "motion_ratio.level": "MR = 1 / sin(transmission angle) grows without bound near toggle",
-        "motion_ratio.progression": "the same: the ratio changes fast near toggle",
-        "damper.stroke": "the damper travel per wheel travel is the motion ratio"},
-    "compliance.steer_camber": {"steering.ackermann": "a front-steer tie rod (ahead of the axle) reverses the "
-                                                      "Ackermann sense against the declared pro intent"},
-    "geometry.caster": {"geometry.trail": "trail = R_L tan(caster) + offset: caster moves trail (s02)",
-                        "compliance.steer_camber": "trail is the lever of the lateral force about the kingpin"},
-    "geometry.trail": {"steering.ackermann": "moving the kingpin fore/aft with the steering arm changes the arm angle",
-                       "compliance.steer_camber": "trail is the lever of the lateral force about the kingpin"},
-    "geometry.kpi": {"clearance.clash": "the upper ball joint inboard brings the tie rod closer to the lower leg"},
-    "geometry.scrub_radius": {"steering.bump_steer": "the ball joints move against the tie rod",
-                              "steering.ackermann": "the steering arm length changes with the kingpin position",
-                              "damper.stroke": "the pushrod's arm moves: the damper motion ratio and stroke change"},
-    "geometry.camber_recovery": {
-        "roll_centre.height": "the same front-view swing-arm lines set the roll centre (s03)",
-        "geometry.ic_length": "the same lines: camber gain ≈ 1 / swing-arm length",
-        "steering.bump_steer": "the tie rod follows the lower arm only approximately (TRI moved too)",
-        "clearance.clash": "raising the lower pivots brings the lower rear leg to the tie rod"},
-    "geometry.ic_length": {
-        "roll_centre.height": "the same front-view swing-arm lines set the roll centre (s03)",
-        "geometry.camber_recovery": "the same lines: camber gain ≈ 1 / swing-arm length",
-        "steering.bump_steer": "the tie rod follows the lower arm only approximately (TRI moved too)",
-        "clearance.clash": "raising the lower pivots brings the lower rear leg to the tie rod"},
-    "roll_centre.height": {"steering.bump_steer": "the tie rod follows the lower arm only approximately (TRI moved)",
-                           "clearance.clash": "raising the lower pivots brings the lower rear leg to the tie rod"},
+        "motion_ratio.progression": ("warning", "MR ∝ 1 / sin μ: near toggle the ratio changes fast with travel")},
+    "compliance.steer_camber": {"steering.ackermann": ("warning", "a front-steer tie rod (ahead of the axle) "
+                                                                  "reverses the Ackermann sense against the declared "
+                                                                  "pro intent")},
+    "geometry.caster": {"geometry.trail": ("warning", "trail = R_L tan(caster) + offset: caster moves trail (s02)"),
+                        "compliance.steer_camber": ("warning", "trail is the lever of the lateral force about the "
+                                                               "kingpin")},
+    "geometry.trail": {"steering.ackermann": ("warning", "moving the kingpin fore/aft with the steering arm changes "
+                                                         "the arm angle"),
+                       "compliance.steer_camber": ("warning", "trail is the lever of the lateral force about the "
+                                                              "kingpin")},
+    "geometry.ic_length": {"geometry.camber_recovery": ("warning", "camber gain in roll ≈ half track / swing-arm "
+                                                                   "length: a short swing arm is a large gain")},
     "roll_centre.ground_crossing": {
-        "steering.bump_steer": "lowering the lower pivots moves the arm against the tie rod",
-        "roll_centre.lateral_migration": "an RC near the ground on near-parallel lines runs sideways fast (s03)"},
+        "roll_centre.lateral_migration": ("warning", "an RC near the ground lies on nearly flat swing-arm lines, so "
+                                                     "it runs sideways fast in roll (s03)")},
     "roll_centre.lateral_migration": {
-        "steering.bump_steer": "raising the upper pivots changes the upright's path against the tie rod",
-        "geometry.camber_recovery": "parallel swing-arm lines give little camber gain",
-        "roll_centre.height": "the same lines set the RC height",
-        "roll_centre.ground_crossing": "the same lines: a low RC crosses the ground",
-        "geometry.ic_length": "parallel lines: a very long swing arm"},
-    "steering.bump_steer_linearity": {
-        "steering.bump_steer": "a far too short tie rod has a large bump-steer slope as well as curvature",
-        "roll_centre.lateral_migration": "(warning) the short tie rod's inner point is part of the change",
-        "clearance.clash": "the short tie rod's inner end moves next to the lower rear leg",
-        "tolerance.sensitive_points": "a short tie rod makes bump steer sensitive to its end points"},
+        "geometry.camber_recovery": ("warning", "parallel swing-arm lines give little camber gain"),
+        "roll_centre.height": ("warning", "parallel lines put the RC at the ground line of the lower arm"),
+        "roll_centre.ground_crossing": ("warning", "the same lines: an RC at the ground crosses it in travel")},
     "tolerance.sensitive_points": {
-        "steering.bump_steer": "a very short tie rod has a large bump-steer slope",
-        "steering.bump_steer_linearity": "and a curved bump-steer line",
-        "roll_centre.ground_crossing": "(warning) as the bump-steer-linearity car",
-        "roll_centre.lateral_migration": "(warning) as the bump-steer-linearity car",
-        "clearance.clash": "the short tie rod's inner end moves next to the lower rear leg and the rim"},
+        "steering.bump_steer_linearity": ("warning", "the short tie rod that makes bump steer sensitive to its end "
+                                                     "points also bends the toe curve")},
 }
+#: bad cars whose intended check is outranked by a physics-forced co-finding: {check: reason}
+BAD_OUTRANKED: dict[str, str] = {}
 
 
 def _front(change=None):
@@ -169,21 +171,33 @@ def test_bad_car_triggers_its_check(cid):
 
 @pytest.mark.parametrize("cid", sorted(BAD_FRONT))
 def test_bad_car_with_all_checks_fires_only_declared_checks(cid):
-    """Review general #10: with every check enabled the bad car fires its intended check at the expected severity,
-    and any other check that fires is declared in BAD_COFIRE with its physics (no undeclared finding, critical or
-    not). Checks declared but not firing are allowed (thresholds are ranges)."""
+    """Review general #10, review parity F5: with every check enabled the bad car fires its intended check at the
+    expected severity; it is the highest-severity finding (ties allowed) unless BAD_OUTRANKED says why not; any other
+    check that fires is declared in BAD_COFIRE with its physics and does not exceed its declared severity. Checks
+    declared but not firing are allowed (thresholds are ranges)."""
     change, sev = BAD_FRONT[cid]
     rep = diagnose_file(_front(change))
-    fired = {f.id for f in rep.findings}
-    assert any(f.id == cid and f.severity == sev for f in rep.findings), [(f.id, f.severity) for f in rep.findings]
-    undeclared = sorted(fired - {cid} - set(BAD_COFIRE.get(cid, {})))
-    assert not undeclared, (cid, undeclared, [(f.id, f.severity, f.title) for f in rep.findings if f.id in undeclared])
+    found = [(f.id, f.severity) for f in rep.findings]
+    assert (cid, sev) in found, found
+    own = max(SEVERITY_RANK[s] for i, s in found if i == cid)
+    declared = BAD_COFIRE.get(cid, {})
+    for i, s in found:
+        if i == cid:
+            continue
+        assert i in declared, (cid, "undeclared co-finding", i, s, [f.title for f in rep.findings if f.id == i])
+        assert SEVERITY_RANK[s] <= SEVERITY_RANK[declared[i][0]], (cid, i, s, "exceeds declared", declared[i][0])
+        if cid not in BAD_OUTRANKED:
+            assert SEVERITY_RANK[s] <= own, (cid, "intended check outranked by", i, s)
 
 
 def test_cofire_declarations_name_real_checks():
-    assert set(BAD_COFIRE) <= set(BAD_FRONT)
+    assert set(BAD_COFIRE) <= set(BAD_FRONT) and set(BAD_OUTRANKED) <= set(BAD_FRONT)
     for cid, others in BAD_COFIRE.items():
-        assert cid not in others and set(others) <= set(CHECKS) and all(others.values())
+        assert cid not in others and set(others) <= set(CHECKS)
+        for other, (sev, why) in others.items():
+            assert sev in SEVERITY_RANK and why
+            if cid not in BAD_OUTRANKED:          # a declaration may not allow outranking the intended check
+                assert SEVERITY_RANK[sev] <= SEVERITY_RANK[BAD_FRONT[cid][1]], (cid, other)
 
 
 def test_bad_inputs_units_side_far_points_and_short_links(tmp_path):

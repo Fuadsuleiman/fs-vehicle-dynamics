@@ -1,7 +1,8 @@
 # Generic FS car, front axle: the CLEAN reference car of the setup checker (tests/unit/test_diagnostics.py).
 # Made-up geometry (not any team's car), tuned so every fs-preset check passes; every vehicle value is an
-# assumption. Each test makes ONE deliberate change to it and expects that check to fire (other checks can
-# fire too: a moved point changes several outputs; docs/review_general.md #10).
+# assumption. Each bad car of tests/unit/test_diagnostics.py is the smallest change that trips one check, run with
+# every check on: its check is the highest-severity finding, and any other finding is a declared physics coupling
+# (BAD_COFIRE, with its allowed severity; docs/review_general.md #10, docs/review_parity.md F5).
 schema: suspkin.hardpoints/1
 name: generic FS car front
 axle: front
