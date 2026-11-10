@@ -2,6 +2,34 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
+## Unreleased (2026-11-10): CAD pick engine (`suspkin.cad.pick`)
+
+- **Hardpoints picked on exact STEP geometry**, the headless engine of a click-to-pick GUI (`docs/cad_pick.md`).
+  Automation is off: the user picks every point.
+  - `load_assembly`: an XCAF read with global placements (`read_step`), stable face references (instance path,
+    occurrence, face index, geometric signature), a viewing mesh with a face ID per triangle, and the file's unit.
+  - `snap`, in modes `sphere_centre`, `cylinder_axis_mid`, `cylinder_axis_at`, `circle_centre`, `vertex`,
+    `torus_centre`, `cone_apex`, `cone_axis_at` and `plane_point`, from the analytic surface, never the mesh.
+    `midpoint`, `axis_axis` (with the gap) and `axis_plane` combine two picks. A non-analytic face is refused
+    ("not an exact sphere"), with the `sphere_fit` / `cylinder_fit` / `circle_fit` fallback labelled as a fit,
+    with residuals.
+- **`PickSession`**: the required and optional points from the topology library.
+  - `assign`, `unassign` and `status`.
+  - An explicit CAD-to-vehicle frame (presets, axis codes or a rotation, plus the ground, centre-plane and
+    front-axle references) that is never defaulted ("frame not set", D65). `suggest_frame` only suggests.
+  - Validation with the CAD import checks, the s06 input checks and the setup checker, with "not run" reasons on
+    partial data.
+  - Export to the hardpoint YAML through the CAD link's writer, with provenance per point.
+- **`suspkin.picks/1`** files and **`relocate`** in a revised STEP file. Each point is reported unchanged, moved
+  (distance), not found, ambiguous (never chosen) or refused.
+- **Named coordinate systems** are read from the STEP entity model as candidate picks (`csys_point`). This is
+  tested on synthetic files only.
+- `read_step` also returns each part's name and global placement, plus the assembly nodes on request. Existing
+  results are unchanged.
+- CLI `python -m suspkin cad-pick list-faces | snap | apply | relocate`. `scripts/cad_pick_accuracy.py` gives the
+  measured accuracy per mode.
+- The solver, the outputs and the golden files are unchanged.
+
 ## Unreleased (2026-11-10): parity 3, the five parity-2 gaps closed
 
 - **Tolerance stack-up on axle files** (`tolerance.axle_stack_up`, `axle_monte_carlo`, `run_axle_tolerance`; the

@@ -186,6 +186,7 @@ python scripts/phase2_gate_summary.py        # the phase-2 exit-gate numbers
 python -m suspkin clearance data/ulm019_front.yaml --env studies/ulm019_envelope.yaml --out map.csv --plot
 python -m suspkin cad-export data/ulm019_front.yaml --out points.step --csv points.csv
 python -m suspkin cad-import points.step --map names.yaml --out corner.yaml --previous data/ulm019_front.yaml
+python -m suspkin cad-pick list-faces car.step      # pick hardpoints on exact STEP geometry (docs/cad_pick.md)
 python -m suspkin export-tables data/ulm019_front.yaml --out tables/      # lap-sim and logger CSVs
 python scripts/ulm019_clearance_study_b.py   # regenerates reports/ulm019_clearance_study_b.md (about 1 min)
 python scripts/phase3_gate_summary.py        # the phase-3 exit-gate numbers
@@ -271,7 +272,7 @@ Exported logger channels carry this warning, and it applies to any use of them: 
 this MR is not independent evidence for validating this model (circularity; see the s11 validation section).
 
 - Hardpoint file format: `docs/hardpoint_format.md`; design and tolerance files: `docs/design_format.md`;
-  clearance envelope: `docs/clearance_format.md`; CAD link: `docs/cad_link.md`; load cases: `docs/loads_format.md`
+  clearance envelope: `docs/clearance_format.md`; CAD link: `docs/cad_link.md`; CAD picking: `docs/cad_pick.md`; load cases: `docs/loads_format.md`
 - API and status: `docs/build_notes_phase1a.md`, `docs/build_notes_phase1b.md`, `docs/build_notes_phase2.md`,
   `docs/build_notes_phase3.md`, `docs/build_notes_forces.md`, `docs/build_notes_vehicle.md`; channels:
   `docs/CHANNELS.md`
