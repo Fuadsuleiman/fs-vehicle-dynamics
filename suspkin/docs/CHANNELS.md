@@ -398,6 +398,7 @@ In a vehicle run a corner channel is emitted as `FL.<name>` (FR, RL, RR) and an 
 | `axle.spring_length_mm_L` | mm | body | length | spring/damper length (left wheel) | suspkin.topology.axle |
 | `axle.spring_mr_single_wheel_L` | - | - | + spring shortens when this wheel bumps | spring motion ratio, single-wheel bump (left wheel) | suspkin.topology.axle |
 | `axle.spring_mr_heave_L` | - | - | + spring shortens in heave | spring motion ratio in heave (left wheel) | suspkin.topology.axle |
+| `axle.steer_deg_L` | deg | body | + left turn (yaw sense, s04) | steered solid axle: steer angle from design (left wheel) | suspkin.topology.axle |
 | `axle.camber_deg_R` | deg | body | + top out (physical, both wheels) | camber (right wheel) | suspkin.topology.axle |
 | `axle.toe_deg_R` | deg | body | + toe-in (physical, both wheels) | toe (right wheel) | suspkin.topology.axle |
 | `axle.wc_x_mm_R` | mm | body | + forward | wheel-centre x (right wheel) | suspkin.topology.axle |
@@ -414,6 +415,7 @@ In a vehicle run a corner channel is emitted as `FL.<name>` (FR, RL, RR) and an 
 | `axle.spring_length_mm_R` | mm | body | length | spring/damper length (right wheel) | suspkin.topology.axle |
 | `axle.spring_mr_single_wheel_R` | - | - | + spring shortens when this wheel bumps | spring motion ratio, single-wheel bump (right wheel) | suspkin.topology.axle |
 | `axle.spring_mr_heave_R` | - | - | + spring shortens in heave | spring motion ratio in heave (right wheel) | suspkin.topology.axle |
+| `axle.steer_deg_R` | deg | body | + left turn (yaw sense, s04) | steered solid axle: steer angle from design (right wheel) | suspkin.topology.axle |
 | `axle.axle_roll_deg` | deg | body | + right-hand about +x (left side up) | axle roll relative to the body (Dixon R = Rz Rx Ry) | suspkin.topology.axle |
 | `axle.axle_steer_deg` | deg | body | + axle points left (yaw +z) | axle steer relative to the body | suspkin.topology.axle |
 | `axle.axle_pitch_deg` | deg | body | + right-hand about +y | axle pitch (wind-up) relative to the body | suspkin.topology.axle |
@@ -429,5 +431,8 @@ In a vehicle run a corner channel is emitted as `FL.<name>` (FR, RL, RR) and an 
 | `axle.beam_twist_deg` | deg | body | relative rotation of the halves about y | twist-beam twist | suspkin.topology.axle |
 | `axle.krc_y_mm` | mm | body | + left | twist beam: kinematic RC of the two swing-arm lines, y (s03) | suspkin.topology.axle |
 | `axle.krc_z_mm` | mm | body | + up | twist beam: kinematic RC height (s03) | suspkin.topology.axle |
+| `axle.steer_travel_mm` | mm | - | + along the drag-link axis | steered solid axle: drag-link chassis-end travel | suspkin.topology.axle |
+| `axle.ackermann_pct` | % | - | 100 = Ackermann, 0 = parallel, < 0 anti | steered solid axle: s04 % Ackermann | suspkin.topology.axle |
+| `axle.steer_axis_track_mm` | mm | body | length | steered solid axle: distance between the kingpin ground intercepts | suspkin.topology.axle |
 
-401 channels.
+406 channels.

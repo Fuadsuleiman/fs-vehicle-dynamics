@@ -2,6 +2,23 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
+## Unreleased (2026-11-10): parity 3, the five parity-2 gaps closed
+
+- **Tolerance stack-up on axle files** (`tolerance.axle_stack_up`, `axle_monte_carlo`, `run_axle_tolerance`; the
+  `tolerance` command and `run_tolerance` dispatch on an axle file): worst case, RSS, Monte Carlo, shares and the
+  allocation of the corner machinery; S by central differences of re-built axles (D64).
+- **Steered solid axle** (`topology.steering` on a solid axle, kinematics only, D63): kingpins, knuckles, track rod,
+  drag link on a slider; new axle channels `steer_deg_L/R`, `steer_travel_mm`, `steer_axis_track_mm`,
+  `ackermann_pct` (s04). The axle's wheel carrier is its knuckle on a steered axle (`topology.axle.wheel_body`).
+- **Axle clearance in the setup checker** (`axle.clearance`): tube, locators, track rod / drag link and the rims
+  from the axle file's wheel spec; without a wheel spec a named "rims not checked" warning (never a silent rim).
+- **Ball joints in the generic compliance assembly** (D61): rigid by default, a finite stiffness from the compliance
+  file's `ball_joints` (`CompliantSpec.generic_ball_joint`). **[output definition]** a compliance file that gives
+  `ball_joints` now also makes the arm ball joints of MacPherson and multilink corners elastic.
+- **Pitch centre of a car with an axle end** (D62): `pitch_centre_{left,right}_{x,z}_mm` from the axle's heave
+  side-view line through its SVIC.
+- The double wishbone is unchanged (golden files untouched).
+
 ## Unreleased (2026-11-10): parity 2, review fixes, axle ends in the vehicle, compliance everywhere
 
 - **Review parity fixes** (`docs/review_parity.md`, `docs/build_notes_parity2.md`, `tests/unit/test_review_parity.py`):

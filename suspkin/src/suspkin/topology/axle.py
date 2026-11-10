@@ -11,6 +11,16 @@ rigid axles; Dixon §13 rigid axles, TC-DIX-11; Gillespie's solid-axle roll-cent
   the chassis centre plane, s06: "use a point-on-line or point-on-plane constraint instead" of a very long link); the
   leaf's wind-up stiffness as a held third driver (axle pitch), since wind-up is a compliant freedom.
 
+**Steered solid axle** (``topology.steering`` on a solid axle; kinematics only): each wheel on a knuckle (stub axle)
+turning about its kingpin KL_s → KU_s, two axle-fixed points (a revolute: WC_s by two distances to KL_s and KU_s, the
+other knuckle points by Form B on (KL_s, KU_s, WC_s)); a track rod (tie rod) between the knuckle arms TA_L, TA_R (one
+distance); the steer input is the drag link from a chassis point DL that slides along ``axis`` by the steer travel
+``steer`` (mm, a mixed coordinate on a prismatic row, like the corner rack, s06) to a knuckle arm point. Grübler: two
+knuckles (revolute), track rod and drag link (two spherical ends, one idle spin each), the slider (prismatic): one
+more freedom, ``steer``. Steer angles are yaw sense (s04: left turn +, δ_L = −Δtoe_L, δ_R = +Δtoe_R); Ackermann %
+by the s04 rule (ideal outer angle from the actual inner angle by the cot law) with T the distance between the
+steer-axis ground intercepts and L the file's ``vehicle.wheelbase_mm``.
+
 ``twist_beam``: two trailing arms (left and right halves) on chassis bushes BL, BR, joined at the beam's shear centre
 S, which they share (spherical); the beam twists about its own lateral axis, so the relative rotation of the halves
 about x is blocked by one cross-product row (the second, about z, is redundant for a symmetric beam and is left out,
@@ -111,6 +121,13 @@ def _need(top: Mapping[str, Any], pts: Mapping[str, Any], issues: list[Issue], b
     for i, s in enumerate(top.get("springs") or []):
         if isinstance(s, Mapping):
             names += [(s.get("axle"), f"spring {i} axle end"), (s.get("chassis"), f"spring {i} chassis end")]
+    st = top.get("steering")
+    if isinstance(st, Mapping):
+        kp = st.get("kingpins") or {"L": ["KL_L", "KU_L"], "R": ["KL_R", "KU_R"]}
+        names += [(n, f"steering kingpin {s}") for s in ("L", "R") for n in (kp.get(s) or [])]
+        names += [(n, "steering arm") for n in st.get("arms") or ("TA_L", "TA_R")]
+        dl = st.get("drag_link") or {}
+        names += [(dl.get("chassis"), "drag link chassis end"), (dl.get("arm"), "drag link arm end")]
     if top.get("suspension") == "twist_beam":
         names += [(top.get("bush_left", "B_L"), "left bush"), (top.get("bush_right", "B_R"), "right bush"),
                   (top.get("shear_centre", "S"), "shear centre")]
@@ -150,11 +167,51 @@ def _parse_topology(top: Any, issues: list[Issue]) -> dict[str, Any] | None:
                                                            f"needed ({what}); {'add' if n < need else 'remove'} "
                                                            f"{abs(need - n)}"))
             return None
+    if t.get("steering") is not None and _check_steering(t, issues) is None:
+        return None
     for i, s in enumerate(t.get("springs") or []):
         if not isinstance(s, Mapping) or "axle" not in s or "chassis" not in s:
             issues.append(Issue(Status.INPUT_OUT_OF_RANGE, f"spring {i} needs axle and chassis points"))
             return None
     return t
+
+
+def _check_steering(t: dict[str, Any], issues: list[Issue]) -> dict[str, Any] | None:
+    """Validate and normalise ``topology.steering`` of a steered solid axle (module docstring); None on an error."""
+    st = t.get("steering")
+    bad = None
+    if t.get("suspension") != "solid_axle":
+        bad = "steering: only a solid axle can be steered (a twist beam is not)"
+    elif not isinstance(st, Mapping):
+        bad = "steering must be a mapping {kingpins, arms, drag_link}"
+    else:
+        kp = st.get("kingpins") or {"L": ["KL_L", "KU_L"], "R": ["KL_R", "KU_R"]}
+        arms = list(st.get("arms") or ("TA_L", "TA_R"))
+        dl = st.get("drag_link")
+        if not (isinstance(kp, Mapping) and all(isinstance(kp.get(s), (list, tuple)) and len(kp[s]) == 2
+                                                for s in ("L", "R"))):
+            bad = "steering.kingpins must be {L: [lower, upper], R: [lower, upper]} (axle-fixed kingpin points)"
+        elif len(arms) != 2:
+            bad = "steering.arms must name the two track-rod ends [left knuckle, right knuckle]"
+        elif not (isinstance(dl, Mapping) and "chassis" in dl and "arm" in dl and "axis" in dl):
+            bad = ("steering.drag_link must be {chassis, arm, axis}: the chassis end slides along axis by the steer "
+                   "travel (the steer input)")
+        elif not str(dl["arm"]).endswith(("_L", "_R")):
+            bad = "steering.drag_link.arm must be a knuckle point named *_L or *_R (the side it steers)"
+        else:
+            try:
+                ax = np.asarray(dl["axis"], float)
+                if ax.shape != (3,) or not np.linalg.norm(ax) > 0:
+                    raise ValueError
+            except (TypeError, ValueError):
+                bad = "steering.drag_link.axis must be a non-zero 3-vector"
+    if bad:
+        issues.append(Issue(Status.INPUT_OUT_OF_RANGE, bad))
+        return None
+    t["steering"] = {"kingpins": {s: [str(x) for x in kp[s]] for s in ("L", "R")}, "arms": [str(a) for a in arms],
+                     "drag_link": {"chassis": str(dl["chassis"]), "arm": str(dl["arm"]),
+                                   "axis": [float(x) for x in dl["axis"]]}}
+    return t["steering"]
 
 
 def _constraint_count(t: Mapping[str, Any]) -> int:
@@ -319,11 +376,15 @@ class AxleModel:
     def topology_name(self) -> str:
         return self.hardpoints.suspension
 
-    def travel(self, heave_mm: float = 0.0, roll_deg: float = 0.0, windup_mm: float = 0.0) -> dict[str, float]:
-        """Driver travel for a heave (mm, + up) and body roll (deg, + right side down)."""
+    def travel(self, heave_mm: float = 0.0, roll_deg: float = 0.0, windup_mm: float = 0.0,
+               steer_mm: float = 0.0) -> dict[str, float]:
+        """Driver travel for a heave (mm, + up), body roll (deg, + right side down) and, on a steered axle, the
+        drag-link chassis end's travel along its axis (mm)."""
         t = {"heave": float(heave_mm), "roll": -self.track_wc * math.sin(math.radians(roll_deg))}
         if "windup" in self.drivers:
             t["windup"] = float(windup_mm)
+        if "steer" in self.drivers:
+            t["steer"] = float(steer_mm)
         return t
 
     def params(self, **travel: float) -> dict[str, float]:
@@ -488,6 +549,18 @@ def _build_solid(ah: AxleHardpoints, P: dict[str, Arr]) -> AxleModel:
         top = dict(top, springs=list(top.get("springs") or []) + leaf_springs)
     for s in top.get("springs") or []:
         axle_pts.append(s["axle"])
+    steer = top.get("steering")
+    knuckles: dict[str, list[str]] = {}
+    if steer:                                        # steered solid axle (module docstring)
+        dl = steer["drag_link"]
+        for s, ta in zip(("L", "R"), steer["arms"]):
+            kl, ku = steer["kingpins"][s]
+            knuckles[s] = [f"WC_{s}", kl, ku, f"SP_{s}", f"CP_{s}", ta]
+            if dl["arm"].endswith(f"_{s}") and dl["arm"] not in knuckles[s]:
+                knuckles[s].append(dl["arm"])
+            axle_pts += [kl, ku]
+        kn_only = {k for v in knuckles.values() for k in v} - {k for s in ("L", "R") for k in steer["kingpins"][s]}
+        axle_pts = [k for k in axle_pts if k not in kn_only]
     axle_pts = list(dict.fromkeys(axle_pts))
     b3, cn = best_basis(P, axle_pts)
     basis["axle"] = cn
@@ -499,6 +572,34 @@ def _build_solid(ah: AxleHardpoints, P: dict[str, Arr]) -> AxleModel:
             body.append(row)
             basis[f"axle:{k}"] = c
     moving = axle_pts + crank
+    if steer:
+        from suspkin.solver.constraints import RackPrismatic, ScalarDriver
+        for s, pts in knuckles.items():
+            wc, kl, ku = pts[0], pts[1], pts[2]
+            cons += [distance(wc, kl, P, params, f"knuckle {s} kingpin"), distance(wc, ku, P, params, f"knuckle {s} "
+                                                                                                    "kingpin")]
+            for k in pts[3:]:
+                row, c = form_b(k, (kl, ku, wc), P, f"{k} on knuckle {s} (Form B)")
+                cons.append(row)
+                basis[f"knuckle_{s}:{k}"] = c
+            moving += [wc] + list(pts[3:])
+        ta_l, ta_r = steer["arms"]
+        cons.append(distance(ta_l, ta_r, P, params, "track rod"))
+        dl = steer["drag_link"]
+        dc = dl["chassis"]
+        moving.append(dc)
+        scalars.append("steer")
+        cons += [RackPrismatic(dc, P[dc].copy(), np.asarray(dl["axis"], float), "steer",
+                               label="drag link chassis end (prismatic)"),
+                 distance(dc, dl["arm"], P, params, "drag link"),
+                 ScalarDriver("steer", "drv:steer", label="driver steer (drag-link travel)")]
+        params["drv:steer"] = 0.0
+        n_bodies += 5
+        bodies_j["revolute"] += 2
+        bodies_j["spherical"] += 4
+        bodies_j["prismatic"] = 1
+        idle += 2
+    moving = list(dict.fromkeys(moving))
     spr, springs = _springs(top, P, fixed, moving, scalars)
     extra: list[Constraint] = []
     if leaves:
@@ -507,10 +608,14 @@ def _build_solid(ah: AxleHardpoints, P: dict[str, Arr]) -> AxleModel:
     if leaves:
         design["windup"] = float(P["PN"][2] - P["AC"][2])
         params["drv:windup"] = design["windup"]
+    if steer:
+        design["steer"] = 0.0
     cons = body + cons + spr + drv
     sig = [(b3[0], b3[1], b3[2], "WC_L")]
     system = ConstraintSystem(moving, scalars, fixed, cons, params, sig, upright_keys=tuple(axle_pts))
     vals: dict[str, Any] = {k: P[k] for k in moving}
+    if steer:
+        vals["steer"] = 0.0
     for name, sc in springs.items():
         s = next(x for x in top["springs"] if str(x.get("name", "")) == name or f"s_{x.get('name')}" == sc) \
             if any("name" in x for x in top["springs"]) else top["springs"][list(springs).index(name)]
@@ -518,12 +623,15 @@ def _build_solid(ah: AxleHardpoints, P: dict[str, Arr]) -> AxleModel:
     q0 = system.pack(vals)
     g = GrublerCount(n_bodies, {k: v for k, v in bodies_j.items() if v}, idle,
                      "axle body + locator links (one idle spin each); leaf wind-up held by a driver")
-    drivers = ("heave", "roll") + (("windup",) if leaves else ())
+    drivers = ("heave", "roll") + (("windup",) if leaves else ()) + (("steer",) if steer else ())
     from suspkin.topology.stiffness import leaf_rate
     rates = {f"leaf_{lc.get('side', lc['seat'])}": leaf_rate(lc["rate"]) for lc in leaves if lc.get("rate") is not None}
     return AxleModel(ah, system, q0, dict(params), drivers, design, ah.loaded_radius,
-                     float(np.linalg.norm(P["WC_L"] - P["WC_R"])), {"axle": tuple(axle_pts)}, springs, g, basis,
+                     float(np.linalg.norm(P["WC_L"] - P["WC_R"])),
+                     {"axle": tuple(axle_pts), **{f"knuckle_{s}": tuple(v) for s, v in knuckles.items()}}, springs, g,
+                     basis,
                      {"basis": b3, "locators": [lc["type"] for lc in top["locators"]], "spring_models": rates,
+                      "steering": steer,
                       "spring_points": {str(x.get("name")): (x["axle"], x["chassis"]) for x in top.get("springs") or []}})
 
 
@@ -597,10 +705,10 @@ class AxlePose:
 
 
 def solve_axle(model: AxleModel, q_start: ArrayLike | None = None, heave_mm: float = 0.0, roll_deg: float = 0.0,
-               windup_mm: float = 0.0) -> AxlePose:
-    """Solve the axle at a heave (mm) and body roll (deg): Newton from ``q_start`` (default design), Algorithm C from
+               windup_mm: float = 0.0, steer_mm: float = 0.0) -> AxlePose:
+    """Solve the axle at a heave (mm), body roll (deg) and, on a steered axle, steer travel (mm): Newton from ``q_start`` (default design), Algorithm C from
     design on failure (s06); residual check (s12); exact derivatives per driver (s07). Never raises."""
-    trav = model.travel(heave_mm, roll_deg, windup_mm)
+    trav = model.travel(heave_mm, roll_deg, windup_mm, steer_mm)
     p = model.params(**trav)
     S = model.system
     q0 = model.q0 if q_start is None else np.asarray(q_start, float)
@@ -634,13 +742,21 @@ AXLE_UNITS: dict[str, str] = {
         ("half_track_change_mm", "mm"), ("wheel_recession_mm", "mm"), ("bump_camber_deg_per_m", "deg/m"),
         ("bump_steer_deg_per_m", "deg/m"), ("svic_x_mm", "mm"), ("svic_z_mm", "mm"), ("anti_driving_pct", "%"),
         ("anti_braking_pct", "%"), ("spring_length_mm", "mm"), ("spring_mr_single_wheel", "-"),
-        ("spring_mr_heave", "-"))},
+        ("spring_mr_heave", "-"), ("steer_deg", "deg"))},
     "axle_roll_deg": "deg", "axle_steer_deg": "deg", "axle_pitch_deg": "deg", "axle_sway_mm": "mm",
     "axle_surge_mm": "mm", "roll_centre_y_mm": "mm", "roll_centre_z_mm": "mm", "roll_axis_inclination_deg": "deg",
     "roll_scrub_height_mm": "mm", "roll_steer_deg_per_deg": "deg/deg", "roll_camber_deg_per_deg": "deg/deg",
     "track_change_mm": "mm",
     "beam_twist_deg": "deg", "krc_y_mm": "mm", "krc_z_mm": "mm",
+    "steer_travel_mm": "mm", "ackermann_pct": "%", "steer_axis_track_mm": "mm",
 }
+
+
+def wheel_body(model: AxleModel, side: str) -> tuple[str, ...]:
+    """The rigid body that carries wheel ``side`` ('L' or 'R'): its knuckle on a steered axle, else the axle body
+    (solid axle) or the twist-beam half."""
+    b = model.bodies
+    return b.get(f"knuckle_{side}", b.get("axle", b.get("left" if side == "L" else "right")))
 
 
 def _rotation_from(model: AxleModel, q: Arr, body: Sequence[str]) -> Arr:
@@ -700,7 +816,7 @@ def axle_outputs(pose: AxlePose, anti: Any = None) -> dict[str, float]:
     Vh, Vr = S.velocity_state(pose.qd["heave"]), S.velocity_state(pose.qd["roll"])
     T = m.track_wc
     bodies = m.bodies
-    sides = {"L": bodies.get("axle", bodies.get("left")), "R": bodies.get("axle", bodies.get("right"))}
+    sides = {"L": wheel_body(m, "L"), "R": wheel_body(m, "R")}
     tw_r = {}
     for side, body in sides.items():
         a, cam, toe, C, C0, P, P0 = _side_wheel(X, X0, None, side, m.loaded_radius)
@@ -742,6 +858,8 @@ def axle_outputs(pose: AxlePose, anti: Any = None) -> dict[str, float]:
         out[f"spring_mr_single_wheel_{side}"] = -(0.5 * dh + sgn * dr) / z1
         out[f"spring_mr_heave_{side}"] = -dh / float(Vh.pt(f"WC_{side}")[2])
     out["track_change_mm"] = out["half_track_change_mm_L"] + out["half_track_change_mm_R"]
+    if "steer" in m.drivers:
+        _steer_outputs(m, X, X0, pose, out)
     if "axle" in bodies:
         R = _rotation_from(m, pose.q, bodies["axle"])
         out["axle_roll_deg"] = math.degrees(math.asin(max(-1.0, min(1.0, R[2, 1]))))
@@ -785,6 +903,31 @@ def axle_outputs(pose: AxlePose, anti: Any = None) -> dict[str, float]:
     adot = np.cross(tw_r["L"][1].omega, a)
     out["roll_camber_deg_per_deg"] = -float(adot[2]) / math.cos(out["camber_deg_L"] / DEG) / i_r
     return out
+
+
+def _steer_outputs(m: AxleModel, X: Any, X0: Any, pose: AxlePose, out: dict[str, float]) -> None:
+    """Steered axle (s04): yaw-sense steer angles from design (δ_L = −Δtoe_L, δ_R = +Δtoe_R, left turn +), the
+    distance T between the two kingpin-axis ground intercepts (ground: the design contact-point heights), and the s04
+    %Ackermann with L = the file's ``vehicle.wheelbase_mm`` (NaN without it, or below 1° inner angle)."""
+    from suspkin.outputs.steering import ackermann_percent
+    toe0 = {s: _side_wheel(X0, X0, None, s, m.loaded_radius)[2] for s in ("L", "R")}
+    d = {"L": -(math.radians(out["toe_deg_L"]) - toe0["L"]), "R": math.radians(out["toe_deg_R"]) - toe0["R"]}
+    out["steer_deg_L"], out["steer_deg_R"] = d["L"] * DEG, d["R"] * DEG
+    out["steer_travel_mm"] = float(pose.q[m.system.index("steer")])
+    st = m.notes["steering"]
+    gi = []
+    for s in ("L", "R"):
+        kl, ku = (np.asarray(X.pt(k), float) for k in st["kingpins"][s])
+        zg = float(X0.pt(f"CP_{s}")[2])
+        e = ku - kl
+        gi.append(kl + (zg - kl[2]) / e[2] * e if abs(e[2]) > 1e-12 else np.full(3, np.nan))
+    T = float(np.linalg.norm(gi[0][:2] - gi[1][:2]))
+    out["steer_axis_track_mm"] = T
+    try:
+        Lw = float((m.hardpoints.vehicle or {}).get("wheelbase_mm", math.nan))
+    except (TypeError, ValueError):
+        Lw = math.nan
+    out["ackermann_pct"] = ackermann_percent(d["L"], d["R"], T, Lw) if math.isfinite(Lw) else math.nan
 
 
 def axle_sweep(model: AxleModel, heave: Sequence[float] | None = (-30.0, 30.0, 10.0),
@@ -874,8 +1017,7 @@ def axle_link_loads(model: AxleModel, q: ArrayLike, force_left: ArrayLike, force
     for side, f, mo in (("L", force_left, moment_left), ("R", force_right, moment_right)):
         a, *_ = _side_wheel(X, X, None, side, model.loaded_radius)
         P, _, _ = contact_point_disc(X.pt(f"WC_{side}"), a, model.loaded_radius)
-        body = model.bodies.get("axle", model.bodies.get("left" if side == "L" else "right"))
-        carrier = [k for k in body if k in S.points]
+        carrier = [k for k in wheel_body(model, side) if k in S.points]
         Q += generalised_force(L, q, f, P, carrier, mo)
         scale += float(np.linalg.norm(f))
     out = solve_loads(L, q, pl, Q, scale)
@@ -886,4 +1028,4 @@ def axle_link_loads(model: AxleModel, q: ArrayLike, force_left: ArrayLike, force
 
 
 __all__ = ["AxleError", "AxleHardpoints", "AxleModel", "AxlePose", "AXLE_UNITS", "SCHEMA", "axle_from_dict",
-           "load_axle", "build_axle", "solve_axle", "axle_outputs", "axle_sweep", "axle_link_loads"]
+           "load_axle", "build_axle", "solve_axle", "axle_outputs", "axle_sweep", "axle_link_loads", "wheel_body"]

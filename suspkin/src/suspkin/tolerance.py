@@ -109,21 +109,30 @@ def _tol_value(v: Any, classes: Mapping[str, float], where: str) -> float:
 
 def tolerance_spec(doc: Mapping[str, Any], hp: CornerHardpoints, drivers: Sequence[str]) -> ToleranceSpec:
     """Build a ``ToleranceSpec`` from a parsed ``suspkin.tolerance/1`` mapping (see module doc)."""
+    return _spec_from(doc, list(hp.points), lambda ref: _point_key(hp, ref), OUTPUTS, DEFAULT_OUTPUTS,
+                      DEFAULT_EXCLUDE, drivers, {"wheel_centre_z": [-25.0, 0.0, 25.0]})
+
+
+def _spec_from(doc: Mapping[str, Any], points: Sequence[str], key_of: Any, known: Mapping[str, Any],
+               default_outputs: Sequence[str], default_exclude: Sequence[str], drivers: Sequence[str],
+               default_travel: Any) -> ToleranceSpec:
+    """The ``suspkin.tolerance/1`` parser shared by corner and axle files (``points`` the toleranced point names,
+    ``key_of`` a reference → point name, ``known`` the output names)."""
     if not isinstance(doc, Mapping) or doc.get("schema") != SCHEMA:
         raise DesignInputError(f"tolerance file: schema must be '{SCHEMA}'")
     classes = {str(k): _tol_value(v, {}, f"classes.{k}") for k, v in (doc.get("classes") or {}).items()}
     default = _tol_value(doc.get("default", 1.0), classes, "default")
-    exclude = {_point_key(hp, str(p)) for p in doc.get("exclude", [])} | set(DEFAULT_EXCLUDE)
+    exclude = {key_of(str(p)) for p in doc.get("exclude", [])} | set(default_exclude)
     per: dict[str, Any] = {}
     pclass: dict[str, str] = {}
     for ref, v in (doc.get("points") or {}).items():
-        key = _point_key(hp, str(ref))
+        key = key_of(str(ref))
         per[key] = v
         if isinstance(v, str):
             pclass[key] = v
     coords: list[Coord] = []
     t: list[float] = []
-    for key in hp.points:
+    for key in points:
         if key in exclude:
             continue
         v = per.get(key, default)
@@ -134,14 +143,14 @@ def tolerance_spec(doc: Mapping[str, Any], hp: CornerHardpoints, drivers: Sequen
                 ti = _tol_value(v, classes, f"points.{key}")
             coords.append((key, i))
             t.append(ti)
-    outs = list(doc.get("outputs") or DEFAULT_OUTPUTS)
+    outs = list(doc.get("outputs") or default_outputs)
     for o in outs:
-        if o not in OUTPUTS:
-            raise DesignInputError(f"outputs: unknown output '{o}' (known: {sorted(OUTPUTS)})")
-    travel = _travel_grid(doc.get("travel", {"wheel_centre_z": [-25.0, 0.0, 25.0]}), drivers, "travel")
+        if o not in known:
+            raise DesignInputError(f"outputs: unknown output '{o}' (known: {sorted(known)})")
+    travel = _travel_grid(doc.get("travel", default_travel), drivers, "travel")
     allowed = []
     for n, e in enumerate(doc.get("allowed") or []):
-        if e.get("output") not in OUTPUTS:
+        if e.get("output") not in known:
             raise DesignInputError(f"allowed[{n}]: unknown output {e.get('output')!r}")
         band = float(e["band"])
         if not band > 0:
@@ -435,9 +444,12 @@ def report_markdown(stack: StackUp, mc: MonteCarlo | None = None, alloc: Allocat
     """Markdown report: assumptions, interval stack-up per output and travel, Monte Carlo check, ranked
     contributors, and the tolerance allocation."""
     spec, hp = stack.spec, stack.hp
-    sid = {p: sheet_id(hp, p) for p in spec.points}
+    corner = hasattr(hp, "corner_id")
+    units = OUTPUT_UNITS if corner else getattr(stack, "units", {})
+    sid = {p: sheet_id(hp, p) if corner else "" for p in spec.points}
+    what = f"Corner {hp.corner_id}" if corner else f"{getattr(hp, 'axle', '')} axle ({hp.suspension})"
     L = [f"# Tolerance stack-up{': ' + title if title else ''}", "",
-         f"Corner {hp.corner_id}; {len(spec.coords)} toleranced coordinates on {len(spec.points)} points; "
+         f"{what}; {len(spec.coords)} toleranced coordinates on {len(spec.points)} points; "
          f"design parameter set (s07); tolerances treated as intervals (s11).", ""]
     if spec.assumptions:
         L += ["Assumptions (replace with the team's values):", ""] + [f"- {a}" for a in spec.assumptions] + [""]
@@ -460,7 +472,7 @@ def report_markdown(stack: StackUp, mc: MonteCarlo | None = None, alloc: Allocat
     lo, hi = mc.observed_range if mc is not None else (None, None)
     for i, o in enumerate(spec.outputs):
         for j, k in enumerate(spec.travel):
-            row = (f"| {o} ({OUTPUT_UNITS.get(o, '')}) | {travel_label(k)} | {_g(stack.nominal[i, j], 6)} | "
+            row = (f"| {o} ({units.get(o, '')}) | {travel_label(k)} | {_g(stack.nominal[i, j], 6)} | "
                    f"{_g(stack.worst_case[i, j])} | {_g(stack.rss[i, j])} |")
             if mc is not None:
                 row += (f" [{_g(lo[i, j])}, {_g(hi[i, j])}] | {_g(mc.sample_std[i, j])} / {_g(mc.linear_std[i, j])}"
@@ -496,11 +508,12 @@ def report_markdown(stack: StackUp, mc: MonteCarlo | None = None, alloc: Allocat
 def stack_csv_rows(stack: StackUp) -> list[dict[str, Any]]:
     """Long table: one row per output, travel point and coordinate (sensitivity, tolerance, contribution)."""
     spec = stack.spec
+    units = getattr(stack, "units", None) or OUTPUT_UNITS
     rows = []
     for i, o in enumerate(spec.outputs):
         for j, k in enumerate(spec.travel):
             for c, (lab, t) in enumerate(zip(spec.labels, spec.t)):
-                rows.append({"output": o, "unit": OUTPUT_UNITS.get(o, ""), "travel": travel_label(k),
+                rows.append({"output": o, "unit": units.get(o, ""), "travel": travel_label(k),
                              "coordinate": lab, "tolerance_mm": t, "sensitivity_per_mm": stack.S[i, j, c],
                              "contribution": abs(stack.S[i, j, c]) * t, "nominal": stack.nominal[i, j],
                              "worst_case": stack.worst_case[i, j], "rss": stack.rss[i, j]})
@@ -509,7 +522,10 @@ def stack_csv_rows(stack: StackUp) -> list[dict[str, Any]]:
 
 def run_tolerance(corner_file: str | Path, tol_file: str | Path, corner: str | None = None,
                   mc: int | None = None) -> tuple[StackUp, MonteCarlo | None, Allocation | None]:
-    """Load, stack up, Monte Carlo (``mc`` samples; 0 to skip; default from the file) and allocate."""
+    """Load, stack up, Monte Carlo (``mc`` samples; 0 to skip; default from the file) and allocate. An axle file
+    (``suspkin.axle/1``) runs ``run_axle_tolerance``."""
+    if _is_axle_file(corner_file):
+        return run_axle_tolerance(corner_file, tol_file, mc)
     hf = load_hardpoints(corner_file)
     cid = corner or next((c for c, h in hf.corners.items() if h.side == "left" and not h.mirrored),
                          next(iter(hf.corners)))
@@ -519,5 +535,178 @@ def run_tolerance(corner_file: str | Path, tol_file: str | Path, corner: str | N
     st = stack_up(hp, spec, model.drivers)
     n = spec.mc_n if mc is None else mc
     m = monte_carlo(st, n) if n > 0 else None
+    a = allocate(st) if spec.allowed else None
+    return st, m, a
+
+
+# ------------------------------------------------------------------------------------------------ axle files
+#: Points of an axle file never toleranced by default (SP and CP follow WC on each side).
+AXLE_DEFAULT_EXCLUDE = ("SP_L", "SP_R", "CP_L", "CP_R")
+AXLE_CARRY: dict[str, tuple[str, ...]] = {"WC_L": ("SP_L", "CP_L"), "WC_R": ("SP_R", "CP_R")}
+#: Finite-difference step (mm) of the axle sensitivities.
+AXLE_FD_STEP = 1e-2
+
+
+def _is_axle_file(path: str | Path) -> bool:
+    try:
+        doc = yaml.safe_load(Path(path).read_text())
+    except (OSError, yaml.YAMLError):
+        return False
+    return isinstance(doc, Mapping) and doc.get("schema") == "suspkin.axle/1"
+
+
+def _axle_default_outputs(ah: Any) -> list[str]:
+    rc = "roll_centre_z_mm" if ah.suspension == "solid_axle" else "krc_z_mm"
+    outs = ["toe_deg_L", "camber_deg_L", "bump_steer_deg_per_m_L", "half_track_change_mm_L", rc,
+            "roll_steer_deg_per_deg"]
+    if (ah.topology or {}).get("steering"):
+        outs.append("steer_deg_R")
+    return outs
+
+
+def axle_tolerance_spec(doc: Mapping[str, Any], ah: Any, drivers: Sequence[str]) -> ToleranceSpec:
+    """A ``ToleranceSpec`` for an axle file (``topology.axle.AxleHardpoints``) from a ``suspkin.tolerance/1`` mapping:
+    the same keys as for a corner (``default``, ``classes``, ``points``, ``exclude``, ``outputs``, ``travel``,
+    ``allowed``, ``monte_carlo``, ``allocation``); points by the axle file's names (reference frame, mm); outputs any
+    ``AXLE_UNITS`` channel; travel axes the axle's drivers: ``heave`` (mm), ``roll`` (deg, s01 + right side down),
+    ``steer`` (mm, a steered axle), ``windup`` (mm, leaf axles). Default travel heave −25, 0, 25 mm at zero roll."""
+    from suspkin.topology.axle import AXLE_UNITS
+
+    def key_of(ref: str) -> str:
+        if ref not in ah.points:
+            raise DesignInputError(f"point '{ref}' is not in the axle file (points: {sorted(ah.points)})")
+        return ref
+    return _spec_from(doc, list(ah.points), key_of, AXLE_UNITS, _axle_default_outputs(ah), AXLE_DEFAULT_EXCLUDE,
+                      drivers, {"heave": [-25.0, 0.0, 25.0]})
+
+
+def load_axle_tolerances(path: str | Path, ah: Any, drivers: Sequence[str]) -> ToleranceSpec:
+    """Read a tolerance YAML file for an axle."""
+    try:
+        doc = yaml.safe_load(Path(path).read_text())
+    except (OSError, yaml.YAMLError) as exc:
+        raise DesignInputError(f"{path}: cannot read the tolerance file: {exc}") from exc
+    return axle_tolerance_spec(doc, ah, drivers)
+
+
+def _axle_with(ah: Any, deltas: Mapping[Coord, float]) -> Any:
+    """A copy of the axle with each coordinate moved (mm, reference frame); SP and CP move with their WC."""
+    from dataclasses import replace
+    pts = {k: np.array(v, dtype=float) for k, v in ah.points.items()}
+    for (key, axis), dv in deltas.items():
+        for k in (key,) + AXLE_CARRY.get(key, ()):
+            if k in pts:
+                pts[k][axis] += dv
+    return replace(ah, points=pts)
+
+
+def _axle_kw(key: TravelKey) -> dict[str, float]:
+    d = dict(key)
+    return {"heave_mm": float(d.get("heave", 0.0)), "roll_deg": float(d.get("roll", 0.0)),
+            **({"windup_mm": float(d["windup"])} if "windup" in d else {}),
+            **({"steer_mm": float(d["steer"])} if "steer" in d else {})}
+
+
+def _axle_outputs_at(ah: Any, keys: Sequence[TravelKey], outputs: Sequence[str], warm: Mapping[TravelKey, Arr] | None
+                     = None) -> tuple[Arr | None, list[Status], dict[TravelKey, Arr]]:
+    """Outputs (outputs × travel) of an axle at its travel points; None if the axle does not build or any point fails
+    (the statuses say which)."""
+    from suspkin.topology.axle import AxleError, axle_outputs, build_axle, solve_axle
+    try:
+        model = build_axle(ah)
+    except AxleError:
+        return None, [Status.COLLINEAR_POINTS] * len(keys), {}
+    Y = np.full((len(outputs), len(keys)), np.nan)
+    st, qs = [], {}
+    with np.errstate(all="ignore"):
+        for j, k in enumerate(keys):
+            q0 = None if warm is None or k not in warm else warm[k]
+            pose = solve_axle(model, q0, **_axle_kw(k))
+            st.append(pose.status)
+            if pose.ok:
+                o = axle_outputs(pose)
+                Y[:, j] = [o[n] for n in outputs]
+                qs[k] = pose.q
+    return (Y if all(s is Status.OK for s in st) else None), st, qs
+
+
+@dataclass
+class AxleStackUp(StackUp):
+    """``StackUp`` of an axle file (``hp`` is the ``AxleHardpoints``); ``units`` the outputs' units (``AXLE_UNITS``).
+    S = dy/db by central differences of the re-built, re-solved axle (step ``AXLE_FD_STEP`` mm): the s07 design set
+    (a moved point at design; the locators take the lengths it implies)."""
+
+    units: dict[str, str] = field(default_factory=dict)
+    warm: dict[TravelKey, Arr] = field(default_factory=dict)
+
+
+def axle_stack_up(ah: Any, spec: ToleranceSpec, h: float = AXLE_FD_STEP) -> AxleStackUp:
+    """Nominal outputs and sensitivities of an axle at every travel point (never raises on a solve failure: the
+    failed travel points carry their status and NaN; a coordinate whose perturbed axle fails gives NaN in S)."""
+    from suspkin.topology.axle import AXLE_UNITS, build_axle
+    model = build_axle(ah)
+    keys, outs = spec.travel, spec.outputs
+    nominal = np.full((len(outs), len(keys)), np.nan)
+    status: list[Status] = []
+    warm: dict[TravelKey, Arr] = {}
+    for j, k in enumerate(keys):
+        Y, st, qs = _axle_outputs_at(ah, [k], outs)
+        status += st
+        if Y is not None:
+            nominal[:, j] = Y[:, 0]
+            warm.update(qs)
+    S = np.full((len(outs), len(keys), len(spec.coords)), np.nan)
+    ok = [j for j, k in enumerate(keys) if k in warm]
+    ko = [keys[j] for j in ok]
+    for c, co in enumerate(spec.coords):
+        yp, _, _ = _axle_outputs_at(_axle_with(ah, {co: h}), ko, outs, warm)
+        ym, _, _ = _axle_outputs_at(_axle_with(ah, {co: -h}), ko, outs, warm)
+        if yp is not None and ym is not None:
+            S[:, ok, c] = (yp - ym) / (2.0 * h)
+    return AxleStackUp(ah, spec, tuple(model.drivers), nominal, S, status, [math.nan] * len(keys),
+                       units=dict(AXLE_UNITS), warm=warm)
+
+
+def axle_monte_carlo(stack: AxleStackUp, n: int | None = None, seed: int | None = None) -> MonteCarlo:
+    """s07 Monte Carlo check of an axle stack-up (as ``monte_carlo``): ``n`` box samples solved exactly (warm-started
+    from nominal), and the two worst-case vertices per output and travel point. Failed assemblies are counted."""
+    spec = stack.spec
+    n = spec.mc_n if n is None else int(n)
+    rng = np.random.default_rng(spec.mc_seed if seed is None else seed)
+    keys, outs = spec.travel, spec.outputs
+    vals = np.full((n,) + stack.nominal.shape, np.nan)
+    lin = np.full_like(vals, np.nan)
+    failed = 0
+    for s in range(n):
+        db = rng.uniform(-1.0, 1.0, len(spec.t)) * spec.t
+        Y, _, _ = _axle_outputs_at(_axle_with(stack.hp, dict(zip(spec.coords, db))), keys, outs, stack.warm)
+        lin[s] = stack.nominal + stack.S @ db
+        if Y is None:
+            failed += 1
+            continue
+        vals[s] = Y
+    vhi, vlo = np.full_like(stack.nominal, np.nan), np.full_like(stack.nominal, np.nan)
+    for i in range(len(outs)):
+        for j, k in enumerate(keys):
+            if not np.all(np.isfinite(stack.S[i, j])):
+                continue
+            sg = np.sign(stack.S[i, j]) * spec.t
+            for out, sgn in ((vhi, 1.0), (vlo, -1.0)):
+                Y, _, _ = _axle_outputs_at(_axle_with(stack.hp, dict(zip(spec.coords, sgn * sg))), [k], [outs[i]],
+                                           stack.warm)
+                out[i, j] = math.nan if Y is None else Y[0, 0]
+    return MonteCarlo(n, failed, vals, lin, vhi, vlo, stack)
+
+
+def run_axle_tolerance(axle_file: str | Path, tol_file: str | Path, mc: int | None = None
+                       ) -> tuple[AxleStackUp, MonteCarlo | None, Allocation | None]:
+    """Tolerance stack-up of an axle file: load, stack up, Monte Carlo (``mc`` samples; 0 skips; default from the
+    file) and allocate (the corner machinery: worst case W = Σ|S|t, RSS, shares, ``allocate``)."""
+    from suspkin.topology.axle import build_axle, load_axle
+    ah = load_axle(axle_file)
+    spec = load_axle_tolerances(tol_file, ah, build_axle(ah).drivers)
+    st = axle_stack_up(ah, spec)
+    n = spec.mc_n if mc is None else mc
+    m = axle_monte_carlo(st, n) if n > 0 else None
     a = allocate(st) if spec.allowed else None
     return st, m, a

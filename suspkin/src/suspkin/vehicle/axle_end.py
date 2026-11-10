@@ -330,5 +330,27 @@ def axle_end_channels(vm: Any, sol: AxleEndSolution, motion: Any, gradients: boo
     return out
 
 
-__all__ = ["AxleEnd", "AxleEndPose", "AxleEndSolution", "AXLE_WHEEL_KEYS", "axle_end_channels", "axle_end_from_file",
+def axle_wheel_contact_kin(vm: Any, sol: AxleEndSolution, wheel: str, motion: Any) -> tuple[Any, Any]:
+    """(P, v_P) of an axle end's wheel in the body frame: P the disc contact point along the ground normal seen from
+    the body, v_P the velocity of the wheel's carrier point at P in the axle's heave motion (the heave column of the
+    exact velocity solve, both wheels rising together; s03: the SVIC of an axle wheel, ``axle.svic_*``). The scale
+    does not matter for the side-view line from P perpendicular to v_P (``vehicle.outputs`` pitch centre)."""
+    from suspkin.outputs.rigid import upright_twist
+    from suspkin.outputs.wheel import contact_point_disc
+    from suspkin.topology.axle import wheel_body
+    end = vm.axle_ends[sol.name]
+    m = end.model
+    S = m.system
+    s = end._side(wheel)
+    X = S.state(sol.pose.q)
+    n, _ = vm.ground_plane(motion)
+    n = np.real(np.asarray(n, complex)).astype(float)
+    C = np.asarray(X.pt(f"WC_{s}"), float)
+    a = X.pt(f"SP_{s}") - C
+    P, _, _ = contact_point_disc(C, a / np.linalg.norm(a), m.loaded_radius, n)
+    tw = upright_twist(X, S.velocity_state(sol.pose.qd["heave"]), None, wheel_body(m, s))
+    return np.asarray(P, float), np.asarray(tw.velocity_at(P), float)
+
+
+__all__ = ["AxleEnd", "axle_wheel_contact_kin", "AxleEndPose", "AxleEndSolution", "AXLE_WHEEL_KEYS", "axle_end_channels", "axle_end_from_file",
            "axle_end_pose", "ground_in_body", "mixed_roll_split", "solve_axle_end"]

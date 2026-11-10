@@ -127,3 +127,24 @@ and the 4 pending Chrono curve comparisons of `tests/validation/`. Before this p
 (db983f5). `tests/validation/`: 63 passed, 4 skipped. Note: `tests/unit/test_clearance_geometry.py` draws from a
 module-level random generator, so its sample depends on the test order under `pytest -n` (pytest-xdist); the serial
 run is the reference.
+
+## 7. Parity 3: the five remaining gaps closed
+
+Same branch, from fbfd9aa. Tests in `tests/unit/test_parity3_gaps.py`; deviations D61–D64. The double wishbone path
+is untouched (no file under `tests/golden/` changed).
+
+| Gap | What | Reference (test) |
+|---|---|---|
+| 1. Tolerance on axle files | `tolerance.axle_stack_up` / `axle_monte_carlo` / `run_axle_tolerance` (the `suspkin.tolerance/1` file with axle point names, `AXLE_UNITS` outputs, travel in `heave` mm, `roll` deg, `steer` mm); worst case, RSS, shares, allocation and the reports of the corner machinery; S by central differences of re-built axles (D64); `run_tolerance` / the CLI dispatch on an axle file | Panhard axle, ±0.01 mm on 42 coordinates, 300 samples: √3 σ_MC = RSS within 4 standard errors of a sample σ, W ≥ RSS (and ≤ √n RSS), linearisation error < 1 % of W |
+| 2. Steered solid axle | `topology.steering`: knuckles on axle-fixed kingpins, track rod, drag link from a slider (driver `steer`); `steer_deg_L/R`, `steer_axis_track_mm`, `ackermann_pct` (s04); Grübler 3 = numerical rank | the trapezoid four-bar closed form for δ_R(δ_L) to 1e-8°, the s04 % Ackermann by hand to 1e-9, the s04 signs (δ_L = −Δtoe_L, inner wheel steers more), the mirrored axle (drag link on the right) to 1e-9, track rod and drag link in the clearance scene, named errors |
+| 3. Axle clearance in the checker | `axle.clearance` (7th axle check) over the check travel; no wheel spec = the "rims not checked" warning; bad car `AXLE_BAD["axle.clearance"]` (lower links 120 mm outboard into the rims): critical, the highest and only finding | `test_parity3_gaps`, `test_diagnostics.py::test_axle_bad_cars_with_all_checks` (the clean four-link now carries a road 16 in rim) |
+| 4. Ball joints in the generic assembly | `CompliantSpec.generic_ball_joint` (from `ball_joints` when given): arm ball joints split into M@arm and M with a 3 × 3 spring (D61); rigid by default | rigid limit k × 1e4, 1e6, 1e8 (error ≤ 50/k of the twist) on MacPherson, two multilinks, trailing arm (no joint); 6 × 6 symmetric to 1e-9 |
+| 5. Pitch centre with an axle end | `pitch_centre_{left,right}_*` of a mixed car: the axle wheel's heave line through its SVIC (D62) | a symmetric four-link rear: the side-view link intersection by hand (1666.67, 316.67 mm) = `rear.axle.svic_*_L` to 1e-6 mm; the pitch centre on the hand rear line and on the front corner's SVIC line |
+
+Remaining: a steered axle is kinematics only (no steering loads; a vehicle's rack does not drive an axle end's drag
+link; no pitman arc); generic ball-joint bores along +z; the twist beam's shear centre stays rigid.
+
+Counts: `pytest` from `suspkin/` (serial): **1333 passed, 14 skipped, 0 failed** (1332 + 1 in the full run; the one
+failure, the duplicated-link mobility bad car whose twin links now also show as an `axle.clearance` clash, was declared
+as a co-finding and `test_diagnostics.py`, `test_parity3_gaps.py`, `test_app.py` re-run green: 84 passed). Before:
+1323 passed, 14 skipped. New: 9 tests in `test_parity3_gaps.py` and the `axle.clearance` bad car.

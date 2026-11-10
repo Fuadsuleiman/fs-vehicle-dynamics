@@ -282,19 +282,31 @@ AXLE_BAD = {
                       {"axle.assembly": ("critical", "the third freedom makes the pose solve jump branch"),
                        "axle.roll_centre": ("warning", "outputs of an undetermined mechanism (minimum-norm pose)"),
                        "axle.roll_steer": ("warning", "outputs of an undetermined mechanism (minimum-norm pose)"),
-                       "axle.bump_steer": ("warning", "outputs of an undetermined mechanism (minimum-norm pose)")}),
+                       "axle.bump_steer": ("warning", "outputs of an undetermined mechanism (minimum-norm pose)"),
+                       "axle.clearance": ("critical", "the duplicated link lies on its twin: the two capsules overlap")}),
     # every locator point 200 mm higher: the roll centre rises with them (Gillespie's construction)
     "axle.roll_centre": (lambda d: [d["points"][k].__setitem__(2, d["points"][k][2] + 200.0)
                                     for k in ("P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8")], "warning", {}),
     # the spring chassis seats 350 mm inboard: an inclined spring, MR drops
     "axle.motion_ratio": (lambda d: d["points"].update(SC_L=[0.0, 100.0, 330.0], SC_R=[0.0, -100.0, 330.0]),
                           "warning", {}),
+    # the lower links 120 mm outboard: they pass through the rims (parity 3, axle clearance in the checker)
+    "axle.clearance": (lambda d: d["points"].update(P5=[100.0, 620.0, 200.0], P1=[600.0, 420.0, 250.0],
+                                                    P8=[100.0, -620.0, 200.0], P4=[600.0, -420.0, 250.0]),
+                       "critical", {}),
 }
+
+
+def _four_with_rim():
+    """The clean Dixon four-link with a wheel spec (road 16 in rims), so its axle clearance check covers the rims."""
+    four = yaml.safe_load(open(os.path.join(EX, "solid_axle_dixon_four_link.yaml")))
+    four["wheel"]["rim_preset"] = "road_16in"
+    return four
 
 
 @pytest.mark.parametrize("cid", sorted(AXLE_BAD))
 def test_axle_bad_cars_with_all_checks(cid):
-    four = yaml.safe_load(open(os.path.join(EX, "solid_axle_dixon_four_link.yaml")))
+    four = _four_with_rim()
     assert not _axle_rep(four).findings                  # the clean axle
     change, sev, declared = AXLE_BAD[cid]
     d = copy.deepcopy(four)
@@ -310,7 +322,7 @@ def test_axle_bad_cars_with_all_checks(cid):
 def test_axle_checks_panhard_example_and_travel():
     """Axle topologies (road preset): the Panhard axle's inclined roll axis gives roll steer and single-wheel bump
     steer; a huge travel fails to assemble (the only finding)."""
-    four = yaml.safe_load(open(os.path.join(EX, "solid_axle_dixon_four_link.yaml")))
+    four = _four_with_rim()
     pan = yaml.safe_load(open(os.path.join(EX, "solid_axle_dixon_panhard.yaml")))
     ids = {f.id for f in _axle_rep(pan).findings}
     assert {"axle.roll_steer", "axle.bump_steer"} <= ids

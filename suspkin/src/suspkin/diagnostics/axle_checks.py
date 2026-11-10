@@ -12,7 +12,7 @@ from suspkin.status import Status
 
 REF = {"axle.mobility": "s06 Grübler / rank", "axle.assembly": "s06 Algorithm C", "axle.roll_centre": "s03 rigid axles",
        "axle.roll_steer": "s02 roll steer, Gillespie solid-axle roll steer", "axle.bump_steer": "s04 bump steer",
-       "axle.motion_ratio": "s05 motion ratio"}
+       "axle.motion_ratio": "s05 motion ratio", "axle.clearance": "clearance (D27, D60)"}
 
 
 def diagnose_axle(path_or_hp: Any, th: Thresholds, only: Iterable[str] | None = None) -> Report:
@@ -125,9 +125,55 @@ def diagnose_axle(path_or_hp: Any, th: Thresholds, only: Iterable[str] | None = 
                                             th.text("motion_ratio"), {"corner": side, "pose": "design"},
                                             "Spring travel per wheel travel in heave; wheel rate = k·MR².",
                                             ["move the spring seat along the axle"], REF["axle.motion_ratio"]))
+    if run("axle.clearance"):
+        rep.findings += _clearance(m, ah, th, lo, hi, roll)
     rep.meta["table_rows"] = len(tab)
     _ = np
     return rep
+
+
+def _clearance(m: Any, ah: Any, th: Thresholds, lo: float, hi: float, roll: float) -> list[Finding]:
+    """Axle-level clearance over the check travel (heave lo … hi × roll ±roll, ``clearance.axle``): the axle tube, the
+    locators (links, Panhard rod, Watt's rods and crank, leaf links), a twist beam's arms and cross beam, a steered
+    axle's track rod and drag link, and both rims from the axle file's wheel spec. Without a wheel spec the parts are
+    still checked against each other and a warning says the rims are NOT checked (never a silent generic rim, D53)."""
+    from suspkin.clearance.axle import axle_clearance_sweep
+    from suspkin.clearance.scene import Envelope, EnvelopeError, resolve_rim
+    ref = REF["axle.clearance"]
+    try:
+        env = resolve_rim(Envelope(required={"default": th.num("clearance_required_mm")}), ah)
+    except EnvelopeError as exc:
+        return [Finding("axle.clearance", "warning", "the axle's wheel spec names an unknown rim", math.nan, "mm",
+                        "a known rim", {"corner": ah.axle, "pose": "input"}, str(exc),
+                        ["use a rims.yaml preset (python -m suspkin library show rims) or give wheel.rim"], ref)]
+    try:
+        res = axle_clearance_sweep(m, env, heave=(lo, hi, (hi - lo) / 2.0), roll=(-roll, roll, roll))
+    except Exception as exc:  # noqa: BLE001
+        return [Finding("axle.clearance", "warning", "axle clearance not evaluated", math.nan, "mm", "", {
+            "corner": ah.axle, "pose": "input"}, f"the clearance sweep failed: {exc}", ["check the axle file"], ref)]
+    out = []
+    if not res.rim_checked:
+        out.append(Finding("axle.clearance", "warning", "clearance to the rims not checked: no wheel spec", math.nan,
+                           "mm", "a wheel spec", {"corner": ah.axle, "pose": "all poses"},
+                           "The axle file has no rim: neither wheel.rim_preset (a rims.yaml preset) nor wheel.rim is "
+                           "given, so the axle tube and locators were checked against each other only. The checker "
+                           "does not assume a generic rim.",
+                           ["add wheel: {rim_preset: <preset>} to the axle file (python -m suspkin library show rims)",
+                            "or give the rim drawing as wheel.rim"], ref, {"pair": "", "rim": "missing"}))
+    for r in res.results:
+        if r.ok or not math.isfinite(r.min_mm):
+            continue
+        sev = "critical" if r.min_mm < 0 else "warning"
+        out.append(Finding("axle.clearance", sev, f"{r.pair}: {'clash' if r.min_mm < 0 else 'below required clearance'}",
+                           float(r.min_mm), "mm", f">= {r.required_mm:g} mm",
+                           {"corner": ah.axle, "pose": f"heave {r.bump_mm:+g} mm, roll {r.rack_mm:+g}°"},
+                           "Two parts of the axle (or a part and a rim) occupy, or nearly occupy, the same space at this "
+                           f"pose. The rims are the axle file's own ({res.envelope.rim_source}); tube and link "
+                           "diameters are the library's generic sizes.",
+                           ["move the locator or its pickup away from the tube / rim / other link",
+                            "check with the real part drawings (a clearance envelope file)"], ref,
+                           {"pair": r.pair, "rim": res.envelope.rim_source}))
+    return out
 
 
 def _vnum(ah: Any, key: str) -> float:

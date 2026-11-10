@@ -397,8 +397,9 @@ def _mixed_pose_channels(vp: VehiclePose, anti: AntiConfig | None, cg_x_mm: floa
     """``pose_channels`` of a car with an axle-level end (parity 2): the corner wheels and corner axle as before;
     the axle end's wheels and axle channels from ``axle_end.axle_end_channels``; vehicle channels: wheelbase per side
     from the contact points and its change, and the roll axis from the two axles' roll centres (a corner axle's
-    kinematic RC, an axle end's own roll centre). The pitch centre is not given for a car with an axle end (the
-    side-view lines of an axle wheel are the axle's SVIC, ``<axle>.axle.svic_*``)."""
+    kinematic RC, an axle end's own roll centre); the pitch centre per side (s03), the intersection of the front and rear
+    side-view lines, each from a contact point perpendicular to its velocity: a corner wheel's rack-fixed bump motion,
+    an axle wheel's heave motion (the line through the axle's SVIC, ``<axle>.axle.svic_*``; D62)."""
     from suspkin.vehicle.axle_end import axle_end_channels
     vm = vp.vehicle
     out: dict[str, float] = {}
@@ -425,6 +426,26 @@ def _mixed_pose_channels(vp: VehiclePose, anti: AntiConfig | None, cg_x_mm: floa
     for side, (f, r) in (("left", ("FL", "RL")), ("right", ("FR", "RR"))):
         if f"{f}.cp_x_mm" in out and f"{r}.cp_x_mm" in out:
             out[f"wheelbase_{side}_mm"] = out[f"{f}.cp_x_mm"] - out[f"{r}.cp_x_mm"]
+    from suspkin.vehicle.axle_end import axle_wheel_contact_kin
+
+    def kin(w: str) -> tuple[Arr, Arr]:
+        for ax, end in vm.axle_ends.items():
+            if w in end.wheels:
+                return axle_wheel_contact_kin(vm, vp.axle_ends[ax], w, vp.motion)
+        P, vP, _, _ = _contact_kin(vm, vp.corners[w])
+        return P, vP
+    for side, (f, r) in (("left", ("FL", "RL")), ("right", ("FR", "RR"))):
+        try:
+            (Pf, vf), (Pr, vr) = kin(f), kin(r)
+        except (KeyError, AttributeError):
+            continue
+        K = np.cross(_line_x_z(Pf, None, vf), _line_x_z(Pr, None, vr))
+        if abs(K[2]) > 1e-9 * float(np.linalg.norm(K[:2])):
+            out[f"pitch_centre_{side}_x_mm"], out[f"pitch_centre_{side}_z_mm"] = float(K[0] / K[2]), float(K[1] / K[2])
+            out[f"pitch_centre_{side}_at_infinity"] = 0.0
+        else:
+            out[f"pitch_centre_{side}_x_mm"] = out[f"pitch_centre_{side}_z_mm"] = math.nan
+            out[f"pitch_centre_{side}_at_infinity"] = 1.0
     if "wheelbase_left_mm" in out and "wheelbase_right_mm" in out:
         out["wheelbase_change_mm"] = 0.5 * (out["wheelbase_left_mm"] + out["wheelbase_right_mm"]) - vm.wheelbase_mm
     zf, zr = out.get("front.krc_z_mm", math.nan), out.get("rear.krc_z_mm", math.nan)

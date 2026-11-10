@@ -18,8 +18,14 @@ made elastic from their **own constraint system** (the same s06 library the kine
 * the **spring** (the damper's mixed coordinate s_d, or each axle spring) is a spring on that scalar with its rate;
   without a rate (None / inf) it is locked; a rate of 0 leaves the coordinate free (no spring);
 * the **rack** is a spring along its travel (``rack_N_per_mm``), else locked;
+* **ball joints** (``CompliantSpec.generic_ball_joint``; the compliance file's ``ball_joints``): rigid by default (their
+  compliance is then the links' rod ends). When given, every arm ball joint (a plane + sphere arm whose only point on
+  the wheel carrier is its ball joint M: the MacPherson LBJ, a multilink A-arm's AnO; not a trailing arm, whose arm is
+  the carrier) is split into the arm's point M@arm and the carrier's point M, joined by a 3 × 3 spring
+  R diag(k_r, k_r, k_a) Rᵀ with the bore along the body +z axis (D61); the arm turns on its pivots by the two
+  distances M@arm–A, M@arm–B (the plane + sphere), its Form L points follow M@arm;
 * every other row (Form B rigid bodies, the MacPherson strut's cylindrical rows, the rack guide, Watt's crank) stays a
-  rigid constraint; ball joints are rigid in this assembly (their compliance is the links' rod ends);
+  rigid constraint;
 * the K&C-rig hold replaces the travel drivers: the wheel-centre height (``hold='wheel_centre_z'``, each wheel of an
   axle), or nothing (``hold=None``: the spring carries the vertical load).
 
@@ -54,7 +60,7 @@ from suspkin.status import Status
 Arr = NDArray[np.float64]
 DRIVER_TYPES = (PointDriver, ScalarDriver, GroundContact)
 #: Distance rows that are a rigid body's own (the axle body triangle, a twist-beam half on its bush, a Watt's crank)
-RIGID_BODY_LABELS = ("axle", "beam")
+RIGID_BODY_LABELS = ("axle", "beam", "knuckle")
 
 
 def _snake(s: str) -> str:
@@ -171,6 +177,21 @@ class ElasticStructure:
             if finite and np.linalg.norm(C) > 0:
                 self.K_node[key] = np.linalg.inv(C)
         promoted = set(self.K_node)
+        # ---- ball joints split into arm side M@arm and carrier side M (module docstring)
+        carrier_pts = {k for v in bodies.values() for k in v}
+        bj: dict[str, str] = {}
+        bj_K: dict[str, Arr] = {}
+        if spec.generic_ball_joint is not None:
+            C = spec.generic_ball_joint.compliance(EZ)
+            if np.linalg.norm(C) > 0:
+                if np.linalg.matrix_rank(C) < 3:
+                    raise ValueError("ball_joints: give finite radial and axial rates (or none: rigid)")
+                for M in arms:
+                    arm_pts = {k for k, m in formL_arm.items() if m == M}
+                    if M in carrier_pts and not (arm_pts & carrier_pts):
+                        bj[M] = f"{M}@arm"
+                        bj_K[M] = np.linalg.inv(C)
+                        P[bj[M]] = P[M].copy()
         # ---- rigid rows and elastic elements
         rows: list[Any] = []
         els: list[Element] = []
@@ -181,6 +202,23 @@ class ElasticStructure:
         for c in S.constraints:
             if isinstance(c, DRIVER_TYPES) or (isinstance(c, LinearDriver) and getattr(c, "target_param", "") !=
                                                "drv:windup"):
+                continue
+            if isinstance(c, PlaneSphere) and c.point in bj:
+                A, B = arms[c.point]
+                M = bj[c.point]
+                rows += [Distance(M, A, f"__leg:{M}{A}", label=f"arm leg {M}-{A}"),
+                         Distance(M, B, f"__leg:{M}{B}", label=f"arm leg {M}-{B}")]
+                if set(arms[c.point]) & promoted and any(m == c.point for m in formL_arm.values()):
+                    rows.append(Distance(A, B, f"__leg:{A}{B}", label=f"arm bar {A}-{B}"))
+                continue
+            if isinstance(c, FormL) and c.M in bj:
+                if set(arms[c.M]) & promoted:
+                    A, B = arms[c.M]
+                    al, _ = FormB.coefficients(P[c.point], P[A], P[B], P[bj[c.M]])
+                    rows.append(FormB(c.point, A, B, bj[c.M], al, label=f"arm point {c.point} (form B on {A},{B},"
+                                                                       f"{bj[c.M]})"))
+                else:
+                    rows.append(FormL(c.point, c.O, c.e, bj[c.M], c.alpha, label=c.label))
                 continue
             if isinstance(c, PlaneSphere) and c.point in arms and set(arms[c.point]) & promoted:
                 A, B = arms[c.point]
@@ -229,17 +267,19 @@ class ElasticStructure:
                 els.append(Element(f"spring {s}", "scalar", s, c=1.0 / k, L0=float(X.sc(s))))
             elif s in springs:
                 rows.append(_Lock(s, float(X.sc(s)), f"spring {s} locked (no rate)"))
-            elif s == "rack":
+            elif s in ("rack", "steer"):                # a steered axle's drag-link slider as the rack
                 if math.isfinite(spec.rack_N_per_mm):
                     els.append(Element("rack support", "scalar", s, c=1.0 / spec.rack_N_per_mm, L0=float(X.sc(s))))
                 else:
                     rows.append(_Lock(s, float(X.sc(s)), "rack locked"))
         for key, K in self.K_node.items():
             els.append(Element(f"bracket {key}", "node", key, "", K=K, anchor=P[key].copy()))
+        for M, Ma in bj.items():                      # a node spring between two moving points (anchor None)
+            els.append(Element(f"ball joint {M}", "node", Ma, M, K=bj_K[M]))
         for w in hold:
             rows.append(_Hold(w, float(P[w][2]), f"hold {w} z"))
         self.elements = els
-        points = list(S.points) + sorted(promoted)
+        points = list(S.points) + sorted(promoted) + list(bj.values())
         fixed = {k: v for k, v in S.fixed.items() if k not in promoted}
         self.R = ConstraintSystem(points, self.scalars, fixed, rows, params, [], upright_keys=S.upright_keys)
         self.p = params
@@ -326,6 +366,11 @@ class ElasticStructure:
             elif e.kind == "node":
                 ii = self.idx[e.i]
                 H[ii:ii + 3, ii:ii + 3] += e.K
+                if e.anchor is None:                  # between two moving points: Δ = r_i − r_j
+                    jj = self.idx[e.j]
+                    H[jj:jj + 3, jj:jj + 3] += e.K
+                    H[ii:ii + 3, jj:jj + 3] -= e.K
+                    H[jj:jj + 3, ii:ii + 3] -= e.K
             else:
                 r = self.sidx[e.i]
                 H[r, r] += 1.0 / e.c
@@ -368,7 +413,10 @@ class ElasticStructure:
                 di = dx[self.idx[e.i]:self.idx[e.i] + 3] if e.i in self.idx else np.zeros(3)
                 out[e.name] = float(u @ (dj - di)) / e.c
             elif e.kind == "node":
-                out[e.name] = e.K @ dx[self.idx[e.i]:self.idx[e.i] + 3]
+                d = dx[self.idx[e.i]:self.idx[e.i] + 3]
+                if e.anchor is None:
+                    d = d - dx[self.idx[e.j]:self.idx[e.j] + 3]
+                out[e.name] = e.K @ d
             else:
                 out[e.name] = float(dx[self.sidx[e.i]]) / e.c
         return out
@@ -493,8 +541,9 @@ class AxleCompliance:
         P = S.all_points(self.q_kin)
         rates = dict(rates or {})
         self.wheels: dict[str, Wheel] = {}
+        from suspkin.topology.axle import wheel_body
         for side, s, sg in (("left", "L", 1.0), ("right", "R", -1.0)):
-            body = model.bodies.get("axle", model.bodies.get(side))
+            body = wheel_body(model, s)
             carrier = tuple(k for k in body if k in S.points)
             base, _ = best_basis(P, list(carrier))
             C = np.asarray(X.pt(f"WC_{s}"), float)

@@ -30,7 +30,7 @@ from suspkin.clearance.scene import Envelope, EnvelopeError, Item, Pair, load_en
 from suspkin.solver.constraints import Distance
 from suspkin.status import Status
 
-RIGID_LABELS = ("axle", "beam")
+RIGID_LABELS = ("axle", "beam", "knuckle")
 
 
 def _bodies_of(model: Any) -> dict[str, str]:
@@ -52,7 +52,13 @@ def axle_scene(model: Any, q: Any, env: Envelope) -> list[Item]:
     d = env.diameters
     items: list[Item] = []
     solid = "axle" in model.bodies
-    if solid and d.get("axle_tube"):
+    steer = (model.notes or {}).get("steering")
+    if solid and d.get("axle_tube") and steer:       # a steered beam: the beam between the kingpin mid-points
+        kp = steer["kingpins"]
+        a, b = (0.5 * (P[kp[s][0]] + P[kp[s][1]]) for s in ("L", "R"))
+        items.append(Item("axle_tube", Capsule(a, b, 0.5 * d["axle_tube"]), "axle", (kp["L"][0], kp["R"][0]),
+                          "axle_tube"))
+    elif solid and d.get("axle_tube"):
         items.append(Item("axle_tube", Capsule(P["WC_L"].copy(), P["WC_R"].copy(), 0.5 * d["axle_tube"]), "axle",
                           ("WC_L", "WC_R"), "axle_tube"))
     if not solid:
@@ -88,8 +94,9 @@ def axle_scene(model: Any, q: Any, env: Envelope) -> list[Item]:
             a = X.pt(f"SP_{s}") - C
             a = a / np.linalg.norm(a)
             a = a if a[1] * (1.0 if s == "L" else -1.0) >= 0 else -a       # outboard spin axis
-            items.append(Item(f"rim_{s}", Revolved(C, a, np.asarray(env.rim_profile, float)),
-                              "axle" if solid else ("left" if s == "L" else "right"), (f"WC_{s}",), "rim"))
+            rb = f"knuckle_{s}" if f"knuckle_{s}" in model.bodies else ("axle" if solid else ("left" if s == "L"
+                                                                                             else "right"))
+            items.append(Item(f"rim_{s}", Revolved(C, a, np.asarray(env.rim_profile, float)), rb, (f"WC_{s}",), "rim"))
     for ch in env.chassis:
         items.append(Item(ch.name, ch.primitive, "chassis", (), "chassis"))
     return items

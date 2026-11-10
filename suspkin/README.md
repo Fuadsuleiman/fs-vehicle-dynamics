@@ -26,9 +26,11 @@ It is made for the user who brings a car, picks options, and wants to be told wh
   the roll split, `run_loads`, the checker), **compliance on every topology** (`compliance.generic`: the compliant
   element assembly from each topology's own constraints, with the study, ranking and 6 × 6 on MacPherson,
   multilink, trailing arms, solid axles and twist beams), **axle-level clearance** (axle tube, locators, rims over
-  heave × roll) and **axle-level design from targets** (`python -m suspkin design` on an axle problem). Not yet:
-  the tolerance study on axle files, a steered solid axle (`docs/TOPOLOGIES.md` lists the gaps).
-- **Setup checker** (`suspkin.diagnostics`, `python -m suspkin check CAR`): 26 corner and vehicle checks plus 6 axle
+  heave × roll) and **axle-level design from targets** (`python -m suspkin design` on an axle problem). Parity 3:
+  the **tolerance study on axle files**, a **steered solid axle** (kingpins, track rod, drag link; kinematics only),
+  **axle clearance in the checker**, optional **ball-joint stiffness** in the generic compliance assembly and the
+  **pitch centre** of a car with an axle end (`docs/TOPOLOGIES.md` lists what remains).
+- **Setup checker** (`suspkin.diagnostics`, `python -m suspkin check CAR`): 26 corner and vehicle checks plus 7 axle
   checks on any corner, axle or
   vehicle (toggle and transmission angles, assembly over the travel, Ackermann against the declared intent, bump steer
   and its linearity, camber compensation, roll-centre height / migration / ground crossing, swing-arm length, anti

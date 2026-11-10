@@ -424,6 +424,7 @@ _AXLE_DESC: dict[str, tuple[str, str, str]] = {
     "spring_length_mm": (_B, "length", "spring/damper length"),
     "spring_mr_single_wheel": (_N, "+ spring shortens when this wheel bumps", "spring motion ratio, single-wheel bump"),
     "spring_mr_heave": (_N, "+ spring shortens in heave", "spring motion ratio in heave"),
+    "steer_deg": (_B, "+ left turn (yaw sense, s04)", "steered solid axle: steer angle from design"),
 }
 _AXLE_SCALAR = {
     "axle_roll_deg": ("deg", _B, "+ right-hand about +x (left side up)", "axle roll relative to the body (Dixon R = Rz Rx Ry)"),
@@ -441,6 +442,9 @@ _AXLE_SCALAR = {
     "beam_twist_deg": ("deg", _B, "relative rotation of the halves about y", "twist-beam twist"),
     "krc_y_mm": ("mm", _B, "+ left", "twist beam: kinematic RC of the two swing-arm lines, y (s03)"),
     "krc_z_mm": ("mm", _B, "+ up", "twist beam: kinematic RC height (s03)"),
+    "steer_travel_mm": ("mm", _N, "+ along the drag-link axis", "steered solid axle: drag-link chassis-end travel"),
+    "ackermann_pct": ("%", _N, "100 = Ackermann, 0 = parallel, < 0 anti", "steered solid axle: s04 % Ackermann"),
+    "steer_axis_track_mm": ("mm", _B, "length", "steered solid axle: distance between the kingpin ground intercepts"),
 }
 
 

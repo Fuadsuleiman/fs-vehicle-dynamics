@@ -13,7 +13,8 @@ Element types (``CompliantSpec``):
 * ``inboard_bearings``: the wishbone legs' chassis-side spherical bearings, radial / axial with the bore along the
   arm's mount axis (front → rear pickup), in series with the leg along its direction;
 * ``ball_joints``: the upright's spherical bearings at LBJ and UBJ as a 3 × 3 spring R diag(k_r, k_r, k_a) Rᵀ between
-  the arm's node and the upright's node (bore along LBJ → UBJ);
+  the arm's node and the upright's node (bore along LBJ → UBJ); in the generic assembly of the other topologies
+  (``compliance.generic``) ball joints are rigid unless ``ball_joints`` is given (``generic_ball_joint``);
 * ``brackets``: chassis pickup (tab / bracket) 3 × 3 stiffness, isotropic default, per-pickup override (diagonal in
   the vehicle axes, or a full 3 × 3);
 * ``bushings``: optional 3 × 3 bushes R diag(k) Rᵀ at a pickup, in series with its bracket (torsional rates do not
@@ -109,6 +110,9 @@ class CompliantSpec:
     rocker_N_per_mm: float = INF
     arm_brackets_N_per_mm: float = INF
     assumptions: list[str] = field(default_factory=list)
+    #: ball joints of the generic assembly (``compliance.generic``, every topology but the double wishbone): None =
+    #: rigid (the default); set from the file's ``ball_joints`` when given
+    generic_ball_joint: Bearing | None = None
 
     def scaled(self, factor: float) -> "CompliantSpec":
         """Every finite stiffness multiplied by ``factor`` (the rigid limit as factor → ∞; the spring is kept)."""
@@ -123,7 +127,7 @@ class CompliantSpec:
                              {k: v * factor for k, v in self.brackets.items()},
                              {k: v * factor for k, v in self.bushings.items()}, self.rack_N_per_mm * factor,
                              self.spring_N_per_mm, self.upright_N_per_mm * factor, self.rocker_N_per_mm * factor,
-                             self.arm_brackets_N_per_mm * factor, list(self.assumptions))
+                             self.arm_brackets_N_per_mm * factor, list(self.assumptions), b(self.generic_ball_joint))
 
     def bracket(self, key: str) -> Arr:
         """3 × 3 stiffness at chassis point ``key`` (bracket in series with any bush), N/mm; inf → rigid (None-like)."""
@@ -207,6 +211,7 @@ def spec_from_dict(d: Mapping[str, Any] | None, source: str = "elements") -> Com
         sp.inboard_bearing = _bearing(d["inboard_bearings"], f"{source}.inboard_bearings")
     if "ball_joints" in d:
         sp.ball_joint = _bearing(d["ball_joints"], f"{source}.ball_joints")
+        sp.generic_ball_joint = sp.ball_joint          # given: also the generic assembly's ball joints
     br = d.get("brackets")
     if br is not None:
         if isinstance(br, Mapping):
