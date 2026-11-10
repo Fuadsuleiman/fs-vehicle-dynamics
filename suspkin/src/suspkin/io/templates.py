@@ -32,9 +32,13 @@ def _corner_template(topology: str) -> tuple[dict[str, Any], dict[str, str]]:
     return tpl, dict(point_names(top))
 
 
+#: the vehicle categories (threshold presets, load-case presets)
+CATEGORIES = ("fs", "club_race", "road")
+
+
 def template_document(topology: str, axle: str = "front", side: str = "left", units: str = "mm",
                       forward: str = "+X", up: str = "+Z", origin: Sequence[float] = (0.0, 0.0, 0.0),
-                      x_offset_mm: float = 0.0) -> tuple[dict[str, Any], dict[str, str]]:
+                      x_offset_mm: float = 0.0, category: str | None = None) -> tuple[dict[str, Any], dict[str, str]]:
     """(hardpoint document, point descriptions) for a corner topology in the given CAD convention. ``x_offset_mm``
     moves the example corner along x (e.g. −wheelbase for a rear axle) before the conversion."""
     tpl, names = _corner_template(topology)
@@ -57,7 +61,7 @@ def template_document(topology: str, axle: str = "front", side: str = "left", un
             "origin": "ground plane, car centreline, front axle line (edit origin_offset to put it there)",
             "origin_offset": [float(x) for x in origin]}
     doc = {"schema": SCHEMA, "name": f"new car {axle}", "axle": axle, "conventions": conv, "corners": [blk],
-           "vehicle": {"category": "fs", "wheelbase_mm": None, "cg_height_mm": None, "max_rack_travel_mm": None,
+           "vehicle": {"category": category, "wheelbase_mm": None, "cg_height_mm": None, "max_rack_travel_mm": None,
                        "damper_travel_mm": None, "spring_rate_N_per_mm": None, "ackermann_intent": None}}
     return doc, names
 
@@ -66,7 +70,10 @@ def _yaml_with_comments(doc: Mapping[str, Any], names: Mapping[str, str]) -> str
     text = yaml.safe_dump(doc, sort_keys=False, default_flow_style=None, width=120)
     out = ["# suspkin hardpoint template (docs/hardpoint_format.md, docs/TOPOLOGIES.md). The points are a WORKING",
            "# EXAMPLE corner: replace every value with your car's, in the frame and units of `conventions`.",
-           "# vehicle: fill what you know (null = unknown); the setup checker uses it (python -m suspkin check).", ""]
+           "# vehicle: fill what you know (null = unknown); the setup checker uses it (python -m suspkin check).",
+           "# vehicle.category: CHOOSE fs | club_race | road (the checker's threshold preset and the load cases' mu);",
+           "# null = not chosen (review parity F13: the template never sets it for you; the checker then uses fs and",
+           "# says so, and load cases need vehicle.mu or a category).", ""]
     for line in text.splitlines():
         s = line.strip()
         key = s.split(":")[0]
@@ -78,12 +85,15 @@ def _yaml_with_comments(doc: Mapping[str, Any], names: Mapping[str, str]) -> str
 
 def write_template(path: str | Path, topology: str, axle: str = "front", side: str = "left", units: str = "mm",
                    forward: str = "+X", up: str = "+Z", origin: Sequence[float] = (0.0, 0.0, 0.0),
-                   x_offset_mm: float = 0.0) -> Path:
-    """Write a template (YAML, CSV or XLSX by extension). Axle topologies (solid_axle, twist_beam) are YAML only."""
+                   x_offset_mm: float = 0.0, category: str | None = None) -> Path:
+    """Write a template (YAML, CSV or XLSX by extension). Axle topologies (solid_axle, twist_beam) are YAML only.
+    ``category`` (fs | club_race | road) is written only when given (null otherwise: the user chooses)."""
+    if category is not None and category not in CATEGORIES:
+        raise ValueError(f"category must be one of {CATEGORIES}, got {category!r}")
     p = Path(path)
     if topology in ("solid_axle", "twist_beam"):
         return _axle_template(p, topology)
-    doc, names = template_document(topology, axle, side, units, forward, up, origin, x_offset_mm)
+    doc, names = template_document(topology, axle, side, units, forward, up, origin, x_offset_mm, category)
     ext = p.suffix.lower()
     if ext in (".yaml", ".yml"):
         p.write_text(_yaml_with_comments(doc, names))

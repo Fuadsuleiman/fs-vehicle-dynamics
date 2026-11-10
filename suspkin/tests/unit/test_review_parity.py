@@ -550,3 +550,35 @@ def test_f11_watts_linkage_against_a_hand_free_body():
     for (name, _, _), n in zip(members, N):
         assert got[name] == pytest.approx(n, rel=1e-8, abs=1e-6), name
     assert N[3] == pytest.approx(-N[4], rel=1e-9)                 # a symmetric crank: equal and opposite rods
+
+
+# ------------------------------------------------------------------------------------------------ F13
+
+def test_f13_template_does_not_set_the_category_silently(tmp_path):
+    """F13: ``template`` wrote ``vehicle.category: fs`` into every file, so a road car got μ 1.7 unless edited. Now the
+    category is null unless chosen (``--category``), the file says to choose it, a cases run without μ is refused
+    clearly, and the checker says that it used the default preset."""
+    import subprocess
+    import sys
+
+    from suspkin.diagnostics import diagnose_file
+    from suspkin.io.templates import write_template
+    from suspkin.model import load_hardpoints
+    p = write_template(tmp_path / "t.yaml", "macpherson")
+    txt = p.read_text()
+    doc = yaml.safe_load(txt)
+    assert doc["vehicle"]["category"] is None and "CHOOSE fs | club_race | road" in txt
+    q = write_template(tmp_path / "r.yaml", "macpherson", category="road")
+    assert yaml.safe_load(q.read_text())["vehicle"]["category"] == "road"
+    with pytest.raises(ValueError, match="category"):
+        write_template(tmp_path / "x.yaml", "macpherson", category="fsae")
+    rep = diagnose_file(load_hardpoints(p), only=["geometry.kpi"])
+    assert rep.meta["preset"] == "fs" and rep.meta["preset_source"].startswith("default fs")
+    assert "default fs" in rep.table() and "default fs" in rep.to_markdown()
+    r = subprocess.run([sys.executable, "-m", "suspkin", "template", "macpherson", "--out", str(tmp_path / "c.yaml"),
+                        "--category", "club_race"], capture_output=True, text=True, cwd=ROOT)
+    assert r.returncode == 0 and yaml.safe_load((tmp_path / "c.yaml").read_text())["vehicle"]["category"] == "club_race"
+    from suspkin.forces.cases import LoadCaseError, axle_from_file, vehicle_from
+    a = axle_from_file(load_hardpoints(p), spring_rate=30.0)
+    with pytest.raises(LoadCaseError, match="no tyre friction mu"):
+        vehicle_from({k: v for k, v in _cases().vehicle.items() if k != "mu"}, {"front": a})

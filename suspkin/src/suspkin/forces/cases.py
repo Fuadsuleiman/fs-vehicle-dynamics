@@ -224,8 +224,9 @@ def _mu_from(given: Mapping[str, Any], hfs: Sequence[HardpointFile], src: dict[s
 def vehicle_from(doc: Mapping[str, Any], axles: Mapping[str, Axle], require_mu: bool = True) -> Vehicle:
     """Vehicle parameters: the cases file's ``vehicle`` block over the Setup sheet over derived values over
     ``TOOL_DEFAULTS``. Raises LoadCaseError when a value has no source. μ comes from the file, the tyre spec or the
-    category preset (``_mu_from``); ``require_mu=False`` (a roll-stiffness run, no friction check) leaves it NaN with
-    the source 'not given' instead of raising."""
+    category preset (``_mu_from``); ``require_mu=False`` (a roll-stiffness run, no friction check) sets it to +inf
+    (no friction limit is checked) with the source 'not given (no friction check)' instead of raising (review parity
+    F13: the docstring said NaN)."""
     given = dict(doc or {})
     hfs = [a.hardpoint_file for a in axles.values() if a.hardpoint_file is not None]
     src: dict[str, str] = {}

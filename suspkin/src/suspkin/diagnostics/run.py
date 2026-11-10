@@ -23,6 +23,28 @@ def _thresholds(preset: str | None, thresholds: Any, category: Any = None) -> Th
     return load_thresholds(preset or (category if isinstance(category, str) else None), thresholds)
 
 
+def _preset_source(preset: str | None, thresholds: Any, category: Any) -> str:
+    """Where the threshold preset came from (review parity F13: a default preset is said, never silent)."""
+    if isinstance(thresholds, Thresholds):
+        return getattr(thresholds, "preset_source", "given")
+    if isinstance(category, dict):
+        category = category.get("value")
+    if preset:
+        return "--preset"
+    if isinstance(category, str):
+        return "vehicle.category"
+    return "default fs: the vehicle names no category (set vehicle.category or --preset)"
+
+
+def _with_source(th: Thresholds, src: str) -> Thresholds:
+    if not hasattr(th, "preset_source"):
+        try:
+            object.__setattr__(th, "preset_source", src)
+        except (AttributeError, TypeError):
+            pass
+    return th
+
+
 def _run(ctx: Any, scope: str, report: Report, only: Iterable[str] | None, skip: Iterable[str] = ()) -> None:
     want = set(only) if only is not None else None
     for cid, chk in CHECKS.items():
@@ -48,10 +70,12 @@ def diagnose_corner(corner: CornerHardpoints, hf: HardpointFile | None = None, p
     """Every corner check on one corner (any corner topology). ``preset`` fs | club_race | road; ``thresholds`` a
     YAML path or mapping of overrides; ``vehicle`` extra vehicle-block values (wheelbase_mm, cg_height_mm,
     ackermann_intent, damper_travel_mm, …); ``only`` a subset of check ids."""
-    th = _thresholds(preset, thresholds, (vehicle or {}).get("category") or (hf.vehicle.get("category") if hf else None))
+    cat = (vehicle or {}).get("category") or (hf.vehicle.get("category") if hf else None)
+    th = _with_source(_thresholds(preset, thresholds, cat), _preset_source(preset, thresholds, cat))
     ctx = CornerContext(corner, th, hf, axle, dict(vehicle or {}))
     rep = Report(f"{(hf.name + ' ') if hf and hf.name else ''}{corner.corner_id}".strip(),
-                 meta={"preset": th.preset, "travel": th.travel(), "topology": corner.topology.suspension})
+                 meta={"preset": th.preset, "travel": th.travel(), "topology": corner.topology.suspension,
+                       "preset_source": getattr(th, "preset_source", "")})
     t0 = time.perf_counter()
     _run(ctx, "corner", rep, only)
     rep.meta["time_s"] = time.perf_counter() - t0
@@ -61,8 +85,10 @@ def diagnose_corner(corner: CornerHardpoints, hf: HardpointFile | None = None, p
 def diagnose_file(hf: HardpointFile, preset: str | None = None, thresholds: Any = None,
                   vehicle: Mapping[str, Any] | None = None, only: Iterable[str] | None = None) -> Report:
     """Corner checks on the left corner of a hardpoint file (both corners when they are typed separately)."""
-    th = _thresholds(preset, thresholds, (vehicle or {}).get("category") or hf.vehicle.get("category"))
-    rep = Report(hf.name or hf.path, meta={"preset": th.preset, "travel": th.travel()})
+    cat = (vehicle or {}).get("category") or hf.vehicle.get("category")
+    th = _with_source(_thresholds(preset, thresholds, cat), _preset_source(preset, thresholds, cat))
+    rep = Report(hf.name or hf.path, meta={"preset": th.preset, "travel": th.travel(),
+                                           "preset_source": getattr(th, "preset_source", "")})
     t0 = time.perf_counter()
     seen = []
     for c in hf.corners.values():
@@ -81,8 +107,10 @@ def diagnose_vehicle(front: HardpointFile | str | Path, rear: HardpointFile | st
     the front and rear corners."""
     f = front if isinstance(front, HardpointFile) else load_hardpoints(front)
     r = rear if isinstance(rear, HardpointFile) else load_hardpoints(rear)
-    th = _thresholds(preset, thresholds, (vehicle or {}).get("category") or f.vehicle.get("category"))
-    rep = Report(f"vehicle ({f.name or 'front'} / {r.name or 'rear'})", meta={"preset": th.preset, "travel": th.travel()})
+    cat = (vehicle or {}).get("category") or f.vehicle.get("category")
+    th = _with_source(_thresholds(preset, thresholds, cat), _preset_source(preset, thresholds, cat))
+    rep = Report(f"vehicle ({f.name or 'front'} / {r.name or 'rear'})", meta={
+        "preset": th.preset, "travel": th.travel(), "preset_source": getattr(th, "preset_source", "")})
     ctx = VehicleContext(f, r, th, dict(vehicle or {}))
     if corners:
         for hf in (f, r):

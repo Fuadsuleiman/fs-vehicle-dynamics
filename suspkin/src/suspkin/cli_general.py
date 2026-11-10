@@ -46,6 +46,8 @@ def add_parsers(sub: Any) -> None:
     tp.add_argument("--up", default="+Z", help="CAD axis pointing up")
     tp.add_argument("--origin", nargs=3, type=float, default=(0.0, 0.0, 0.0),
                     help="the reference origin (ground, centreline, front axle) in CAD coordinates")
+    tp.add_argument("--category", choices=("fs", "club_race", "road"),
+                    help="vehicle category (threshold and load-case preset); default: not set (null), you choose")
     cv = sub.add_parser("convert", help="convert a point table between any CAD convention and ISO 8855 mm")
     cv.add_argument("source")
     cv.add_argument("--out", required=True)
@@ -98,8 +100,9 @@ def _template(a: argparse.Namespace) -> int:
         Path(a.out).write_text(yaml.safe_dump(doc, sort_keys=False, default_flow_style=None))
         print(f"wrote {a.out}")
         return 0
-    write_template(a.out, a.topology, a.axle, a.side, a.units, a.forward, a.up, a.origin)
-    print(f"wrote {a.out} ({a.topology}, {a.units}, forward {a.forward}, up {a.up})")
+    write_template(a.out, a.topology, a.axle, a.side, a.units, a.forward, a.up, a.origin, category=a.category)
+    print(f"wrote {a.out} ({a.topology}, {a.units}, forward {a.forward}, up {a.up}, category "
+          f"{a.category or 'not set: choose fs | club_race | road in vehicle.category'})")
     return 0
 
 
@@ -165,16 +168,18 @@ def wizard(folder: str | Path, use_defaults: bool = False, name: str = "") -> Pa
     files = {}
     for axle, topo, dx in (("front", ft, 0.0), ("rear", rt, -wb)):
         p = folder / f"{axle}.yaml"
-        write_template(p, topo, axle, "left", units, fwd, up, origin, dx)
+        write_template(p, topo, axle, "left", units, fwd, up, origin, dx, category=cat)
         doc = yaml.safe_load(p.read_text())
         doc["vehicle"]["category"] = cat
         doc["vehicle"]["wheelbase_mm"] = wb
+        note = ("# vehicle.category " + cat + " is the wizard's DEFAULT answer (--defaults), not a choice: check it.\n"
+                if use_defaults else "")
         if axle == "rear":
             top = doc["corners"][0]["topology"]
             if top.get("suspension") in ("double_wishbone", "macpherson", "multilink"):
                 top["steering"] = {"type": "fixed_toe_link"}
-        text = p.read_text().split("schema:")[0] + yaml.safe_dump(doc, sort_keys=False, default_flow_style=None,
-                                                                   width=120)
+        text = p.read_text().split("schema:")[0] + note + yaml.safe_dump(doc, sort_keys=False,
+                                                                          default_flow_style=None, width=120)
         p.write_text(text)
         files[axle] = p.name
         if fmt != "yaml":

@@ -102,6 +102,8 @@ class Report:
         lines.append("")
         lines.append(f"{self.subject}: {c['critical']} critical, {c['warning']} warning, {c['info']} info; "
                      f"{len(self.evaluated)} checks run, {len(self.skipped)} not applicable")
+        if str(self.meta.get("preset_source", "")).startswith("default"):
+            lines.append(f"thresholds: preset {self.meta.get('preset')} ({self.meta['preset_source']})")
         return "\n".join(lines)
 
     def to_markdown(self) -> str:
@@ -109,7 +111,9 @@ class Report:
         c = self.counts()
         out = [f"# Setup check: {self.subject}", "",
                f"{c['critical']} critical, {c['warning']} warning, {c['info']} info. Preset: "
-               f"{self.meta.get('preset', '-')}. Checks run: {len(self.evaluated)}.", ""]
+               f"{self.meta.get('preset', '-')}"
+               + (f" ({self.meta['preset_source']})" if str(self.meta.get("preset_source", "")).startswith("default")
+                  else "") + f". Checks run: {len(self.evaluated)}.", ""]
         for f in self.sorted():
             out += [f"## [{f.severity}] {f.title} (`{f.id}`)", "",
                     f"- Where: {f.where.get('corner', '-')} {f.where.get('pose', '')}".rstrip(),
