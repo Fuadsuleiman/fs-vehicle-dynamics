@@ -119,7 +119,9 @@ def diagnose_path(path: str | Path, preset: str | None = None, thresholds: Any =
             return _load_error(str(p), f"unknown check id(s) {bad}; known: {sorted(known)}")
     try:
         if schema == "suspkin.axle/1":
-            return diagnose_axle(p, preset, thresholds, only)
+            veh = doc.get("vehicle") if isinstance(doc.get("vehicle"), dict) else {}
+            th = _thresholds(preset, thresholds, veh.get("category"))      # review general #5: as for corners
+            return diagnose_axle(p, None, th, only)
         if schema == "suspkin.project/1" or (isinstance(doc, dict) and "corners" in doc and isinstance(doc["corners"], dict)):
             from suspkin.app.project import load_project
             proj = load_project(p)

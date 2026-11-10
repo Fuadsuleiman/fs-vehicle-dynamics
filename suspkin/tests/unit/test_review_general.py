@@ -158,3 +158,13 @@ def test_check_with_an_unknown_check_id_is_an_input_error(name, capsys):
     ok = diagnose_path(os.path.join(EX, name), only=["axle.roll_steer", "steering.bump_steer"])
     assert not [f for f in ok.findings if f.id == "input.load"]
 
+
+def test_axle_file_category_selects_the_preset(tmp_path):
+    """An axle file's vehicle.category picks the threshold preset like a hardpoint file's (it was always fs)."""
+    from suspkin.diagnostics import diagnose_path
+    d = yaml.safe_load(open(os.path.join(EX, "solid_axle_dixon_panhard.yaml")))
+    d.setdefault("vehicle", {})["category"] = "road"
+    p = tmp_path / "a.yaml"
+    p.write_text(yaml.safe_dump(d))
+    assert diagnose_path(p).meta["preset"] == "road"
+    assert diagnose_path(p, preset="club_race").meta["preset"] == "club_race"
