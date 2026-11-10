@@ -40,8 +40,8 @@ PICKS_SCHEMA = "suspkin.picks/1"
 #: Typical CAD layouts of a car model. A CAD system has no fixed car orientation: these are the layouts most often
 #: met, offered as presets that the user confirms (``suggest_frame`` checks them against the picked wheels).
 FRAME_PRESETS: dict[str, dict[str, str]] = {
-    "creo": {"forward": "+Z", "up": "+Y", "note": "Creo, Y up, car nose along +Z, +X to the car's left (the ULM019 "
-                                                  "layout)"},
+    "creo": {"forward": "+Z", "up": "+Y", "note": "Creo, Y up, car nose along +Z, +X to the car's left (a common FS "
+                                                  "team layout)"},
     "solidworks": {"forward": "+Z", "up": "+Y", "note": "SolidWorks, Y up (Front plane XY), car nose toward the "
                                                         "Front view (+Z)"},
     "catia": {"forward": "-X", "up": "+Z", "note": "CATIA automotive body frame: X rearward, Y right, Z up"},
