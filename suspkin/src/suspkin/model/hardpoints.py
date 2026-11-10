@@ -491,10 +491,10 @@ def load_hardpoints_dict(doc: Any, source: str = "<dict>") -> HardpointFile:
         susp = (doc.get("topology") or {}).get("suspension") if isinstance(doc.get("topology"), Mapping) else None
         raise HardpointError(source, [Issue(Status.INPUT_OUT_OF_RANGE,
                                             f"an axle-topology file ({susp or 'suspkin.axle/1'}) where a corner "
-                                            "hardpoint file is expected: corner analyses and the four-wheel vehicle "
-                                            "model are not supported for axle topologies (solid_axle, twist_beam) "
-                                            "yet; use python -m suspkin axle FILE, python -m suspkin check FILE, or "
-                                            "the project's axles: section (run_axle)")])
+                                            "hardpoint file is expected: this analysis takes one corner. An axle "
+                                            "file works as a vehicle end (project corners: the vehicle run, loads, "
+                                            "compliance, clearance, the checker) and with python -m suspkin axle | "
+                                            "loads | clearance | design | check FILE")])
     if doc.get("schema") != SCHEMA:
         issues.append(Issue(Status.INPUT_OUT_OF_RANGE, f"schema must be '{SCHEMA}', got {doc.get('schema')!r}"))
     conv = doc.get("conventions")

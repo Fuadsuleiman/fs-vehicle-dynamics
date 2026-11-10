@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import yaml
 from pathlib import Path
 
 from suspkin.model.hardpoints import HardpointError
@@ -94,8 +95,9 @@ def _parser() -> argparse.ArgumentParser:
     to.add_argument("--mc", type=int, help="Monte Carlo samples (default from the file; 0 skips)")
     to.add_argument("--out", help="markdown report (default: print)")
     to.add_argument("--csv", help="long CSV of sensitivities and contributions")
-    cl = sub.add_parser("clearance", help="clearance of links, rod ends, rim, caliper and chassis over bump x steer")
-    cl.add_argument("file", help="hardpoint YAML file")
+    cl = sub.add_parser("clearance", help="clearance of links, rod ends, rim, caliper and chassis over bump x steer "
+                        "(an axle file: axle tube, locators and rims over heave x roll; --bump = heave, --steer = roll)")
+    cl.add_argument("file", help="hardpoint YAML file or axle file (suspkin.axle/1)")
     cl.add_argument("--env", help="envelope YAML (schema suspkin.envelope/1); default: built-in assumed envelope")
     cl.add_argument("--corner", help="corner id (default: first left corner)")
     cl.add_argument("--bump", nargs=2, type=float, metavar=("MIN", "MAX"), help="bump range, mm (default -30 30)")
@@ -188,7 +190,12 @@ def _clearance(a: argparse.Namespace) -> int:
     env = load_envelope(a.env)
     bump = None if a.bump is None else (a.bump[0], a.bump[1], a.step)
     steer = None if a.steer is None else (a.steer[0], a.steer[1], a.steer_step)
-    res = clearance_sweep(a.file, env, bump=bump, steer=steer, corner_id=a.corner)
+    from suspkin.vehicle.model import is_axle_file
+    if is_axle_file(a.file):          # solid axle / twist beam: heave x roll (parity 2); --bump = heave, --steer = roll
+        from suspkin.clearance.axle import axle_clearance_sweep
+        res = axle_clearance_sweep(a.file, env, heave=bump, roll=steer)
+    else:
+        res = clearance_sweep(a.file, env, bump=bump, steer=steer, corner_id=a.corner)
     md = res.to_markdown(Path(a.file).name)
     if a.report:
         Path(a.report).write_text(md)
@@ -275,7 +282,18 @@ def _loads(a: argparse.Namespace) -> int:
 
 def _design(a: argparse.Namespace) -> int:
     from suspkin.design import load_problem, plot_result, run_design
+    from suspkin.design.axle import is_axle_problem, load_axle_problem, run_axle_design
 
+    doc = yaml.safe_load(Path(a.problem).read_text())
+    if isinstance(doc, dict) and is_axle_problem(doc, Path(a.problem).parent):     # an axle file (parity 2)
+        ares = run_axle_design(load_axle_problem(a.problem))
+        out = ares.write_hardpoints(a.out)
+        rep = Path(a.report) if a.report else out.with_suffix(".md")
+        rep.write_text(ares.to_markdown())
+        print(f"{ares.status.value}: {ares.message}\nhardpoints -> {out}\nreport -> {rep}")
+        for w in ares.warnings:
+            print(f"warning: {w}")
+        return 0 if (ares.status.ok and not ares.warnings) else 2
     res = run_design(load_problem(a.problem), multistart=a.multistart)
     out = res.write_hardpoints(a.out)
     rep = Path(a.report) if a.report else out.with_suffix(".md")

@@ -80,6 +80,8 @@ class AxleHardpoints:
     conventions: dict[str, Any] = field(default_factory=dict)
     #: the anti-roll bar's left half (``suspkin.arb.ARBSpec``, reference frame) from the file's ``arb`` block, or None
     arb: Any = None
+    #: the file's wheel block beyond the loaded radius (``rim_preset`` / ``rim``: the clearance rim, D53)
+    wheel_spec: dict[str, Any] = field(default_factory=dict)
 
 
 # ------------------------------------------------------------------------------------------------ loading
@@ -227,7 +229,8 @@ def axle_from_dict(doc: Any, source: str = "<dict>") -> AxleHardpoints:
     arb = _axle_arb(doc.get("arb"), top, P, conv, source) if doc.get("arb") is not None else None
     return AxleHardpoints(str(doc.get("name", "")), str(doc.get("axle", "rear")), top["suspension"], dict(top), P,
                           float(R_L), tuple(warns), source, dict(doc.get("vehicle") or {}),
-                          dict(doc.get("conventions") or {}), arb)
+                          dict(doc.get("conventions") or {}), arb,
+                          {k: v for k, v in (doc.get("wheel") or {}).items() if k != "loaded_radius"})
 
 
 def _axle_arb(block: Any, top: Mapping[str, Any], P: Mapping[str, Arr], conv: Any, source: str) -> Any:

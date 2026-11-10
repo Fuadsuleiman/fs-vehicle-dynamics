@@ -503,16 +503,24 @@ def run_clearance(project: Project, request: ClearanceRequest, progress: Any = N
         if request.axle not in project.corners:
             raise KeyError(f"axle must be one of {sorted(project.corners)}")
         env = None if request.envelope is None else _named(project, "clearance_envelopes", request.envelope)
-        r = clearance_sweep(project.corners[request.axle], env, request.bump, request.steer,
-                            progress=rep.sub(0.0, 0.95).hook)
+        from suspkin.vehicle.model import is_axle_file
+        level = is_axle_file(project.corners[request.axle])
+        if level:                      # an axle-level end: heave x roll (parity 2); bump = heave, steer = roll
+            from suspkin.clearance.axle import axle_clearance_sweep
+            r = axle_clearance_sweep(project.corners[request.axle], env, request.bump, request.steer)
+        else:
+            r = clearance_sweep(project.corners[request.axle], env, request.bump, request.steer,
+                                progress=rep.sub(0.0, 0.95).hook)
         tm.lap("solve_s")
         res.outputs = {f"clearance.{p.name}": r.table[p.name] for p in r.pairs}
         res.outputs["clearance.min_mm"] = r.min_map()
-        res.dims = {k: ["rack_mm", "bump_mm"] for k in res.outputs}
+        ax = ["roll_deg", "heave_mm"] if level else ["rack_mm", "bump_mm"]
+        res.dims = {k: ax for k in res.outputs}
         res.outputs["clearance.pair_min_mm"] = np.array([x.min_mm for x in r.results], float)
         res.outputs["clearance.pair_required_mm"] = np.array([x.required_mm for x in r.results], float)
         res.dims["clearance.pair_min_mm"] = res.dims["clearance.pair_required_mm"] = ["pair"]
-        res.axes = {"rack_mm": list(r.racks), "bump_mm": list(r.bumps)}
+        res.axes = ({"roll_deg": list(r.racks), "heave_mm": list(r.bumps)} if level else
+                    {"rack_mm": list(r.racks), "bump_mm": list(r.bumps)})
         res.labels = {"pair": [x.pair for x in r.results]}
         res.status = [s.value for row in r.status for s in row]
         res.placards = [""] * len(res.status)

@@ -314,14 +314,15 @@ def test_trailing_arm_rc_at_infinity_in_roll_is_info_not_a_warning():
 # ------------------------------------------------------------------------------------------- review #9
 
 def test_axle_topology_file_where_corners_are_expected_says_not_supported(tmp_path, capsys):
-    """A solid axle or twist beam used as a vehicle end (project corners, sweep, vehicle run) is not supported yet;
-    the error said only "schema must be 'suspkin.hardpoints/1'" and then that 'corners' is missing. It now names
-    the gap and the commands that do take the file."""
+    """A solid axle or twist beam where one corner is expected (a single-corner sweep): the error said only "schema
+    must be 'suspkin.hardpoints/1'" and then that 'corners' is missing. It names what the file is and the commands
+    that take it. Parity 2: an axle file is now a vehicle end (the four-wheel model), so the message no longer says
+    that the vehicle is unsupported; the single-corner analyses still refuse it."""
     from suspkin.__main__ import main
     from suspkin.model.hardpoints import HardpointError
     f = os.path.join(EX, "solid_axle_dixon_panhard.yaml")
-    with pytest.raises(HardpointError, match="not supported .*solid_axle") as ei:
+    with pytest.raises(HardpointError, match="solid_axle.*this analysis takes one corner") as ei:
         load_hardpoints(f)
-    assert "python -m suspkin axle" in str(ei.value)
+    assert "python -m suspkin axle" in str(ei.value) and "vehicle end" in str(ei.value)
     assert main(["sweep", f, "--out", str(tmp_path / "s.csv")]) == 1
-    assert "not supported" in capsys.readouterr().out
+    assert "takes one corner" in capsys.readouterr().out
