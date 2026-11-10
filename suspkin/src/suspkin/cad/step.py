@@ -97,6 +97,21 @@ class NamedShape:
     n_edges: int
     n_faces: int
     shape: object = field(repr=False, default=None)
+    #: the part (product) name, the global 4 x 4 placement of the instance (mm) and whether this entry is a named
+    #: sub-shape of a part rather than the part itself (used by ``suspkin.cad.pick``)
+    part: str = ""
+    placement: Arr | None = field(repr=False, default=None)
+    subshape: bool = False
+
+
+def loc_matrix(loc) -> Arr:  # noqa: ANN001
+    """4 x 4 homogeneous matrix (mm) of an OpenCascade ``TopLoc_Location``."""
+    tr = loc.Transformation()
+    T = np.eye(4)
+    for r in range(3):
+        for c in range(4):
+            T[r, c] = tr.Value(r + 1, c + 1)
+    return T
 
 
 def _name(label) -> str:  # noqa: ANN001
@@ -130,8 +145,11 @@ def _shape_stats(shape) -> tuple[Arr, int, int]:  # noqa: ANN001
     return np.asarray(pts, float).reshape(-1, 3), counts[0], counts[1]
 
 
-def read_step(path: str | Path) -> list[NamedShape]:
+def read_step(path: str | Path, nodes: list[dict] | None = None) -> list[NamedShape]:
     """Every named part, instance and named sub-shape of a STEP file, in global coordinates (mm).
+
+    ``nodes``, when a list is given, receives one entry per node of the assembly tree (assemblies and parts):
+    ``{"path", "part", "assembly", "placement"}`` with the global 4 x 4 placement (mm).
 
     Raises ``ImportError`` without OCP and ``ValueError`` when the file cannot be read."""
     _require()
@@ -167,7 +185,10 @@ def read_step(path: str | Path) -> list[NamedShape]:
         part = _name(ref)
         names = tuple(n for n in (inst, part) if n)
         here = path + ((inst or part),)
-        if XCAFDoc_ShapeTool.IsAssembly_s(ref):
+        is_asm = XCAFDoc_ShapeTool.IsAssembly_s(ref)
+        if nodes is not None:
+            nodes.append({"path": here, "part": part, "assembly": bool(is_asm), "placement": loc_matrix(loc)})
+        if is_asm:
             comps = C.Sequence_TDF_Label()
             XCAFDoc_ShapeTool.GetComponents_s(ref, comps)
             for i in range(1, comps.Length() + 1):
@@ -175,7 +196,7 @@ def read_step(path: str | Path) -> list[NamedShape]:
             return
         shape = XCAFDoc_ShapeTool.GetShape_s(ref).Moved(loc)
         v, ne, nf = _shape_stats(shape)
-        out.append(NamedShape(names, here, v, ne, nf, shape))
+        out.append(NamedShape(names, here, v, ne, nf, shape, part, loc_matrix(loc)))
         subs = C.Sequence_TDF_Label()
         if XCAFDoc_ShapeTool.GetSubShapes_s(ref, subs):
             for i in range(1, subs.Length() + 1):
@@ -185,7 +206,7 @@ def read_step(path: str | Path) -> list[NamedShape]:
                     continue
                 ss = XCAFDoc_ShapeTool.GetShape_s(sl).Moved(loc)
                 v, ne, nf = _shape_stats(ss)
-                out.append(NamedShape((nm,), here + (nm,), v, ne, nf, ss))
+                out.append(NamedShape((nm,), here + (nm,), v, ne, nf, ss, part, loc_matrix(loc), True))
 
     for i in range(1, roots.Length() + 1):
         walk(roots.Value(i), TopLoc_Location(), ())

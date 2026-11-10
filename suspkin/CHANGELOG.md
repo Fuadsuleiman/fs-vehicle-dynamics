@@ -2,6 +2,71 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
+## Unreleased (2026-11-10): CAD pick engine, independent-review fixes
+
+The review is in `theory/notes/review_pick/review_pick.md`. Each finding has a regression test in
+`tests/unit/test_cad_pick_review.py`, and each of those tests fails on 1c26bf3.
+
+- **Relocation never re-targets a pick and never reports a moved part as unchanged** (HIGH-1, HIGH-2).
+  - A face reference stores its part's placement, and a face is matched by its **part-local** signature.
+  - An edited feature is `changed: re-pick needed`. A clevis's sibling bore is no longer taken: it was "moved
+    32 mm".
+  - Hit points follow the part's rigid motion, rotation included.
+  - The re-snapped point must equal the mapped old point.
+  - Any rotation or translation of the owning part reports `moved`, with `rotation_deg`. A 90° bracket was
+    "unchanged".
+  - A rename at the same placement is `renamed, verify`, never assigned.
+  - A cylinder end survives an axis reversed on re-export (LOW-3).
+- **Rear-corner origin** (HIGH-3): `axle_line='WC'` is refused on a rear corner, and `validate` requires a rear
+  x_WC of minus a wheelbase. The origin stays on the front axle line (s01).
+- **Frame references** (MEDIUM-1, LOW-10):
+  - a ground plane normal must be within 0.5° of up, and a centre plane normal within 0.5° of lateral;
+  - the only keys allowed are `ground='CP'` and a front corner's `axle_line='WC'`.
+- **Picks loader** (MEDIUM-2): `validate_picks_doc` schema check, and every point goes through `assign`. A missing
+  or mismatched status, an unknown key or a fit stored as exact is refused.
+- **One picks file, one STEP** (MEDIUM-3):
+  - every recipe records `step_sha256`;
+  - `assign`, the combinations and `snap --picks` refuse a pick from another file;
+  - `apply` refuses a changed or missing STEP unless `--force`.
+- **Fits** (MEDIUM-4, LOW-2): degenerate fits are refused (radius above 10× the face size). `residual_max_mm` is
+  the dense maximum (grid, edges, local refinement); RMS is documented as parameter-weighted.
+- **Low:**
+  - mirrored placements give outward triangles (LOW-1);
+  - combinations and a non-integer `edge` return statuses instead of raising (LOW-4);
+  - `relocate` on a malformed document returns `{error}` (LOW-5);
+  - csys: a product name shared by several products, or mixed length units, is reported instead of guessed
+    (LOW-6, LOW-7);
+  - axle topologies are named as unsupported (LOW-8);
+  - `assign_extra`, `set_alignment` and `set_lengths` are exported (LOW-9).
+
+## Unreleased (2026-11-10): CAD pick engine (`suspkin.cad.pick`)
+
+- **Hardpoints picked on exact STEP geometry**, the headless engine of a click-to-pick GUI (`docs/cad_pick.md`).
+  Automation is off: the user picks every point.
+  - `load_assembly`: an XCAF read with global placements (`read_step`), stable face references (instance path,
+    occurrence, face index, geometric signature), a viewing mesh with a face ID per triangle, and the file's unit.
+  - `snap`, in modes `sphere_centre`, `cylinder_axis_mid`, `cylinder_axis_at`, `circle_centre`, `vertex`,
+    `torus_centre`, `cone_apex`, `cone_axis_at` and `plane_point`, from the analytic surface, never the mesh.
+    `midpoint`, `axis_axis` (with the gap) and `axis_plane` combine two picks. A non-analytic face is refused
+    ("not an exact sphere"), with the `sphere_fit` / `cylinder_fit` / `circle_fit` fallback labelled as a fit,
+    with residuals.
+- **`PickSession`**: the required and optional points from the topology library.
+  - `assign`, `unassign` and `status`.
+  - An explicit CAD-to-vehicle frame (presets, axis codes or a rotation, plus the ground, centre-plane and
+    front-axle references) that is never defaulted ("frame not set", D65). `suggest_frame` only suggests.
+  - Validation with the CAD import checks, the s06 input checks and the setup checker, with "not run" reasons on
+    partial data.
+  - Export to the hardpoint YAML through the CAD link's writer, with provenance per point.
+- **`suspkin.picks/1`** files and **`relocate`** in a revised STEP file. Each point is reported unchanged, moved
+  (distance), not found, ambiguous (never chosen) or refused.
+- **Named coordinate systems** are read from the STEP entity model as candidate picks (`csys_point`). This is
+  tested on synthetic files only.
+- `read_step` also returns each part's name and global placement, plus the assembly nodes on request. Existing
+  results are unchanged.
+- CLI `python -m suspkin cad-pick list-faces | snap | apply | relocate`. `scripts/cad_pick_accuracy.py` gives the
+  measured accuracy per mode.
+- The solver, the outputs and the golden files are unchanged.
+
 ## Unreleased (2026-11-10): parity 3, the five parity-2 gaps closed
 
 - **Tolerance stack-up on axle files** (`tolerance.axle_stack_up`, `axle_monte_carlo`, `run_axle_tolerance`; the
