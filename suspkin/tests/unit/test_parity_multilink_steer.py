@@ -55,5 +55,30 @@ def test_multilink_on_a_rack_steers_and_reports_an_instant_kingpin():
     p = solve_pose(m, wheel_centre_z=10.0, rack_travel=8.0)
     assert p.ok and abs(p.wheel().toe_deg - solve_pose(m, wheel_centre_z=10.0).wheel().toe_deg) > 0.1
     ik = instant_kingpin(m, p.q)
-    assert np.isfinite(ik["instant_kpi_deg"])
-    assert np.isfinite(tie_rod_toggle_angle(m, p.q))
+    # review parity F11: the instant axis against a finite difference of the carrier rotation over ±1e-3 mm of rack
+    # with the spring length held (the same lock, D47): Kabsch rotation of the carrier points, its axis
+    import math
+    m2 = build_corner(load_hardpoints_dict(d).corners[c["id"]], ("damper_length", "rack_travel"))
+    sd = m.system.state(p.q).sc("s_d") - m2.design_driver_values["damper_length"]
+
+    def carrier(q):
+        P = m2.system.all_points(q)
+        return np.array([P[k] for k in m2.upright_keys if k in P])
+    h = 1e-3
+    A = carrier(solve_pose(m2, damper_length=sd, rack_travel=8.0 + h).q)
+    B = carrier(solve_pose(m2, damper_length=sd, rack_travel=8.0 - h).q)
+    U_, _, Vt = np.linalg.svd((B - B.mean(0)).T @ (A - A.mean(0)))
+    R = Vt.T @ U_.T
+    w = np.array([R[2, 1] - R[1, 2], R[0, 2] - R[2, 0], R[1, 0] - R[0, 1]])
+    u = w / np.linalg.norm(w) * np.sign(w[2])
+    assert ik["instant_caster_deg"] == pytest.approx(math.degrees(math.atan2(-u[0], u[2])), abs=1e-6)
+    assert ik["instant_kpi_deg"] == pytest.approx(math.degrees(math.atan2(-u[1], u[2])), abs=1e-6)
+    # the toggle measure by hand: the tie rod's angle out of the plane of the steering axis and the steering arm
+    X = m.system.all_points(p.q)
+    Lk, Uk = m.steer_axis_keys
+    e = (X[Uk] - X[Lk]) / np.linalg.norm(X[Uk] - X[Lk])
+    r = X["TRO"] - X[Lk]
+    t = np.cross(e, r - (r @ e) * e)
+    dvec = X["TRO"] - X["TRI"]
+    mu = math.degrees(math.asin(abs(dvec @ t) / (np.linalg.norm(dvec) * np.linalg.norm(t))))
+    assert tie_rod_toggle_angle(m, p.q) == pytest.approx(mu, abs=1e-9) and 0.0 < mu <= 90.0

@@ -477,3 +477,76 @@ def test_f9_deflected_corner_case_without_a_spring_rate_names_it():
     cf = _cases()
     run = run_cases({"front": a}, vehicle_from(cf.vehicle, {"front": a}), cf.cases, None)
     assert run.failed and all("needs the spring rate" in r.loads.message for r in run.failed)
+
+
+# ------------------------------------------------------------------------------------------------ F10
+
+def test_f10_mixed_roll_split_applies_the_s05_stiffness_margin_rule(tmp_path):
+    """F10: s05 requires the margin K_φ/(W_s h₂) with the gradient, no gradient at a margin <= 1 and a warning below 2.
+    A double-wishbone front with a Panhard rear, the two roll stiffnesses scaled to margins 5 (no warning), 1.5
+    (warning; gradient W_s h₂/(K − W_s h₂) = 1/(1.5 − 1) = 2 rad/g) and 0.8 (no gradient)."""
+    import math
+
+    from suspkin.forces.axle_loads import axle_from_axle_file
+    from suspkin.forces.cases import axle_from_file, vehicle_from
+    from suspkin.model import load_hardpoints_dict
+    from suspkin.vehicle.axle_end import mixed_roll_split
+    F = axle_from_file(load_hardpoints_dict(_fs_front()))
+    rd = _doc("solid_axle_dixon_panhard.yaml")
+    rd["vehicle"] = {"spring_rate_N_per_mm": 35.0}
+    p = tmp_path / "rear.yaml"
+    p.write_text(yaml.safe_dump(rd))
+    R = axle_from_axle_file(str(p))
+    v = vehicle_from({"mass_kg": 1200.0, "cg_height_mm": 520.0, "front_weight_fraction": 0.6, "wheelbase_mm": 2600.0,
+                      "unsprung_mass_front_kg": 40.0, "unsprung_mass_rear_kg": 45.0, "category": "road"},
+                     {"front": F, "rear": R})
+    Wh2 = v.sprung_mass_kg * 9.81 * mixed_roll_split(F, R, v)["h2_mm"]
+    out = {}
+    for m in (5.0, 1.5, 0.8):
+        f, r = copy.copy(F), copy.copy(R)
+        f.roll_stiffness_Nmm_per_rad = r.roll_stiffness_Nmm_per_rad = 0.5 * m * Wh2
+        out[m] = mixed_roll_split(f, r, v)
+    assert out[5.0]["stiffness_margin"] == pytest.approx(5.0, rel=1e-12) and not out[5.0]["warnings"]
+    assert out[1.5]["stiffness_margin"] == pytest.approx(1.5, rel=1e-12) and "< 2" in out[1.5]["warnings"][0]
+    assert out[1.5]["roll_gradient_suspension_deg_per_g"] == pytest.approx(math.degrees(2.0), rel=1e-12)
+    assert math.isnan(out[0.8]["roll_gradient_suspension_deg_per_g"]) and "<= 1" in out[0.8]["warnings"][0]
+
+
+# ------------------------------------------------------------------------------------------------ F11
+
+def test_f11_watts_linkage_against_a_hand_free_body():
+    """F11: the Watt's linkage had no independent free-body test. The axle with its crank as one body (6 equations)
+    plus the crank's moment balance about its pivot axis (the crank turns freely on the axle: Σ (WE_i − WB) × N_i û_i
+    · a = 0), solved for the 3 links, the 2 Watt's rods and the 2 springs (7 × 7) from the file's points at design;
+    tyre forces at P = WC − R e_z (brake on the housing, so the whole patch wrench acts on the axle)."""
+    doc = _doc("solid_axle_watts.yaml")
+    P = {k: np.asarray(v, float) for k, v in doc["points"].items()}
+    m = build_axle(axle_from_dict(doc, "watts"))
+    ld = {"left": PatchLoad((-800.0, 1400.0, 3600.0), fx_brake=-800.0, body_force=(0.0, 0.0, -300.0)),
+          "right": PatchLoad((-600.0, 900.0, 2400.0), fx_brake=-600.0, body_force=(0.0, 0.0, -300.0))}
+    r = axle_loads(m, solve_axle(m).q, ld)
+    assert r.ok
+    top = doc["topology"]
+    w = next(lc for lc in top["locators"] if lc["type"] == "watts")
+    a = np.asarray(w["pivot_axis"], float) / np.linalg.norm(w["pivot_axis"])
+    members = [(f"link_{lc['name']}", lc["axle"], lc["chassis"]) for lc in top["locators"] if lc["type"] == "link"]
+    members += [(f"watts_rod_{c}", e, c) for e, c in zip(w["ends"], w["chassis"])]
+    members += [(f"spring_{s['name']}", s["axle"], s["chassis"]) for s in top["springs"]]
+    A = np.zeros((7, 7))
+    for j, (_, e, c) in enumerate(members):
+        u = (P[c] - P[e]) / np.linalg.norm(P[c] - P[e])            # unit tension on the axle / crank end
+        A[:3, j], A[3:6, j] = u, np.cross(P[e], u)
+        if e in w["ends"]:
+            A[6, j] = float(np.cross(P[e] - P[w["pivot"]], u) @ a)
+    b = np.zeros(7)
+    R = float(doc["wheel"]["loaded_radius"])
+    for s, sd in (("left", "L"), ("right", "R")):
+        C = P[f"WC_{sd}"]
+        Pp = C - np.array([0.0, 0.0, R])
+        F, Fb = np.asarray(ld[s].force), np.asarray(ld[s].body_force)
+        b[:6] -= np.concatenate([F + Fb, np.cross(Pp, F) + np.cross(C, Fb)])
+    N = np.linalg.solve(A, b)
+    got = {mf.name: mf.axial_N for mf in r.members}
+    for (name, _, _), n in zip(members, N):
+        assert got[name] == pytest.approx(n, rel=1e-8, abs=1e-6), name
+    assert N[3] == pytest.approx(-N[4], rel=1e-9)                 # a symmetric crank: equal and opposite rods

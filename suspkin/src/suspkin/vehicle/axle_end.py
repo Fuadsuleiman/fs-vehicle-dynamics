@@ -109,10 +109,11 @@ def axle_end_pose(model: Any, heave_mm: float = 0.0, roll_deg: float = 0.0, pitc
     return AxleEndPose(motion, pose, axle_outputs(pose), (n, d), Status.OK)
 
 
-def mixed_roll_split(front: Any, rear: Any, vehicle: Any) -> dict[str, float]:
+def mixed_roll_split(front: Any, rear: Any, vehicle: Any) -> dict[str, Any]:
     """Roll-stiffness split, the s05 roll gradient (rad/g → deg/g) and the lateral load transfer per g of a car whose
     ends are any mix of corner axles and axle-level axles (``forces.cases.Axle``; ``vehicle`` a
-    ``forces.cases.Vehicle`` for the sprung mass and CG). Rigid tyres (the suspension gradient)."""
+    ``forces.cases.Vehicle`` for the sprung mass and CG). Rigid tyres (the suspension gradient). With the s05 stiffness
+    margin K_φ/(W_s h₂) (``stiffness_margin``): no gradient (NaN) at a margin <= 1, a ``warnings`` entry below 2."""
     from suspkin.forces.cases import LoadCase, tyre_loads
     Kf, Kr = float(front.roll_stiffness_Nmm_per_rad), float(rear.roll_stiffness_Nmm_per_rad)
     Ws = vehicle.sprung_mass_kg * 9.81
@@ -121,7 +122,18 @@ def mixed_roll_split(front: Any, rear: Any, vehicle: Any) -> dict[str, float]:
     zf, zr = float(front.krc_height_mm), float(rear.krc_height_mm)
     h2 = hs - zf - (1 - bL) * (zr - zf)
     den = Kf + Kr - Ws * h2
-    grad = math.degrees(Ws * h2 / den) if den > 0 else math.nan
+    # s05 "Singularity" rule (review parity F10): report the stiffness margin K_φ/(W_s h₂) with the gradient, no
+    # gradient for a margin <= 1, a warning below 2 (h₂ <= 0: no overturning moment, the margin is infinite)
+    margin = (Kf + Kr) / (Ws * h2) if Ws * h2 > 0 else math.inf
+    warnings: list[str] = []
+    if margin <= 1.0:
+        grad = math.nan
+        warnings.append(f"stiffness margin {margin:.3g} <= 1: the body has no restoring moment (s05); no gradient")
+    else:
+        grad = math.degrees(Ws * h2 / den)
+        if margin < 2.0:
+            warnings.append(f"stiffness margin {margin:.3g} < 2 (s05 warning): the gradient is very sensitive to the "
+                            "roll stiffness")
     corners = {f"{ax[0].upper()}{s[0].upper()}": (ax, s) for ax in (front.name, rear.name) for s in ("left", "right")}
     tl = tyre_loads(vehicle, LoadCase("lateral_1g", ay_g=1.0), corners)
     dF = {ax: 0.5 * abs(sum(t.load.force[2] * (1 if t.side == "right" else -1) for t in tl.values() if t.axle == ax))
@@ -131,7 +143,7 @@ def mixed_roll_split(front: Any, rear: Any, vehicle: Any) -> dict[str, float]:
             "h2_mm": h2, "roll_gradient_suspension_deg_per_g": grad,
             "load_transfer_front_N_per_g": dF[front.name], "load_transfer_rear_N_per_g": dF[rear.name],
             "lltd_front_pct": 100.0 * dF[front.name] / tot if tot else math.nan,
-            "krc_front_mm": zf, "krc_rear_mm": zr}
+            "krc_front_mm": zf, "krc_rear_mm": zr, "stiffness_margin": margin, "warnings": warnings}
 
 
 __all__ = ["AxleEndPose", "axle_end_pose", "ground_in_body", "mixed_roll_split"]

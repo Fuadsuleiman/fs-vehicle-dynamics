@@ -18,7 +18,7 @@ import yaml
 from conftest import ROOT
 
 from suspkin.forces.axle_loads import axle_from_axle_file
-from suspkin.topology.axle import build_axle, load_axle
+from suspkin.topology.axle import build_axle, load_axle, solve_axle
 from suspkin.vehicle.axle_end import axle_end_pose, mixed_roll_split
 
 EX = os.path.join(ROOT, "data", "examples")
@@ -88,13 +88,35 @@ def test_mixed_car_roll_split_and_gradient(front, rear, tmp_path):
                      {"front": F, "rear": R})
     out = mixed_roll_split(F, R, v)
     Kf, Kr = F.roll_stiffness_Nmm_per_rad, R.roll_stiffness_Nmm_per_rad
+    # review parity F11: the rear roll stiffness independently, as the curvature of the elastic energy
+    # U = Σ ½ k (ℓ − ℓ0)² (+ ½ K_t θ² of the beam) over solved poses rolled ±h (no velocity columns)
+    from suspkin.forces.axle_loads import beam_twist
+    m = R.model
+
+    def U(phi_deg):
+        q = solve_axle(m, roll_deg=phi_deg).q
+        e = sum(0.5 * 35.0 * (float(q[m.system.index(sc)]) - float(m.q0[m.system.index(sc)])) ** 2
+                for sc in m.springs.values())
+        if "beam_torsion" in m.notes:
+            e += 0.5 * m.notes["beam_torsion"].value * beam_twist(m, q)[0] ** 2
+        return e
+    h = 0.05
+    k_energy = (U(h) - 2 * U(0.0) + U(-h)) / math.radians(h) ** 2
+    assert Kr == pytest.approx(k_energy, rel=1e-4)
+    if "twist_beam" in rear:
+        # the beam carries part of it: the beam-only curvature K_t (dθ/dφ)² is a real share of K_r
+        kb = m.notes["beam_torsion"].value * ((beam_twist(m, solve_axle(m, roll_deg=h).q)[0]
+                                                - beam_twist(m, solve_axle(m, roll_deg=-h).q)[0])
+                                               / (2 * math.radians(h))) ** 2
+        assert 0.05 * Kr < kb < Kr and np.isfinite(R.krc_height_mm)
     assert out["front_share_pct"] == pytest.approx(100 * Kf / (Kf + Kr), rel=1e-12)
     Ws = v.sprung_mass_kg * 9.81
     h2 = v.sprung_cg_height_mm - F.krc_height_mm - (1 - v.sprung_front_fraction) * (R.krc_height_mm - F.krc_height_mm)
-    assert out["roll_gradient_suspension_deg_per_g"] == pytest.approx(math.degrees(Ws * h2 / (Kf + Kr - Ws * h2)),
-                                                                       rel=1e-12)
-    if "twist_beam" in rear:
-        assert Kr > 35.0 * 0.0 and np.isfinite(R.krc_height_mm)
+    # the gradient as the fixed point of the roll-moment balance K φ = W_s h₂ (A_y + φ) at A_y = 1 g (s05), iterated
+    phi = 0.0
+    for _ in range(200):
+        phi = Ws * h2 * (1.0 + phi) / (Kf + Kr)
+    assert out["roll_gradient_suspension_deg_per_g"] == pytest.approx(math.degrees(phi), rel=1e-10)
     # overturning check (s05): ΔF_f T_f + ΔF_r T_r = W_s h a_y + unsprung (lateral 1 g)
     lhs = out["load_transfer_front_N_per_g"] * v.track_front_mm + out["load_transfer_rear_N_per_g"] * v.track_rear_mm
     rhs = Ws * v.sprung_cg_height_mm + 2 * 9.81 * (v.unsprung_mass_front_kg * v.unsprung_cg_front_mm +

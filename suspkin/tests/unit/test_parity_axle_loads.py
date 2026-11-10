@@ -228,7 +228,23 @@ def test_axle_load_cases_and_csv(tmp_path):
     run = run_cases({"rear": a}, v, cf.cases, {"bump_mm": [-20.0, 20.0]})
     assert not run.failed and {r.case for r in run.results} == {"corner", "bump", "pothole"}
     bump = next(r for r in run.results if r.case == "bump" and r.pose_source == "deflected")
-    # deflected: each spring force = static + k (ℓ0 − ℓ)
+    # deflected (review parity F11: this was a comment only): each spring force = static + k (ℓ0 − ℓ) at the solved
+    # pose, the static forces from the design pose under the static loads, ℓ from the pose itself
+    from suspkin.forces.axle_loads import axle_deflected_pose
+    from suspkin.forces.cases import tyre_loads
+    tl = tyre_loads(v, next(c for c in cf.cases if c.name == "bump"), {"RL": ("rear", "left"), "RR": ("rear", "right")})
+    ld = {"left": tl["RL"].load, "right": tl["RR"].load}
+    st = {"left": tl["RL"].static_load, "right": tl["RR"].static_load}
+    pose, _, status = axle_deflected_pose(a, ld, st, a.drive)
+    assert status.value == "OK"
+    m = a.model
+    r0 = axle_loads(m, solve_axle(m).q, st)
+    r1 = axle_loads(m, pose.q, ld)
+    for n, sc in m.springs.items():
+        F0 = r0.extras[f"spring_force_compression_spring_{n}_N"]
+        ell0, ell = float(m.q0[m.system.index(sc)]), float(pose.q[m.system.index(sc)])
+        assert r1.extras[f"spring_force_compression_spring_{n}_N"] == pytest.approx(F0 + 40.0 * (ell0 - ell), rel=1e-6)
+    assert pose.travel["heave"] == pytest.approx(bump.bump_mm, abs=1e-9)
     csv = loads_csv(run)
     assert "RL+RR" in csv and "panhard" in csv
     assert bump.bump_mm > 0.0
