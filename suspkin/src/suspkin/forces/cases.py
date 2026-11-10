@@ -887,7 +887,7 @@ def loads_csv(run: LoadsRun, envelope_rows: bool = False, meta: Mapping[str, Any
     ]
     if any(r.loads.extras for r in run.results + run.failed):
         head.append("# record quantity: a named topology value in axial_N, unit in the name (MacPherson: the strut side "
-                    "load strut_side_load_N and the strut bending moment at the knuckle clamp "
+                    "load strut_side_load_N and the strut bending moment at the point SL "
                     "strut_bending_moment_SL_Nmm)")
     for k, v in (meta or {}).items():
         head.append(f"# {k}: {v}")

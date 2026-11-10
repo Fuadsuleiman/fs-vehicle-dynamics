@@ -19,8 +19,11 @@ so the structure is the topology's own 0-DOF constraint set and needs no per-top
   ``spherical_inline`` (all thrust at the front bush, ADAMS) or ``equal``; an arm that carries more than its ball joint
   (a trailing arm, a damper on an arm) has no truss split and reports ``equal`` under the ``truss`` key;
 * the rack lock gives the rack force, the s_d lock the spring/damper force (compression +), and the MacPherson
-  cylindrical rows the strut side load (the transverse top-mount force) and the strut bending moment at the
-  knuckle clamp SL, |(ST − SL) × F_side| (the moment the strut tube carries: a MacPherson design quantity).
+  cylindrical rows the strut side load (the transverse top-mount force) and the strut bending moment at the point
+  SL, |(ST − SL) × F_side|: the moment the strut carries at whatever point SL is (the knuckle clamp when SL is
+  the clamp; at a lower spring seat it is the moment there, not at the clamp). The spring is taken coaxial with the
+  strut (its force acts along ST − SL), so an offset or inclined spring, the usual way to reduce the side load,
+  cannot be represented: model its line separately (review parity F14).
 
 Checks (s12): the multiplier residual, the carrier's force and moment balance from the recovered joint forces, and the
 whole corner's balance from the recovered chassis pickups, all relative to the applied load. Units N, mm, N·mm; every

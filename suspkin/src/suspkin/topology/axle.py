@@ -92,7 +92,8 @@ def _mirror_points(raw: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
-def _need(top: Mapping[str, Any], pts: Mapping[str, Any], issues: list[Issue]) -> None:
+def _need(top: Mapping[str, Any], pts: Mapping[str, Any], issues: list[Issue], bad: frozenset[str] = frozenset()
+          ) -> None:
     """Every point a locator, spring or the twist beam names must exist."""
     names: list[tuple[str, str]] = [(k, "wheel") for k in ("WC_L", "SP_L", "WC_R", "SP_R")]
     for i, loc in enumerate(top.get("locators") or []):
@@ -113,6 +114,8 @@ def _need(top: Mapping[str, Any], pts: Mapping[str, Any], issues: list[Issue]) -
                   (top.get("shear_centre", "S"), "shear centre")]
     for n, what in names:
         if n is None or n not in pts:
+            if n is not None and n in bad:          # review parity F14: already reported as a non-numeric point
+                continue
             issues.append(Issue(Status.INPUT_OUT_OF_RANGE, f"{what}: point {n!r} is not in points"))
 
 
@@ -194,7 +197,7 @@ def axle_from_dict(doc: Any, source: str = "<dict>") -> AxleHardpoints:
         issues.append(Issue(Status.INPUT_OUT_OF_RANGE, "wheel.loaded_radius must be a positive number"))
         R_L = math.nan
     if top is not None:
-        _need(top, pts, issues)
+        _need(top, pts, issues, frozenset(str(k) for k in raw) - set(pts))
     if issues or conv is None or top is None:
         raise AxleError(source, issues)
     from suspkin.model.frames import UNITS

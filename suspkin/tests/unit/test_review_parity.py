@@ -582,3 +582,23 @@ def test_f13_template_does_not_set_the_category_silently(tmp_path):
     a = axle_from_file(load_hardpoints(p), spring_rate=30.0)
     with pytest.raises(LoadCaseError, match="no tyre friction mu"):
         vehicle_from({k: v for k, v in _cases().vehicle.items() if k != "mu"}, {"front": a})
+
+
+# ------------------------------------------------------------------------------------------------ F14
+
+def test_f14_non_numeric_axle_point_is_reported_once():
+    """F14 (#14 follow-on): a non-numeric axle point gave "must be a finite 3-vector" AND a spurious "point 'P1' is
+    not in points"."""
+    from suspkin.topology.axle import AxleError
+    d = _doc("solid_axle_dixon_panhard.yaml")
+    d["points"]["P1"] = ["a", 0, 0]
+    with pytest.raises(AxleError) as ei:
+        axle_from_dict(d, "x")
+    msg = str(ei.value)
+    assert "P1 must be a finite 3-vector" in msg and "'P1' is not in points" not in msg
+
+
+def test_f14_strut_bending_is_labelled_at_sl_and_the_spring_is_coaxial():
+    from suspkin.forces import generic
+    doc = generic.__doc__
+    assert "at whatever point SL is" in doc and "coaxial" in doc
