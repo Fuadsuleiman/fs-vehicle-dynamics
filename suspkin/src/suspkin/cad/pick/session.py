@@ -53,6 +53,8 @@ _CODES = {"+X": np.array([1.0, 0, 0]), "-X": np.array([-1.0, 0, 0]), "+Y": np.ar
 
 #: an origin reference: a CAD point (mm, global), a snap result, or the key of an assigned hardpoint ('WC', 'CP')
 Ref = "Sequence[float] | SnapResult | str"
+#: a ground or centre-plane pick's normal must be within this angle of the frame's up or lateral axis (deg)
+PLANE_TOL_DEG = 0.5
 
 
 def _vec3(v: Any) -> Arr | None:
@@ -83,8 +85,7 @@ class FrameSpec:
             if r is None or isinstance(r, str):
                 return r
             if isinstance(r, SnapResult):
-                return {"point": [float(c) for c in r.point], "recipe": r.recipe, "mode": r.mode,
-                        "status": r.status}
+                return pick_to_dict(r)
             return {"point": [float(c) for c in np.asarray(r, float)]}
         d: dict[str, Any] = {"preset": self.preset, "forward": self.forward, "up": self.up}
         if self.forward is None:
@@ -211,6 +212,10 @@ class PickSession:
             try:
                 block = copy.deepcopy(corner_topology(topology).template()["topology"])
             except KeyError as exc:
+                from suspkin.topology import AXLE_TOPOLOGIES
+                if topology in AXLE_TOPOLOGIES:
+                    raise ValueError(f"'{topology}' is an axle topology (suspkin.axle/1 file); the pick session "
+                                     "covers corner topologies only") from exc
                 raise ValueError(str(exc)) from exc
             self.topology_note = f"topology block from the {topology} template (pass a block to choose the options)"
         else:
@@ -218,7 +223,8 @@ class PickSession:
             self.topology_note = "topology block given"
         top, errs = _parse_block(block)
         if top is None or errs:
-            raise ValueError("topology block not valid: " + "; ".join(errs or ["unknown"]))
+            raise ValueError("topology block not valid (corner topologies only; axle topologies are not picked "
+                             "here): " + "; ".join(errs or ["unknown"]))
         if side not in ("left", "right"):
             raise ValueError("side must be left or right")
         self.block = block
@@ -237,6 +243,10 @@ class PickSession:
         self.assignments: dict[str, SnapResult] = {}
         self.frame: FrameSpec | None = None
         self.loaded_radius: float | None = None
+        #: stated static alignment (deg), user-typed link lengths (mm) and extra points, written to the export
+        self.alignment: dict[str, float] = {}
+        self.lengths: dict[str, float] = {}
+        self.extra: dict[str, SnapResult] = {}
         self.step_file: str | None = None
         self.step_sha256: str | None = None
         self.units: dict[str, Any] = {}
@@ -274,6 +284,9 @@ class PickSession:
         if not isinstance(result, SnapResult) or not result.ok:
             why = result.message if isinstance(result, SnapResult) else "not a snap result"
             return {"ok": False, "message": f"{key}: nothing assigned: {why}"}
+        bad = self._provenance_ok(key, result)
+        if bad:
+            return {"ok": False, "message": bad}
         prev = self.assignments.get(key)
         self.assignments[key] = result
         msg = f"{key} assigned ({result.status}, {result.mode})"
@@ -283,11 +296,85 @@ class PickSession:
             msg += f"; FIT, not exact: RMS residual {result.residual_rms_mm:.3g} mm"
         return {"ok": True, "message": msg}
 
+    def _provenance_ok(self, key: str, result: SnapResult) -> str | None:
+        """None when the pick belongs to this session's STEP file (same sha256), else the reason."""
+        from suspkin.cad.pick.snap import recipe_status
+
+        want = recipe_status(result.recipe)
+        if want is None:
+            return f"{key}: nothing assigned: the pick has no valid recipe (mode / face reference)"
+        if want != result.status:
+            return f"{key}: nothing assigned: status '{result.status}' does not match its mode ({want})"
+        sha = result.recipe.get("step_sha256")
+        if sha is None:
+            return f"{key}: nothing assigned: the pick does not record its STEP file"
+        if self.step_sha256 is None:
+            self.step_sha256 = sha
+        elif sha != self.step_sha256:
+            return (f"{key}: nothing assigned: the pick was made on another STEP file (sha256 {sha[:12]}) than this "
+                    f"session's ({self.step_sha256[:12]}); relocate the picks to the new file first")
+        return None
+
+    def assign_extra(self, key: str, result: SnapResult) -> dict[str, Any]:
+        """Assign an extra point (anti-roll bar pickups, sensors: written under ``extra_points``). The key must not
+        be a point of the topology. Never raises."""
+        k = str(key)
+        if not k or not all(c.isalnum() or c == "_" for c in k):
+            return {"ok": False, "message": f"extra point key '{k}' must be letters, digits and underscores"}
+        if k in self.descriptions or k.endswith("_R"):
+            return {"ok": False, "message": f"{k} is a point of the topology: use assign"}
+        if not isinstance(result, SnapResult) or not result.ok:
+            why = result.message if isinstance(result, SnapResult) else "not a snap result"
+            return {"ok": False, "message": f"{k}: nothing assigned: {why}"}
+        bad = self._provenance_ok(k, result)
+        if bad:
+            return {"ok": False, "message": bad}
+        self.extra[k] = result
+        return {"ok": True, "message": f"extra point {k} assigned ({result.status}, {result.mode})"}
+
+    def set_alignment(self, camber_deg: float | None = None, toe_deg: float | None = None) -> dict[str, Any]:
+        """Stated static camber and toe (deg), written to the corner's ``alignment`` block and checked by the loader
+        against the points. Never raises."""
+        out = {}
+        for k, v in (("camber_deg", camber_deg), ("toe_deg", toe_deg)):
+            if v is None:
+                continue
+            try:
+                f = float(v)
+            except (TypeError, ValueError):
+                return {"ok": False, "message": f"{k} must be a number"}
+            if not math.isfinite(f):
+                return {"ok": False, "message": f"{k} must be finite"}
+            out[k] = f
+        self.alignment = out
+        return {"ok": True, "message": f"alignment {out or 'cleared'}"}
+
+    def set_lengths(self, lengths: Mapping[str, float] | None) -> dict[str, Any]:
+        """User-typed link lengths {"I-J": mm} (s06 input check 4), written to the corner's ``lengths``. Never
+        raises."""
+        out = {}
+        for k, v in (lengths or {}).items():
+            parts = str(k).split("-")
+            if len(parts) != 2 or not all(p in self.descriptions for p in parts):
+                return {"ok": False, "message": f"length key '{k}' must be 'I-J' of two point keys of this topology"}
+            try:
+                f = float(v)
+            except (TypeError, ValueError):
+                return {"ok": False, "message": f"length {k} must be a number (mm)"}
+            if not (math.isfinite(f) and f > 0):
+                return {"ok": False, "message": f"length {k} must be positive (mm)"}
+            out[str(k)] = f
+        self.lengths = out
+        return {"ok": True, "message": f"{len(out)} stated length(s)"}
+
     def unassign(self, key: str) -> dict[str, Any]:
         """Remove an assignment. Never raises."""
         if key in self.assignments:
             del self.assignments[key]
             return {"ok": True, "message": f"{key} unassigned"}
+        if key in self.extra:
+            del self.extra[key]
+            return {"ok": True, "message": f"extra point {key} unassigned"}
         return {"ok": False, "message": f"{key} was not assigned"}
 
     def points(self) -> dict[str, Arr]:
@@ -324,10 +411,40 @@ class PickSession:
             return {"ok": False, "message": f"frame not set: {exc}"}
         if origin is not None and any(x is not None for x in (ground, centreline, axle_line)):
             return {"ok": False, "message": "give origin, or ground + centreline + axle_line, not both"}
+        keys_ok = {"origin": (), "ground": ("CP",), "centreline": (), "axle_line": ("WC",) if self.axle == "front"
+                   else ()}
         for nm, r in (("origin", origin), ("ground", ground), ("centreline", centreline), ("axle_line", axle_line)):
-            if r is not None and not isinstance(r, str) and not (isinstance(r, SnapResult) and r.ok) \
-                    and _vec3(r) is None:
-                return {"ok": False, "message": f"{nm} must be a CAD point, a successful snap or a hardpoint key"}
+            if r is None:
+                continue
+            if isinstance(r, str):
+                if r not in keys_ok[nm]:
+                    if nm == "axle_line" and self.axle != "front":
+                        return {"ok": False, "message": f"axle_line '{r}': this is a {self.axle} corner, and s01 puts "
+                                                        "x = 0 on the FRONT axle line for the whole car: give a point "
+                                                        "on the front axle line (e.g. the front wheel centre) or the "
+                                                        "origin itself, not a point of this corner"}
+                    allowed = ", ".join(keys_ok[nm]) or "none"
+                    return {"ok": False, "message": f"{nm} '{r}' is not an allowed hardpoint key (allowed: {allowed});"
+                                                    " give a CAD point or a snap result"}
+                continue
+            if isinstance(r, SnapResult):
+                if not r.ok:
+                    return {"ok": False, "message": f"{nm}: the snap was not successful: {r.message}"}
+                sha = r.recipe.get("step_sha256")
+                if sha and self.step_sha256 and sha != self.step_sha256:
+                    return {"ok": False, "message": f"{nm}: the pick was made on another STEP file"}
+                for want, row, what in (("ground", 2, "up"), ("centreline", 1, "lateral (left)")):
+                    if nm == want and r.plane is not None:
+                        c = abs(float(np.asarray(r.plane[1], float) @ R[row]))
+                        if c < math.cos(math.radians(PLANE_TOL_DEG)):
+                            ang = math.degrees(math.acos(min(1.0, c)))
+                            return {"ok": False, "message": f"{nm}: the picked plane's normal is {ang:.2f} deg from "
+                                                            f"the frame's {what} axis (more than {PLANE_TOL_DEG} deg):"
+                                                            " wrong face or wrong frame"}
+                continue
+            if _vec3(r) is None:
+                return {"ok": False, "message": f"{nm} must be a CAD point (3 finite numbers), a successful snap or "
+                                                "an allowed hardpoint key"}
         self.frame = FrameSpec(R, fwd_c, up_c, preset, origin, ground, centreline, axle_line)
         return {"ok": True, "message": f"frame set ({preset or (f'{fwd_c} forward, {up_c} up' if fwd_c else 'custom')})"
                                        + ("" if self.origin_offset()[0] is not None else
@@ -459,8 +576,15 @@ class PickSession:
         if self.symmetric_partner:
             corner["symmetric_partner"] = self.symmetric_partner
         corner.update(topology=block, points=ordered)
+        if self.extra:
+            corner["extra_points"] = {k: ([float(c) + 0.0 for c in r.point] if f.forward is not None else
+                                          [float(c) + 0.0 for c in R @ (r.point - o)]) for k, r in self.extra.items()}
         if self.loaded_radius is not None:
             corner["wheel"] = {"loaded_radius": float(self.loaded_radius)}
+        if self.alignment:
+            corner["alignment"] = dict(self.alignment)
+        if self.lengths:
+            corner["lengths"] = dict(self.lengths)
         corner["provenance"] = {"cad_pick": self.provenance()}
         sfile = Path(self.step_file).name if self.step_file else None
         doc = {"schema": "suspkin.hardpoints/1", "name": self.name or f"{self.corner_id} picked from {sfile or 'CAD'}",
@@ -570,6 +694,16 @@ class PickSession:
             out["not_run"]["wheelbase"] = "no partner axle given"
         files = _sanity(rep, cm)
         out["errors"] += [i.message for i in rep.issues]
+        if self.axle != "front" and self.axle in files:
+            # s01: x = 0 on the FRONT axle line for the whole car, so a rear wheel centre sits a wheelbase behind
+            c = next(c for c in files[self.axle].corners.values() if not c.mirrored)
+            x = float(c.points["WC"][0])
+            wlo, whi = (float(v) for v in DEFAULT_CHECKS["wheelbase_mm"])
+            out["checks"]["rear_wc_x_mm"] = round(x, 3)
+            if not wlo <= -x <= whi:
+                out["errors"].append(f"{self.axle} corner: WC at x = {x:.1f} mm, but the origin must be on the front "
+                                     f"axle line (s01), so x_WC should be minus a wheelbase in [{wlo:g}, {whi:g}] mm:"
+                                     " the axle_line / origin reference is not on the front axle")
         out["checks"].update(rep.checks)
         right = {(k[:-2], "right"): v.point for k, v in self.assignments.items() if k.endswith("_R")}
         if right and rep.ok:
@@ -600,16 +734,7 @@ class PickSession:
     # ------------------------------------------------------------------ save / load
     def to_picks(self) -> dict[str, Any]:
         """The ``suspkin.picks/1`` document."""
-        pts = {}
-        for k, r in self.assignments.items():
-            pts[k] = {"point": [float(c) for c in r.point], "status": r.status, "mode": r.mode,
-                      "residual_rms_mm": r.residual_rms_mm, "residual_max_mm": r.residual_max_mm,
-                      "recipe": copy.deepcopy(r.recipe)}
-            if r.axis is not None:
-                pts[k]["axis"] = {"origin": [float(c) for c in r.axis[0]], "direction": [float(c) for c in r.axis[1]]}
-            if r.plane is not None:
-                pts[k]["plane"] = {"origin": [float(c) for c in r.plane[0]],
-                                   "normal": [float(c) for c in r.plane[1]]}
+        pts = {k: pick_to_dict(r) for k, r in self.assignments.items()}
         return {"schema": PICKS_SCHEMA,
                 "step": {"file": self.step_file, "sha256": self.step_sha256, "units": dict(self.units)},
                 "corner": {"id": self.corner_id, "side": self.side, "axle": self.axle, "name": self.name,
@@ -617,32 +742,46 @@ class PickSession:
                 "topology": copy.deepcopy(self.block),
                 "frame": self.frame.to_dict() if self.frame is not None else None,
                 "wheel": {"loaded_radius": self.loaded_radius}, "vehicle": copy.deepcopy(self.vehicle) or None,
-                "points": pts}
+                "alignment": dict(self.alignment) or None, "lengths": dict(self.lengths) or None,
+                "points": pts, "extra_points": {k: pick_to_dict(r) for k, r in self.extra.items()} or None}
 
     @staticmethod
     def from_picks(doc: Mapping[str, Any]) -> "PickSession":
-        """Rebuild a session from a ``suspkin.picks/1`` document (points as stored). Raises ``ValueError`` for a
-        document that is not a picks file."""
-        if not isinstance(doc, Mapping) or doc.get("schema") != PICKS_SCHEMA:
-            raise ValueError(f"not a picks file (schema must be '{PICKS_SCHEMA}')")
+        """Rebuild a session from a ``suspkin.picks/1`` document. The document is validated first
+        (``validate_picks_doc``) and every point goes through ``assign``, so an unknown key, a missing status, a
+        status that does not match the mode (a fit can never load as exact) or a pick from another STEP file is
+        refused. Raises ``ValueError`` naming every problem."""
+        errs = validate_picks_doc(doc)
+        if errs:
+            raise ValueError("picks file not valid:\n  - " + "\n  - ".join(errs))
         c = doc.get("corner") or {}
         s = PickSession(doc["topology"], corner_id=c.get("id", "FL"), side=c.get("side", "left"),
-                        axle=c.get("axle", "front"), name=c.get("name", ""),
+                        axle=c.get("axle", "front"), name=c.get("name") or "",
                         symmetric_partner=c.get("symmetric_partner"), vehicle=doc.get("vehicle"))
         st = doc.get("step") or {}
         s.step_file, s.step_sha256, s.units = st.get("file"), st.get("sha256"), dict(st.get("units") or {})
+        bad = []
         for k, p in (doc.get("points") or {}).items():
-            s.assignments[k] = _result_from_pick(p)
-        s.loaded_radius = (doc.get("wheel") or {}).get("loaded_radius")
+            r = s.assign(k, pick_from_dict(p))
+            if not r["ok"]:
+                bad.append(r["message"])
+        for k, p in (doc.get("extra_points") or {}).items():
+            r = s.assign_extra(k, pick_from_dict(p))
+            if not r["ok"]:
+                bad.append(r["message"])
+        for fn, arg in ((s.set_wheel, (doc.get("wheel") or {}).get("loaded_radius")),
+                        (lambda a: s.set_alignment(**a), doc.get("alignment") or {}),
+                        (s.set_lengths, doc.get("lengths") or {})):
+            r = fn(arg)
+            if not r["ok"]:
+                bad.append(r["message"])
         f = doc.get("frame")
         if f:
             def ref(r: Any) -> Any:
                 if r is None or isinstance(r, str):
                     return r
                 if "recipe" in r:
-                    return SnapResult(r.get("status", "exact"), r.get("mode", ""), "", point=np.asarray(r["point"],
-                                                                                                    float),
-                                      recipe=r["recipe"])
+                    return pick_from_dict(r)
                 return np.asarray(r["point"], float)
             kw = {k: ref(f.get(k)) for k in ("origin", "ground", "centreline", "axle_line")}
             if f.get("rotation") is not None:
@@ -650,20 +789,114 @@ class PickSession:
             else:
                 res = s.set_frame(forward=f["forward"], up=f["up"], **kw)
             if not res["ok"]:
-                raise ValueError(f"picks file frame: {res['message']}")
-            s.frame.preset = f.get("preset")
+                bad.append(f"frame: {res['message']}")
+            elif s.frame is not None:
+                s.frame.preset = f.get("preset")
+        if bad:
+            raise ValueError("picks file not valid:\n  - " + "\n  - ".join(bad))
         return s
 
 
-def _result_from_pick(p: Mapping[str, Any]) -> SnapResult:
+_PICK_KEYS = {"point", "status", "mode", "residual_rms_mm", "residual_max_mm", "recipe", "axis", "plane", "radius"}
+_TOP_KEYS = {"schema", "step", "corner", "topology", "frame", "wheel", "vehicle", "alignment", "lengths", "points",
+             "extra_points"}
+
+
+def pick_to_dict(r: SnapResult) -> dict[str, Any]:
+    """One pick as stored in a picks file."""
+    d: dict[str, Any] = {"point": [float(c) for c in r.point], "status": r.status, "mode": r.mode,
+                         "residual_rms_mm": r.residual_rms_mm, "residual_max_mm": r.residual_max_mm,
+                         "recipe": copy.deepcopy(r.recipe)}
+    if r.radius is not None:
+        d["radius"] = float(r.radius)
+    if r.axis is not None:
+        d["axis"] = {"origin": [float(c) for c in r.axis[0]], "direction": [float(c) for c in r.axis[1]]}
+    if r.plane is not None:
+        d["plane"] = {"origin": [float(c) for c in r.plane[0]], "normal": [float(c) for c in r.plane[1]]}
+    return d
+
+
+def _check_pick(p: Any, where: str) -> list[str]:
+    from suspkin.cad.pick.snap import recipe_status
+
+    if not isinstance(p, Mapping):
+        return [f"{where}: must be a mapping"]
+    errs = [f"{where}: unknown key '{k}'" for k in p if k not in _PICK_KEYS]
+    if _vec3(p.get("point")) is None:
+        errs.append(f"{where}: point must be 3 finite numbers")
+    st = p.get("status")
+    if st not in ("exact", "fit"):
+        errs.append(f"{where}: status must be 'exact' or 'fit', got {st!r}")
+    if not isinstance(p.get("recipe"), Mapping):
+        errs.append(f"{where}: recipe missing")
+        return errs
+    want = recipe_status(p["recipe"])
+    if want is None:
+        errs.append(f"{where}: the recipe names no known mode")
+    elif st in ("exact", "fit") and st != want:
+        errs.append(f"{where}: status '{st}' does not match its recipe ({want}): a fit can never be exact")
+    m = p.get("mode")
+    rm = p["recipe"].get("combine") or p["recipe"].get("mode") or ("csys_origin" if "csys" in p["recipe"] else None)
+    if m != rm:
+        errs.append(f"{where}: mode {m!r} differs from the recipe's {rm!r}")
+    if st == "fit" and p.get("residual_rms_mm") is None:
+        errs.append(f"{where}: a fit must carry its residual")
+    for k in ("axis", "plane"):
+        v = p.get(k)
+        if v is not None:
+            names = ("origin", "direction") if k == "axis" else ("origin", "normal")
+            if not isinstance(v, Mapping) or any(_vec3(v.get(n)) is None for n in names):
+                errs.append(f"{where}: {k} must have {names[0]} and {names[1]} as 3-vectors")
+    return errs
+
+
+def validate_picks_doc(doc: Any) -> list[str]:
+    """Schema check of a ``suspkin.picks/1`` document: every problem, or [] when it is valid."""
+    if not isinstance(doc, Mapping) or doc.get("schema") != PICKS_SCHEMA:
+        return [f"not a picks file (schema must be '{PICKS_SCHEMA}')"]
+    errs = [f"unknown top-level key '{k}'" for k in doc if k not in _TOP_KEYS]
+    if not isinstance(doc.get("topology"), Mapping):
+        errs.append("topology block missing")
+    st = doc.get("step")
+    if not isinstance(st, Mapping) or not isinstance(st.get("sha256"), str) or len(st.get("sha256", "")) != 64:
+        errs.append("step.sha256 missing: a picks file binds to one STEP file")
+    c = doc.get("corner")
+    if c is not None and (not isinstance(c, Mapping) or c.get("side", "left") not in ("left", "right")
+                          or c.get("axle", "front") not in ("front", "rear")):
+        errs.append("corner must be {id, side: left|right, axle: front|rear, ...}")
+    for sec in ("points", "extra_points"):
+        pts = doc.get(sec)
+        if pts is None:
+            continue
+        if not isinstance(pts, Mapping):
+            errs.append(f"{sec} must be a mapping")
+            continue
+        for k, p in pts.items():
+            errs += _check_pick(p, f"{sec}.{k}")
+    f = doc.get("frame")
+    if f is not None:
+        if not isinstance(f, Mapping):
+            errs.append("frame must be a mapping")
+        else:
+            unknown = set(f) - {"preset", "forward", "up", "rotation", "origin", "ground", "centreline", "axle_line"}
+            errs += [f"frame: unknown key '{k}'" for k in sorted(unknown)]
+            for k in ("origin", "ground", "centreline", "axle_line"):
+                r = f.get(k)
+                if isinstance(r, Mapping):
+                    errs += _check_pick(r, f"frame.{k}") if "recipe" in r else (
+                        [] if _vec3(r.get("point")) is not None else [f"frame.{k}: point must be a 3-vector"])
+    return errs
+
+
+def pick_from_dict(p: Mapping[str, Any]) -> SnapResult:
+    """A stored pick as a ``SnapResult`` (validate the document first: ``validate_picks_doc``)."""
     ax = p.get("axis")
     pl = p.get("plane")
-    return SnapResult(str(p.get("status", "exact")), str(p.get("mode", "")), "stored pick",
-                      point=np.asarray(p["point"], float),
+    return SnapResult(str(p["status"]), str(p["mode"]), "stored pick", point=np.asarray(p["point"], float),
                       axis=None if not ax else (np.asarray(ax["origin"], float), np.asarray(ax["direction"], float)),
                       plane=None if not pl else (np.asarray(pl["origin"], float), np.asarray(pl["normal"], float)),
-                      residual_rms_mm=p.get("residual_rms_mm"), residual_max_mm=p.get("residual_max_mm"),
-                      recipe=dict(p.get("recipe") or {}))
+                      radius=p.get("radius"), residual_rms_mm=p.get("residual_rms_mm"),
+                      residual_max_mm=p.get("residual_max_mm"), recipe=copy.deepcopy(dict(p["recipe"])))
 
 
 def save_picks(session: PickSession, path: str | Path) -> Path:

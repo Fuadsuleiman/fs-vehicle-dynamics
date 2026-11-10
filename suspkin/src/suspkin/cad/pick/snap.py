@@ -358,10 +358,22 @@ def snap(assembly: Assembly, face_ref: "int | FaceRef | Mapping[str, Any] | Face
     (wrong face). ``end``: 'start' or 'end' of the face along the cylinder axis direction for
     ``cylinder_axis_at``. ``edge``: 1-based index of the edge within the face for ``circle_centre`` /
     ``circle_fit``."""
+    if edge is not None and (isinstance(edge, bool) or not isinstance(edge, (int, np.integer))):
+        return _refused(str(mode), f"edge must be an integer edge index (1-based within the face), got {edge!r}")
     try:
-        return _snap(assembly, face_ref, mode, hit_point, end, edge, hit_tol_mm)
+        r = _snap(assembly, face_ref, mode, hit_point, end, None if edge is None else int(edge), hit_tol_mm)
     except Exception as exc:  # noqa: BLE001 - the GUI must get a status, never a traceback (s12 "Fail safely")
         return SnapResult("error", str(mode), f"snap failed: {type(exc).__name__}: {exc}")
+    return _stamp(assembly, r)
+
+
+def _stamp(assembly: Assembly, r: SnapResult) -> SnapResult:
+    """Record in the recipe the STEP file the pick was made on (its sha256) and the snapped point, which
+    ``relocate`` maps through the part's new placement to verify that the same feature was found."""
+    if r.ok:
+        r.recipe["step_sha256"] = getattr(assembly, "sha256", None)
+        r.recipe["point"] = [float(c) for c in r.point]
+    return r
 
 
 def _snap(asm: Assembly, face_ref: Any, mode: str, hit_point: Any, end: str | None, edge: int | None,
@@ -545,26 +557,110 @@ def _fit(fi: FaceInfo, mode: str, h: Arr | None, edge: int | None, res: Any) -> 
             k = 1 + int(np.argmin([np.min(np.linalg.norm(_edge_points(e) - h, axis=1)) for e in E]))
         P = _edge_points(E[k - 1])
         c, n, r, rr = _fit_circle_3d(P)
+        size = _size(P)
+        if not np.isfinite(r) or r > DEGENERATE_RATIO * size:
+            return _refused(mode, f"degenerate fit: circle radius {r:.4g} mm against an edge {size:.4g} mm long "
+                                  "(a nearly straight edge is not a circle); nothing fitted", surface=fi.surface)
+        dense = _fit_circle_3d_resid(_edge_points(E[k - 1], DENSE_EDGE), c, n, r)
         out = res("fit", f"least-squares circle on edge {k} (fit, not exact)", point=c, axis=(c, n), radius=r,
-                  residual_rms_mm=float(np.sqrt(np.mean(rr ** 2))), residual_max_mm=float(np.max(np.abs(rr))))
-        out.details = dict(out.details, edge=k, n_samples=len(P))
+                  residual_rms_mm=float(np.sqrt(np.mean(rr ** 2))),
+                  residual_max_mm=float(max(np.max(np.abs(rr)), np.max(np.abs(dense)))))
+        out.details = dict(out.details, edge=k, n_samples=len(P), max_from=f"{DENSE_EDGE} dense edge samples")
         return out
     P, N = _face_samples(fi.face)
     if len(P) < 8:
         return _refused(mode, f"face {fi.id}: too few surface points for a fit ({len(P)})", surface=fi.surface)
+    size = _size(P)
     if mode == "sphere_fit":
         c, r, rr = _fit_sphere(P)
+        if not np.isfinite(r) or r > DEGENERATE_RATIO * size:
+            return _refused(mode, f"degenerate fit: sphere radius {r:.4g} mm against a face {size:.4g} mm across "
+                                  "(a nearly flat face is not a sphere); nothing fitted", surface=fi.surface)
+        fn = lambda Q: np.linalg.norm(Q - c, axis=1) - r  # noqa: E731
         out = res("fit", "least-squares sphere (fit, not exact)", point=c, radius=r,
-                  residual_rms_mm=float(np.sqrt(np.mean(rr ** 2))), residual_max_mm=float(np.max(np.abs(rr))))
+                  residual_rms_mm=float(np.sqrt(np.mean(rr ** 2))))
     else:
         o, d, r, rr = _fit_cylinder(P, N)
+        if not np.isfinite(r) or r > DEGENERATE_RATIO * size:
+            return _refused(mode, f"degenerate fit: cylinder radius {r:.4g} mm against a face {size:.4g} mm across "
+                                  "(a nearly flat face is not a cylinder); nothing fitted", surface=fi.surface)
         t = (P - o) @ d
         p = o + 0.5 * (t.min() + t.max()) * d
+
+        def fn(Q: Arr) -> Arr:
+            w = Q - o
+            return np.linalg.norm(w - np.outer(w @ d, d), axis=1) - r
         out = res("fit", "least-squares cylinder axis at the mid-plane of the sampled extent (fit, not exact)",
-                  point=p, axis=(p, d), radius=r, residual_rms_mm=float(np.sqrt(np.mean(rr ** 2))),
-                  residual_max_mm=float(np.max(np.abs(rr))))
-    out.details = dict(out.details, n_samples=len(P))
+                  point=p, axis=(p, d), radius=r, residual_rms_mm=float(np.sqrt(np.mean(rr ** 2))))
+    mx, how = _dense_max(fi.face, fn)
+    out.residual_max_mm = float(max(mx, np.max(np.abs(rr))))
+    out.details = dict(out.details, n_samples=len(P), max_from=how,
+                       rms_from=f"{len(P)} samples on a uniform UV grid (parameter-weighted)")
     return out
+
+
+#: a fitted radius beyond this multiple of the sampled size means a nearly flat (degenerate) fit
+DEGENERATE_RATIO = 10.0
+DENSE_GRID = 81
+DENSE_EDGE = 400
+
+
+def _size(P: Arr) -> float:
+    return float(np.linalg.norm(P.max(0) - P.min(0))) if len(P) else 0.0
+
+
+def _fit_circle_3d_resid(P: Arr, c: Arr, n: Arr, r: float) -> Arr:
+    w = P - c
+    z = w @ n
+    return np.sqrt((np.linalg.norm(w - np.outer(z, n), axis=1) - r) ** 2 + z ** 2)
+
+
+def _dense_max(face, fn) -> tuple[float, str]:  # noqa: ANN001
+    """The largest |residual| over the face: a dense UV grid (kept inside the face), dense samples of every boundary
+    edge, then a bounded local refinement from the three worst grid points. A face without a surface uses all its
+    triangulation nodes."""
+    from scipy.optimize import minimize
+
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.BRepClass import BRepClass_FaceClassifier
+    from OCP.BRepTools import BRepTools
+    from OCP.TopAbs import TopAbs_IN, TopAbs_ON
+    from OCP.gp import gp_Pnt2d
+
+    if BRep_Tool.Surface_s(face) is None:
+        P, _ = _face_samples(face)
+        return float(np.max(np.abs(fn(P)))), "every triangulation node"
+    s = BRepAdaptor_Surface(face)
+    u0, u1, v0, v1 = BRepTools.UVBounds_s(face)
+
+    def inside(u: float, v: float) -> bool:
+        return BRepClass_FaceClassifier(face, gp_Pnt2d(float(u), float(v)), 1e-9).State() in (TopAbs_IN, TopAbs_ON)
+
+    uv, pts = [], []
+    for u in np.linspace(u0, u1, DENSE_GRID):
+        for v in np.linspace(v0, v1, DENSE_GRID):
+            if inside(u, v):
+                uv.append((u, v))
+                pts.append(_xyz(s.Value(float(u), float(v))))
+    best = 0.0
+    if pts:
+        res = np.abs(fn(np.asarray(pts)))
+        best = float(res.max())
+        for k in np.argsort(res)[-3:]:
+            f = lambda x: -abs(float(fn(_xyz(s.Value(float(x[0]), float(x[1])))[None])[0])) \
+                if inside(x[0], x[1]) else 0.0  # noqa: E731
+            try:
+                r = minimize(f, np.asarray(uv[k]), method="L-BFGS-B", bounds=[(u0, u1), (v0, v1)])
+                best = max(best, -float(r.fun))
+            except Exception:  # noqa: BLE001 - the refinement is an improvement only
+                pass
+    for e in _edges(face):
+        try:
+            best = max(best, float(np.max(np.abs(fn(_edge_points(e, DENSE_EDGE))))))
+        except Exception:  # noqa: BLE001 - a degenerate edge
+            pass
+    return best, f"{DENSE_GRID}x{DENSE_GRID} UV grid + {DENSE_EDGE} samples per edge + local refinement"
 
 
 # ---------------------------------------------------------------------------------------------- coordinate systems
@@ -574,6 +670,8 @@ def csys_point(assembly: Assembly, name: str, instance: str | None = None, occur
     """The origin of a named coordinate system as a pick (exact: the numbers of the STEP placement), with its z
     axis as ``axis``. Refused when the name is unknown or names several placements and ``instance`` /
     ``occurrence`` do not single one out. Never raises."""
+    if not isinstance(name, str) or not isinstance(assembly, Assembly):
+        return _refused("csys_origin", "csys_point needs an assembly and a coordinate-system name")
     cands = [c for c in assembly.csys if c.name == name and (instance is None or c.instance == instance)
              and (occurrence is None or c.occurrence == occurrence)]
     recipe = {"csys": name, "instance": instance, "occurrence": occurrence}
@@ -585,13 +683,28 @@ def csys_point(assembly: Assembly, name: str, instance: str | None = None, occur
         return _refused("csys_origin", f"coordinate system '{name}' is placed {len(cands)} times ({where}): give "
                                        "instance and occurrence", recipe=recipe)
     c = cands[0]
-    recipe = {"csys": name, "instance": c.instance, "occurrence": c.occurrence}
-    return SnapResult("exact", "csys_origin", f"origin of coordinate system '{name}' ({c.instance})",
-                      point=c.origin.copy(), axis=(c.origin.copy(), c.axes[2].copy()), surface="csys",
-                      recipe=recipe, details={"axes": c.axes.tolist(), "product": c.product})
+    recipe = {"csys": name, "instance": c.instance, "occurrence": c.occurrence,
+              "placement": [[float(x) for x in row] for row in c.placement]} if c.placement is not None else \
+        {"csys": name, "instance": c.instance, "occurrence": c.occurrence}
+    return _stamp(assembly, SnapResult("exact", "csys_origin", f"origin of coordinate system '{name}' ({c.instance})",
+                                       point=c.origin.copy(), axis=(c.origin.copy(), c.axes[2].copy()),
+                                       surface="csys", recipe=recipe,
+                                       details={"axes": c.axes.tolist(), "product": c.product}))
 
 
 # ---------------------------------------------------------------------------------------------- two picks
+
+def _combo_check(kind: str, rs: Sequence[Any]) -> SnapResult | None:
+    """A refusal when an input is not a successful ``SnapResult`` or the inputs come from different STEP files."""
+    if not all(isinstance(r, SnapResult) for r in rs):
+        return _refused(kind, f"{kind} needs SnapResult inputs", recipe={"combine": kind})
+    if not all(r.ok for r in rs):
+        return _refused(kind, f"{kind} needs successful picks", recipe={"combine": kind})
+    shas = {r.recipe.get("step_sha256") for r in rs} - {None}
+    if len(shas) > 1:
+        return _refused(kind, f"{kind}: the picks come from different STEP files", recipe={"combine": kind})
+    return None
+
 
 def _combo_status(*rs: SnapResult) -> str:
     return "exact" if all(r.exact for r in rs) else "fit"
@@ -604,22 +717,31 @@ def _combo_res(rs: Sequence[SnapResult], mode: str) -> dict[str, Any]:
         out["residual_rms_mm"] = max(r.residual_rms_mm or 0.0 for r in fits)
         out["residual_max_mm"] = max(r.residual_max_mm or 0.0 for r in fits)
     out["recipe"] = {"combine": mode, "inputs": [r.recipe for r in rs]}
+    sha = next((r.recipe.get("step_sha256") for r in rs if r.recipe.get("step_sha256")), None)
+    if sha:
+        out["recipe"]["step_sha256"] = sha
     return out
 
 
 def midpoint(a: SnapResult, b: SnapResult) -> SnapResult:
     """Midpoint of two picks (exact when both are exact). Never raises."""
-    if not (a.ok and b.ok):
-        return _refused("midpoint", "midpoint needs two successful picks", recipe={"combine": "midpoint"})
-    return SnapResult(_combo_status(a, b), "midpoint", "midpoint of two picks", point=0.5 * (a.point + b.point),
-                      details={"separation_mm": float(np.linalg.norm(a.point - b.point))},
-                      **_combo_res([a, b], "midpoint"))
+    bad = _combo_check("midpoint", (a, b))
+    if bad is not None:
+        return bad
+    out = SnapResult(_combo_status(a, b), "midpoint", "midpoint of two picks", point=0.5 * (a.point + b.point),
+                     details={"separation_mm": float(np.linalg.norm(a.point - b.point))},
+                     **_combo_res([a, b], "midpoint"))
+    out.recipe["point"] = [float(c) for c in out.point]
+    return out
 
 
 def axis_axis(a: SnapResult, b: SnapResult, at: str = "mid", parallel_tol: float = 1e-9) -> SnapResult:
     """Closest points of two axes (``at``: 'mid' their midpoint, 'a' or 'b' the closest point on that axis); the
     gap between the axes is ``gap_mm``. Refused for parallel axes (no unique closest point). Never raises."""
-    if not (a.ok and b.ok and a.axis is not None and b.axis is not None):
+    bad = _combo_check("axis_axis", (a, b))
+    if bad is not None:
+        return bad
+    if a.axis is None or b.axis is None:
         return _refused("axis_axis", "axis_axis needs two picks that carry an axis (cylinder, cone, torus, circle)",
                         recipe={"combine": "axis_axis"})
     if at not in ("mid", "a", "b"):
@@ -642,13 +764,17 @@ def axis_axis(a: SnapResult, b: SnapResult, at: str = "mid", parallel_tol: float
                               "angle_deg": math.degrees(math.asin(min(1.0, math.sqrt(s2))))},
                      **_combo_res([a, b], "axis_axis"))
     out.recipe["at"] = at
+    out.recipe["point"] = [float(c) for c in out.point]
     return out
 
 
 def axis_plane(a: SnapResult, p: SnapResult, parallel_tol: float = 1e-9) -> SnapResult:
     """Intersection of an axis pick with a plane pick (``plane_point``). Refused when the axis is parallel to the
     plane. Never raises."""
-    if not (a.ok and p.ok and a.axis is not None and p.plane is not None):
+    bad = _combo_check("axis_plane", (a, p))
+    if bad is not None:
+        return bad
+    if a.axis is None or p.plane is None:
         return _refused("axis_plane", "axis_plane needs an axis pick and a plane pick (plane_point)",
                         recipe={"combine": "axis_plane"})
     o, d = a.axis
@@ -658,14 +784,36 @@ def axis_plane(a: SnapResult, p: SnapResult, parallel_tol: float = 1e-9) -> Snap
         return _refused("axis_plane", "the axis is parallel to the plane: no intersection",
                         recipe={"combine": "axis_plane"})
     t = float((q - o) @ n) / den
-    return SnapResult(_combo_status(a, p), "axis_plane", "intersection of an axis and a plane", point=o + t * d,
-                      details={"angle_to_plane_deg": math.degrees(math.asin(min(1.0, abs(den))))},
-                      **_combo_res([a, p], "axis_plane"))
+    out = SnapResult(_combo_status(a, p), "axis_plane", "intersection of an axis and a plane", point=o + t * d,
+                     details={"angle_to_plane_deg": math.degrees(math.asin(min(1.0, abs(den))))},
+                     **_combo_res([a, p], "axis_plane"))
+    out.recipe["point"] = [float(c) for c in out.point]
+    return out
+
+
+def recipe_status(recipe: Mapping[str, Any]) -> str | None:
+    """The status a recipe must have: 'fit' for a fit mode (or a combination with a fit input), 'exact' for an exact
+    mode, a coordinate system or a combination of exact picks; None for a recipe that names no known mode."""
+    if not isinstance(recipe, Mapping):
+        return None
+    if "combine" in recipe:
+        ins = recipe.get("inputs")
+        if recipe.get("combine") not in ("midpoint", "axis_axis", "axis_plane") or not isinstance(ins, list) \
+                or len(ins) != 2:
+            return None
+        sub = [recipe_status(r) for r in ins]
+        return None if None in sub else ("fit" if "fit" in sub else "exact")
+    if "csys" in recipe:
+        return "exact"
+    if "face" not in recipe:
+        return None
+    m = recipe.get("mode")
+    return "fit" if m in FIT_MODES else "exact" if m in EXACT_MODES else None
 
 
 def resnap(assembly: Assembly, recipe: Mapping[str, Any], hit_shift: Arr | None = None) -> SnapResult:
     """Recompute a pick from its recipe (``SnapResult.recipe``) on an assembly. ``hit_shift`` is added to stored
-    hit points (``relocate`` passes the face's centroid shift). Never raises."""
+    hit points. Never raises."""
     try:
         if "combine" in recipe:
             ins = [resnap(assembly, r, None) for r in recipe.get("inputs", [])]

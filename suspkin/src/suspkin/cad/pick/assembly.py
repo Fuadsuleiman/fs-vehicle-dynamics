@@ -49,20 +49,28 @@ def _lst(v: Any) -> list[float]:
 
 @dataclass(frozen=True)
 class FaceRef:
-    """A stable reference to one B-rep face: instance path, occurrence, face index in the part, signature."""
+    """A stable reference to one B-rep face: instance path, occurrence, face index in the part, signature (global)
+    and the instance's global placement (4 x 4, mm), from which the part-local signature follows
+    (``local_signature``)."""
 
     instance: str
     face: int
     occurrence: int = 1
     signature: Mapping[str, Any] = field(default_factory=dict, compare=False, hash=False)
+    placement: Any = field(default=None, compare=False, hash=False)
 
     def to_dict(self) -> dict[str, Any]:
-        return {"instance": self.instance, "occurrence": int(self.occurrence), "face": int(self.face),
-                "signature": dict(self.signature)}
+        d = {"instance": self.instance, "occurrence": int(self.occurrence), "face": int(self.face),
+             "signature": dict(self.signature)}
+        if self.placement is not None:
+            d["placement"] = [[float(c) for c in row] for row in np.asarray(self.placement, float)]
+        return d
 
     @staticmethod
     def from_dict(d: Mapping[str, Any]) -> "FaceRef":
-        return FaceRef(str(d["instance"]), int(d["face"]), int(d.get("occurrence", 1)), dict(d.get("signature") or {}))
+        T = d.get("placement")
+        return FaceRef(str(d["instance"]), int(d["face"]), int(d.get("occurrence", 1)), dict(d.get("signature") or {}),
+                       None if T is None else np.asarray(T, float).reshape(4, 4))
 
 
 @dataclass
@@ -133,6 +141,7 @@ class CoordinateSystem:
     origin: Arr
     axes: Arr
     entity: int
+    placement: Arr | None = None
 
 
 @dataclass
@@ -294,6 +303,42 @@ def position_match(a: Mapping[str, Any], b: Mapping[str, Any], tol: Mapping[str,
     return True
 
 
+def local_signature(sig: Mapping[str, Any], T: Any) -> dict[str, Any]:
+    """The signature in part-local coordinates: points mapped by the inverse of the instance placement T, directions
+    by its rotation (any orthogonal R, mirrors included). Intrinsic parameters and area are unchanged."""
+    T = np.asarray(T, float)
+    Ri = np.linalg.inv(T[:3, :3])
+    pt = lambda v: _lst(Ri @ (np.asarray(v, float) - T[:3, 3]))  # noqa: E731
+    out = dict(sig)
+    out["centroid"] = pt(sig.get("centroid", [np.nan] * 3))
+    pos = {}
+    for k, v in (sig.get("position") or {}).items():
+        if k in ("axis", "normal"):
+            d = Ri @ np.asarray(v, float)
+            pos[k] = _lst(d / np.linalg.norm(d))
+        else:
+            pos[k] = pt(v)
+    out["position"] = pos
+    return out
+
+
+def local_match(a: Mapping[str, Any], Ta: Any, b: Mapping[str, Any], Tb: Any,
+                tol: Mapping[str, float] = SIG_TOL) -> bool:
+    """Same face of the same part: same shape (``intrinsic_match``) at the same part-local place."""
+    return intrinsic_match(a, b, tol) and position_match(local_signature(a, Ta), local_signature(b, Tb), tol)
+
+
+def placement_change(T_old: Any, T_new: Any) -> tuple[float, float]:
+    """(rotation angle in degrees, translation in mm) between two instance placements."""
+    A, B = np.asarray(T_old, float), np.asarray(T_new, float)
+    Rd = B[:3, :3] @ np.linalg.inv(A[:3, :3])
+    c = max(-1.0, min(1.0, (float(np.trace(Rd)) - 1.0) / 2.0))
+    ang = math.degrees(math.acos(c)) if np.linalg.det(Rd) > 0 else 180.0
+    if np.max(np.abs(Rd - np.eye(3))) <= 1e-12:
+        ang = 0.0
+    return ang, float(np.linalg.norm(B[:3, 3] - A[:3, 3]))
+
+
 def signature_match(a: Mapping[str, Any], b: Mapping[str, Any], tol: Mapping[str, float] = SIG_TOL) -> bool:
     """The full signature: same shape (``intrinsic_match``) at the same place (``position_match``)."""
     return intrinsic_match(a, b, tol) and position_match(a, b, tol)
@@ -331,7 +376,8 @@ def _mesh(instances: list[Instance], faces: list[FaceInfo], deflection: float, a
         tr = loc.Transformation()
         nodes = np.array([_xyz(tri.Node(i).Transformed(tr)) for i in range(1, tri.NbNodes() + 1)], float)
         tris = np.array([tri.Triangle(i).Get() for i in range(1, tri.NbTriangles() + 1)], np.int64) - 1
-        if f.face.Orientation() == TopAbs_Orientation.TopAbs_REVERSED:
+        # outward winding: flip a reversed face, and flip again under a mirroring placement (det < 0)
+        if (f.face.Orientation() == TopAbs_Orientation.TopAbs_REVERSED) != bool(tr.IsNegative()):
             tris = tris[:, [0, 2, 1]]
         V.append(nodes)
         T.append(tris + nv)
@@ -378,7 +424,7 @@ def load_assembly(step: str | Path, deflection: float = 0.1, angular_deflection:
         for k, f in enumerate(fl, start=1):
             sig = face_signature(f)
             fi = FaceInfo(len(faces), inst.index, k, sig["surface"], sig, f)
-            fi.ref = FaceRef(path, k, inst.occurrence, sig)
+            fi.ref = FaceRef(path, k, inst.occurrence, sig, inst.placement.copy())
             faces.append(fi)
     csys, note = read_coordinate_systems(step, nodes, mm)
     m = _mesh(instances, faces, deflection, angular_deflection) if mesh else None

@@ -55,6 +55,7 @@ def add_parser(sub: Any) -> None:
     ap.add_argument("--axle-line", nargs="+", help="X Y Z, or the key of a picked point (WC)")
     ap.add_argument("--loaded-radius", type=float)
     ap.add_argument("--partner", help="the other axle's hardpoint YAML, for the wheelbase check")
+    ap.add_argument("--force", action="store_true", help="export although the STEP file changed or is missing")
     rl = ps.add_parser("relocate", help="find the picks of a picks file in a revised STEP file")
     rl.add_argument("picks")
     rl.add_argument("step")
@@ -136,6 +137,9 @@ def _snap(a: argparse.Namespace) -> int:
         p = Path(a.picks)
         if p.exists():
             s = load_picks(p)
+            if s.step_sha256 and s.step_sha256 != asm.sha256:
+                print(f"error: {p} belongs to another STEP file (sha256 {s.step_sha256[:12]}); relocate it first")
+                return 1
         elif a.topology:
             s = PickSession(a.topology, step=asm)
         else:
@@ -156,11 +160,20 @@ def _apply(a: argparse.Namespace) -> int:
     from suspkin.cad.pick import load_picks
 
     s = load_picks(a.picks)
-    if s.step_file and Path(s.step_file).exists() and s.step_sha256:
-        import hashlib
+    import hashlib
 
-        if hashlib.sha256(Path(s.step_file).read_bytes()).hexdigest() != s.step_sha256:
-            print(f"warning: {s.step_file} changed since the picks were made: run cad-pick relocate first")
+    sf = Path(s.step_file) if s.step_file else None
+    if sf is None or not sf.exists():
+        msg = f"the STEP file of the picks ({s.step_file}) is not available to verify"
+    elif hashlib.sha256(sf.read_bytes()).hexdigest() != s.step_sha256:
+        msg = f"{sf} changed since the picks were made: run cad-pick relocate first"
+    else:
+        msg = None
+    if msg:
+        if not a.force:
+            print(f"error: {msg} (--force exports the stored points anyway)")
+            return 1
+        print(f"warning: {msg}; exported because of --force")
     if a.preset or a.forward or a.up:
         ax = a.axle_line
         if ax is not None and len(ax) == 1:
@@ -198,6 +211,9 @@ def _relocate(a: argparse.Namespace) -> int:
     from suspkin.cad.pick.relocate import relocation_markdown
 
     rep = relocate(a.picks, a.step)
+    if "error" in rep:
+        print(f"error: {rep['error']}")
+        return 1
     for k, r in list(rep["points"].items()) + [(f"frame.{k}", v) for k, v in rep["frame"].items()]:
         print(f"{k}: {r['message'] if r['status'] in ('unchanged', 'moved') else r['status'] + ': ' + r['message']}")
     print(", ".join(f"{v} {k}" for k, v in sorted(rep["summary"].items())))

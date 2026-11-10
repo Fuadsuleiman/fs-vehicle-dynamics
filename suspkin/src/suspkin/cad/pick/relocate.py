@@ -1,17 +1,21 @@
-"""Find saved picks again in a revised STEP file.
+"""Find saved picks again in a revised STEP file, without ever re-targeting a pick to another feature.
 
-For every face a pick was made on (``FaceRef``), in this order:
+Every face reference stores the face's signature and the global placement of its part instance, so the face's
+**part-local** signature (centroid, axis, normal, centre in the part's own coordinates) is known. For each face:
 
-1. the same instance path, occurrence and face index, verified by the full signature (same shape, same place);
-2. else a search of the faces of the instance(s) with that path: a unique full-signature match (the part was
-   renumbered or reordered), else a unique intrinsic match (same surface type, parameters and area: the same face,
-   moved);
-3. else "not found". Two or more equally good candidates are "ambiguous" and are never chosen.
+1. the instance(s) with the same path: the faces whose part-local signature matches (same surface type,
+   parameters and area at the same place in the part). The stored face index is not trusted, only verified; with
+   several placed copies of the part, the copy at the old placement wins, else the pick is **ambiguous**;
+2. no matching face in an instance that still exists: **changed** ("re-pick needed"): the feature was edited
+   (resized, moved within the part, remodelled). A different face of the part is never taken in its place;
+3. no instance with that path: a face with the same part-local signature in a part at **the same placement** is a
+   **renamed, verify** candidate (reported, never assigned); else **not found**.
 
-A coordinate system is found by name and instance path. The pick is then recomputed with its own mode on the found
-face, a stored hit point shifted with the face's centroid (exact for a translated part), and reported as
-``unchanged`` (moved less than ``tol_mm``), ``moved`` (with the distance), ``not found``, ``ambiguous`` or
-``refused`` (the mode no longer applies, e.g. a sphere remodelled as a B-spline).
+The found face is re-snapped with the pick's own mode. The stored hit point is mapped through the part's new
+placement M = T_new · T_old⁻¹ (exact for any rigid motion, rotation included), a cylinder end is resolved by
+position, and the re-snapped point must equal M applied to the old point (to 1e-6 mm), else the pick is
+**changed**. A point is **unchanged** only when it did not move *and* its part did not move; any rotation or
+translation of the owning part reports **moved** (with the distance and the rotation angle).
 """
 from __future__ import annotations
 
@@ -21,129 +25,201 @@ from typing import Any, Mapping
 
 import numpy as np
 
-from suspkin.cad.pick.assembly import (SIG_TOL, Assembly, FaceInfo, FaceRef, intrinsic_match, load_assembly,
-                                       position_match)
+from suspkin.cad.pick.assembly import (SIG_TOL, Assembly, FaceInfo, FaceRef, load_assembly, local_match,
+                                       placement_change)
 from suspkin.cad.pick.snap import resnap
+
+#: the re-snapped point must equal the mapped old point to this (mm)
+VERIFY_MM = 1e-6
+#: two placements are the same when every entry agrees to this
+SAME_PLACEMENT = 1e-6
+
+
+def _apply(M: np.ndarray, x: Any) -> list[float]:
+    return [float(c) for c in M[:3, :3] @ np.asarray(x, float) + M[:3, 3]]
+
+
+def _faces(asm: Assembly, inst: Any) -> list[FaceInfo]:
+    return asm.faces[inst.first_face: inst.first_face + inst.n_faces]
+
+
+def _name(asm: Assembly, f: FaceInfo) -> str:
+    i = asm.instances[f.instance]
+    return f"{i.path}#{i.occurrence} face {f.index}"
 
 
 def find_face(asm: Assembly, ref: FaceRef, tol: Mapping[str, float] = SIG_TOL) -> dict[str, Any]:
-    """Locate a face of an old assembly in ``asm`` (see the module docstring). Returns {status: 'found' |
-    'not found' | 'ambiguous', face (FaceInfo), method, candidates, message}."""
+    """Locate a face of an old assembly in ``asm`` (see the module docstring). Returns {status: 'found' | 'renamed' |
+    'changed' | 'not found' | 'ambiguous', face, method, candidates, message}."""
+    if not ref.signature or ref.placement is None:
+        return {"status": "not found", "message": "the stored face reference has no signature or part placement "
+                                                  "(an older picks file): pick again"}
+    T_old = np.asarray(ref.placement, float)
     insts = asm.find_instances(ref.instance)
     if not insts:
-        return {"status": "not found", "message": f"instance path '{ref.instance}' is not in the revised file"}
-    sig = ref.signature
-    if not sig:
-        return {"status": "not found", "message": "the stored face reference has no signature to verify"}
-    primary = asm.face(ref)
-    if primary is not None and intrinsic_match(primary.signature, sig, tol) and \
-            position_match(primary.signature, sig, tol):
-        return {"status": "found", "face": primary, "method": "instance path + face index, signature verified"}
-    full: list[FaceInfo] = []
-    intr: list[FaceInfo] = []
-    for inst in insts:
-        for f in asm.faces[inst.first_face: inst.first_face + inst.n_faces]:
-            if intrinsic_match(f.signature, sig, tol):
-                intr.append(f)
-                if position_match(f.signature, sig, tol):
-                    full.append(f)
-
-    def names(fs: list[FaceInfo]) -> list[str]:
-        return [f"{asm.instances[f.instance].path}#{asm.instances[f.instance].occurrence} face {f.index}" for f in fs]
-    if len(full) == 1:
-        return {"status": "found", "face": full[0], "method": "signature search in the instance (same place)"}
-    if len(full) > 1:
-        return {"status": "ambiguous", "candidates": names(full),
-                "message": f"{len(full)} faces match the signature at the same place: {', '.join(names(full))}"}
-    if len(intr) == 1:
-        how = ("instance path + face index, same shape (moved)" if primary is not None and intr[0].id == primary.id
-               else "signature search in the instance (same shape, moved)")
-        return {"status": "found", "face": intr[0], "method": how}
-    if len(intr) > 1:
-        return {"status": "ambiguous", "candidates": names(intr),
-                "message": f"{len(intr)} faces of the same shape, none at the old place: {', '.join(names(intr))}; "
-                           "not guessed, pick again"}
-    return {"status": "not found",
-            "message": f"no face of the same shape ({sig.get('surface')}, {sig.get('params')}) in '{ref.instance}'"}
+        cands = [f for inst in asm.instances if np.max(np.abs(inst.placement - T_old)) <= SAME_PLACEMENT
+                 for f in _faces(asm, inst) if local_match(f.signature, inst.placement, ref.signature, T_old, tol)]
+        if not cands:
+            return {"status": "not found", "message": f"instance path '{ref.instance}' is not in the revised file "
+                                                      "(and no part has the same face at the same place)"}
+        if len(cands) > 1:
+            return {"status": "ambiguous", "candidates": [_name(asm, f) for f in cands],
+                    "message": f"'{ref.instance}' is gone and {len(cands)} faces of other parts match at the same "
+                               "place: not guessed, pick again"}
+        return {"status": "renamed", "face": cands[0], "method": "same face at the same placement under another name",
+                "message": f"'{ref.instance}' is gone; the same face at the same place is in "
+                           f"'{asm.instances[cands[0].instance].path}': renamed, verify and pick again to accept"}
+    cands = [f for inst in insts for f in _faces(asm, inst)
+             if local_match(f.signature, inst.placement, ref.signature, T_old, tol)]
+    if not cands:
+        return {"status": "changed", "message": f"changed: re-pick needed (no face of '{ref.instance}' has the old "
+                                                "face's shape at its old place in the part: the feature was edited)"}
+    if len(cands) > 1:
+        same = [f for f in cands if np.max(np.abs(asm.instances[f.instance].placement - T_old)) <= SAME_PLACEMENT]
+        if len(same) != 1:
+            return {"status": "ambiguous", "candidates": [_name(asm, f) for f in cands],
+                    "message": f"{len(cands)} placed copies of '{ref.instance}' carry this face, none (or several) at "
+                               "the old placement: not guessed, pick again"}
+        cands = same
+    f = cands[0]
+    inst = asm.instances[f.instance]
+    how = ("instance path + face index, part-local signature verified" if f.index == ref.face
+           and inst.occurrence == ref.occurrence else "part-local signature search in the instance (face renumbered "
+                                                       "or copies reordered)")
+    return {"status": "found", "face": f, "method": how}
 
 
 def _relocate_recipe(asm: Assembly, recipe: Mapping[str, Any], tol: Mapping[str, float]) -> dict[str, Any]:
-    """{status, recipe (new), methods, message, candidates} for one recipe (recursive for combinations)."""
+    """{status, result (re-snapped), methods, motions [(angle deg, translation mm)], message, candidates}."""
+    if not isinstance(recipe, Mapping):
+        return {"status": "not found", "message": "malformed recipe"}
     if "combine" in recipe:
         new = dict(recipe, inputs=[])
-        methods = []
+        methods, motions, renamed = [], [], []
         for r in recipe.get("inputs", []):
             sub = _relocate_recipe(asm, r, tol)
-            if sub["status"] != "found":
+            if sub["status"] not in ("found", "renamed"):
                 return sub
-            new["inputs"].append(sub["recipe"])
+            if sub["status"] == "renamed":
+                renamed.append(sub["message"])
+            new["inputs"].append(sub["result"].recipe)
             methods += sub["methods"]
-        return {"status": "found", "recipe": new, "methods": methods}
+            motions += sub["motions"]
+        res = resnap(asm, new)
+        if not res.ok:
+            return {"status": "refused", "message": f"inputs found but the combination failed: {res.message}"}
+        if renamed:
+            return {"status": "renamed", "result": res, "methods": methods, "motions": motions,
+                    "message": "; ".join(renamed)}
+        return {"status": "found", "result": res, "methods": methods, "motions": motions}
     if "csys" in recipe:
         c = [x for x in asm.csys if x.name == recipe["csys"] and (recipe.get("instance") is None
                                                                   or x.instance == recipe["instance"])]
-        if not c:
-            return {"status": "not found", "message": f"coordinate system '{recipe['csys']}' not in the revised file"}
         if len(c) > 1 and recipe.get("occurrence") is not None:
             c = [x for x in c if x.occurrence == recipe["occurrence"]] or c
+        if not c:
+            return {"status": "not found", "message": f"coordinate system '{recipe['csys']}' not in the revised file"}
         if len(c) > 1:
             return {"status": "ambiguous", "message": f"coordinate system '{recipe['csys']}' placed {len(c)} times",
                     "candidates": [f"{x.instance}#{x.occurrence}" for x in c]}
-        return {"status": "found", "recipe": {"csys": c[0].name, "instance": c[0].instance,
-                                              "occurrence": c[0].occurrence}, "methods": ["coordinate system name"]}
-    ref = FaceRef.from_dict(recipe["face"])
+        res = resnap(asm, {"csys": c[0].name, "instance": c[0].instance, "occurrence": c[0].occurrence})
+        mot = []
+        if recipe.get("placement") is not None and c[0].placement is not None:
+            mot.append(placement_change(recipe["placement"], c[0].placement))
+        return {"status": "found", "result": res, "methods": ["coordinate system name"], "motions": mot}
+    try:
+        ref = FaceRef.from_dict(recipe["face"])
+    except (KeyError, TypeError, ValueError):
+        return {"status": "not found", "message": "malformed face reference"}
     hit = find_face(asm, ref, tol)
-    if hit["status"] != "found":
+    if hit["status"] not in ("found", "renamed"):
         return hit
     f: FaceInfo = hit["face"]
+    T_old = np.asarray(ref.placement, float)
+    T_new = asm.instances[f.instance].placement
+    M = T_new @ np.linalg.inv(T_old)
     new = copy.deepcopy(dict(recipe))
     new["face"] = f.ref.to_dict()
     if recipe.get("hit") is not None:
-        shift = np.asarray(f.signature["centroid"], float) - np.asarray(ref.signature["centroid"], float)
-        new["hit"] = [float(c) for c in np.asarray(recipe["hit"], float) + shift]
-    return {"status": "found", "recipe": new, "methods": [hit["method"]]}
+        new["hit"] = _apply(M, recipe["hit"])                 # the click, carried rigidly with its part
+    if recipe.get("point") is None:
+        return {"status": "changed", "message": "the stored pick has no point to verify against: pick again"}
+    expected = np.asarray(_apply(M, recipe["point"]))
+    res = resnap(asm, new)
+    if new.get("end") in ("start", "end") and (not res.ok or np.linalg.norm(res.point - expected) > VERIFY_MM):
+        other = dict(new, end="end" if new["end"] == "start" else "start")    # the axis sense flipped on re-export
+        r2 = resnap(asm, other)
+        if r2.ok and np.linalg.norm(r2.point - expected) <= VERIFY_MM:
+            res = r2
+    if not res.ok:
+        return {"status": "refused", "message": f"face found ({hit['method']}) but the snap failed: {res.message}"}
+    off = float(np.linalg.norm(res.point - expected))
+    if off > VERIFY_MM:
+        return {"status": "changed", "message": f"changed: re-pick needed (the re-snapped point is {off:.3f} mm from "
+                                                "the old pick carried with its part)"}
+    out = {"status": hit["status"], "result": res, "methods": [hit["method"]],
+           "motions": [placement_change(T_old, T_new)]}
+    if hit["status"] == "renamed":
+        out["message"] = hit["message"]
+    return out
 
 
 def relocate(picks: Any, new_step: str | Path | Assembly, tol_mm: float = 1e-6,
              sig_tol: Mapping[str, float] = SIG_TOL) -> dict[str, Any]:
     """Re-locate every pick of a session (``PickSession``, a ``suspkin.picks/1`` dict or file) in a revised STEP.
 
-    Returns {file, points: {key: {status, distance_mm, old, new, method, message, candidates}}, frame: {...},
-    summary: {status: count}, session: a new ``PickSession`` holding the found points (the others are left
-    unassigned for the user to pick again)}. Statuses: 'unchanged', 'moved', 'not found', 'ambiguous', 'refused'.
-    Never chooses between ambiguous candidates."""
+    Returns {file, sha256, points: {key: {status, distance_mm, rotation_deg, old, new, method, message,
+    candidates}}, frame: {...}, summary: {status: count}, session: a new ``PickSession`` holding the unchanged and
+    moved points only}. Statuses: 'unchanged', 'moved', 'changed' (re-pick needed), 'renamed, verify', 'not found',
+    'ambiguous', 'refused'. Never chooses between candidates and never re-targets a pick. A picks document that
+    cannot be read gives {error: message} with an empty report instead of raising."""
     from suspkin.cad.pick.session import PickSession, load_picks
 
-    if isinstance(picks, PickSession):
-        old = picks
-    elif isinstance(picks, Mapping):
-        old = PickSession.from_picks(picks)
-    else:
-        old = load_picks(picks)
+    try:
+        if isinstance(picks, PickSession):
+            old = picks
+        elif isinstance(picks, Mapping):
+            old = PickSession.from_picks(picks)
+        else:
+            old = load_picks(picks)
+    except (ValueError, KeyError, TypeError, OSError) as exc:
+        return {"error": f"picks not readable: {exc}", "file": str(new_step), "points": {}, "frame": {},
+                "summary": {"error": 1}, "session": None}
     asm = new_step if isinstance(new_step, Assembly) else load_assembly(new_step, mesh=False)
     new = PickSession(old.block, corner_id=old.corner_id, side=old.side, axle=old.axle, step=asm, name=old.name,
                       symmetric_partner=old.symmetric_partner, vehicle=old.vehicle)
     new.loaded_radius = old.loaded_radius
+    new.alignment, new.lengths = dict(old.alignment), dict(old.lengths)
 
     def one(prev_point: np.ndarray, recipe: Mapping[str, Any]) -> tuple[dict[str, Any], Any]:
         rr = _relocate_recipe(asm, recipe, sig_tol)
         row: dict[str, Any] = {"old": [float(c) for c in prev_point]}
-        if rr["status"] != "found":
-            row.update(status=rr["status"], message=rr.get("message", ""), candidates=rr.get("candidates", []))
+        st = rr["status"]
+        if st not in ("found", "renamed"):
+            row.update(status=st, message=rr.get("message", ""), candidates=rr.get("candidates", []))
             return row, None
-        res = resnap(asm, rr["recipe"])
-        if not res.ok:
-            row.update(status="refused", message=f"face found ({'; '.join(rr['methods'])}) but the snap failed: "
-                                                 f"{res.message}")
-            return row, None
+        res = rr["result"]
         d = float(np.linalg.norm(res.point - prev_point))
-        st = "unchanged" if d <= tol_mm else "moved"
-        row.update(status=st, distance_mm=d, new=[float(c) for c in res.point], method="; ".join(rr["methods"]),
-                   message="unchanged" if st == "unchanged" else f"moved {d:.3f} mm")
+        ang = max((m[0] for m in rr["motions"]), default=0.0)
+        moved_part = any(m[0] > 1e-9 or m[1] > tol_mm for m in rr["motions"])
+        row.update(distance_mm=d, rotation_deg=ang, new=[float(c) for c in res.point],
+                   method="; ".join(rr["methods"]))
+        if st == "renamed":
+            row.update(status="renamed, verify", message=rr["message"])
+            return row, None
+        if d <= tol_mm and not moved_part:
+            row.update(status="unchanged", message="unchanged")
+        else:
+            msg = f"moved {d:.3f} mm"
+            if ang > 1e-9:
+                msg += f" (its part rotated {ang:.3f} deg)"
+            elif d <= tol_mm:
+                msg += " (its part moved; this point stayed)"
+            row.update(status="moved", message=msg)
         return row, res
 
     rows: dict[str, Any] = {}
-    for k, r in old.assignments.items():
+    for k, r in list(old.assignments.items()) + [(f"extra.{k}", v) for k, v in old.extra.items()]:
         if not r.recipe:
             rows[k] = {"status": "not found", "message": "the stored pick has no recipe",
                        "old": [float(c) for c in r.point]}
@@ -151,7 +227,10 @@ def relocate(picks: Any, new_step: str | Path | Assembly, tol_mm: float = 1e-6,
         row, res = one(r.point, r.recipe)
         rows[k] = row
         if res is not None:
-            new.assignments[k] = res
+            if k.startswith("extra."):
+                new.extra[k[6:]] = res
+            else:
+                new.assignments[k] = res
     frows: dict[str, Any] = {}
     if old.frame is not None:
         f = old.frame

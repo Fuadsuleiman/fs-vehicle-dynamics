@@ -49,6 +49,23 @@ def _vec(h) -> np.ndarray:  # noqa: ANN001
     return np.array([h.Value(i) for i in range(1, h.Length() + 1)], float)
 
 
+def _length_units(step: str | Path) -> set[str]:
+    """The distinct length units assigned by the file's representation contexts (GLOBAL_UNIT_ASSIGNED_CONTEXT):
+    the unit entity's definition, normalised. A conversion-based unit's own SI base is not counted."""
+    import re
+
+    flat = re.sub(r"\s+", " ", Path(step).read_text(errors="ignore"))
+    ents = {m.group(1): m.group(2) for m in re.finditer(r"#(\d+)\s*=\s*(.*?);(?=\s*#\d+\s*=|\s*ENDSEC)", flat)}
+    out = set()
+    for body in ents.values():
+        for m in re.finditer(r"GLOBAL_UNIT_ASSIGNED_CONTEXT\s*\(\s*\(([^)]*)\)", body):
+            for ref in re.findall(r"#(\d+)", m.group(1)):
+                d = ents.get(ref, "")
+                if "LENGTH_UNIT" in d:
+                    out.add(re.sub(r"#\d+", "#", d.replace(" ", "")))
+    return out
+
+
 def read_coordinate_systems(step: str | Path, nodes: list[dict], mm_per_unit: float | None
                             ) -> tuple[list[CoordinateSystem], str]:
     """Named coordinate systems placed at every instance of their product (global, mm), and a note on what was
@@ -60,6 +77,7 @@ def read_coordinate_systems(step: str | Path, nodes: list[dict], mm_per_unit: fl
         from OCP.StepRepr import (StepRepr_Representation, StepRepr_RepresentationRelationshipWithTransformation,
                                   StepRepr_ShapeRepresentationRelationship)
         from OCP.StepShape import StepShape_ShapeDefinitionRepresentation
+        from OCP.StepBasic import StepBasic_Product
     except ImportError as exc:  # pragma: no cover - an OCP build without the STEP entity classes
         return [], f"coordinate systems not read: OCP lacks the STEP entity classes ({exc})"
     from suspkin.cad.step import _quiet
@@ -73,6 +91,7 @@ def read_coordinate_systems(step: str | Path, nodes: list[dict], mm_per_unit: fl
     named: dict[int, list[Any]] = {}          # representation number -> named placements
     rep_product: dict[int, str] = {}
     links: list[tuple[int, int]] = []
+    n_products: dict[str, int] = {}
     for i, e in enumerate(num.keep, start=1):
         if isinstance(e, StepRepr_Representation):
             items = e.Items()
@@ -82,6 +101,9 @@ def read_coordinate_systems(step: str | Path, nodes: list[dict], mm_per_unit: fl
                     nm = it.Name().ToCString().strip()
                     if nm:
                         named.setdefault(i, []).append((num(it), nm, it))
+        elif isinstance(e, StepBasic_Product):
+            pname = e.Name().ToCString()
+            n_products[pname] = n_products.get(pname, 0) + 1
         elif isinstance(e, StepShape_ShapeDefinitionRepresentation):
             pn = _product_name(e)
             if pn is not None:
@@ -93,6 +115,10 @@ def read_coordinate_systems(step: str | Path, nodes: list[dict], mm_per_unit: fl
         return [], "no named coordinate system (AXIS2_PLACEMENT_3D item with a name) in the file"
     if mm_per_unit is None:
         return [], "named coordinate systems found but not placed: the file's length unit is not recognised"
+    units = _length_units(step)
+    if len(units) > 1:
+        return [], ("named coordinate systems found but not placed: the file mixes length units "
+                    f"({', '.join(sorted(units))}) and the csys reader scales by one file unit")
     for _ in range(len(links) + 1):            # propagate product names across representation relationships
         changed = False
         for a, b in links:
@@ -120,13 +146,17 @@ def read_coordinate_systems(step: str | Path, nodes: list[dict], mm_per_unit: fl
             x = x - (x @ z) * z
             x = x / np.linalg.norm(x)
             A = np.vstack([x, np.cross(z, x), z])
+            if prod is not None and n_products.get(prod, 0) > 1:
+                unplaced.append(f"{nm} (product name {prod!r} is shared by {n_products[prod]} products: not guessed)")
+                continue
             where = placed.get(prod or "", [])
             if not where:
                 unplaced.append(f"{nm} (product {prod!r})")
                 continue
             for path, k, T in where:
-                out.append(CoordinateSystem(nm, path, k, prod or "", T[:3, :3] @ o + T[:3, 3], A @ T[:3, :3].T, num))
+                out.append(CoordinateSystem(nm, path, k, prod or "", T[:3, :3] @ o + T[:3, 3], A @ T[:3, :3].T, num,
+                                            np.asarray(T, float).copy()))
     note = f"{len(out)} named coordinate system placement(s) read from the STEP entity model"
     if unplaced:
-        note += "; not placed (product not in the assembly tree): " + ", ".join(unplaced)
+        note += "; not placed: " + ", ".join(unplaced)
     return out, note
