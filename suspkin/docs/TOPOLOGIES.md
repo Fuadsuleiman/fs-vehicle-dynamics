@@ -15,7 +15,7 @@ redundant rows named by pivoted QR (s06 check 5).
 | Topology | Level | Drivers | Steering axis (s02 L, U) | Loads | Example | Verified against |
 |---|---|---|---|---|---|---|
 | `double_wishbone` | corner | wheel-centre z, contact z, ground contact, LBJ z, damper length, rack | LBJ → UBJ | `forces.corner_loads` (truss, brackets, pickups) and `topology.forces.link_loads` | `data/reference/*.yaml`, `double_wishbone_direct_acting.yaml`, `double_wishbone_pullrod.yaml` | Blundell §4.10 ADAMS, TC-DIX-09 … (phases 1–3) |
-| `macpherson` | corner | as above (no damper-on-rocker) | LBJ → strut top mount | `link_loads`: tie rod, strut force, top-mount side load, LBJ | `macpherson_blundell_2_3_2.yaml`, `macpherson_dixon_strut_2d.yaml` | TC-DIX-10 (Dixon 2-D strut) to 1e-8; body-coordinate solve to 1e-7 mm; knuckle equilibrium |
+| `macpherson` | corner | as above (no damper-on-rocker) | LBJ → strut top mount | `forces.corner_loads` (generic structure: pickups, joints, strut side load and bending, CSV) and `link_loads` | `macpherson_blundell_2_3_2.yaml`, `macpherson_dixon_strut_2d.yaml` | TC-DIX-10 (Dixon 2-D strut) to 1e-8; body-coordinate solve to 1e-7 mm; knuckle equilibrium |
 | `multilink` (`five_link`, `four_link`, `custom`) | corner | as above | design virtual kingpin (D47) | `link_loads`: every link's axial force, A-arm ball joints | `multilink_knapczyk_five_rod.yaml`, `multilink_four_link.yaml`, `multilink_blundell_4_10_two_arms.yaml` | TC-KNA-01 twist and screw; double wishbone as multilink = double wishbone to 1e-9; body-coordinate solve |
 | `trailing_arm`, `semi_trailing_arm` | corner | wheel-centre z, contact z, ground contact, damper length | none (caster, KPI, scrub, trail NaN) | `link_loads`: pivot reaction, spring | `trailing_arm_dixon.yaml`, `semi_trailing_arm_dixon.yaml` | TC-DIX-07 (12 rigid-arm cases) to 1e-7 deg/dm; TC-DIX-06 closed form; s03 FVIC construction |
 | `solid_axle` | axle | heave, roll (+ wind-up for leaves) | — | `axle_link_loads`: every locator, springs | `solid_axle_dixon_four_link.yaml`, `solid_axle_dixon_panhard.yaml`, `solid_axle_watts.yaml`, `solid_axle_hotchkiss_leaf.yaml` | TC-DIX-11 axles 1 and 2 (pose, fits, roll-scrub RC) to 1e-9; Gillespie roll-axis constructions to 1e-9 |
@@ -25,6 +25,24 @@ Every topology also has a left/right mirror test (the right corner typed as its 
 with the s01 sign rule; the asymmetric Panhard axle mirrored in y; a MacPherson / semi-trailing vehicle rolled ±2°),
 and the generic multiplier loads are checked by virtual work (spring force = f·v_P / MR) and, on the double wishbone,
 against the forces module to 1e-9.
+
+## Support matrix: topology × analysis (parity phase, `docs/build_notes_parity.md`)
+
+**yes** = supported and verified against an independent reference (the test file is named); **partial** = supported
+with the stated limit; **no** = refused with a named reason (never a KeyError or a silent wrong number).
+
+| Analysis | Double wishbone (all variants) | MacPherson | Multilink (4 / 5 / custom) | Trailing / semi-trailing arm | Solid axle (four-link, Panhard, Watt's, leaf) | Twist beam |
+|---|---|---|---|---|---|---|
+| Kinematics, sweeps, outputs, sensitivities | yes | yes | yes | yes (no steering axis) | yes (`axle_sweep`) | yes |
+| Loads / FEA (`corner_loads`, cases, envelope, CSV, transmission placard) | yes (s09 structure, ADAMS) | yes: + strut side load and strut bending at SL (`test_parity_loads`) | yes: Blundell as multilink = ADAMS to 0.043 N | yes (needs a spring/damper) | yes, axle-level: both wheels, Panhard / Watt's lateral, live-axle drive + propshaft reaction, leaf wind-up (`test_parity_axle_loads`) | yes: bushes, beam torsion moment |
+| Stiffness models | springs, ARB | springs, ARB | springs, ARB | springs, ARB | springs, **leaf rate** (multi-leaf formula, Castigliano) | springs, **beam torsion** G J / L (Saint-Venant) |
+| Compliance (`CompliantCorner`, study) | yes | **no** (TopologyNotSupported) | **no** | **no** | **no** | **no** |
+| Clearance (scene, sweep, checker; rim from the wheel spec) | yes | yes: strut tube, arm legs, tie rod, rim (`test_parity_clearance`) | yes: links, A-arm legs, toe link, rim | yes: arm legs, rim | **no** axle scene (axle tube, locators) | **no** |
+| ARB (lever, roll stiffness, drop-link loads) | yes (rocker, arms, upright) | yes: lower arm, strut/knuckle (`test_parity_arb`) | yes: any A-arm, carrier | yes: the arm | yes: on the axle body, θ_tw = θ_L + θ_R (closed form) | partial: `points:A,B,C` on one half (kinematics only, not verified by a test) |
+| Design (targets, toggle constraint, tolerance) | yes | yes (toggle on LBJ → ST) | yes (rack or toe link; toggle on the virtual kingpin) | yes (no toggle: not steered) | **no** | **no** |
+| Steering | rack / toe link | rack / toe link | rack / toe link, **instant kingpin per pose** (`instant_kingpin`) | none | none (a steered solid axle is not modelled) | none |
+| Vehicle | four-wheel model (heave, roll, pitch, rack) | yes (corner end) | yes (corner end) | yes (corner end) | partial: as an end in heave / roll / pitch (`vehicle.axle_end`), roll split and load transfer of a mixed car (`mixed_roll_split`, load cases); **not** in `build_vehicle` / `motion_sweep` / the app vehicle run | partial: as the solid axle |
+| Setup checker | 26 checks | geometry, steering, RC, MR, clearance, remedies named for the strut | same, remedies for links | same, remedies for the pivot axis | 6 axle checks | 6 axle checks |
 
 ## Double wishbone (`double_wishbone`)
 
@@ -111,7 +129,12 @@ wheel: {loaded_radius: 300}
   and roll; leaves leave wind-up too, held by a driver. Four-link (two lower + two upper triangulated links), three-link
   + Panhard, three-link + Watt's and Hotchkiss are all examples.
 - **Twist beam**: `topology: {suspension: twist_beam, bush_left: B_L, bush_right: B_R, shear_centre: S, springs: [...]}`,
-  D48.
+  D48; optional `beam: {k_Nmm_per_rad} | {J_mm4} | {section: tube, D_mm, d_mm} | {section: open, segments: [[b, t],
+  ...]}` (+ `G_MPa`, `length_mm`): the Saint-Venant torsional stiffness K_t = G J / L (D51).
+- **Leaf rate**: a `leaf` locator with `rate: {k_N_per_mm} | {span_mm, width_mm, thickness_mm, full_leaves,
+  graduated_leaves, E_MPa}` is also the axle's spring at its seat (D52).
+- **Vehicle block** of an axle file (loads): `spring_rate_N_per_mm` (number or {spring: rate}), `drive: {type:
+  live_axle | inboard, final_drive_ratio, pinion_sense}`.
 
 Drivers: `heave` = mean wheel-centre height, `roll` = z_L − z_R; `solve_axle(model, heave_mm, roll_deg)` and
 `axle_sweep(model, heave=(a, b, h), roll=(a, b, h))` take the body roll in degrees (s01: + right side down). Outputs

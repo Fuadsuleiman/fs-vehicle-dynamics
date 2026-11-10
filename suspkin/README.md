@@ -14,6 +14,15 @@ It is made for the user who brings a car, picks options, and wants to be told wh
   semi-trailing arm; at axle level the solid axle (four-link, three-link + Panhard, Watt's linkage, Hotchkiss leaf
   equivalent) and the twist beam. Each has a point schema with validation, a Grübler count checked against the
   Jacobian rank (redundant elements named), drivers, outputs, link loads and a working example in `data/examples/`.
+- **Every analysis on every topology** (`docs/TOPOLOGIES.md` support matrix, `docs/build_notes_parity.md`): loads and
+  the FEA export for MacPherson (with the strut side load and bending), multilink and trailing arms on their own
+  constraint systems; axle-level loads for solid axles (Panhard / Watt's lateral loads, live-axle drive and propshaft
+  reactions, leaf wind-up) and twist beams, mixed with corner axles in the load cases; clearance from any topology's
+  links, arms and strut **with the car's own rim** (`wheel: {rim_preset: …}` or `wheel.rim`; no wheel spec = the rim is
+  reported as not checked, never assumed); ARBs on any moving body (`attach: lower_arm | strut | arm_A1 | axle |
+  points:A,B,C`); twist-beam torsion and leaf-spring rate models; the instant multilink kingpin; an axle as a vehicle
+  end in heave / roll / pitch and the roll split of mixed cars. Not yet: compliance beyond the double wishbone,
+  axle-level clearance, an axle end inside the four-wheel motion sweep.
 - **Setup checker** (`suspkin.diagnostics`, `python -m suspkin check CAR`): 26 corner and vehicle checks plus 6 axle
   checks on any corner, axle or
   vehicle (toggle and transmission angles, assembly over the travel, Ackermann against the declared intent, bump steer
@@ -22,7 +31,7 @@ It is made for the user who brings a car, picks options, and wants to be told wh
   with and without tyres, compliance steer and camber, clearance clashes, left/right asymmetry, suspicious inputs,
   tolerance-sensitive points, mobility and redundancy). Every finding gives the measured value and the threshold,
   where it occurs, why it matters, the usual remedies and the theory section. Thresholds are presets for FS/FSAE,
-  club racing and road cars, all editable.
+  club racing and road cars, all editable; the remedies name the parts of the corner's own topology.
 - **Options libraries** (`suspkin.library`, editable YAML): generic rim and tyre envelopes (10 and 13 in FS, 15–18 in
   road and race; your measurements take priority), rod-end, bearing, bushing and bracket stiffness classes, ARB
   materials and types, load-case sets per category, checker thresholds, and every tool default. The source holds no

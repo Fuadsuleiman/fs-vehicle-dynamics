@@ -2,6 +2,29 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
+## Unreleased (2026-11-10): parity, every analysis on every topology
+
+- **Loads / FEA on every topology**: `forces.corner_loads` solves MacPherson, multilink and trailing-arm corners on
+  their own constraint system (`forces.generic`; pickups in vehicle and CAD frames with the truss / spherical-inline /
+  equal splits, joints, spring and rack, MacPherson strut side load and strut bending moment at SL, transmission
+  placard); axle-level loads `forces.axle_loads` (solid axles, twist beams; live-axle drive and propshaft reaction;
+  leaf wind-up; beam torsion); axle files in the load cases (`load_axle_any`, `axle_from_axle_file`), mixed with corner
+  axles; FEA CSV `quantity` rows; app channels `quantity.*`.
+- **Stiffness models** `topology.stiffness`: twist-beam torsion (Saint-Venant, `topology.beam`) and the multi-leaf rate
+  (`locators[].rate`, the leaf becomes the seat spring) (D51, D52); `axle_roll_stiffness`.
+- **Clearance on every corner topology** (strut tube, arm legs, links); **[output definition]** the rim comes from the
+  car's wheel spec (`wheel.rim_preset` / `wheel.rim`) or the envelope file; with neither the rim is not in the scene
+  and the result / checker say so (D53; review general #1); the threshold key `clearance_rim_preset` is removed; the
+  generic FS example car states its rim.
+- **ARB on any moving body** (`attach: carrier | knuckle | strut | lower_arm | arm | arm_<name> | axle |
+  points:A,B,C`); `axle_level_arb` for a solid axle; drop-link loads on arms in the generic load solve.
+- **Multilink**: `instant_kingpin` (the steer screw axis per pose, D54).
+- **Vehicle**: `vehicle.axle_end` (an axle end under heave / roll / pitch, D55), `mixed_roll_split`.
+- **Review findings**: bad cars checked with every check and declared co-firing (`BAD_COFIRE`, five cars made
+  minimal; #10); topology-aware remedies (#11); **[output definition]** no tool-wide μ: cases file, tyre spec or the
+  category preset (D56; #13); degenerate axles as named `AxleError`s (#14).
+- The double wishbone is unchanged (golden files untouched).
+
 ## 0.8.0 (2026-11-09): a general-purpose tool for any car
 
 - **Topology library** `suspkin.topology`: corner topologies are pluggable definitions (point schema, validation,

@@ -80,3 +80,13 @@ separate grid axis.
 `{type: min_clearance, pair: tie_rod~rim | pairs: [...], envelope: env.yaml, min: 5, travel: {...}}` in a
 `suspkin.design/1` problem: the signed clearance of each pair (mm) ≥ min at every travel point; `min` defaults to the
 envelope's required clearance. The design Jacobian of the clearance uses the same s07 route as every other output.
+
+## The rim (parity phase, D53)
+
+The rim is the car's own: the envelope file's `rim:` (parameters, `profile`, or `{preset: fs_13in, ...overrides}`
+from `library/rims.yaml`), else the corner's wheel spec in the hardpoint file, `wheel: {loaded_radius: 230,
+rim_preset: fs_13in}` or `wheel: {rim: {barrel_radius: …, flange_radius: …, width: …, offset: …}}`. With neither, the
+scene has no rim: `ClearanceResult.rim_checked` is False, the report's assumptions say "NO RIM … NOT checked", and
+the setup checker warns that clearance to the rim cannot be checked. `rim: null` in an envelope file turns the rim
+off on purpose. Every corner topology has a scene (MacPherson strut tube `strut`, A-arm legs, multilink links
+`link_*`, trailing-arm legs `arm`); their default diameters are `link`, `strut`, `arm` in `library/defaults.yaml`.
