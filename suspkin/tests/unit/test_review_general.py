@@ -141,3 +141,20 @@ def test_explicit_left_handed_or_non_rotation_frame_is_rejected():
     assert np.array_equal(frame_rotation(R), R)
     for name, M in FRAMES.items():
         assert np.array_equal(frame_rotation(name), M)
+
+
+# ------------------------------------------------------------------------------------------- review #4
+
+@pytest.mark.parametrize("name", ["macpherson_blundell_2_3_2.yaml", "twist_beam.yaml"])
+def test_check_with_an_unknown_check_id_is_an_input_error(name, capsys):
+    """`check --only steering.bumpsteer` (a typo) ran nothing and exited 0 with an empty table, i.e. a clean car. An
+    unknown id is now an input.load finding naming the known ids (exit 1)."""
+    from suspkin.__main__ import main
+    from suspkin.diagnostics import diagnose_path
+    rep = diagnose_path(os.path.join(EX, name), only=["steering.bumpsteer"])
+    assert [f.id for f in rep.findings] == ["input.load"] and "steering.bumpsteer" in rep.findings[0].title
+    assert main(["check", os.path.join(EX, name), "--only", "steering.bumpsteer"]) == 1
+    capsys.readouterr()
+    ok = diagnose_path(os.path.join(EX, name), only=["axle.roll_steer", "steering.bump_steer"])
+    assert not [f for f in ok.findings if f.id == "input.load"]
+

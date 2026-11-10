@@ -110,6 +110,13 @@ def diagnose_path(path: str | Path, preset: str | None = None, thresholds: Any =
     except (OSError, yaml.YAMLError) as exc:
         return _load_error(str(p), f"cannot read {p}: {exc}")
     schema = doc.get("schema") if isinstance(doc, dict) else None
+    if only is not None:                               # review general #4: a typo must not read as a clean car
+        from suspkin.diagnostics.axle_checks import REF as _AXLE_IDS
+        only = [only] if isinstance(only, str) else list(only)
+        known = set(CHECKS) | set(_AXLE_IDS)
+        bad = [c for c in only if c not in known]
+        if bad:
+            return _load_error(str(p), f"unknown check id(s) {bad}; known: {sorted(known)}")
     try:
         if schema == "suspkin.axle/1":
             return diagnose_axle(p, preset, thresholds, only)
