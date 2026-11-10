@@ -81,3 +81,19 @@ Comment lines (`#`) first: units, frames, sign rules, the input files. Then one 
 Pickup forces are the force **on the chassis** (apply them as they are to a frame model; negate them for the
 suspension-side bracket). Joint forces are the force on `on_body` from `from_body`. Only the case poses are written unless `--envelope-rows`. `--json run.json` writes the whole
 run (`LoadsRun.to_dict()`).
+
+## Parity phase: any topology, axle files, friction
+
+* `python -m suspkin loads FILE --cases CASES` takes a corner file of any topology or an axle file
+  (`suspkin.axle/1`: solid axle, twist beam; both wheels in one solve, corner `RL+RR`, side `axle`). An axle file's
+  `vehicle` block may give `spring_rate_N_per_mm` (a number or {spring name: rate}) and `drive: {type: live_axle |
+  inboard, final_drive_ratio: i, pinion_sense: ±1}`; leaf `rate` and twist-beam `beam` stiffness in its `topology`.
+  `pinion_sense: +1` = the propshaft turns clockwise seen from the front (spin vector −x). The axle then takes the
+  propshaft torque m_x = −σ ΣT / i with T = +R F_x per driven wheel (the half-shaft torque, about +y). With the tyre
+  loads fixed by the case, the springs hold that couple: for σ = +1 the right spring compression rises and the left
+  falls by |m_x| / s (review parity F1). The value is written as the quantity `propshaft_reaction_Nmm` (CSV
+  `quantity` row, app channel `quantity.propshaft_reaction_Nmm`).
+* CSV `record = quantity` rows carry named topology values in `axial_N` (MacPherson `strut_side_load_N`,
+  `strut_bending_moment_SL_Nmm`; axle springs, `leaf_windup_moment_Nmm`, `beam_torsion_moment_Nmm`).
+* Friction μ: the cases file's `vehicle.mu`, else a tyre spec (`vehicle.tyre: {mu: …}` in the cases file or a
+  hardpoint file), else the `vehicle.category` preset (fs 1.7, club_race 1.4, road 1.0); no tool-wide default.

@@ -89,6 +89,9 @@ class Topology:
     rack_axis: Arr
     rod: RodSpec | None
     damper_on: str | None
+    #: topology-specific options of the other corner topologies (suspkin.topology), e.g. the multilink element
+    #: list; empty for the double wishbone
+    options: dict[str, Any] = field(default_factory=dict)
 
     @property
     def has_rocker(self) -> bool:
@@ -115,6 +118,9 @@ class CornerHardpoints:
     stated_lengths: dict[str, float] = field(default_factory=dict)
     #: free-form traceability metadata (e.g. spreadsheet IDs and Source column), not used by the solver
     provenance: dict[str, Any] = field(default_factory=dict)
+    #: the corner's wheel spec beyond the loaded radius: ``rim_preset`` (options library rims.yaml) or ``rim``
+    #: (rim parameters / profile, as in an envelope file), optional ``tyre``; used by the clearance check
+    wheel_spec: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -155,8 +161,17 @@ def _finite_vec(v: Any) -> Arr | None:
     return a
 
 
+def _other(top: Topology):  # noqa: ANN202 - the topology definition of a non-double-wishbone corner, else None
+    if top.suspension == "double_wishbone":
+        return None
+    from suspkin.topology import corner_topology   # local: the topology library imports this module
+    return corner_topology(top.suspension)
+
+
 def required_points(top: Topology) -> list[str]:
     """Point keys a topology needs (CP is optional)."""
+    if _other(top) is not None:
+        return _other(top).required_points(top)
     req = ["LF", "LR", "UF", "UR", "LBJ", "UBJ", "TRO", "TRI", "WC", "SP"]
     if top.rod is not None:
         req += ["PO", "PI", "RA1", "RA2"]
@@ -167,6 +182,8 @@ def required_points(top: Topology) -> list[str]:
 
 def link_pairs(top: Topology) -> list[tuple[str, str, str]]:
     """(i, j, description) of every link and axis whose length must exceed 1 mm (s06 "Zero-length links")."""
+    if _other(top) is not None:
+        return _other(top).link_pairs(top)
     pairs = [("LF", "LR", "lower wishbone pivot axis"), ("UF", "UR", "upper wishbone pivot axis"),
              ("LF", "LBJ", "lower wishbone front leg"), ("LR", "LBJ", "lower wishbone rear leg"),
              ("UF", "UBJ", "upper wishbone front leg"), ("UR", "UBJ", "upper wishbone rear leg"),
@@ -186,8 +203,14 @@ def _parse_topology(t: Any, issues: list[Issue], frame: str) -> Topology | None:
         return None
     susp = t.get("suspension", "double_wishbone")
     if susp != "double_wishbone":
-        issues.append(Issue(Status.INPUT_OUT_OF_RANGE, f"topology.suspension '{susp}' not supported "
-                                                       "(only double_wishbone)"))
+        from suspkin.topology import CORNER_TOPOLOGIES, AXLE_TOPOLOGIES
+        if susp in CORNER_TOPOLOGIES:
+            return CORNER_TOPOLOGIES[susp].parse(t, issues, frame)
+        hint = (f"; '{susp}' is an axle topology: describe it in a suspkin.axle/1 file (suspkin.topology.load_axle)"
+                if susp in AXLE_TOPOLOGIES else "")
+        issues.append(Issue(Status.INPUT_OUT_OF_RANGE, f"topology.suspension '{susp}' not supported (corner "
+                                                       f"topologies: {', '.join(sorted(CORNER_TOPOLOGIES))}){hint}"))
+        return None
     st = t.get("steering")
     st_type = st.get("type") if isinstance(st, Mapping) else st
     axis = np.array([0.0, 1.0, 0.0])
@@ -271,6 +294,9 @@ def _check_conventions(conv: Any, issues: list[Issue]) -> tuple[str | Arr, str, 
 
 def _geometry_checks(P: dict[str, Arr], top: Topology, issues: list[Issue]) -> None:
     """Zero-length links, collinear bases (s06 input check 2)."""
+    if _other(top) is not None:
+        _other(top).geometry_checks(P, top, issues)
+        return
     for i, j, what in link_pairs(top):
         L = float(np.linalg.norm(P[j] - P[i]))
         if L < 1.0:
@@ -311,12 +337,21 @@ def disc_contact_point(C: Arr, a: Arr, radius: float, n: Arr | None = None) -> A
     return C + radius * u / np.linalg.norm(u)
 
 
-def _parse_points(raw: Mapping[str, Any], cid: str, issues: list[Issue]) -> dict[str, Arr]:
+def point_names(top: Topology | None) -> dict[str, str]:
+    """Point keys a corner of topology ``top`` accepts, with their meaning (the double wishbone: ``POINT_NAMES``)."""
+    if top is None or _other(top) is None:
+        return POINT_NAMES
+    return _other(top).point_names(top)
+
+
+def _parse_points(raw: Mapping[str, Any], cid: str, issues: list[Issue],
+                  names: Mapping[str, str] | None = None) -> dict[str, Arr]:
+    names = POINT_NAMES if names is None else names
     pts: dict[str, Arr] = {}
     for k, v in raw.items():
-        if k not in POINT_NAMES:
+        if k not in names:
             issues.append(Issue(Status.INPUT_OUT_OF_RANGE, f"corner {cid}: unknown point '{k}' "
-                                                           f"(allowed: {', '.join(POINT_NAMES)}; put others "
+                                                           f"(allowed: {', '.join(names)}; put others "
                                                            "under extra_points)"))
             continue
         a = _finite_vec(v)
@@ -354,7 +389,7 @@ def _parse_radius(wheel: Any, has_cp: bool, cid: str, issues: list[Issue]) -> fl
     return R_L
 
 
-def _parse_lengths(raw: Any, cid: str, issues: list[Issue]) -> dict[str, float]:
+def _parse_lengths(raw: Any, cid: str, issues: list[Issue], names: Mapping[str, str] | None = None) -> dict[str, float]:
     """Optional user-typed lengths ``{"TRO-TRI": 340.0}`` (file units); keys are two point keys."""
     out: dict[str, float] = {}
     if not raw:
@@ -368,7 +403,8 @@ def _parse_lengths(raw: Any, cid: str, issues: list[Issue]) -> dict[str, float]:
             val = float(v)
         except (TypeError, ValueError):
             val = float("nan")
-        if len(ends) != 2 or any(e not in POINT_NAMES for e in ends) or not math.isfinite(val) or val <= 0:
+        if len(ends) != 2 or any(e not in (POINT_NAMES if names is None else names) for e in ends) \
+                or not math.isfinite(val) or val <= 0:
             issues.append(Issue(Status.INPUT_OUT_OF_RANGE, f"corner {cid}: length '{k}: {v}' must be 'I-J: positive "
                                                            "number' with I, J point keys"))
         else:
@@ -391,15 +427,16 @@ def validate_corner_dict(block: Mapping[str, Any], conventions: Mapping[str, Any
     if not isinstance(raw, Mapping):
         issues.append(Issue(Status.INPUT_OUT_OF_RANGE, f"corner {cid}: points block missing"))
         return issues, None
-    pts = _parse_points(raw, cid, issues)
+    pts = _parse_points(raw, cid, issues, point_names(top))
     extra = _parse_extra(block.get("extra_points") or {}, cid, issues)
     if top is not None:
         missing = [k for k in required_points(top) if k not in raw]
         if missing:
+            nm = point_names(top)
             issues.append(Issue(Status.INPUT_OUT_OF_RANGE, f"corner {cid}: missing points {missing} for this topology "
-                                                           f"({', '.join(POINT_NAMES[m] for m in missing)})"))
+                                                           f"({', '.join(nm.get(m, m) for m in missing)})"))
     R_L = _parse_radius(block.get("wheel") or {}, "CP" in raw, cid, issues)
-    lengths = _parse_lengths(block.get("lengths"), cid, issues)
+    lengths = _parse_lengths(block.get("lengths"), cid, issues, point_names(top))
     align = block.get("alignment") or {}
     cam, toe = align.get("camber_deg"), align.get("toe_deg")
     for name, val in (("camber_deg", cam), ("toe_deg", toe)):
@@ -418,7 +455,7 @@ def validate_corner_dict(block: Mapping[str, Any], conventions: Mapping[str, Any
         P, X = mirror_right_to_left(P), mirror_right_to_left(X)
         if top.steering == "rack":
             top = Topology(top.suspension, top.steering, np.diag([1.0, -1.0, 1.0]) @ top.rack_axis, top.rod,
-                           top.damper_on)
+                           top.damper_on, top.options)
     _geometry_checks(P, top, issues)
     if issues:
         return issues, None
@@ -439,7 +476,9 @@ def validate_corner_dict(block: Mapping[str, Any], conventions: Mapping[str, Any
                               loaded_radius=R_L, static_camber_deg=None if cam is None else float(cam),
                               static_toe_deg=None if toe is None else float(toe), extra_points=X,
                               warnings=tuple(warns), name=str(block.get("name", "")), stated_lengths=lengths,
-                              provenance=dict(block.get("provenance") or {}))
+                              provenance=dict(block.get("provenance") or {}),
+                              wheel_spec={k: v for k, v in (block.get("wheel") or {}).items()
+                                          if k != "loaded_radius"} if isinstance(block.get("wheel"), Mapping) else {})
     return issues, corner
 
 
@@ -448,6 +487,14 @@ def load_hardpoints_dict(doc: Any, source: str = "<dict>") -> HardpointFile:
     issues: list[Issue] = []
     if not isinstance(doc, Mapping):
         raise HardpointError(source, [Issue(Status.INPUT_OUT_OF_RANGE, "file is not a YAML mapping")])
+    if doc.get("schema") == "suspkin.axle/1":       # review general #9: name the gap, not only the schema
+        susp = (doc.get("topology") or {}).get("suspension") if isinstance(doc.get("topology"), Mapping) else None
+        raise HardpointError(source, [Issue(Status.INPUT_OUT_OF_RANGE,
+                                            f"an axle-topology file ({susp or 'suspkin.axle/1'}) where a corner "
+                                            "hardpoint file is expected: this analysis takes one corner. An axle "
+                                            "file works as a vehicle end (project corners: the vehicle run, loads, "
+                                            "compliance, clearance, the checker) and with python -m suspkin axle | "
+                                            "loads | clearance | design | check FILE")])
     if doc.get("schema") != SCHEMA:
         issues.append(Issue(Status.INPUT_OUT_OF_RANGE, f"schema must be '{SCHEMA}', got {doc.get('schema')!r}"))
     conv = doc.get("conventions")

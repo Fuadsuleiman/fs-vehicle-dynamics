@@ -17,7 +17,7 @@ from typing import Any, Callable, Mapping, Sequence
 import numpy as np
 
 from suspkin.app.project import Project
-from suspkin.app.results import (ARBRunResult, ComplianceRunResult, RUN_CANCELLED, RUN_FAILED, RUN_INPUT_ERROR, RUN_OK, RUN_PARTIAL,
+from suspkin.app.results import (ARBRunResult, AxleRunResult, ComplianceRunResult, DiagnosticsRunResult, RUN_CANCELLED, RUN_FAILED, RUN_INPUT_ERROR, RUN_OK, RUN_PARTIAL,
                                  ClearanceRunResult, DesignRunResult, LoadsResult, Reporter, RunCancelled, RunResult,
                                  SweepRunResult, Timer, ToleranceResult, VehicleMotionResult, file_sha256,
                                  inputs_hash)
@@ -314,7 +314,10 @@ def run_loads(project: Project, request: LoadsRequest, progress: Any = None, can
     def body(res: RunResult, rep: Reporter, tm: Timer) -> None:
         path = _named(project, "load_cases", request.cases)
         cf = load_cases(path)
-        axles = {ax: axle_from_file(load_hardpoints(p)) for ax, p in project.corners.items()}
+        from suspkin.forces.axle_loads import axle_from_axle_file
+        from suspkin.vehicle.model import is_axle_file
+        axles = {ax: (axle_from_axle_file(p, name=ax) if is_axle_file(p) else axle_from_file(load_hardpoints(p)))
+                 for ax, p in project.corners.items()}         # an axle file is an axle-level end (parity 2)
         over = {k: v for k, v in project.vehicle.items() if k not in ("c_factor_mm_per_rev", "ref_point_mm",
                                                                       "spring_rate_front", "spring_rate_rear",
                                                                       "tyre_vertical_stiffness_N_per_mm")}
@@ -353,6 +356,9 @@ def run_loads(project: Project, request: LoadsRequest, progress: Any = None, can
             for pk in L.pickups[L.idealisation]:
                 for c, ax in zip(pk.force_N, "xyz"):
                     put(f"pickup.{pk.label}.F{ax}_N", i, c)
+            if L.ok:
+                for name, val in L.extras.items():   # topology quantities (MacPherson strut side load, axle springs)
+                    put(f"quantity.{name}", i, val)
         for k in cols:
             if len(cols[k]) < n:
                 cols[k] += [math.nan] * (n - len(cols[k]))
@@ -497,16 +503,24 @@ def run_clearance(project: Project, request: ClearanceRequest, progress: Any = N
         if request.axle not in project.corners:
             raise KeyError(f"axle must be one of {sorted(project.corners)}")
         env = None if request.envelope is None else _named(project, "clearance_envelopes", request.envelope)
-        r = clearance_sweep(project.corners[request.axle], env, request.bump, request.steer,
-                            progress=rep.sub(0.0, 0.95).hook)
+        from suspkin.vehicle.model import is_axle_file
+        level = is_axle_file(project.corners[request.axle])
+        if level:                      # an axle-level end: heave x roll (parity 2); bump = heave, steer = roll
+            from suspkin.clearance.axle import axle_clearance_sweep
+            r = axle_clearance_sweep(project.corners[request.axle], env, request.bump, request.steer)
+        else:
+            r = clearance_sweep(project.corners[request.axle], env, request.bump, request.steer,
+                                progress=rep.sub(0.0, 0.95).hook)
         tm.lap("solve_s")
         res.outputs = {f"clearance.{p.name}": r.table[p.name] for p in r.pairs}
         res.outputs["clearance.min_mm"] = r.min_map()
-        res.dims = {k: ["rack_mm", "bump_mm"] for k in res.outputs}
+        ax = ["roll_deg", "heave_mm"] if level else ["rack_mm", "bump_mm"]
+        res.dims = {k: ax for k in res.outputs}
         res.outputs["clearance.pair_min_mm"] = np.array([x.min_mm for x in r.results], float)
         res.outputs["clearance.pair_required_mm"] = np.array([x.required_mm for x in r.results], float)
         res.dims["clearance.pair_min_mm"] = res.dims["clearance.pair_required_mm"] = ["pair"]
-        res.axes = {"rack_mm": list(r.racks), "bump_mm": list(r.bumps)}
+        res.axes = ({"roll_deg": list(r.racks), "heave_mm": list(r.bumps)} if level else
+                    {"rack_mm": list(r.racks), "bump_mm": list(r.bumps)})
         res.labels = {"pair": [x.pair for x in r.results]}
         res.status = [s.value for row in r.status for s in row]
         res.placards = [""] * len(res.status)
@@ -593,12 +607,116 @@ def run_compliance(project: Project, request: ComplianceRequest, progress: Any =
     return _run(ComplianceRunResult, project, request, extra, body, progress, cancel)  # type: ignore
 
 
+@dataclass(frozen=True)
+class DiagnosticsRequest:
+    """Setup checker on the project's car (``suspkin.diagnostics``): ``preset`` fs | club_race | road (None: the
+    vehicle category, else fs); ``thresholds`` a YAML of overrides (relative to the project; None: the project's
+    ``check_thresholds``); ``only`` a subset of check ids; ``corners`` False for the vehicle checks only;
+    ``axles`` also check the project's axle-topology files."""
+
+    preset: str | None = None
+    thresholds: str | None = None
+    only: tuple[str, ...] | None = None
+    corners: bool = True
+    axles: bool = True
+    label: str = ""
+
+
+@dataclass(frozen=True)
+class AxleRequest:
+    """Heave × roll sweep of an axle-topology file of the project (``axles`` section): ``axle`` its name,
+    ``heave`` (start, stop, step) mm, ``roll`` (start, stop, step) deg of body roll or None."""
+
+    axle: str = ""
+    heave: tuple[float, float, float] = (-30.0, 30.0, 10.0)
+    roll: tuple[float, float, float] | None = None
+    label: str = ""
+
+
+SEVERITY_LEVEL = {"info": 0.0, "warning": 1.0, "critical": 2.0}
+
+
+def run_diagnostics(project: Project, request: DiagnosticsRequest, progress: Any = None,
+                    cancel: Any = None) -> DiagnosticsRunResult:
+    """Setup checker: one entry per finding (dims ['finding'], labels '<check id> <corner> <pose>'): the measured
+    value (``diagnostics.measured``, NaN when not numeric) and the severity level (``diagnostics.severity``: 0 info,
+    1 warning, 2 critical); scalars ``diagnostics.n_critical`` / ``n_warning`` / ``n_info`` / ``n_checks``. The full
+    findings (why, remedies, threshold, theory reference) are in ``meta['findings']``."""
+    from suspkin.diagnostics import diagnose_axle, diagnose_vehicle
+    from suspkin.diagnostics.run import validate_check_ids
+
+    def body(res: RunResult, rep: Reporter, tm: Timer) -> None:
+        validate_check_ids(request.only)              # an unknown id is an input error (review general #4)
+        th = request.thresholds
+        if th is None and project.raw.get("check_thresholds"):
+            th = project.raw["check_thresholds"]
+        thp = None if th is None else (project.base_dir / th)
+        r = diagnose_vehicle(project.corners["front"], project.corners["rear"], request.preset, thp,
+                             dict(project.vehicle), request.only, request.corners)
+        rep.report(0.8, "vehicle and corners checked")
+        if request.axles:
+            for name, path in project.axles.items():
+                r.merge(diagnose_axle(path, request.preset or r.meta.get("preset"), thp, request.only))
+        tm.lap("check_s")
+        fs = r.sorted()
+        n = len(fs)
+        res.outputs = {"diagnostics.measured": np.array([f.measured if isinstance(f.measured, (int, float)) and not
+                                                         isinstance(f.measured, bool) else math.nan for f in fs], float),
+                       "diagnostics.severity": np.array([SEVERITY_LEVEL[f.severity] for f in fs], float),
+                       "diagnostics.n_critical": np.array(float(len(r.by_severity("critical")))),
+                       "diagnostics.n_warning": np.array(float(len(r.by_severity("warning")))),
+                       "diagnostics.n_info": np.array(float(len(r.by_severity("info")))),
+                       "diagnostics.n_checks": np.array(float(len(r.evaluated)))}
+        res.dims = {k: (["finding"] if k in ("diagnostics.measured", "diagnostics.severity") else [])
+                    for k in res.outputs}
+        res.axes = {"finding": list(range(n))}
+        res.labels = {"finding": [f"{f.id} {f.where.get('corner', '')} {f.where.get('pose', '')}".strip() for f in fs]}
+        res.status = [Status.OK.value] * n
+        res.placards = [f"{f.severity}: {f.title}" for f in fs]
+        res.meta = {"findings": [f.to_dict() for f in fs], "skipped": dict(r.skipped), "evaluated": list(r.evaluated),
+                    "preset": r.meta.get("preset"), "worst": r.worst}
+        res.overall_status = RUN_OK
+    extra = {}
+    if request.thresholds:
+        extra["thresholds"] = project.base_dir / request.thresholds
+    for k, v in project.axles.items():
+        extra[f"axles.{k}"] = v
+    return _run(DiagnosticsRunResult, project, request, extra, body, progress, cancel)  # type: ignore
+
+
+def run_axle(project: Project, request: AxleRequest, progress: Any = None, cancel: Any = None) -> AxleRunResult:
+    """Axle-topology sweep (``suspkin.topology.axle.axle_sweep``): the ``AXLE_UNITS`` columns as ``axle.<column>``,
+    one entry per row (dims ['row'], rows ordered by roll then heave)."""
+    from suspkin.topology.axle import axle_sweep, build_axle, load_axle
+
+    def body(res: RunResult, rep: Reporter, tm: Timer) -> None:
+        path = _named(project, "axles", request.axle or None)
+        m = build_axle(load_axle(path))
+        tm.lap("build_s")
+        t = axle_sweep(m, heave=request.heave, roll=request.roll, progress=rep.sub(0.0, 0.95).hook)
+        tm.lap("solve_s")
+        res.outputs = {f"axle.{k}": np.asarray(v, float) for k, v in t.columns.items()}
+        res.dims = {k: ["row"] for k in res.outputs}
+        res.axes = {"row": list(range(len(t)))}
+        res.status = [s.value for s in t.status]
+        res.placards = list(t.placards)
+        res.meta = {"table_meta": dict(t.meta), "units": dict(t.units), "topology": m.topology_name}
+        res.overall_status = _overall(res.status)
+    try:
+        extra = {"axle": _named(project, "axles", request.axle or None)}
+    except KeyError:
+        extra = {}
+    return _run(AxleRunResult, project, request, extra, body, progress, cancel)  # type: ignore
+
+
 RUNNERS: dict[str, tuple[Callable[..., RunResult], type]] = {
     "sweep": (run_sweep, SweepRequest), "vehicle_motion": (run_vehicle_motion, VehicleMotionRequest),
     "loads": (run_loads, LoadsRequest), "design": (run_design, DesignRequest),
     "tolerance": (run_tolerance, ToleranceRequest), "clearance": (run_clearance, ClearanceRequest),
-    "arb": (run_arb, ARBRequest), "compliance": (run_compliance, ComplianceRequest)}
+    "arb": (run_arb, ARBRequest), "compliance": (run_compliance, ComplianceRequest),
+    "diagnostics": (run_diagnostics, DiagnosticsRequest), "axle": (run_axle, AxleRequest)}
 __all__ = ["SweepRequest", "VehicleMotionRequest", "LoadsRequest", "DesignRequest", "ToleranceRequest",
            "ClearanceRequest", "run_sweep", "run_vehicle_motion", "run_loads", "run_design", "run_tolerance",
            "run_clearance", "project_vehicle", "RUNNERS", "RUN_OK", "ARBRequest", "ComplianceRequest", "run_arb",
+           "DiagnosticsRequest", "AxleRequest", "run_diagnostics", "run_axle",
            "run_compliance"]

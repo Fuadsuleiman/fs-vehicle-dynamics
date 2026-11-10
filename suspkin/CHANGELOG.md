@@ -2,6 +2,86 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
+## Unreleased (2026-11-10): parity 2, review fixes, axle ends in the vehicle, compliance everywhere
+
+- **Review parity fixes** (`docs/review_parity.md`, `docs/build_notes_parity2.md`, `tests/unit/test_review_parity.py`):
+  **[output definition]** the live-axle propshaft reaction sign (m_x = −σ ΣT / i with T = +R F_x; F1, D57); ARB
+  attachments resolve to the named body or are refused (`arm` on trailing arms, `strut` / `knuckle` on MacPherson
+  only, `points:A,B,C` on one rigid body; F2); a twist-beam `points:A,B,C` bar mirrored onto the right half (F3);
+  an axle file's `arb` block in the roll stiffness, the mixed roll split and the loads (F4); the bad cars made
+  minimal with the intended check the highest-severity finding and severities in the co-fire declarations (F5,
+  review general #10); **[output definition]** leaf-rate inputs `graduated_leaves_incl_master` /
+  `extra_full_leaves` and a U-bolt clamp (the old keys refused; F6); `pair_distances` / `build_scene` use the car's
+  rim, a rim pair without a wheel spec and a design `min_clearance` to the rim are named input errors (F7);
+  topology-aware bump-steer and trailing-arm remedies (F8); missing spring rates named (F9); the s05 stiffness margin
+  in `mixed_roll_split` (F10); strengthened tests (F11); `template` leaves `vehicle.category` to the user
+  (`--category`) and the checker says when it used the default preset (F13); strut bending labelled at SL, the
+  coaxial-spring assumption stated, a non-numeric axle point reported once (F14).
+- **Axle files as vehicle ends** (D59): `build_vehicle`, `solve_motion` / `motion_sweep`, `pose_channels` (wheels as
+  corner channels, `<axle>.axle.*`), the static roll split, the project vehicle run, `run_loads` and the checker on a
+  mixed car (MacPherson + twist beam, double wishbone + four-link tested).
+- **Compliance on every topology** (`compliance.generic`, D58): the compliant-element assembly from each topology's
+  constraints; the compliance study on MacPherson, multilink, trailing arms and axle files (`AxleCompliance`).
+- **Axle-level clearance** (`clearance.axle`) and **axle-level design from targets** (`design.axle`) (D60); the
+  `clearance` and `design` commands and `run_clearance` take axle files.
+- **Validation merged** from `suspkin/validation` (Chrono::Vehicle adapter, Knapczyk & Maniowski rig, RACE demo,
+  OpenSus; `tests/validation/`, unchanged: every validation number reproduces).
+- The double wishbone is unchanged (golden files untouched, every double-wishbone output bit-identical).
+
+## Parity (2026-11-10): every analysis on every topology
+
+- **Loads / FEA on every topology**: `forces.corner_loads` solves MacPherson, multilink and trailing-arm corners on
+  their own constraint system (`forces.generic`; pickups in vehicle and CAD frames with the truss / spherical-inline /
+  equal splits, joints, spring and rack, MacPherson strut side load and strut bending moment at SL, transmission
+  placard); axle-level loads `forces.axle_loads` (solid axles, twist beams; live-axle drive and propshaft reaction;
+  leaf wind-up; beam torsion); axle files in the load cases (`load_axle_any`, `axle_from_axle_file`), mixed with corner
+  axles; FEA CSV `quantity` rows; app channels `quantity.*`.
+- **Stiffness models** `topology.stiffness`: twist-beam torsion (Saint-Venant, `topology.beam`) and the multi-leaf rate
+  (`locators[].rate`, the leaf becomes the seat spring) (D51, D52); `axle_roll_stiffness`.
+- **Clearance on every corner topology** (strut tube, arm legs, links); **[output definition]** the rim comes from the
+  car's wheel spec (`wheel.rim_preset` / `wheel.rim`) or the envelope file; with neither the rim is not in the scene
+  and the result / checker say so (D53; review general #1); the threshold key `clearance_rim_preset` is removed; the
+  generic FS example car states its rim.
+- **ARB on any moving body** (`attach: carrier | knuckle | strut | lower_arm | arm | arm_<name> | axle |
+  points:A,B,C`); `axle_level_arb` for a solid axle; drop-link loads on arms in the generic load solve.
+- **Multilink**: `instant_kingpin` (the steer screw axis per pose, D54).
+- **Vehicle**: `vehicle.axle_end` (an axle end under heave / roll / pitch, D55), `mixed_roll_split`.
+- **Review findings**: bad cars checked with every check and declared co-firing (`BAD_COFIRE`, five cars made
+  minimal; #10); topology-aware remedies (#11); **[output definition]** no tool-wide μ: cases file, tyre spec or the
+  category preset (D56; #13); degenerate axles as named `AxleError`s (#14).
+- The double wishbone is unchanged (golden files untouched).
+
+## 0.8.0 (2026-11-09): a general-purpose tool for any car
+
+- **Topology library** `suspkin.topology`: corner topologies are pluggable definitions (point schema, validation,
+  Grübler count, build from the s06 constraint library); the double wishbone is unchanged bit-for-bit (every golden
+  file and every earlier test passes unchanged). New: `macpherson` (cylindrical strut through a spherical top mount),
+  `multilink` (`five_link`, `four_link`, `custom` links and A-arms; design virtual kingpin, D47), `trailing_arm` and
+  `semi_trailing_arm`; axle level (`suspkin.topology.axle`, `suspkin.axle/1` files): `solid_axle` (link, Panhard,
+  Watt's, leaf-equivalent locators) and `twist_beam` (D48), with heave / roll drivers, per-wheel and axle outputs,
+  roll centre and roll steer. `topology.forces.link_loads` / `axle_link_loads`: multiplier link loads for any topology.
+- **[output definition]** for the new topologies only: the steering axis is LBJ → strut top mount (MacPherson) or the
+  design virtual kingpin (multilink); trailing arms have none (caster, KPI, scrub, trail NaN). The double wishbone's
+  outputs are unchanged.
+- Constraint library (`solver.constraints`): `UnitVector`, `Dot` (dot-1/dot-2, universal), `Parallel` (parallel-1/2,
+  cylindrical, s06 row selection `cross_rows`), `Spherical`, `PointOnPlane`, `prismatic`, `LinearDriver`.
+- **Setup checker** `suspkin.diagnostics` (26 corner and vehicle checks, 6 axle checks; findings with severity / measured / threshold / where / why /
+  remedies / theory reference), presets `fs`, `club_race`, `road`; `python -m suspkin check`; `app.run_diagnostics`.
+- **Options libraries** `suspkin.library` (rims, bearings, brackets, arb, load_cases, thresholds, defaults; user copy
+  via `SUSPKIN_LIBRARY`): the clearance envelope defaults, compliance stiffness classes, ARB material, load-case tool
+  defaults and transmission placards now read from it (same values).
+- Generic input: `suspkin.io.convert` (any CAD axis convention), `suspkin.io.templates` (YAML / CSV / XLSX per
+  topology), `project new --wizard`, `template`, `convert`, `library`, `axle`, `topologies` commands; frame name
+  `Z_FORWARD_Y_UP` (the old `CREO_ULM019` name still loads); `import-xlsx --stem` defaults to the adapter's own stem.
+- App: `run_diagnostics` / `DiagnosticsRequest`, `run_axle` / `AxleRequest`, result kinds `diagnostics` and `axle`,
+  project section `axles`, project key `check_thresholds`, vehicle keys for the checker (`max_rack_travel_mm`,
+  `damper_travel_mm`, `damper_stroke_mm`, `ackermann_intent`, `drive`, `category`); every new channel registered.
+- Examples `data/examples/` (Blundell §2.3.2 and Dixon strut MacPherson, Knapczyk five-rod, Blundell §4.10 as a
+  multilink, four-link, Dixon trailing and semi-trailing arms, direct-acting and pullrod double wishbones, Dixon's rigid
+  axles, Watt's, Hotchkiss, twist beam, the clean generic FS car); `scripts/make_topology_examples.py`.
+- Docs: `docs/TOPOLOGIES.md`, `docs/build_notes_general.md`, deviations D47–D50, README. Tests: 1023 passed, 10
+  skipped (917 earlier tests unchanged; 106 new).
+
 ## 0.7.0 (2026-11-09): anti-roll bars, compliance and elastokinematics, the roll-gradient check
 
 - **[output definition]** `vehicle.static.roll_stiffness`: `roll_gradient_deg_per_g` is now labelled the

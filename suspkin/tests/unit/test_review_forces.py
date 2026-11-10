@@ -31,7 +31,7 @@ def axles():
 
 @pytest.fixture(scope="module")
 def vehicle(axles):
-    return vehicle_from({}, axles)
+    return vehicle_from({"category": "fs"}, axles)
 
 
 def _corners(axles):

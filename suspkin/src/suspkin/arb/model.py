@@ -49,19 +49,26 @@ import numpy as np
 import yaml
 from numpy.typing import ArrayLike, NDArray
 
+from suspkin.library import default as _library_default, preset as _library_preset
+
 Arr = NDArray[np.float64]
 
 SCHEMA = "suspkin.arb/1"
 BAR_TYPES = ("u_bar", "t_bar", "blade")
-BODIES = ("rocker", "upright", "lower_wishbone", "upper_wishbone")
+BODIES = ("rocker", "upright", "lower_wishbone", "upper_wishbone",
+          # parity phase: any topology's moving body (suspkin.arb.kinematics.attachment_points)
+          "carrier", "knuckle", "strut", "lower_arm", "arm", "axle")
+#: generic attachments also accepted: 'arm_<name>' (a multilink A-arm) and 'points:A,B,C' (three named points of one
+#: rigid body: the generic drop-link attachment)
 POINT_KEYS = ("rocker_end", "lever_end", "junction", "bearing")
 #: hardpoint-file extra_points written by the xlsx importer for the four ARB rows
 EXTRA_POINT_NAMES = {"rocker_end": "ARB_DROPLINK_ROCKER", "lever_end": "ARB_DROPLINK_LEVER",
                      "junction": "ARB_LEVER_BAR", "bearing": "ARB_MOUNT"}
 #: N·m/deg -> N·mm/rad
 NMDEG_TO_NMMRAD = 1e3 * 180.0 / math.pi
-STEEL_G_MPA = 79_300.0       # shear modulus of steel (assumption unless given)
-STEEL_E_MPA = 210_000.0
+_STEEL = _library_preset("arb", _library_default("arb.material"))     # suspkin/library/arb.yaml
+STEEL_G_MPA = float(_STEEL["G_MPa"])     # shear modulus of the default bar material (assumption unless given)
+STEEL_E_MPA = float(_STEEL["E_MPa"])
 
 
 class ARBError(ValueError):
@@ -155,8 +162,10 @@ class ARBSpec:
     def __post_init__(self) -> None:
         if self.kind not in BAR_TYPES:
             raise ARBError(f"ARB type must be one of {BAR_TYPES}, got {self.kind!r}")
-        if self.attach not in BODIES:
-            raise ARBError(f"ARB drop link must attach to one of {BODIES}, got {self.attach!r}")
+        if not (self.attach in BODIES or self.attach.startswith("arm_") or
+                (self.attach.startswith("points:") and len(self.attach[7:].split(",")) == 3)):
+            raise ARBError(f"ARB drop link must attach to one of {BODIES}, 'arm_<name>' or 'points:A,B,C' (three "
+                           f"points of one body), got {self.attach!r}")
         for k in POINT_KEYS:
             v = np.asarray(getattr(self, k), float)
             if v.shape != (3,) or not np.all(np.isfinite(v)):

@@ -376,6 +376,8 @@ def pose_channels(vp: VehiclePose, anti: AntiConfig | None = None, cg_x_mm: floa
                   gradients: bool = True) -> dict[str, float]:
     """All channels of a pose as one flat dict: '<corner>.<ch>', '<axle>.<ch>' and vehicle '<ch>'."""
     out: dict[str, float] = {}
+    if vp.vehicle.axle_ends:                                  # solid axles / twist beams as ends (parity 2)
+        return _mixed_pose_channels(vp, anti, cg_x_mm, gradients)
     for k in CORNERS:
         for ch, v in corner_outputs(vp, k, gradients).items():
             out[f"{k}.{ch}"] = v
@@ -387,6 +389,53 @@ def pose_channels(vp: VehiclePose, anti: AntiConfig | None = None, cg_x_mm: floa
             for ch, v in axle_arb_outputs(vp.vehicle.arbs[ax], vp, ax).items():
                 out[f"{ax}.{ch}"] = v
     out.update(vehicle_outputs(vp, cg_x_mm))
+    return out
+
+
+def _mixed_pose_channels(vp: VehiclePose, anti: AntiConfig | None, cg_x_mm: float | None,
+                         gradients: bool) -> dict[str, float]:
+    """``pose_channels`` of a car with an axle-level end (parity 2): the corner wheels and corner axle as before;
+    the axle end's wheels and axle channels from ``axle_end.axle_end_channels``; vehicle channels: wheelbase per side
+    from the contact points and its change, and the roll axis from the two axles' roll centres (a corner axle's
+    kinematic RC, an axle end's own roll centre). The pitch centre is not given for a car with an axle end (the
+    side-view lines of an axle wheel are the axle's SVIC, ``<axle>.axle.svic_*``)."""
+    from suspkin.vehicle.axle_end import axle_end_channels
+    vm = vp.vehicle
+    out: dict[str, float] = {}
+    for k in CORNERS:
+        if k in vp.corners:
+            for ch, v in corner_outputs(vp, k, gradients).items():
+                out[f"{k}.{ch}"] = v
+    for ax in ("front", "rear"):
+        if ax in vm.axle_ends:
+            sol = vp.axle_ends.get(ax)
+            if sol is not None:
+                out.update(axle_end_channels(vm, sol, vp.motion, gradients))
+            continue
+        if not all(vp.corners[k].ok for k in vm.axle_corners(ax)):
+            continue
+        for ch, v in axle_outputs(vp, ax, anti).items():
+            out[f"{ax}.{ch}"] = v
+        if ax in vm.arbs:
+            from suspkin.arb.kinematics import axle_arb_outputs
+            for ch, v in axle_arb_outputs(vm.arbs[ax], vp, ax).items():
+                out[f"{ax}.{ch}"] = v
+    if not vp.ok:
+        return out
+    for side, (f, r) in (("left", ("FL", "RL")), ("right", ("FR", "RR"))):
+        if f"{f}.cp_x_mm" in out and f"{r}.cp_x_mm" in out:
+            out[f"wheelbase_{side}_mm"] = out[f"{f}.cp_x_mm"] - out[f"{r}.cp_x_mm"]
+    if "wheelbase_left_mm" in out and "wheelbase_right_mm" in out:
+        out["wheelbase_change_mm"] = 0.5 * (out["wheelbase_left_mm"] + out["wheelbase_right_mm"]) - vm.wheelbase_mm
+    zf, zr = out.get("front.krc_z_mm", math.nan), out.get("rear.krc_z_mm", math.nan)
+    if math.isfinite(zf) and math.isfinite(zr):
+        xf = 0.5 * (out["FL.cp_x_mm"] + out["FR.cp_x_mm"])
+        xr = 0.5 * (out["RL.cp_x_mm"] + out["RR.cp_x_mm"])
+        out["roll_axis_angle_deg"] = math.degrees(math.atan2(zf - zr, xf - xr))
+        xc = vm.ref_point[0] if cg_x_mm is None else cg_x_mm
+        t = (xc - xr) / (xf - xr)
+        out["roll_axis_height_at_cg_mm"] = zr + t * (zf - zr)
+        out["roll_axis_y_at_cg_mm"] = out["rear.krc_y_mm"] + t * (out["front.krc_y_mm"] - out["rear.krc_y_mm"])
     return out
 
 

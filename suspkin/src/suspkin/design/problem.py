@@ -469,7 +469,8 @@ def _clearance_constraints(e: Mapping[str, Any], hp: CornerHardpoints, drivers: 
     point. The pair list and primitives come from an envelope file (``envelope:``, relative to the problem file;
     default: the built-in assumed envelope); ``min`` defaults to the envelope's required clearance of the pair."""
     from suspkin.clearance.check import clearance_output
-    from suspkin.clearance.scene import EnvelopeError, auto_pairs, build_scene, load_envelope
+    from suspkin.clearance.check import rim_error
+    from suspkin.clearance.scene import EnvelopeError, auto_pairs, build_scene, load_envelope, resolve_rim
     from suspkin.model.corner import build_corner
 
     try:
@@ -482,10 +483,13 @@ def _clearance_constraints(e: Mapping[str, Any], hp: CornerHardpoints, drivers: 
                                "clearance report)")
     names = ["~".join(map(str, p)) if isinstance(p, (list, tuple)) else str(p) for p in raw]
     m0 = build_corner(hp, tuple(drivers))
+    env = resolve_rim(env, hp)                      # the car's own rim, or none (review parity F7)
     known = {p.name: p for p in auto_pairs(m0, build_scene(m0, m0.q0, env), env)}
     grid = _travel_grid(e.get("travel", e.get("at")), drivers, where)
     out = []
     for nm in names:
+        if nm not in known and "rim" in nm.split("~") and env.rim_profile is None:
+            raise DesignInputError(f"{where}: {rim_error(nm)}")
         if nm not in known:
             raise DesignInputError(f"{where}: pair '{nm}' is not checked by this envelope (known: {sorted(known)})")
         p = known[nm]

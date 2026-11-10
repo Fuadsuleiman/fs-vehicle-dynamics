@@ -90,7 +90,7 @@ def test_loads_run_flags_near_toggle_results_in_csv(front):
     hf = load_hardpoints(FRONT)
     ax = {"front": axle_from_file(hf)}
     doc = {"schema": "suspkin.loadcases/1",
-           "vehicle": {"track_rear_mm": 1200.0, "roll_stiffness_rear": 3e8, "rc_height_rear_mm": 50.0,
+           "vehicle": {"mu": 1.7, "track_rear_mm": 1200.0, "roll_stiffness_rear": 3e8, "rc_height_rear_mm": 50.0,
                        "unsprung_mass_rear_kg": 19.5, "unsprung_cg_rear_mm": 218.0},
            "placards": {"transmission_angle_critical_deg": 10.0},
            "cases": [{"name": "braking", "ax_g": -1.6, "pose": "ride"}],

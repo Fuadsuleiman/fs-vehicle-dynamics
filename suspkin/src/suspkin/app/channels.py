@@ -275,6 +275,13 @@ _TABLE += [
     ("pickup.*.Fx_N", "N", _H, _R, "force ON the chassis, + forward", "pickup force x (truss idealisation unless stated)", "s09"),
     ("pickup.*.Fy_N", "N", _H, _R, "force ON the chassis, + left", "pickup force y", "s09"),
     ("pickup.*.Fz_N", "N", _H, _R, "force ON the chassis, + up", "pickup force z", "s09"),
+    ("quantity.*", "see name", _H, _R, "unit and sign in the name", "a topology quantity of a load solve (parity "
+     "phase): MacPherson strut_side_load_N (top-mount transverse force on the strut), strut_bending_moment_SL_Nmm "
+     "(strut bending at the point SL: the knuckle clamp when SL is the clamp; spring coaxial), "
+     "strut_side_load_{x,y,z}_N; axle spring_force_compression_<name>_N, leaf_windup_moment_Nmm, beam_twist_deg, "
+     "beam_torsion_moment_Nmm, beam_bending_row_moment_Nmm (D48), propshaft_reaction_Nmm (m_x on a live axle, "
+     "-sigma sum(T)/i), arb_droplink_left_N / arb_droplink_right_N (tension +) and arb_twist_deg of an axle file's "
+     "bar", "s09"),
     # ---------------------------------------------------------------- ARB study run (suspkin.arb.study)
     ("arb.front_rate_deg_per_mm", "deg/mm", _N, _R, "per option", "front one-sided ARB motion ratio R_A", "s05 s09"),
     ("arb.front_twist_per_roll", "deg/deg", _N, _R, "per option", "front bar twist per degree of roll (closed form R_A T)", "s05 s09"),
@@ -388,6 +395,73 @@ _TABLE += [
     ("design.n_evaluations", "-", _N, _R, "count", "model evaluations", "s08"),
 ]
 
+# ---------------------------------------------------------------- setup checker (run_diagnostics)
+_TABLE += [
+    ("diagnostics.measured", "finding units", _N, _R, "as the finding (labels name the check)", "measured value of each finding of the setup checker (NaN when not numeric); unit, threshold, why and remedies in meta.findings", "suspkin.diagnostics"),
+    ("diagnostics.severity", "-", _N, _R, "0 info, 1 warning, 2 critical", "severity level of each finding", "suspkin.diagnostics"),
+    ("diagnostics.n_critical", "-", _N, _R, "count", "number of critical findings", "suspkin.diagnostics"),
+    ("diagnostics.n_warning", "-", _N, _R, "count", "number of warnings", "suspkin.diagnostics"),
+    ("diagnostics.n_info", "-", _N, _R, "count", "number of info findings", "suspkin.diagnostics"),
+    ("diagnostics.n_checks", "-", _N, _R, "count", "checks evaluated (per corner)", "suspkin.diagnostics"),
+]
+
+# ---------------------------------------------------------------- axle topologies (run_axle; suspkin.topology.axle)
+_AXLE_DESC: dict[str, tuple[str, str, str]] = {
+    "heave_mm": (_B, "+ wheels up relative to the body (mean wheel-centre height)", "axle heave from design"),
+    "roll_deg": (_B, "+ right side down (body roll, s01)", "body roll relative to the axle"),
+    "camber_deg": (_B, "+ top out (physical, both wheels)", "camber"),
+    "toe_deg": (_B, "+ toe-in (physical, both wheels)", "toe"),
+    "wc_x_mm": (_B, "+ forward", "wheel-centre x"), "wc_y_mm": (_B, "+ left", "wheel-centre y"),
+    "wc_z_mm": (_B, "+ up", "wheel-centre z"),
+    "half_track_change_mm": (_B, "+ outward", "half-track change at the disc contact point"),
+    "wheel_recession_mm": (_B, "+ rearward", "wheel-centre recession"),
+    "bump_camber_deg_per_m": (_B, "+ camber gain toward top out in bump", "single-wheel bump camber (the other wheel held)"),
+    "bump_steer_deg_per_m": (_B, "+ toe-in in bump", "single-wheel bump steer (the other wheel held)"),
+    "svic_x_mm": (_B, "+ forward", "side-view instant centre x (heave column)"),
+    "svic_z_mm": (_B, "+ up", "side-view instant centre z (heave column)"),
+    "anti_driving_pct": (_B, "100 % = no pitch from the tractive force", "anti-squat (rear) / anti-lift (front), solid-axle drive"),
+    "anti_braking_pct": (_B, "100 % = no pitch from the brake force", "anti-dive (front) / anti-lift (rear)"),
+    "spring_length_mm": (_B, "length", "spring/damper length"),
+    "spring_mr_single_wheel": (_N, "+ spring shortens when this wheel bumps", "spring motion ratio, single-wheel bump"),
+    "spring_mr_heave": (_N, "+ spring shortens in heave", "spring motion ratio in heave"),
+}
+_AXLE_SCALAR = {
+    "axle_roll_deg": ("deg", _B, "+ right-hand about +x (left side up)", "axle roll relative to the body (Dixon R = Rz Rx Ry)"),
+    "axle_steer_deg": ("deg", _B, "+ axle points left (yaw +z)", "axle steer relative to the body"),
+    "axle_pitch_deg": ("deg", _B, "+ right-hand about +y", "axle pitch (wind-up) relative to the body"),
+    "axle_sway_mm": ("mm", _B, "+ left", "axle-centre lateral displacement"),
+    "axle_surge_mm": ("mm", _B, "+ forward", "axle-centre longitudinal displacement"),
+    "roll_centre_y_mm": ("mm", _B, "+ left", "roll centre: instant roll axis at the axle plane, y"),
+    "roll_centre_z_mm": ("mm", _B, "+ up", "roll centre: instant roll axis at the axle plane, height (Gillespie construction)"),
+    "roll_axis_inclination_deg": ("deg", _B, "+ axis rises forward", "side-view inclination of the instant roll axis"),
+    "roll_scrub_height_mm": ("mm", _B, "+ up", "Dixon's roll-velocity RC height: mean lateral contact-point scrub per rad of roll"),
+    "roll_steer_deg_per_deg": ("deg/deg", _B, "+ axle steers left per degree of body roll (right side down)", "axle roll steer"),
+    "roll_camber_deg_per_deg": ("deg/deg", _B, "+ left camber toward top out per degree of body roll", "roll camber (body frame)"),
+    "track_change_mm": ("mm", _B, "+ wider", "track change at the contact points"),
+    "beam_twist_deg": ("deg", _B, "relative rotation of the halves about y", "twist-beam twist"),
+    "krc_y_mm": ("mm", _B, "+ left", "twist beam: kinematic RC of the two swing-arm lines, y (s03)"),
+    "krc_z_mm": ("mm", _B, "+ up", "twist beam: kinematic RC height (s03)"),
+}
+
+
+def _axle_rows() -> list[tuple[str, str, str, str, str, str, str]]:
+    from suspkin.topology.axle import AXLE_UNITS
+    rows = []
+    for k, unit in AXLE_UNITS.items():
+        base, side = (k[:-2], k[-1]) if k.endswith(("_L", "_R")) else (k, "")
+        if base in _AXLE_DESC:
+            fr, sign, desc = _AXLE_DESC[base]
+            rows.append((f"axle.{k}", unit, fr, _R if not side else _R, sign,
+                         f"{desc}{' (' + ('left' if side == 'L' else 'right') + ' wheel)' if side else ''}",
+                         "suspkin.topology.axle"))
+        else:
+            u, fr, sign, desc = _AXLE_SCALAR[k]
+            rows.append((f"axle.{k}", u, fr, _R, sign, desc, "suspkin.topology.axle"))
+    return rows
+
+
+_TABLE += _axle_rows()
+
 REGISTRY: dict[str, Channel] = {r[0]: Channel(*r) for r in _TABLE}
 _PATTERNS = [c for c in REGISTRY.values() if "*" in c.name]
 
@@ -418,7 +492,9 @@ def channels_markdown() -> str:
              "mm and degrees, bump positive (wheel up relative to the body), roll positive right side down, pitch "
              "positive nose down, steer positive to the left on both wheels, toe-in and camber-top-out positive.", "",
              "In a vehicle run a corner channel is emitted as `FL.<name>` (FR, RL, RR) and an axle channel as "
-             "`front.<name>` / `rear.<name>`. Right-wheel values keep their physical sign (toe-in, camber); only "
+             "`front.<name>` / `rear.<name>`; an axle-level end (solid axle, twist beam) gives its wheels as corner "
+             "channels and its axle channels as `rear.axle.<name>` (the `axle.*` entries). Right-wheel values keep "
+             "their physical sign (toe-in, camber); only "
              "yaw-sense steer and lateral coordinates change sign. `*` matches one dynamic name (a member, pickup "
              "or clearance pair). Frames: body = vehicle body axes; ground = measured against the ground plane "
              "(ground normal seen from the body); chassis = force on the chassis in body axes; - = none.", ""]

@@ -29,7 +29,7 @@ def axles():
 
 @pytest.fixture(scope="module")
 def vehicle(axles):
-    return vehicle_from({}, axles)
+    return vehicle_from({"category": "fs"}, axles)      # μ from the FS category preset (review general #13)
 
 
 def _corners(axles):
@@ -44,7 +44,7 @@ def test_vehicle_defaults_come_from_the_setup_sheet_and_are_labelled(vehicle):
     assert v.unsprung_mass_front_kg == 19.5 and v.unsprung_mass_rear_kg == 19.5
     assert "team estimate" in v.sources["mass_kg"] and "team estimate" in v.sources["cg_height_mm"]
     assert "team estimate" in v.sources["unsprung_mass_front_kg"]
-    assert v.sources["mu"] == "tool default"
+    assert v.mu == 1.7 and v.sources["mu"].startswith("category preset fs")
     # roll stiffness per axle = ½ k MR² T² from the springs (no ARB)
     assert v.roll_stiffness_front == pytest.approx(0.5 * 61.29 * 1.066172513 ** 2 * v.track_front_mm ** 2, rel=1e-6)
 
@@ -171,7 +171,7 @@ def test_vehicle_errors(axles):
         with pytest.raises(LoadCaseError):
             vehicle_from(over, axles)
     with pytest.raises(LoadCaseError, match="track_rear_mm"):
-        vehicle_from({}, {"front": axles["front"]})        # no rear axle and no rear values: an input error
+        vehicle_from({"category": "fs"}, {"front": axles["front"]})        # no rear axle and no rear values: an input error
 
 
 def test_loads_cli(tmp_path):
