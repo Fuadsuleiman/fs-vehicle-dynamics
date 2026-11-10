@@ -342,19 +342,37 @@ def test_coordinate_systems(tmp_path):
     F.write(pm, [Node("BALL", shape=F.sphere([10.0, 20.0, 30.0], 5.0))], unit="m")
     F.add_csys(pm, "BALL", {"CSYS_LBJ": ([10.0, 20.0, 30.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])}, unit_scale=1e-3)
     assert _err(csys_point(load_assembly(pm, mesh=False), "CSYS_LBJ").point, r.point) <= TOL
-    # a part placed twice: the csys name is ambiguous until the instance is given; never guessed
+    # two distinct products that share a name: neither gets the csys (review LOW-6)
     pd = tmp_path / "dup.step"
     F.write(pd, [Node("BALL", F.placement(None, [0, 0, 0]), shape=F.sphere([0.0, 0.0, 0.0], 5.0)),
                  Node("BALL", F.placement(None, [100.0, 0, 0]), shape=F.sphere([0.0, 0.0, 0.0], 5.0))])
     F.add_csys(pd, "BALL", {"CS_B": ([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])})
     asm = load_assembly(pd, mesh=False)
-    if len({i.part for i in asm.instances}) == 1 and len(asm.csys) == 2:
-        r = csys_point(asm, "CS_B")
-        assert r.status == "refused" and "placed 2 times" in r.message
-        r1 = csys_point(asm, "CS_B", "CAR/SUSPENSION/CORNER/BALL", 2)
-        assert r1.exact and _err(r1.point, F.to_global(F.T_ALL, [100.0, 0, 0])) <= TOL
-    else:                                     # the writer made two products: one csys, still not guessed
-        assert len(asm.csys) == 1
+    assert asm.csys == [] and "shared by 2 products" in asm.csys_note
+    # one product placed twice: two placements, refused until the instance is given, never guessed
+    pt = tmp_path / "twice.step"
+    ball = F.sphere([0.0, 0.0, 0.0], 5.0)
+    F.write_tree(pt, ("asm", "ROOT", [(F.placement(None, [0, 0, 0]), ("part", "BALL", ball, "B1")),
+                                      (F.placement(None, [100.0, 0, 0]), ("part", "BALL", ball, "B2"))]))
+    F.add_csys(pt, "BALL", {"CS_B": ([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])})
+    asm = load_assembly(pt, mesh=False)
+    assert len(asm.csys) == 2
+    r = csys_point(asm, "CS_B")
+    assert r.status == "refused" and "placed 2 times" in r.message
+    r1 = csys_point(asm, "CS_B", "ROOT/B2")
+    assert r1.exact and _err(r1.point, [100.0, 0, 0]) <= TOL
+
+
+def test_csys_mixed_units_not_placed(tmp_path):
+    """A file whose contexts assign different length units: the csys reader refuses to scale (review LOW-7)."""
+    p = tmp_path / "mix.step"
+    F.write(p, [Node("BALL", shape=F.sphere([10.0, 20.0, 30.0], 5.0))])
+    F.add_csys(p, "BALL", {"CS": ([10.0, 20.0, 30.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])})
+    txt = p.read_text()
+    k = txt.rfind("SI_UNIT(.MILLI.,.METRE.)")
+    p.write_text(txt[:k] + "SI_UNIT($,.METRE.)" + txt[k + len("SI_UNIT(.MILLI.,.METRE.)"):])
+    asm = load_assembly(p, mesh=False)
+    assert asm.csys == [] and "mixes length units" in asm.csys_note
 
 
 # ---------------------------------------------------------------------------------------------- full corners
@@ -762,7 +780,7 @@ def test_relocate_renumbered_face_found_by_signature(dw, dw_picks):
     rec["face"] = 2                                 # now names a planar face of the band
     rep = relocate(doc, dw["tmp"] / "dw.step")
     assert rep["points"]["LBJ"]["status"] == "unchanged"
-    assert rep["points"]["LBJ"]["method"].startswith("signature search")
+    assert rep["points"]["LBJ"]["method"].startswith("part-local signature search")
 
 
 def test_relocate_sphere_remodelled_as_bspline_refused(dw, dw_picks):
@@ -774,7 +792,8 @@ def test_relocate_sphere_remodelled_as_bspline_refused(dw, dw_picks):
                                                                                                          8.0)))]
     _build_corner(path, dw["P"], dw["o"], dw["R"], drop=("TRI_BALL",), dup=dup)
     rep = relocate(doc, path)
-    assert rep["points"]["TRI"]["status"] == "not found"        # a B-spline face is not the same shape
+    assert rep["points"]["TRI"]["status"] == "changed"          # a B-spline face is not the same shape
+    assert "re-pick needed" in rep["points"]["TRI"]["message"] and "TRI" not in rep["session"].assignments
 
 
 # ---------------------------------------------------------------------------------------------- CLI

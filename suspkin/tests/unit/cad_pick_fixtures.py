@@ -296,3 +296,58 @@ def plate(name, origin, normal, size=400.0, thick=5.0):
     """A square plate whose +normal face passes through ``origin`` (global, a part placed at origin)."""
     return Node(name, placement(frame_z(normal), origin), shape=box([-size / 2, -size / 2, -thick], size, size,
                                                                        thick))
+
+
+def write_tree(path, tree, unit="MM"):
+    """Write an XCAF tree directly (shared part labels, any placement including mirrors): ``tree`` is
+    ('asm', name, [(T, child), ...]) or ('part', name, shape); a child tuple may carry a 4th item, the instance
+    name. A part name used twice is one product placed twice. (After the reviewer's mk.py.)"""
+    from OCP.IFSelect import IFSelect_RetDone
+    from OCP.Interface import Interface_Static
+    from OCP.STEPCAFControl import STEPCAFControl_Writer
+    from OCP.STEPControl import STEPControl_AsIs, STEPControl_Controller
+    from OCP.TCollection import TCollection_ExtendedString
+    from OCP.TDataStd import TDataStd_Name
+    from OCP.TDocStd import TDocStd_Document
+    from OCP.TopLoc import TopLoc_Location
+    from OCP.XCAFDoc import XCAFDoc_DocumentTool
+    from OCP.gp import gp_Trsf
+
+    def trsf(T):
+        t = gp_Trsf()
+        T = np.asarray(T, float)
+        t.SetValues(*[float(v) for v in T[0, :4]], *[float(v) for v in T[1, :4]], *[float(v) for v in T[2, :4]])
+        return t
+
+    STEPControl_Controller.Init_s()
+    doc = TDocStd_Document(TCollection_ExtendedString("XmlOcaf"))
+    st = XCAFDoc_DocumentTool.ShapeTool_s(doc.Main())
+    labels = {}
+
+    def build(node):
+        kind, name = node[0], node[1]
+        if name in labels:
+            return labels[name]
+        if kind == "part":
+            lab = st.AddShape(node[2], False)
+        else:
+            lab = st.NewShape()
+            for T, ch in node[2]:
+                comp = st.AddComponent(lab, build(ch), TopLoc_Location(trsf(T)))
+                if len(ch) > 3:
+                    TDataStd_Name.Set_s(comp, TCollection_ExtendedString(ch[3]))
+        TDataStd_Name.Set_s(lab, TCollection_ExtendedString(name))
+        labels[name] = lab
+        return lab
+
+    build(tree)
+    st.UpdateAssemblies()
+    Interface_Static.SetCVal_s("write.step.unit", unit)
+    w = STEPCAFControl_Writer()
+    w.SetNameMode(True)
+    try:
+        assert w.Transfer(doc, STEPControl_AsIs)
+        assert w.Write(str(path)) == IFSelect_RetDone
+    finally:
+        Interface_Static.SetCVal_s("write.step.unit", "MM")
+    return path
