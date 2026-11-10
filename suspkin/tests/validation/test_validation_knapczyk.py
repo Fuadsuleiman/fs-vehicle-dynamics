@@ -7,6 +7,13 @@ into pass/fail beyond the stated adequacy rule (s11: a metric carries no accurac
 """
 from __future__ import annotations
 
+import os
+import sys
+
+# suspkin/ on the path for the adapters in suspkin/validation/ (no conftest here: tests/unit import names from the
+# top-level tests/conftest.py, and a second conftest module would shadow it)
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+
 import math
 
 import numpy as np

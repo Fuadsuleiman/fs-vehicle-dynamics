@@ -3,6 +3,13 @@ verification, a code comparison in O&R terms). Every KPI gets a verdict; differe
 or listed as discrepancies (validation/race.py COMPARE, docs in reports/validation_public_sources.md)."""
 from __future__ import annotations
 
+import os
+import sys
+
+# suspkin/ on the path for the adapters in suspkin/validation/ (no conftest here: tests/unit import names from the
+# top-level tests/conftest.py, and a second conftest module would shadow it)
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+
 import collections
 
 import numpy as np

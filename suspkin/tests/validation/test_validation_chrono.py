@@ -9,6 +9,13 @@ mobility, and the solid axle's locator set is diagnosed (5 constraints, mobility
 """
 from __future__ import annotations
 
+import os
+import sys
+
+# suspkin/ on the path for the adapters in suspkin/validation/ (no conftest here: tests/unit import names from the
+# top-level tests/conftest.py, and a second conftest module would shadow it)
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+
 import copy
 import csv
 import importlib
