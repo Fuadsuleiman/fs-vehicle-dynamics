@@ -383,6 +383,20 @@ def chk_rc_migration(ctx: CornerContext) -> list[Finding]:
     if a.status is not Status.OK or b.status is not Status.OK or a.krc is None or b.krc is None:
         raise NotApplicable("symmetric roll does not solve")
     if a.krc.at_infinity or b.krc.at_infinity:
+        z = ctx.zero_rack() if ctx.table() is not None else None
+        i0 = int(np.argmin(np.abs(z["bump_mm"]))) if z is not None and len(z) else None
+        if i0 is not None and "fvic_at_infinity" in z.columns and z["fvic_at_infinity"][i0] > 0.5:
+            # review general #8: parallel swing-arm lines by design (a pure trailing arm, equal parallel arms)
+            return [Finding("roll_centre.lateral_migration", "info", "roll centre at infinity in roll (parallel "
+                            "swing-arm lines by design)", math.inf, "mm/deg", ctx.th.text(
+                                "rc_lateral_migration_mm_per_deg", "mm/deg"), _where(ctx, "roll ±1°"),
+                            "The front-view swing-arm lines are parallel at ride height (a pure trailing arm, or "
+                            "equal parallel arms), so in roll they stay parallel and the kinematic RC is at infinity "
+                            "(s03 'Lines parallel but distinct'): inherent to the layout, not a fault. The load "
+                            "transfer is then set by the springs; the force-based RC is the useful measure.",
+                            ["accept it as a property of the layout", "converge the arm lines (or sweep a trailing "
+                             "arm's pivot axis) if a finite roll centre is wanted"],
+                            CHECKS["roll_centre.lateral_migration"].reference)]
         return [Finding("roll_centre.lateral_migration", "warning", "roll centre goes to infinity at ±1° of roll", math.inf,
                         "mm/deg", ctx.th.text("rc_lateral_migration_mm_per_deg", "mm/deg"), _where(ctx, "roll ±1°"),
                         "The two swing-arm lines become parallel in roll: the RC is undefined and flips side with "

@@ -282,3 +282,12 @@ def test_options_library_yaml_has_no_ulm019_specific_constants():
                     if float(m) in ULM019_NUMBERS]
     assert not bad, bad
 
+
+def test_trailing_arm_rc_at_infinity_in_roll_is_info_not_a_warning():
+    """A pure trailing arm has parallel (horizontal) swing-arm lines by design: the RC 'at infinity' in roll is
+    inherent (s03 'Lines parallel but distinct: rolled trailing arms'), so roll_centre.lateral_migration reports it
+    as info like geometry.ic_length does, not as a warning whose remedy ('shorter swing arms') does not exist."""
+    from suspkin.diagnostics import diagnose_path
+    rep = diagnose_path(os.path.join(EX, "trailing_arm_dixon.yaml"), only=["roll_centre.lateral_migration"])
+    (f,) = rep.findings
+    assert f.severity == "info" and "trailing" in f.why
