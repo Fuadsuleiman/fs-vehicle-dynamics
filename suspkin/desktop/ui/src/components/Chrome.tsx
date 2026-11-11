@@ -1,0 +1,155 @@
+import { useState } from 'preact/hooks';
+import { Icon } from '../icons';
+import { kin } from '../kin';
+import { persist, store, useStore, fmt, type State } from '../store';
+import { NAV_HELP, NAV_LABELS, type NavPreset } from '../viewport/nav';
+import { viewApi } from './ViewportPanel';
+
+function RB(p: { icon: string; label: string; onClick?: () => void; pressed?: boolean; disabled?: boolean; cls?: string; title?: string; testid?: string }) {
+  return <button class="rb" aria-pressed={p.pressed} onClick={p.onClick} disabled={p.disabled}
+    title={p.title} data-testid={p.testid}>
+    <Icon name={p.icon} size={24} stroke={1.5} class={p.cls} />
+    <span>{p.label}</span>
+  </button>;
+}
+
+function Group(p: { cap: string; children: any }) {
+  return <div class="rgroup" role="group" aria-label={p.cap}><div class="items">{p.children}</div><div class="cap">{p.cap}</div></div>;
+}
+
+export function TitleBar() {
+  const model = useStore((s) => s.model);
+  const undo = useStore((s) => s.undo.length);
+  const redo = useStore((s) => s.redo.length);
+  return <div class="titlebar">
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="1" y="1" width="14" height="14" rx="2" fill="var(--icon)" /><path d="M4 11.5L8 4.5L12 11.5" fill="none" stroke="var(--surface)" stroke-width="1.5" /><circle cx="8" cy="4.5" r="1.6" fill="#E07B00" /></svg>
+    <div class="qa">
+      <button class="iconbtn" aria-label="Open a car" title="Open a car" onClick={() => store.set({ openDialog: true })}><Icon name="folder-open" size={15} /></button>
+      <button class="iconbtn" aria-label="Undo (Ctrl+Z)" title="Undo (Ctrl+Z)" disabled={!undo} onClick={() => kin.undo()} data-testid="undo"><Icon name="arrow-back-up" size={15} /></button>
+      <button class="iconbtn" aria-label="Redo (Ctrl+Y)" title="Redo (Ctrl+Y)" disabled={!redo} onClick={() => kin.redo()} data-testid="redo"><Icon name="arrow-forward-up" size={15} /></button>
+    </div>
+    <span class="title">{model ? `${model.name}${model.edited ? ' (edited)' : ''} - suspkin` : 'suspkin'}</span>
+    <span class="right" />
+  </div>;
+}
+
+const TABS: { id: State['tab']; label: string }[] = [{ id: 'kinematics', label: 'Kinematics' }, { id: 'checks', label: 'Checks' }, { id: 'view', label: 'View' }];
+
+export function Ribbon() {
+  const s = useStore((x) => x);
+  const has = !!s.model;
+  const counts = s.report?.counts;
+  const passed = s.report ? s.report.passed : null;     // from the engine: evaluated minus errors minus warnings
+  const setTheme = (t: State['theme']) => { store.set({ theme: t }); persist('theme', t); };
+  return <>
+    <div class="tabs" role="tablist" aria-label="Ribbon">
+      <button role="tab" class="file" aria-selected={false} onClick={() => store.set({ openDialog: true })}>File</button>
+      {TABS.map((t) => <button role="tab" aria-selected={(s.tab === t.id)} onClick={() => store.set({ tab: t.id })} data-testid={`tab-${t.id}`}>{t.label}</button>)}
+    </div>
+    <div class="ribbon">
+      {s.tab === 'kinematics' && <>
+        <Group cap="Model">
+          <RB icon="folder-open" label="Open car" onClick={() => store.set({ openDialog: true })} />
+          <RB icon="file-import" label="Import STEP" disabled title="Hardpoint picking from a STEP file comes in v2" />
+          <RB icon="list-check" label="Check setup" disabled={!has} onClick={() => { store.set({ tab: 'checks' }); void kin.check(); }} />
+        </Group>
+        <Group cap="Motion">
+          <RB icon="arrows-vertical" label="Bump" cls="motion" pressed={s.motion === 'bump'} disabled={!has} onClick={() => { if (s.roll) kin.setRoll(0, false); store.set({ motion: 'bump' }); }} testid="motion-bump" />
+          <RB icon="rotate-clockwise" label="Roll" cls="motion" pressed={s.motion === 'roll'} disabled={!has} onClick={() => store.set({ motion: 'roll' })} testid="motion-roll" />
+          <RB icon="steering-wheel" label="Steer" cls="motion" pressed={s.motion === 'steer'} disabled={!has || !s.model?.axles.front.has_rack} onClick={() => store.set({ motion: 'steer' })} testid="motion-steer" />
+          <RB icon={s.playing ? 'player-pause' : 'player-play'} label={s.playing ? 'Stop' : 'Play'} cls="run" disabled={!has} onClick={() => kin.play()} />
+        </Group>
+        <Group cap="View">
+          <RB icon="maximize" label="Fit" disabled={!has} onClick={() => viewApi.view('fit')} title="Fit (F)" />
+          <RB icon="cube" label="Isometric" disabled={!has} onClick={() => viewApi.view('iso')} />
+          <RB icon="perspective" label={s.ortho ? 'Orthographic' : 'Perspective'} pressed={s.ortho} onClick={() => { store.set({ ortho: !s.ortho }); persist('ortho', !s.ortho); }} testid="projection" />
+        </Group>
+        <Group cap="Results">
+          <RB icon="chart-line" label="Curves" pressed={s.bottom === 'curves'} onClick={() => store.set({ bottom: 'curves' })} />
+          <RB icon="list-check" label={`Findings${counts ? ` (${counts.critical + counts.warning})` : ''}`} pressed={s.bottom === 'checks'} onClick={() => store.set({ bottom: 'checks' })} />
+        </Group>
+      </>}
+      {s.tab === 'checks' && <>
+        <Group cap="Run"><RB icon="refresh" label={s.checking ? 'Running' : 'Run checks'} cls="run" disabled={!has || s.checking} onClick={() => kin.check()} testid="run-checks" /></Group>
+        <Group cap="Limits">
+          <div class="rcol"><label>Limits
+            <select value={s.preset} data-testid="preset" onChange={(e) => { const v = (e.target as HTMLSelectElement).value as State['preset']; store.set({ preset: v, report: null }); persist('preset', v); }}>
+              <option value="fs">Formula Student</option><option value="club_race">Club race</option><option value="road">Road</option>
+            </select></label></div>
+        </Group>
+        <Group cap="Show">
+          <RB icon="circle-x" label={counts ? `${counts.critical} errors` : 'Errors'} cls="sev-critical" pressed={s.sevFilter.critical} onClick={() => store.set({ sevFilter: { ...s.sevFilter, critical: !s.sevFilter.critical } })} />
+          <RB icon="alert-triangle" label={counts ? `${counts.warning} warnings` : 'Warnings'} cls="sev-warning" pressed={s.sevFilter.warning} onClick={() => store.set({ sevFilter: { ...s.sevFilter, warning: !s.sevFilter.warning } })} />
+          <RB icon="circle-check" label={passed !== null ? `${passed} passed` : 'Passed'} cls="sev-ok" disabled testid="passed" />
+        </Group>
+      </>}
+      {s.tab === 'view' && <>
+        <Group cap="Theme">
+          <RB icon="sun" label="Light" pressed={s.theme === 'light'} onClick={() => setTheme('light')} testid="theme-light" />
+          <RB icon="moon" label="Dark" pressed={s.theme === 'dark'} onClick={() => setTheme('dark')} testid="theme-dark" />
+          <RB icon="device-desktop" label="Follow system" pressed={s.theme === 'system'} onClick={() => setTheme('system')} testid="theme-system" />
+        </Group>
+        <Group cap="Mouse">
+          <div class="rcol"><label>Navigation
+            <select value={s.nav} data-testid="nav-preset" onChange={(e) => { const v = (e.target as HTMLSelectElement).value as NavPreset; store.set({ nav: v }); persist('nav', v); }}>
+              {(Object.keys(NAV_LABELS) as NavPreset[]).map((k) => <option value={k}>{NAV_LABELS[k]}</option>)}
+            </select></label>
+            <span class="muted" style={{ maxWidth: '300px', whiteSpace: 'normal', fontSize: '11.5px' }}>{NAV_HELP[s.nav]}</span></div>
+        </Group>
+        <Group cap="Views">
+          <RB icon="maximize" label="Fit" onClick={() => viewApi.view('fit')} />
+          <RB icon="cube" label="Isometric" onClick={() => viewApi.view('iso')} />
+          <RB icon="perspective" label={s.ortho ? 'Orthographic' : 'Perspective'} pressed={s.ortho} onClick={() => { store.set({ ortho: !s.ortho }); persist('ortho', !s.ortho); }} />
+        </Group>
+      </>}
+    </div>
+  </>;
+}
+
+export function StatusBar() {
+  const msg = useStore((s) => s.message);
+  const prog = useStore((s) => s.progress);
+  const last = useStore((s) => s.lastSolve);
+  const preset = useStore((s) => s.preset);
+  const model = useStore((s) => s.model) as any;
+  const res = last?.residual;
+  return <div class="statusbar" data-testid="statusbar">
+    <span class="msg">{prog ? `${prog.task} (${Math.round(prog.fraction * 100)} %)` : msg}{prog && <progress max="1" value={String(prog.fraction)} />}</span>
+    <span class="it num" data-testid="residual" title={last ? `Last exact solve: ${last.corner}` : ''}>Residual {res === null || res === undefined ? '-' : res === 0 ? '0' : res.toExponential(1)} mm</span>
+    <span class="it num" data-testid="cond">Condition {fmt(last?.cond ?? null, 1)}</span>
+    <span class="it">ISO 8855</span>
+    <span class="it">mm, N, deg</span>
+    <span class="it" data-testid="preset-label">{model?.presets?.[preset]?.label ?? preset} limits</span>
+  </div>;
+}
+
+export function OpenDialog() {
+  const open = useStore((s) => s.openDialog);
+  const ex = useStore((s) => s.examples);
+  const has = useStore((s) => !!s.model);
+  const [path, setPath] = useState('');
+  const [front, setFront] = useState('');
+  const [rear, setRear] = useState('');
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  if (!open) return null;
+  const go = async (req: any) => {
+    setBusy(true); setErr('');
+    try { await kin.open(req); } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
+  };
+  return <div class="backdrop" onClick={(e) => { if (e.target === e.currentTarget && has) store.set({ openDialog: false }); }}>
+    <div class="dialog" role="dialog" aria-label="Open a car">
+      <div class="phead">Open a car{has && <button class="iconbtn" aria-label="Close" onClick={() => store.set({ openDialog: false })}><Icon name="x" size={14} /></button>}</div>
+      <div class="body">
+        <div class="ex">{Object.entries(ex).map(([k, v]) => <button class="btn" disabled={busy} data-testid={`example-${k}`} onClick={() => go({ example: k })}>{v.name}</button>)}</div>
+        <label>Project file<input class="field" value={path} placeholder="/path/to/project.yaml" onInput={(e) => setPath((e.target as HTMLInputElement).value)} /></label>
+        <div class="row" style={{ padding: 0, border: 0 }}><button class="btn" disabled={busy || !path} onClick={() => go({ path })}>Open project</button></div>
+        <label>Front hardpoints<input class="field" value={front} placeholder="front.yaml" onInput={(e) => setFront((e.target as HTMLInputElement).value)} /></label>
+        <label>Rear hardpoints<input class="field" value={rear} placeholder="rear.yaml" onInput={(e) => setRear((e.target as HTMLInputElement).value)} /></label>
+        <div class="row" style={{ padding: 0, border: 0 }}><button class="btn" disabled={busy || !front || !rear} onClick={() => go({ front, rear })}>Open pair</button></div>
+        {busy && <div class="muted">Opening and solving the design pose…</div>}
+        {err && <div class="err">{err}</div>}
+      </div>
+    </div>
+  </div>;
+}

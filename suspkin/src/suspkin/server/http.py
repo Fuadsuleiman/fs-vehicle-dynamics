@@ -1,0 +1,385 @@
+"""``python -m suspkin serve``: JSON over HTTP on 127.0.0.1 for the desktop app (stdlib only).
+
+* Binds 127.0.0.1 on a random free port (``--port 0``) and requires a random token on every ``/api`` request,
+  as the ``X-Suspkin-Token`` header or a ``token`` query parameter (the event stream, which EventSource opens
+  without headers). On start it prints one JSON line, ``{"event": "listening", "port": …, "token": …}``, which the
+  Tauri shell reads from the sidecar's stdout.
+* ``GET /api/events`` is a Server-Sent Events stream of progress (``{"type": "progress", "task", "fraction",
+  "message"}``) and task completion.
+* ``--ui DIR`` also serves the built front end (``npm run build``) from ``/`` so the app runs in a normal browser.
+  The page never contains the token: the printed launch URL carries it in the fragment (``/#token=…``), which the
+  browser does not send to any server; the Tauri shell passes it to the window itself.
+* Every request must name this server in its ``Host`` header (``127.0.0.1:<port>``, ``localhost:<port>`` or
+  ``[::1]:<port>``), so a page on another name that resolves to 127.0.0.1 (DNS rebinding) gets nothing; request
+  bodies are limited to ``MAX_BODY`` bytes (413) and a missing, negative or non-numeric ``Content-Length`` is a 400.
+
+Routes (POST bodies and answers are JSON; errors are ``{"error": message}`` with status 400 / 401 / 404 / 500):
+
+====================  ==========================================================================================
+GET  /api/health      ``{"ok": true, "version"}``
+GET  /api/examples    bundled example cars
+POST /api/open        ``{path}`` | ``{front, rear}`` | ``{example}`` -> the model description
+GET  /api/model       the model description of the open car
+POST /api/solve       ``{corner, bump, rack}`` -> exact corner pose (readouts, points, status, residual, cond)
+POST /api/table       ``{kind: bump|rack, axle, at, lo, hi, step}`` -> precomputed table (fast drag path)
+POST /api/roll_table  ``{rack, lo, hi, step}`` -> precomputed roll table
+POST /api/vehicle     ``{roll, rack}`` -> exact vehicle pose
+POST /api/edit        ``{axle, key, xyz | null}`` -> the model description after the edit
+POST /api/check       ``{preset}`` -> checker report (findings with pose and area)
+GET  /api/status      residual and condition number of the last exact solve
+====================  ==========================================================================================
+"""
+from __future__ import annotations
+
+import json
+import mimetypes
+import queue
+import secrets
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, Callable
+from urllib.parse import parse_qs, urlparse
+
+from suspkin import __version__
+from suspkin.server.session import Session, SessionError, examples
+
+#: origins of the desktop shell and the Vite dev server (the token still guards every call)
+#: largest accepted request body (bytes)
+MAX_BODY = 16 * 1024 * 1024
+
+ALLOWED_ORIGINS = {"tauri://localhost", "http://tauri.localhost", "https://tauri.localhost",
+                   "http://localhost:5173", "http://127.0.0.1:5173"}
+
+
+class Events:
+    """Fan-out of progress events to every open event stream."""
+
+    def __init__(self) -> None:
+        self._subs: list[queue.Queue[dict[str, Any]]] = []
+        self._lock = threading.Lock()
+
+    def subscribe(self) -> queue.Queue[dict[str, Any]]:
+        q: queue.Queue[dict[str, Any]] = queue.Queue(maxsize=1000)
+        with self._lock:
+            self._subs.append(q)
+        return q
+
+    def unsubscribe(self, q: queue.Queue[dict[str, Any]]) -> None:
+        with self._lock:
+            if q in self._subs:
+                self._subs.remove(q)
+
+    def publish(self, ev: dict[str, Any]) -> None:
+        with self._lock:
+            subs = list(self._subs)
+        for q in subs:
+            try:
+                q.put_nowait(ev)
+            except queue.Full:
+                pass
+
+    def progress(self, task: str) -> Callable[[float, str], None]:
+        def cb(fraction: float, message: str) -> None:
+            self.publish({"type": "progress", "task": task, "fraction": round(float(fraction), 4), "message": message})
+        return cb
+
+
+class App:
+    """The server state: one ``Session``, the token, the event hub and the optional static UI folder."""
+
+    def __init__(self, token: str, ui_dir: Path | None = None) -> None:
+        self.session = Session()
+        self.token = token
+        self.events = Events()
+        self.ui_dir = ui_dir
+
+    # every handler takes the JSON body and returns a JSON-able answer
+    def route(self, method: str, path: str, body: dict[str, Any]) -> Any:
+        s = self.session
+        if method == "GET" and path == "/api/health":
+            return {"ok": True, "version": __version__}
+        if method == "GET" and path == "/api/examples":
+            return {"examples": examples()}
+        if method == "GET" and path == "/api/model":
+            return s.describe()
+        if method == "GET" and path == "/api/status":
+            return {"last_solve": s.last_solve, "generation": s.generation}
+        if method != "POST":
+            raise LookupError(path)
+        if path == "/api/open":
+            return self._task("Opening the car", lambda p: s.open(body.get("path"), body.get("front"), body.get("rear"),
+                                                       body.get("example")))
+        if path == "/api/solve":
+            return s.solve(str(body.get("corner", "")), _num(body, "bump", 0.0), _num(body, "rack", 0.0))
+        if path == "/api/table":
+            kind, axle = str(body.get("kind", "bump")), str(body.get("axle", "front"))
+            at = _num(body, "at", 0.0)
+            task = f"Precomputing the {kind} sweep, {axle} axle" + (f" at {at:g} mm" if at else "")
+            return self._task(task, lambda p: s.table(kind, axle, at, _num(body, "lo", -30.0),
+                                                      _num(body, "hi", 30.0), _num(body, "step", 0.25), p))
+        if path == "/api/roll_table":
+            rack = _num(body, "rack", 0.0)
+            return self._task("Precomputing the roll sweep" + (f" at rack {rack:g} mm" if rack else ""), lambda p: s.roll_table(
+                rack, _num(body, "lo", -3.0), _num(body, "hi", 3.0), _num(body, "step", 0.1), p))
+        if path == "/api/vehicle":
+            return s.vehicle_pose(_num(body, "roll", 0.0), _num(body, "rack", 0.0))
+        if path == "/api/edit":
+            xyz = body.get("xyz")
+            return s.edit(str(body.get("axle", "")), str(body.get("key", "")), xyz)
+        if path == "/api/check":
+            preset = str(body.get("preset", "fs"))
+            return self._task(f"Running the setup checks ({preset})", lambda p: s.check(preset))
+        raise LookupError(path)
+
+    def _task(self, name: str, fn: Callable[[Callable[[float, str], None]], Any]) -> Any:
+        """Run ``fn`` on this request's thread, publishing start / progress / done events."""
+        prog = self.events.progress(name)
+        t0 = time.perf_counter()
+        prog(0.0, "started")
+        try:
+            out = fn(prog)
+        except Exception as exc:
+            self.events.publish({"type": "done", "task": name, "ok": False, "message": str(exc)})
+            raise
+        self.events.publish({"type": "done", "task": name, "ok": True, "seconds": round(time.perf_counter() - t0, 3)})
+        return out
+
+
+def _num(body: dict[str, Any], key: str, default: float) -> float:
+    v = body.get(key, default)
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        raise SessionError(f"'{key}' must be a number")
+    return float(v)
+
+
+def make_handler(app: App) -> type[BaseHTTPRequestHandler]:
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        server_version = f"suspkin/{__version__}"
+
+        def log_message(self, fmt: str, *args: Any) -> None:  # quiet: the app reads stdout
+            pass
+
+        def _cors(self) -> None:
+            origin = self.headers.get("Origin", "")
+            if origin in ALLOWED_ORIGINS:
+                self.send_header("Access-Control-Allow-Origin", origin)
+                self.send_header("Vary", "Origin")
+                self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Suspkin-Token")
+                self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+
+        def _send(self, code: int, obj: Any) -> None:
+            data = json.dumps(obj, allow_nan=False, separators=(",", ":")).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self._cors()
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _authorised(self, query: dict[str, list[str]]) -> bool:
+            tok = self.headers.get("X-Suspkin-Token") or (query.get("token") or [""])[0]
+            return secrets.compare_digest(tok, app.token)
+
+        def do_OPTIONS(self) -> None:  # noqa: N802 - CORS preflight
+            if not self._host_ok():
+                return self._send(421, {"error": "wrong Host header"})
+            self.send_response(204)
+            self._cors()
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def _host_ok(self) -> bool:
+            """The Host header names this server (127.0.0.1, localhost or [::1] with its port)."""
+            port = self.server.server_address[1]
+            host = (self.headers.get("Host") or "").strip().lower()
+            return host in {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
+
+        def do_GET(self) -> None:  # noqa: N802
+            if not self._host_ok():
+                return self._send(421, {"error": "wrong Host header: use 127.0.0.1 or localhost with this port"})
+            u = urlparse(self.path)
+            if not u.path.startswith("/api/"):
+                return self._static(u.path)
+            q = parse_qs(u.query)
+            if not self._authorised(q):
+                return self._send(401, {"error": "missing or wrong token"})
+            if u.path == "/api/events":
+                return self._events()
+            self._dispatch("GET", u.path, {})
+
+        def do_POST(self) -> None:  # noqa: N802
+            if not self._host_ok():
+                self.close_connection = True
+                return self._send(421, {"error": "wrong Host header: use 127.0.0.1 or localhost with this port"})
+            u = urlparse(self.path)
+            if not self._authorised(parse_qs(u.query)):
+                self.close_connection = True
+                return self._send(401, {"error": "missing or wrong token"})
+            raw = (self.headers.get("Content-Length") or "0").strip()
+            if not raw.isdigit():
+                self.close_connection = True
+                return self._send(400, {"error": "Content-Length must be a non-negative whole number"})
+            n = int(raw)
+            if n > MAX_BODY:
+                self.close_connection = True
+                return self._send(413, {"error": f"request body larger than {MAX_BODY} bytes"})
+            try:
+                body = json.loads(self.rfile.read(n) or b"{}") if n else {}
+                if not isinstance(body, dict):
+                    raise ValueError("the request body must be a JSON object")
+            except ValueError as exc:
+                return self._send(400, {"error": f"bad JSON: {exc}"})
+            self._dispatch("POST", u.path, body)
+
+        def _dispatch(self, method: str, path: str, body: dict[str, Any]) -> None:
+            from suspkin.app.project import ProjectError
+            from suspkin.model.hardpoints import HardpointError
+            try:
+                out = app.route(method, path, body)
+            except LookupError:
+                return self._send(404, {"error": f"no route {method} {path}"})
+            except (SessionError, ProjectError, HardpointError, ValueError, OSError) as exc:
+                return self._send(400, {"error": str(exc), "kind": type(exc).__name__})
+            except Exception as exc:  # noqa: BLE001 - never crash the server on one request
+                return self._send(500, {"error": f"{type(exc).__name__}: {exc}"})
+            self._send(200, out)
+
+        def _events(self) -> None:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "keep-alive")
+            self._cors()
+            self.end_headers()
+            q = app.events.subscribe()
+            try:
+                self.wfile.write(b": connected\n\n")
+                self.wfile.flush()
+                while True:
+                    try:
+                        ev = q.get(timeout=15)
+                        self.wfile.write(f"data: {json.dumps(ev)}\n\n".encode())
+                    except queue.Empty:
+                        self.wfile.write(b": keep-alive\n\n")
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass
+            finally:
+                app.events.unsubscribe(q)
+                self.close_connection = True
+
+        def _static(self, path: str) -> None:
+            root = app.ui_dir
+            if root is None:
+                return self._send(404, {"error": "no UI folder (start with --ui DIR)"})
+            rel = path.lstrip("/") or "index.html"
+            f = (root / rel).resolve()
+            try:
+                f.relative_to(root.resolve())
+            except ValueError:
+                return self._send(404, {"error": "not found"})
+            if not f.is_file():
+                f = root / "index.html"
+            data = f.read_bytes()
+            ctype = mimetypes.guess_type(f.name)[0] or "application/octet-stream"
+            if f.name == "index.html":
+                ctype = "text/html; charset=utf-8"
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store" if f.name == "index.html" else "max-age=3600")
+            self.end_headers()
+            self.wfile.write(data)
+
+    return Handler
+
+
+class Server(ThreadingHTTPServer):
+    """Threaded server that does not print a traceback when a client goes away (a closed event stream or page)."""
+
+    daemon_threads = True
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)):
+            return
+        super().handle_error(request, client_address)
+
+
+def exit_on_stdin_eof() -> None:
+    """Stop the process when stdin reaches end of file: the desktop shell holds the pipe, so the engine ends with the
+    shell even when the shell is killed and cannot stop it (a PyInstaller one-file child included)."""
+    import os
+
+    def watch() -> None:
+        try:
+            while sys.stdin.buffer.read(4096):
+                pass
+        except (OSError, ValueError):
+            pass
+        os._exit(0)
+    threading.Thread(target=watch, daemon=True, name="stdin-eof").start()
+
+
+def serve(host: str = "127.0.0.1", port: int = 0, token: str | None = None, ui_dir: str | Path | None = None,
+          open_path: str | None = None, ready: Callable[[ThreadingHTTPServer, App], None] | None = None,
+          exit_with_stdin: bool = False) -> int:
+    """Run the server until interrupted (or, with ``exit_with_stdin``, until the parent closes stdin)."""
+    if exit_with_stdin:
+        exit_on_stdin_eof()
+    app = App(token or secrets.token_urlsafe(24), Path(ui_dir) if ui_dir else None)
+    if open_path:
+        app.session.open(path=open_path)
+    httpd = Server((host, port), make_handler(app))
+    httpd.daemon_threads = True
+    real_port = httpd.server_address[1]
+    print(json.dumps({"event": "listening", "host": host, "port": real_port, "token": app.token,
+                      "url": f"http://{host}:{real_port}/#token={app.token}"}), flush=True)
+    if ready is not None:
+        ready(httpd, app)
+    try:
+        httpd.serve_forever(poll_interval=0.2)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        httpd.server_close()
+    return 0
+
+
+def start_in_thread(token: str = "test", ui_dir: str | Path | None = None) -> tuple[ThreadingHTTPServer, App, int]:
+    """Start a server on a free port in a daemon thread (tests). Returns (server, app, port)."""
+    app = App(token, Path(ui_dir) if ui_dir else None)
+    httpd = Server(("127.0.0.1", 0), make_handler(app))
+    httpd.daemon_threads = True
+    threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True).start()
+    return httpd, app, httpd.server_address[1]
+
+
+def main(argv: list[str] | None = None) -> int:  # pragma: no cover - thin CLI
+    import argparse
+    ap = argparse.ArgumentParser(prog="python -m suspkin serve")
+    add_arguments(ap)
+    a = ap.parse_args(argv)
+    return run(a)
+
+
+def add_arguments(ap: Any) -> None:
+    ap.add_argument("--host", default="127.0.0.1", help="interface (default 127.0.0.1; keep it local)")
+    ap.add_argument("--port", type=int, default=0, help="port (default 0: a random free port)")
+    ap.add_argument("--token", default=None, help="access token (default: random; printed on start)")
+    ap.add_argument("--ui", default=None, help="also serve the built front end from this folder")
+    ap.add_argument("--open", dest="open_path", default=None, help="open this project file on start")
+    ap.add_argument("--exit-with-stdin", action="store_true",
+                    help="exit when stdin closes (the desktop shell's sidecar mode)")
+
+
+def run(a: Any) -> int:
+    if a.host not in ("127.0.0.1", "localhost", "::1"):
+        print("refusing to bind a non-local interface", file=sys.stderr)
+        return 1
+    return serve(a.host, a.port, a.token, a.ui, a.open_path, exit_with_stdin=a.exit_with_stdin)

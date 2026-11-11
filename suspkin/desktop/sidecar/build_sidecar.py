@@ -1,0 +1,62 @@
+"""Build the sidecar with PyInstaller and copy it to ``src-tauri/binaries/suspkin-server-<target triple>[.exe]``
+(the name Tauri's ``externalBin`` expects). Run from ``suspkin/``: ``python desktop/sidecar/build_sidecar.py``.
+Needs ``pip install pyinstaller`` and ``rustc`` (for the target triple) on the build machine."""
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]          # suspkin/
+HERE = Path(__file__).resolve().parent
+
+
+def triple() -> str:
+    out = subprocess.run(["rustc", "-vV"], capture_output=True, text=True, check=True).stdout
+    return next(line.split(": ")[1] for line in out.splitlines() if line.startswith("host: "))
+
+
+def bundled_data(data: Path) -> list[tuple[Path, str]]:
+    """(file, folder inside the bundle) for every example project ``data/examples/<id>/project.yaml`` and every file
+    it references (corners and the other sections), at the same relative place under ``data/``. Discovered by folder,
+    so no car is named here."""
+    import yaml
+    out: dict[Path, str] = {}
+    for proj in sorted((data / "examples").glob("*/project.yaml")):
+        out[proj] = str(proj.parent.relative_to(data.parent))
+        doc = yaml.safe_load(proj.read_text()) or {}
+        refs: list[str] = list((doc.get("corners") or {}).values())
+        for sec in ("load_cases", "design_problems", "clearance_envelopes", "arb_studies", "compliance_studies", "axles"):
+            refs += [v for v in (doc.get(sec) or {}).values() if isinstance(v, str)]
+        refs += [v["file"] for v in (doc.get("tolerance_specs") or {}).values() if isinstance(v, dict) and "file" in v]
+        for r in refs:
+            f = (proj.parent / r).resolve()
+            if f.is_file() and data.resolve() in f.parents:
+                out[f] = str(f.parent.relative_to(data.resolve().parent))
+    return sorted(out.items())
+
+
+def main() -> int:
+    sep = ";" if os.name == "nt" else ":"
+    data = ROOT / "data"
+    work = ROOT / "desktop" / "sidecar" / "build"
+    args = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--onefile", "--name", "suspkin-server",
+            "--distpath", str(work / "dist"), "--workpath", str(work / "tmp"), "--specpath", str(work),
+            "--paths", str(ROOT / "src"), "--collect-data", "suspkin", "--collect-submodules", "suspkin",
+            "--exclude-module", "matplotlib", "--exclude-module", "OCP", "--exclude-module", "tkinter",
+            "--exclude-module", "pkg_resources", "--exclude-module", "setuptools"]
+    for f, dest in bundled_data(data):
+        args += ["--add-data", f"{f}{sep}{dest}"]
+    args.append(str(HERE / "suspkin_server.py"))
+    subprocess.run(args, check=True, cwd=ROOT)
+    exe = ".exe" if os.name == "nt" else ""
+    dest = ROOT / "desktop" / "src-tauri" / "binaries"
+    dest.mkdir(parents=True, exist_ok=True)
+    target = dest / f"suspkin-server-{triple()}{exe}"
+    shutil.copy2(work / "dist" / f"suspkin-server{exe}", target)
+    print(f"sidecar: {target}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

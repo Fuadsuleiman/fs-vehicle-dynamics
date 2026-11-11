@@ -70,6 +70,8 @@ class SweepTable:
     placards: list[str]
     meta: dict[str, Any] = field(default_factory=dict)
     units: dict[str, str] = field(default_factory=lambda: dict(UNITS))
+    #: solved coordinates q per row (None for a row that did not solve), for drawing the pose (desktop app)
+    q: list[Arr | None] = field(default_factory=list)
 
     def __len__(self) -> int:
         return len(self.status)
@@ -95,7 +97,8 @@ class SweepTable:
             mask &= np.isclose(self.columns[k], v, rtol=0.0, atol=1e-9)
         idx = np.flatnonzero(mask)
         return SweepTable({k: v[idx] for k, v in self.columns.items()}, [self.status[i] for i in idx],
-                          [self.placards[i] for i in idx], dict(self.meta), dict(self.units))
+                          [self.placards[i] for i in idx], dict(self.meta), dict(self.units),
+                          [self.q[i] for i in idx] if self.q else [])
 
     def to_csv(self, path: str | Path, digits: int = 12) -> None:
         """Write the table as CSV with a '# key: value' header (s12 golden-file content rule)."""
@@ -355,6 +358,7 @@ def _assemble(model: CornerModel, racks: list[float], bumps: list[float], states
     rows: list[dict[str, float]] = []
     status: list[Status] = []
     plac: list[str] = []
+    qs: list[Arr | None] = []
     travel_limits = _damper_limits(hf)
     L = hf.vehicle_value("wheelbase_mm") if hf else None
     cfac = hf.vehicle_value("c_factor_mm_per_rev") if hf else None
@@ -384,6 +388,7 @@ def _assemble(model: CornerModel, racks: list[float], bumps: list[float], states
             rows.append(c)
             status.append(st)
             plac.append("; ".join(warn))
+            qs.append(None if pose is None or not pose.ok else np.asarray(pose.q, float).copy())
     names = [n for n in UNITS if any(n in rw for rw in rows)]
     cols = {n: np.array([rw.get(n, math.nan) for rw in rows], dtype=float) for n in names}
-    return SweepTable(cols, status, plac, meta)
+    return SweepTable(cols, status, plac, meta, q=qs)

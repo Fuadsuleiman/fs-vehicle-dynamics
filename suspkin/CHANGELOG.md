@@ -2,6 +2,48 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
+## Unreleased (2026-11-11): desktop app, independent-review fixes
+
+The review is in `theory/notes/review_desktop.md`.
+
+- **Checker counts from the engine**: `/api/check` returns `passed` (checks run - errors - warnings); the ribbon showed
+  38 passed for ULM019 where the engine has 35. motion_ratio checks are in the "Damper and motion ratio" area.
+- **Rack and roll limits**: both are clamped to their table ranges like bump. Before a table exists they fall back to
+  exact solves, and a pose that does not assemble is never drawn: the value goes back to the last solved pose. Messages
+  name the axis ("Cannot reach rack -29.50 mm: TRAVEL_LIMIT …"); `/api/solve` gives `limit_axis`.
+- **Server hardening**: request bodies over 16 MB get 413, a negative or non-numeric `Content-Length` a 400 (no
+  traceback); every request must carry `Host: 127.0.0.1:<port>` or `localhost:<port>` (421 otherwise); the served
+  page no longer contains the token (the launch URL carries it in the fragment); `--exit-with-stdin` ends the engine
+  with the desktop shell.
+- **Engine stopped**: failed solves and fetches are caught everywhere; an "Engine stopped" dialog with Restart keeps the
+  last solved pose. The progress text clears per task and shows the percentage. Undo and redo move their stack only
+  after the engine accepts. The Tauri shell opens the window at once, reports a sidecar that exits, and restarts it.
+- **Tauri**: the before-build and before-dev hooks run `npm` in `../ui` (object form with `cwd`); the crates follow
+  `2` with a committed `Cargo.lock`; the CSP has no `'unsafe-inline'` scripts; the CI template uses `macos-15-intel`
+  instead of the retired `macos-13`. The Linux build was run (`.deb`) and the app tested under Xvfb.
+- **Follow system** re-themes the 3D view and the plots when the OS theme changes.
+- **Drag**: a fixed 0.2 mm of bump per pixel (Shift 0.05, Ctrl 1), a faint design-pose ghost, a tighter default
+  framing (the bounding box, not its sphere), and the readout placed beside the tyre.
+- A refused edit gives a sentence instead of "float division by zero". The sidecar build finds the examples by folder.
+- Playwright writes its screenshots to `ui/test-results/shots/`; `npm run screenshots` alone rewrites `docs/screenshots/`.
+- Tests: `tests/unit/test_server.py` 19 (new: body limits, Host check, no token in the page, rack-limit axis,
+  refused edit, pass count, exit with stdin); Playwright 8 (new: steer before the rack table, engine stop and restart;
+  follow-system 3D and pass count added to existing tests).
+
+## Unreleased (2026-11-11): desktop app v1
+
+- **New: `python -m suspkin serve`** (`suspkin.server`), a stdlib JSON-over-HTTP server on 127.0.0.1 with a random
+  port and token and a Server-Sent Events progress stream. It wraps the engine: open a project, a hardpoint pair or
+  a bundled example; exact corner solves; fine bump / rack tables (0.25 mm) and roll tables (0.1 deg) for the
+  drag fast path, with the reachable range and the engine status that ends it; full-vehicle roll poses; hardpoint
+  edits (rebuilt and refused when the s06 input checks fail); the setup checker with the pose of each finding.
+  Tests: `tests/unit/test_server.py`.
+- **New: desktop UI** in `desktop/` (Vite, TypeScript, Preact, three.js, uPlot; Tauri 2 shell with the engine as a
+  PyInstaller sidecar, plus a CI template for installers). See `desktop/README.md`; the Tauri build was not run in
+  the development container (no webkit2gtk).
+- `SweepTable` keeps the solved coordinates of each row (`q`), so a pose can be drawn.
+- ULM019 has a bundled project file, `data/examples/ulm019/project.yaml`.
+
 ## Unreleased (2026-11-11): first real CAD exports
 
 Tested on the team's Creo exports (a 32 MB AP203 chassis + suspension file, and a 71 MB AP214 full car with
