@@ -35,7 +35,7 @@ export type State = {
   theme: 'light' | 'dark' | 'system';
   nav: 'creo' | 'solidworks' | 'catia' | 'nx' | 'fusion';
   ortho: boolean;
-  tab: 'kinematics' | 'checks' | 'view';
+  tab: 'kinematics' | 'checks' | 'simulation' | 'view';
   motion: 'bump' | 'roll' | 'steer';
   bottom: 'curves' | 'checks';
   selection: Selection;

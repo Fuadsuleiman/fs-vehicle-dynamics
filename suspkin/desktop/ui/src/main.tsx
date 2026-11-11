@@ -13,6 +13,7 @@ import { ViewportPanel } from './components/ViewportPanel';
 import { ModelTree, Properties } from './components/Panels';
 import { Plots } from './components/Plots';
 import { Checker, ChecksBottom } from './components/Checker';
+import { Simulation } from './components/Simulation';
 
 function applyTheme() {
   const s = store.get();
@@ -77,7 +78,7 @@ function App() {
   return <div class="shell">
     <TitleBar />
     <Ribbon />
-    <div class="work" style={{ display: tab === 'checks' ? 'none' : 'flex' }}>
+    <div class="work" style={{ display: tab === 'checks' || tab === 'simulation' ? 'none' : 'flex' }}>
       <ModelTree />
       <div class="center">
         <ViewportPanel />
@@ -86,6 +87,7 @@ function App() {
       <Properties />
     </div>
     {tab === 'checks' && <Checker />}
+    {tab === 'simulation' && <Simulation />}
     <StatusBar />
     <OpenDialog />
     <EngineBanner />

@@ -4,6 +4,7 @@ import { kin } from '../kin';
 import { persist, store, useStore, fmt, type State } from '../store';
 import { NAV_HELP, NAV_LABELS, type NavPreset } from '../viewport/nav';
 import { viewApi } from './ViewportPanel';
+import { SimRibbon } from './SimRibbon';
 
 function RB(p: { icon: string; label: string; onClick?: () => void; pressed?: boolean; disabled?: boolean; cls?: string; title?: string; testid?: string }) {
   return <button class="rb" aria-pressed={p.pressed} onClick={p.onClick} disabled={p.disabled}
@@ -33,7 +34,7 @@ export function TitleBar() {
   </div>;
 }
 
-const TABS: { id: State['tab']; label: string }[] = [{ id: 'kinematics', label: 'Kinematics' }, { id: 'checks', label: 'Checks' }, { id: 'view', label: 'View' }];
+const TABS: { id: State['tab']; label: string }[] = [{ id: 'kinematics', label: 'Kinematics' }, { id: 'checks', label: 'Checks' }, { id: 'simulation', label: 'Simulation' }, { id: 'view', label: 'View' }];
 
 export function Ribbon() {
   const s = useStore((x) => x);
@@ -83,6 +84,7 @@ export function Ribbon() {
           <RB icon="circle-check" label={passed !== null ? `${passed} passed` : 'Passed'} cls="sev-ok" disabled testid="passed" />
         </Group>
       </>}
+      {s.tab === 'simulation' && <SimRibbon RB={RB} Group={Group} />}
       {s.tab === 'view' && <>
         <Group cap="Theme">
           <RB icon="sun" label="Light" pressed={s.theme === 'light'} onClick={() => setTheme('light')} testid="theme-light" />

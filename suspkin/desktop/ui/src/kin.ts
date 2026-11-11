@@ -4,6 +4,7 @@
 // 0.1 deg of roll; every row an exact engine solve) are linearly interpolated here, for the drawn pose and the
 // readouts. On release the exact solve at that pose replaces the interpolated values. Before a table is ready a
 // drag falls back to exact solves (one request in flight at a time).
+import { onSimEvent } from './sim/simapi';
 import { api, events, EngineDown, inTauri, onEngineDown, restartEngine, type ServerEvent } from './api';
 
 /** Drag gain in mm of bump per pixel along the screen direction of the wheel's travel: Shift fine, Ctrl coarse. */
@@ -53,6 +54,7 @@ class Kin {
   connect() {
     // progress per task: a 'done' event clears only its own task
     events((e: ServerEvent) => {
+      onSimEvent(e);
       if (e.type === 'progress') this.tasks.set(e.task, e.fraction ?? 0);
       else this.tasks.delete(e.task);
       const first = this.tasks.entries().next();
