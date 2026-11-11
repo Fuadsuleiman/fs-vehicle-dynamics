@@ -1,0 +1,153 @@
+import { useState } from 'preact/hooks';
+import { Glyph, Icon } from '../icons';
+import { kin } from '../kin';
+import { AXLE_OF, CORNER_NAME, SIDE_OF, store, useStore, fmt, type Corner, type Vec3 } from '../store';
+
+export const FAMILY_COLOR: Record<string, string> = {
+  lower: 'var(--link-lower)', upper: 'var(--link-upper)', tierod: 'var(--link-tierod)', rod: 'var(--link-rod)', upright: 'var(--upright)',
+};
+const TOPO: Record<string, string> = { double_wishbone: 'double wishbone' };
+
+function Row(p: { pad: number; chev?: 'down' | 'right' | null; icon?: any; name: any; meta?: string; sel?: boolean; onClick?: () => void; onChev?: () => void; testid?: string }) {
+  return <div class={'trow' + (p.sel ? ' sel' : '')} style={{ paddingLeft: `${p.pad}px` }} onClick={p.onClick} data-testid={p.testid}>
+    <span style={{ width: '12px', display: 'inline-flex' }} onClick={(e) => { if (p.onChev) { e.stopPropagation(); p.onChev(); } }}>
+      {p.chev && <Icon name={p.chev === 'down' ? 'chevron-down' : 'chevron-right'} size={12} stroke={2.2} class="chev" />}
+    </span>
+    {p.icon}
+    <span class="name">{p.name}</span>
+    {p.meta && <span class="meta">{p.meta}</span>}
+  </div>;
+}
+
+export function ModelTree() {
+  const model = useStore((s) => s.model);
+  const sel = useStore((s) => s.selection);
+  const [q, setQ] = useState('');
+  const [open, setOpen] = useState<Record<string, boolean>>({ car: true, front: true, FL: true });
+  if (!model) return <aside class="panel" style={{ flex: '0 0 268px' }} aria-label="Model"><div class="phead">Model</div><div class="empty">No car open.</div></aside>;
+  const tog = (k: string) => setOpen((o) => ({ ...o, [k]: !o[k] }));
+  const rows: any[] = [];
+  const folder = <Icon name="folder" size={16} stroke={1.6} style={{ stroke: 'var(--text-muted)' }} />;
+  const box = <Icon name="box" size={16} stroke={1.6} style={{ stroke: 'var(--text-muted)' }} />;
+  const ql = q.trim().toLowerCase();
+  rows.push(<Row pad={4} chev={open.car ? 'down' : 'right'} onChev={() => tog('car')} icon={folder} name={model.name} meta={model.edited ? 'edited' : ''} />);
+  if (open.car) for (const ax of ['front', 'rear'] as const) {
+    const a = model.axles[ax];
+    rows.push(<Row pad={16} chev={open[ax] ? 'down' : 'right'} onChev={() => tog(ax)} icon={box} name={ax === 'front' ? 'Front axle' : 'Rear axle'}
+      meta={`${TOPO[a.topology.suspension] ?? a.topology.suspension}${a.topology.rod ? `, ${a.topology.rod.kind}` : ''}`} />);
+    if (!open[ax]) continue;
+    for (const c of (ax === 'front' ? ['FL', 'FR'] : ['RL', 'RR']) as Corner[]) {
+      const pts = Object.entries(a.points).filter(([k]) => k !== 'CP');
+      rows.push(<Row pad={28} chev={open[c] ? 'down' : 'right'} onChev={() => tog(c)} icon={box} name={CORNER_NAME[c]}
+        meta={SIDE_OF[c] === 'right' ? 'mirrored' : `${pts.length} points`} sel={sel?.type === 'corner' && sel.corner === c}
+        onClick={() => store.set({ selection: { type: 'corner', corner: c }, active: c, highlight: [] })} testid={`tree-${c}`} />);
+      if (!open[c] && !ql) continue;
+      for (const [k, p] of pts) {
+        if (ql && !(`${k} ${p.label}`.toLowerCase().includes(ql))) continue;
+        rows.push(<Row pad={44} icon={<Glyph kind={p.kind} color={FAMILY_COLOR[p.family] ?? 'var(--text-muted)'} />}
+          name={<><b style={{ fontWeight: 600 }}>{k}</b>&nbsp; {p.label}</>} meta={a.edits[k] ? 'moved' : ''}
+          sel={sel?.type === 'point' && sel.corner === c && sel.key === k}
+          onClick={() => store.set({ selection: { type: 'point', corner: c, key: k }, active: c })} testid={`tree-${c}-${k}`} />);
+      }
+    }
+  }
+  const w = model.axles.front.wheel;
+  rows.push(<Row pad={16} icon={folder} name="Tyres and wheels" meta={w.default ? 'no wheel spec' : 'wheel spec'} />);
+  return <aside class="panel" style={{ flex: '0 0 268px' }} aria-label="Model">
+    <div class="phead">Model</div>
+    <div class="search"><Icon name="search" size={15} /><input placeholder="Find point or part" aria-label="Find in model" value={q} onInput={(e) => setQ((e.target as HTMLInputElement).value)} /></div>
+    <div class="tree" data-testid="tree">{rows}</div>
+  </aside>;
+}
+
+const RESULTS: [string, string, string, number][] = [
+  ['Camber', 'camber_deg', 'deg', 3], ['Toe (+ in)', 'toe_deg', 'deg', 3], ['Caster', 'caster_deg', 'deg', 3],
+  ['Kingpin inclination', 'kpi_deg', 'deg', 3], ['Scrub radius', 'scrub_radius_mm', 'mm', 2], ['Mechanical trail', 'trail_mm', 'mm', 2],
+  ['Roll-centre height', 'krc_z_mm', 'mm', 2], ['Motion ratio', 'motion_ratio', '', 4], ['Wheel rate', 'wheel_rate_N_per_mm', 'N/mm', 2],
+  ['Damper length', 'damper_length_mm', 'mm', 2], ['Bump camber', 'bump_camber_deg_per_m', 'deg/m', 2], ['Bump steer', 'bump_steer_deg_per_m', 'deg/m', 2],
+  ['Half-track change', 'half_track_change_mm', 'mm', 2],
+];
+
+function PosInput(p: { value: number; edited: boolean; disabled: boolean; label: string; onCommit: (v: number) => void; testid: string }) {
+  const [v, setV] = useState<string | null>(null);
+  return <input class={'gin num' + (p.edited ? ' edited' : '')} aria-label={p.label} data-testid={p.testid} disabled={p.disabled}
+    value={v ?? p.value.toFixed(2)} onFocus={() => setV(p.value.toFixed(2))} onInput={(e) => setV((e.target as HTMLInputElement).value)}
+    onBlur={() => setV(null)}
+    onKeyDown={(e) => {
+      if (e.key === 'Enter') { const x = parseFloat((e.target as HTMLInputElement).value); if (isFinite(x) && Math.abs(x - p.value) > 1e-9) p.onCommit(x); setV(null); (e.target as HTMLInputElement).blur(); }
+      if (e.key === 'Escape') { setV(null); (e.target as HTMLInputElement).blur(); }
+    }} />;
+}
+
+export function Properties() {
+  const model = useStore((s) => s.model);
+  const sel = useStore((s) => s.selection);
+  const active = useStore((s) => s.active);
+  const readouts = useStore((s) => s.readouts);
+  const src = useStore((s) => s.readoutSource);
+  const report = useStore((s) => s.report);
+  const bump = useStore((s) => s.bump);
+  const rack = useStore((s) => s.rack);
+  const roll = useStore((s) => s.roll);
+  const preset = useStore((s) => s.preset);
+  if (!model) return <aside class="panel props" aria-label="Properties"><div class="phead">Properties</div></aside>;
+  const corner: Corner = sel ? sel.corner : active;
+  const ax = model.axles[AXLE_OF[corner]];
+  const ro = readouts[corner] ?? {};
+  const mirror = SIDE_OF[corner] === 'right' ? -1 : 1;
+  let who: any;
+  let pos: any = null;
+  if (sel?.type === 'point') {
+    const p = ax.points[sel.key];
+    const xyz = p.xyz;
+    const commit = (i: number, v: number) => {
+      const n: Vec3 = [...xyz] as Vec3;
+      n[i] = i === 1 ? v * mirror : v;
+      void kin.edit(AXLE_OF[corner], sel.key, n);
+    };
+    who = <div class="who"><b>{sel.key}, {p.label}</b><span class="muted">{CORNER_NAME[corner]} corner, {p.kind === 'inboard' ? 'on the chassis' : 'moves with the wheel'}</span></div>;
+    pos = <div class="grid2">
+      <div class="gh">Design position (mm)</div>
+      {(['x, forward', 'y, left', 'z, up'] as const).map((l, i) => <>
+        <label class="gc l">{l}</label>
+        <PosInput value={i === 1 ? xyz[1] * mirror : xyz[i]} edited={!!ax.edits[sel.key]} disabled={!p.editable} label={`${sel.key} ${l}`}
+          onCommit={(v) => commit(i, v)} testid={`pos-${'xyz'[i]}`} />
+      </>)}
+      <div class="gh">Source</div>
+      <span class="gc l">Sheet</span><span class="gc wrap">{p.sheet_id || '-'}{(p as any).sheet_label ? `, ${(p as any).sheet_label}` : ''}{p.source ? ` (${p.source})` : ''}</span>
+      <span class="gc l">Frame</span><span class="gc">ISO 8855, {SIDE_OF[corner] === 'right' ? 'mirrored from the left' : 'left template'}{AXLE_OF[corner] === 'rear' && ax.offset[2] ? `, axle offset z ${ax.offset[2]}` : ''}</span>
+      {p.note && <><span class="gc l">Note</span><span class="gc wrap">{p.note}</span></>}
+      {SIDE_OF[corner] === 'right' && <span class="gc wrap muted" style={{ gridColumn: '1 / -1' }}>An edit moves both corners of the axle (the car is symmetric).</span>}
+    </div>;
+  } else {
+    who = <div class="who"><b>{CORNER_NAME[corner]} corner</b><span class="muted">{ax.name}</span></div>;
+  }
+  const flagged = new Set((report?.findings ?? []).filter((f) => f.where.corner === corner).map((f) => f.id));
+  const flagKey: Record<string, string> = { bump_steer_deg_per_m: 'steering.bump_steer', kpi_deg: 'geometry.kpi', scrub_radius_mm: 'geometry.scrub_radius' };
+  const poseText = roll ? `roll ${fmt(roll, 2)} deg` : `bump ${fmt(bump[corner], 2)} mm${ax.has_rack ? `, rack ${fmt(rack, 1)} mm` : ''}`;
+  const errs = (report?.findings ?? []).filter((f) => f.where.corner === corner && f.severity === 'critical').length;
+  const warns = (report?.findings ?? []).filter((f) => f.where.corner === corner && f.severity === 'warning').length;
+  return <aside class="panel props" aria-label="Properties" data-testid="properties">
+    <div class="phead">Properties</div>
+    {who}
+    {pos}
+    <div class="grid3">
+      <div class="gh">Corner at {poseText} <span class="muted" style={{ fontWeight: 400 }}>({src[corner] ?? 'solving'})</span></div>
+      {RESULTS.map(([k, key, u, d]) => {
+        const v = ro[key];
+        const flag = flagKey[key] && flagged.has(flagKey[key]);
+        return <>
+          <span class="gc">{k}</span>
+          <span class={'gc v num' + (flag ? ' flag' : '')} data-testid={`prop-${key}`}>{key === 'wheel_rate_N_per_mm' && v == null ? 'no spring' : fmt(v as number, d)}</span>
+          <span class="gc u">{u}</span>
+        </>;
+      })}
+    </div>
+    <div class="foot">
+      {report ? <>
+        <div><Icon name="circle-x" class="sev-critical" />{errs} errors in this corner<a href="#" style={{ marginLeft: 'auto' }} onClick={(e) => { e.preventDefault(); store.set({ tab: 'checks' }); }}>Open checks</a></div>
+        <div><Icon name="alert-triangle" class="sev-warning" />{warns} warnings ({model.presets ? (model as any).presets[preset].label : preset} limits)</div>
+      </> : <div class="muted">Checks not run yet for these limits.</div>}
+    </div>
+  </aside>;
+}
