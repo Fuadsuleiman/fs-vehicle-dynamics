@@ -112,6 +112,9 @@ export class Viewport {
       if (this.perf.record && this.perf.lastT) this.perf.frameTimes.push(t - this.perf.lastT);
       this.perf.lastT = t;
       if (this.anim) this.stepAnim(t);
+      // level of detail: the coarse CAD mesh while the view or the car moves, the full one 300 ms after
+      const lod = this.drag || this.anim || performance.now() < this.movingUntil ? 1 : 0;
+      if (lod !== this.cad.lod && this.cad.coarse) { this.cad.setLod(lod); this.dirty = true; }
       if (this.dirty) {
         const t0 = performance.now();
         this.renderer.render(this.scene, this.camera);
@@ -126,6 +129,10 @@ export class Viewport {
   }
 
   request() { this.dirty = true; }
+
+  private movingUntil = 0;
+  /** Something moves (camera or car): draw the coarse level of detail for a moment. */
+  moving() { this.movingUntil = performance.now() + 300; }
 
   private resize() {
     const w = Math.max(1, this.host.clientWidth), h = Math.max(1, this.host.clientHeight);
@@ -275,6 +282,7 @@ export class Viewport {
   setCornerPoints(corner: Corner, pts: Points) {
     const v = this.corners[corner];
     if (!v) return;
+    if (this.cad.coarse) this.moving();
     this.applyPoints(v, pts);
     this.request();
   }
@@ -450,7 +458,8 @@ export class Viewport {
     const objs: THREE.Object3D[] = [];
     for (const v of Object.values(this.corners)) objs.push(v!.group);
     if (withCad) objs.push(...this.cad.pickables());
-    let hits = this.ray.intersectObjects(objs, true).filter((h) => h.object.visible && (h.object as any).userData?.kind);
+    // the full CAD batch is picked even while the coarse level is drawn
+    let hits = this.ray.intersectObjects(objs, true).filter((h) => (h.object.visible || h.object === this.cad.batch) && (h.object as any).userData?.kind);
     if (this.section.on) {
       const pl = sectionPlane(this.section.axis, this.section.offset, this.car);
       hits = hits.filter((h) => pl.distanceToPoint(h.point) >= 0);
@@ -583,7 +592,7 @@ export class Viewport {
     this.changed();
   }
 
-  private changed() { this.request(); this.onCamera?.(); }
+  private changed() { this.moving(); this.request(); this.onCamera?.(); }
 
   setOrtho(on: boolean) {
     const dist = this.target.distanceTo(this.camera.position);

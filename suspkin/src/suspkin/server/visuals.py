@@ -511,11 +511,54 @@ class CadParts:
                 "vertices": int(len(self.vertices)), "triangles": int(len(self.triangles)),
                 "confirmed": self.confirmed, "source": self.source}
 
-    def mesh_bytes(self) -> bytes:
-        """Binary mesh: 'SKM1', vertex count, triangle count (uint32 each), float32 xyz, uint32 indices."""
-        head = np.array([len(self.vertices), len(self.triangles)], np.uint32).tobytes()
-        return b"SKM1" + head + np.ascontiguousarray(self.vertices, np.float32).tobytes() + \
-            np.ascontiguousarray(self.triangles, np.uint32).tobytes()
+    def mesh_bytes(self, lod: int = 0) -> bytes:
+        """Binary mesh: 'SKM1', vertex count, triangle count (uint32 each), float32 xyz, uint32 indices; for
+        ``lod`` 1 (the coarse level drawn while the view moves) followed by four uint32 per part (first and end
+        vertex, first and end triangle)."""
+        if lod == 0:
+            V, T, tail = self.vertices, self.triangles, b""
+        else:
+            V, T, R = self.coarse()
+            tail = np.ascontiguousarray(R, np.uint32).tobytes()
+        head = np.array([len(V), len(T)], np.uint32).tobytes()
+        return b"SKM1" + head + np.ascontiguousarray(V, np.float32).tobytes() + \
+            np.ascontiguousarray(T, np.uint32).tobytes() + tail
+
+    def coarse(self, cell_mm: float | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """A coarse level of detail by vertex clustering (vertices of a part within one ``cell_mm`` grid cell merge,
+        degenerate triangles drop): (vertices, triangles, per-part ranges (P, 4)). Default cell: the
+        tessellation tolerance x 11 (about 10 mm for a whole car), at least 5 mm. Display only."""
+        cell = float(cell_mm or max(5.0, 11.0 * self.deflection_mm))
+        key = (cell,)
+        if getattr(self, "_coarse", None) and self._coarse[0] == key:
+            return self._coarse[1]
+        nv = len(self.vertices)
+        part_of = np.zeros(nv, np.int64)
+        for p in self.parts:
+            part_of[p["v"][0]:p["v"][1]] = p["id"]
+        q = np.floor(self.vertices.astype(np.float64) / cell).astype(np.int64)
+        keys = np.column_stack([part_of, q])
+        uniq, inv = np.unique(keys, axis=0, return_inverse=True)
+        inv = inv.ravel()
+        V = np.zeros((len(uniq), 3))
+        np.add.at(V, inv, self.vertices.astype(np.float64))
+        V /= np.bincount(inv, minlength=len(uniq))[:, None]
+        T = inv[self.triangles.astype(np.int64)]
+        ok = (T[:, 0] != T[:, 1]) & (T[:, 1] != T[:, 2]) & (T[:, 0] != T[:, 2])
+        T = T[ok]
+        _, first = np.unique(np.sort(T, axis=1), axis=0, return_index=True)
+        T = T[np.sort(first)]
+        tp = uniq[T[:, 0], 0]
+        order = np.argsort(tp, kind="stable")
+        T, tp = T[order], tp[order]
+        vp = uniq[:, 0]
+        R = np.zeros((len(self.parts), 4), np.int64)
+        ids = np.arange(len(self.parts))
+        R[:, 0], R[:, 1] = np.searchsorted(vp, ids, "left"), np.searchsorted(vp, ids, "right")
+        R[:, 2], R[:, 3] = np.searchsorted(tp, ids, "left"), np.searchsorted(tp, ids, "right")
+        out = (V.astype(np.float32), T.astype(np.uint32), R)
+        self._coarse = (key, out)
+        return out
 
 
 # ================================================================================================= clearance

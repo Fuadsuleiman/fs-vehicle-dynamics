@@ -195,6 +195,16 @@ def test_cad_mesh_endpoint_and_proposals_on_a_synthetic_step(server, synthetic_s
     p = by["upright_fl"]
     vv = V[p["v"][0]:p["v"][1]]
     assert np.allclose(vv.min(0), p["bbox"][0], atol=1e-3)
+    # the coarse level of detail: fewer triangles, every part's range inside the buffers, vertices near its box
+    code, lo = call(base, "/api/cad/mesh_coarse", raw=True)
+    assert code == 200 and lo[:4] == b"SKM1"
+    lv, lt = (int(x) for x in np.frombuffer(lo[4:12], np.uint32))
+    assert lt < nt
+    R = np.frombuffer(lo[12 + 12 * lv + 12 * lt:], np.uint32).reshape(-1, 4)
+    assert len(R) == len(cad["parts"]) and R[:, 1].max() <= lv and R[:, 3].max() <= lt
+    LV = np.frombuffer(lo[12:12 + 12 * lv], np.float32).reshape(-1, 3)
+    r = R[p["id"]]
+    assert np.all(LV[r[0]:r[1]].min(0) >= np.asarray(p["bbox"][0]) - 5.0)
     # a second load comes from the cache
     _, again = call(base, "/api/cad/load", {"step": synthetic_step})
     assert again["cached"] and again["triangles"] == cad["triangles"]

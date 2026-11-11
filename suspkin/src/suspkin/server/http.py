@@ -30,6 +30,7 @@ GET  /api/status      residual and condition number of the last exact solve
 POST /api/cad/load    ``{step?, frame?, origin_offset_mm?, deflection_mm?}`` -> CAD parts with body proposals
 GET  /api/cad/parts   the loaded CAD parts (no vertex data)
 GET  /api/cad/mesh    binary mesh of every part (``visuals.CadParts.mesh_bytes``)
+GET  /api/cad/mesh_coarse  the coarse level of detail drawn while the view moves (vertex clustering)
 POST /api/cad/assign  ``{changes: {part id: body}, confirm}`` -> the parts after the change
 POST /api/clearance/items  ``{corner}`` -> clearance primitives and the default nominated pairs
 POST /api/clearance   ``{corner, bump, rack, pairs?, sweep?}`` -> clearance now and over a sweep
@@ -124,6 +125,10 @@ class App:
             if s.cad is None:
                 raise SessionError("no CAD parts are loaded")
             return s.cad.mesh_bytes()
+        if method == "GET" and path == "/api/cad/mesh_coarse":
+            if s.cad is None:
+                raise SessionError("no CAD parts are loaded")
+            return s.cad.mesh_bytes(1)
         if method == "GET" and path == "/api/forces/cases":
             return {"cases": visuals.force_cases()}
         if method != "POST":

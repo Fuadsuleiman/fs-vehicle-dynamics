@@ -44,10 +44,10 @@ export function cornerIC(model: Model, c: Corner, r: Readouts | undefined): Corn
 export function icRows(ic: CornerIC | null): [string, string, string, string][] {
   const f = (x: number | null | undefined) => fmt(x ?? null, 2);
   return [
-    ['Front-view IC y', 'fvic_y', ic?.fvicInfinity ? 'at infinity' : f(ic?.fvic?.y), 'mm'],
-    ['Front-view IC z', 'fvic_z', ic?.fvicInfinity ? 'at infinity' : f(ic?.fvic?.z), 'mm'],
-    ['Side-view IC x', 'svic_x', ic?.svicInfinity ? 'at infinity' : f(ic?.svic?.x), 'mm'],
-    ['Side-view IC z', 'svic_z', ic?.svicInfinity ? 'at infinity' : f(ic?.svic?.z), 'mm'],
+    ['Front-view IC y', 'fvic_y', ic?.fvicInfinity ? 'at infinity' : f(ic?.fvic?.y), ic?.fvicInfinity ? '' : 'mm'],
+    ['Front-view IC z', 'fvic_z', ic?.fvicInfinity ? 'at infinity' : f(ic?.fvic?.z), ic?.fvicInfinity ? '' : 'mm'],
+    ['Side-view IC x', 'svic_x', ic?.svicInfinity ? 'at infinity' : f(ic?.svic?.x), ic?.svicInfinity ? '' : 'mm'],
+    ['Side-view IC z', 'svic_z', ic?.svicInfinity ? 'at infinity' : f(ic?.svic?.z), ic?.svicInfinity ? '' : 'mm'],
     [`${ic?.braking.label ?? 'Anti-dive'}${ic?.braking.share === 'full' ? ' (full share)' : ''}`, 'anti_braking', f(ic?.braking.value), '%'],
     [`${ic?.driving.label ?? 'Anti-lift'}${ic?.driving.share === 'full' ? ' (full share)' : ''}`, 'anti_driving', ic?.driving.value == null ? 'undriven' : f(ic.driving.value), ic?.driving.value == null ? '' : '%'],
   ];

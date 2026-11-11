@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { api, EngineDown } from './api';
 import { kin } from './kin';
 import { CORNERS, SIDE_OF, store, type CadState, type Corner, type ForceCase, type MeasureRef, type Measurement, type Vec3 } from './store';
-import { parseMesh } from './viewport/cad';
+import { LOD_TRIANGLES, parseMesh } from './viewport/cad';
 import { forceColor, forceText, niceMax } from './viewport/forces';
 import type { PickHit, Viewport } from './viewport/scene';
 import { sectionRange, type SectionAxis } from './viewport/section';
@@ -112,6 +112,13 @@ class Visuals {
       const { vertices, triangles } = parseMesh(buf);
       this.vp.cad.load(cad.parts, vertices, triangles);
       this.perf.cadBuildMs = this.vp.cad.stats.buildMs;
+      if (cad.triangles >= LOD_TRIANGLES) {
+        const rc = await fetch(`${c.base}/api/cad/mesh_coarse`, { headers: { 'X-Suspkin-Token': c.token } });
+        if (rc.ok) {
+          const lo = parseMesh(await rc.arrayBuffer());
+          if (lo.ranges) this.vp.cad.loadCoarse(lo.vertices, lo.triangles, lo.ranges);
+        }
+      }
       store.set({ cad, cadLoading: false, cadHidden: {}, cadOpacity: {},
         message: `Loaded ${cad.parts.length} CAD parts (${(cad.triangles / 1000).toFixed(0)} k triangles${cad.cached ? ', from the cache' : ''})` });
       this.lastCad = store.get().cad;

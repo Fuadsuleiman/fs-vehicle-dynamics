@@ -111,6 +111,37 @@ Light and dark values are from the mockups' `--kXXXXXX` map (the name was the li
 
 Axis triad: x `--link-lower`, y `--roll-centre`, z `--link-upper` (as in the mockup).
 
+## Visuals (wheels, CAD parts, analyses)
+
+| Token | Light | Dark | Use |
+|---|---|---|---|
+| `--force-c2` | `#4B2A85` | `#CEC5F0` | full compression (ramp end) |
+| `--force-c1` | `#8C80C0` | `#988FCB` | half compression |
+| `--force-0` | `#A9AEB4` | `#6E7780` | no force |
+| `--force-t1` | `#E39A43` | `#CF8A36` | half tension |
+| `--force-t2` | `#A6530B` | `#FFC27F` | full tension (ramp end) |
+| `--force-none` | `#C3C8CE` | `#5C646C` | a link with no member force (rocker axis, spindle) |
+| `--cad-fixed` | `#B9C1C9` | `#5E666F` | CAD parts on the chassis |
+| `--cad-moving` | `#8E99A5` | `#7C8690` | CAD parts on a moving body |
+| `--cad-upright` | `#7C8792` | `#8E98A2` | CAD parts on an upright or wheel |
+| `--section-cap` | `#6B7682` | `#AEB6BE` | cut faces of the section view |
+| `--clr-bad` | `#C62828` | `#FF6B6B` | clearance below the threshold (as `--error`) |
+| `--clr-near` | `#B26A00` | `#F2B24C` | clearance within twice the threshold (as `--warning`) |
+| `--clr-ok` | `#4E5862` | `#AEB6BE` | clearance dimension otherwise |
+| `--measure` | `#1F5FAF` | `#4C8BE0` | measurement lines (as `--accent`) |
+
+- The force ramp is diverging purple (compression) to orange (tension) after ColorBrewer PuOr, which stays distinct
+  for the common colour-vision deficiencies; its ends are darker than the light viewport and lighter than the dark one,
+  and the scale is symmetric (a round number at or above the largest drawn force). The legend says "Compression" and
+  "Tension" and the unit N; a hover readout gives the value.
+- Clearance: red below the threshold, amber within twice it, a dimension line between the closest points and the
+  value beside it. Severity colours only; a dot plus words in the table.
+- Wheels: tyre `--tyre` (60 % opacity, so the linkage reads through it), rim `--rim` (metallic). The 2D views use the
+  link-family colours, the inboard square and outboard circle glyphs, `--accent` for instant centres and
+  `--roll-centre` for the swing-arm lines and the roll centre.
+- Segmented controls (load cases, measurement kinds) are adjacent 2 px-radius buttons; the pressed one uses
+  `--accent-selected`. No pills.
+
 Plot lines use the family colour of the quantity: camber `--link-lower`, toe `--link-tierod`, roll-centre height
 `--roll-centre`, motion ratio `--link-rod`. The plot cursor is a dashed `--accent` line with a square marker and a
 boxed value.

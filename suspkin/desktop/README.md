@@ -11,7 +11,8 @@ desktop/
   sidecar/                PyInstaller entry point and build script for the engine sidecar
   .github-workflow-template.yml   CI that builds Windows, macOS and Linux installers
   DESIGN.md               design tokens (both themes), type, spacing, icons, link colours
-  docs/screenshots/       light, dark, drag in progress, checker (deviceScaleFactor 2)
+  docs/screenshots/       light, dark, drag in progress, checker, 2D views, clearance, forces, measure, CAD parts
+                          (deviceScaleFactor 2; generic examples only for the visuals)
 src/suspkin/server/       the engine server: session.py (engine calls), http.py (routes, token, events)
 ```
 
@@ -75,6 +76,47 @@ rebinding); request bodies are limited to 16 MB (413), and a bad `Content-Length
   list is the same as `python -m suspkin check` (an end-to-end test compares them). Selecting a finding shows why it
   matters and the remedies; "Show at …" (or a click in the bottom Checks tab) moves the car to the pose of the
   finding and highlights the corner.
+- **Wheels and rims**: a parametric tyre (section width, aspect ratio, rim diameter) and rim (diameter, width, offset,
+  spokes) from the corner's wheel spec: `wheel.tyre_file` (a `.tir` file's UNLOADED_RADIUS, WIDTH, RIM_RADIUS),
+  `wheel.tyre` (`unloaded_radius_mm` or `outer_diameter_mm`, `section_width_mm`, `aspect_ratio`, `rim_diameter_mm`),
+  `wheel.rim` (rims-library parameters or a preset, plus `spokes` and `offset`) or `wheel.rim_preset`; otherwise a
+  default sized from the loaded radius, labelled in the legend. Each wheel sits at the engine's wheel centre with its
+  axis on the engine's outboard spin axis, so camber and toe at every pose are the engine's (a test compares them).
+- **CAD parts**: a project's `cad: {step: car.step, frame?, origin_offset_mm?, deflection_mm?, assign?}` (or Model >
+  CAD parts > a STEP path) is tessellated on the server (`suspkin.cad.pick` loader; about 1/4000 of the model size,
+  cached by the file's SHA-256 in `~/.cache/suspkin/cad` or `SUSPKIN_CACHE`) and drawn as one batched mesh. Each part is
+  proposed for the body whose solved design points it touches (wishbones, upright and wheel, tie rod or toe link,
+  push/pullrod, rocker, damper, rack; anything else stays on the chassis); `assign` rules (`pattern: FL:upright`) come
+  first. The model tree lists the parts by body with a visibility eye; a selected part's Properties give the body it
+  follows (change it there), the reason for the proposal and its transparency; Confirm accepts all proposals. A part
+  on a moving body follows that body's rigid transform at every pose (a Kabsch fit of the body's engine points, sent
+  with every solve, table row and roll pose). The example "generic FS car with CAD" carries a placeholder assembly made
+  from the hardpoints by `python -m suspkin.cad.demo`.
+- **2D views** (Analysis > 2D views, or "Front and side views" above the 3D view): "Front view, instant centres" of the
+  active axle (projected links, both wheels, ball joints to each front-view instant centre, the swing-arm lines from
+  the contact patches and, at symmetric poses, the roll centre) and "Side view, anti geometry" of the active corner
+  (side-view instant centre, the force lines from the contact patch and the wheel centre, the CG height and the 100 %
+  line, anti-dive or anti-rise and anti-lift or anti-squat in %). Every value is the engine's (sweep columns
+  `fvic_*`, `svic_*`, `krc_*`, `anti_*`), the same numbers as the new "Front and side view" rows of the Properties
+  panel, and both follow the wheel drag. Without shares in the file the anti values are for the axle taking the
+  whole force ("full share").
+- **Clearance** (bottom tab): the minimum distance between nominated pairs (default: every link to the car's own rim,
+  and each rocker CAD part to the nearest chassis parts; add any pair of links, rod ends, rim and CAD parts) at the
+  current pose and, with "Over the sweep", over the bump travel, with the pose of the minimum. It uses
+  `suspkin.clearance` (the project's clearance envelope or the defaults; CAD parts are meshes on their bodies). Red
+  below the threshold, amber within twice it, with a dimension line and the value in 3D. A checker clearance finding
+  links to its pair, and "Show at" on such a finding opens this tab.
+- **Forces** (Analysis > Forces or the bottom tab): links coloured by axial force under braking, cornering, bump or
+  combined (the `suspkin.forces` standard cases; the g values are editable), each corner at its current pose, with a
+  purple-to-orange tension / compression ramp, a legend in N and a hover readout. Vehicle values come from the project
+  and hardpoint files; one that no file gives is asked for, never assumed.
+- **Measure** (Analysis > Measure or the bottom tab): point to point, point to line, angle between links and distance to
+  the ground plane. Hardpoints, links (their ends) and CAD vertices snap; picks see through the tyres. A measurement
+  holds its references, so it follows the car as it moves.
+- **Section** (Analysis or View > Section): a clipping plane normal to x, y or z with a draggable offset; cut parts show
+  a flat cap colour (back faces), which is exact for closed parts.
+- **Export** (View > Export): a bump, roll or steer sweep, or whatever moves until Stop recording, to WebM
+  (MediaRecorder on the 3D canvas), and a PNG of the 3D view at twice its size.
 - **Theme**: View > Light, Dark or Follow system.
 - **Status bar**: residual and scaled condition number of the last exact solve, frame, units, limits preset.
 
@@ -85,6 +127,14 @@ cd suspkin && python -m pytest tests/unit/test_server.py         # server API (p
 cd desktop/ui && npm run build && npx playwright test             # starts the server on 8777 itself
 cd desktop/ui && npm run screenshots                              # regenerates docs/screenshots on purpose
 ```
+
+`tests/unit/test_server_visuals.py` covers the server additions (wheel sizes, transforms per pose, the CAD mesh
+endpoint and proposals on a synthetic STEP generated in the test and on the bundled example, clearance against
+`suspkin.clearance`, forces against `corner_loads`). `ui/tests/visuals.spec.ts` covers wheels (camber and toe of the
+drawing against the engine), the 2D views against the Properties panel during a drag, CAD parts (proposals,
+visibility, transparency, a part following its body's transform), clearance, forces, measuring, section, video and
+PNG export and the readout placement; it writes both themes of each to `ui/test-results/shots/` and frame times to
+`ui/test-results/perf-visuals.json`.
 
 The Playwright tests cover loading a car, middle-drag rotation, wheel drag (interpolated readout against the
 engine, exact on release), limit stops (including steer typed before the rack table exists), the theme switch
@@ -139,7 +189,7 @@ change files outside it).
 - Hardpoint picking from STEP (the ribbon entry is disabled; v2).
 - Only the double-wishbone family (push / pullrod, rocker, damper, rack or toe link) is drawn with named links; other
   topologies open but show points and the upright only.
-- Rims and calipers are not drawn; the tyre is a cylinder from the wheel spec or a labelled default size.
+- Calipers are not drawn (rims and tyres are, parametric).
 - Loads, compliance, design, clearance and the Table / Output tabs of the mockup are not in v1. Saving an edited car
   back to YAML is not in v1 (edits live in the session).
 - Combined bump and roll: a wheel drag while the car is rolled resets the roll to 0 first.
