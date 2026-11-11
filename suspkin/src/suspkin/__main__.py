@@ -22,6 +22,7 @@
     python -m suspkin project compare project.yaml RUN_A RUN_B [--out diff.md] [--tol T]
     python -m suspkin project new DIR --wizard [--defaults]
     python -m suspkin check PROJECT-OR-FILE [--preset fs|club_race|road] [--thresholds T.yaml] [--markdown R.md]
+    python -m suspkin serve [--port 0] [--token T] [--ui desktop/ui/dist] [--open project.yaml]   (desktop app)
     python -m suspkin topologies | template TOPOLOGY --out F | convert IN --out OUT | library list | axle A.yaml
     (suspkin/cli_general.py)
 
@@ -182,6 +183,9 @@ def _parser() -> argparse.ArgumentParser:
     pc.add_argument("--tol", type=float, default=0.0)
     from suspkin.cli_general import add_parsers
     add_parsers(sub)
+    sv = sub.add_parser("serve", help="local JSON-over-HTTP server for the desktop app (127.0.0.1, token)")
+    from suspkin.server.http import add_arguments as add_serve_arguments
+    add_serve_arguments(sv)
     from suspkin.cad.pick.cli import add_parser as add_cad_pick
     add_cad_pick(sub)
     return ap
@@ -606,6 +610,8 @@ def main(argv: list[str] | None = None) -> int:
     cmds.update(HANDLERS)
     from suspkin.cad.pick.cli import run as cad_pick
     cmds["cad-pick"] = cad_pick
+    from suspkin.server.http import run as serve
+    cmds["serve"] = serve
     from suspkin.app.project import ProjectError
     try:
         return cmds[a.cmd](a)

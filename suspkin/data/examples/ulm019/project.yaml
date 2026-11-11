@@ -1,0 +1,9 @@
+# Project file of the team's car, ULM019 (the hardpoint pair imported from the team's sheet).
+# python -m suspkin check data/examples/ulm019/project.yaml
+schema: suspkin.project/1
+schema_version: 1
+name: ULM019
+corners:
+  front: ../../ulm019_front.yaml
+  rear: ../../ulm019_rear.yaml
+vehicle: {}
