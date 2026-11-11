@@ -1,0 +1,85 @@
+# Template: builds the suspkin desktop installers (Windows .msi/.exe, macOS .dmg/.app, Linux .deb/.AppImage).
+# It lives inside suspkin/ because this branch may not change files outside suspkin/. To use it, copy it to
+# .github/workflows/suspkin-desktop.yml at the repository root.
+#
+# Each runner: Python 3.12 + PyInstaller freeze `python -m suspkin serve` into the sidecar
+# (desktop/sidecar/build_sidecar.py -> desktop/src-tauri/binaries/suspkin-server-<triple>), Node builds the UI,
+# Rust/Tauri 2 bundles the app with the sidecar. Artifacts are uploaded per platform.
+name: suspkin desktop installers
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["suspkin-desktop-v*"]
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+          - os: macos-latest          # Apple silicon
+          - os: macos-13              # Intel
+          - os: ubuntu-22.04
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: suspkin
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Linux system libraries for Tauri
+        if: startsWith(matrix.os, 'ubuntu')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+
+      - name: Engine tests (the sidecar must be green before it is frozen)
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[test]" pyinstaller==6.11.1
+          python -m pytest -q tests/unit/test_server.py
+
+      - name: Freeze the engine sidecar (PyInstaller)
+        run: python desktop/sidecar/build_sidecar.py
+
+      - name: Smoke-test the sidecar
+        shell: bash
+        run: |
+          BIN=$(ls desktop/src-tauri/binaries/suspkin-server-*)
+          "$BIN" serve --port 0 --token ci > sidecar.log &
+          for i in $(seq 1 30); do grep -q listening sidecar.log && break; sleep 1; done
+          cat sidecar.log
+          grep -q listening sidecar.log
+
+      - name: Build the UI
+        working-directory: suspkin/desktop/ui
+        run: |
+          npm ci
+          npm run build
+
+      - name: Build the installers (Tauri 2)
+        working-directory: suspkin/desktop/src-tauri
+        run: npx --yes @tauri-apps/cli@2.1.0 build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: suspkin-desktop-${{ matrix.os }}
+          path: |
+            suspkin/desktop/src-tauri/target/release/bundle/**/*.msi
+            suspkin/desktop/src-tauri/target/release/bundle/**/*.exe
+            suspkin/desktop/src-tauri/target/release/bundle/**/*.dmg
+            suspkin/desktop/src-tauri/target/release/bundle/**/*.deb
+            suspkin/desktop/src-tauri/target/release/bundle/**/*.AppImage
+          if-no-files-found: error

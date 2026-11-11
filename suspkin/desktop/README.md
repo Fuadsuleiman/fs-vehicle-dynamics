@@ -1,0 +1,112 @@
+# suspkin desktop (v1)
+
+A CAD-style workspace for the suspkin engine: open a car, see it in 3D, drag a wheel through bump, roll and steer
+it, read the curves and run the setup checker. Every number on screen comes from the Python engine
+(`python -m suspkin serve`); the UI does no kinematics.
+
+```
+desktop/
+  ui/                     Vite + TypeScript + Preact + three.js + uPlot (the front end)
+  src-tauri/              Tauri 2 shell: starts the engine as a sidecar and opens the window
+  sidecar/                PyInstaller entry point and build script for the engine sidecar
+  .github-workflow-template.yml   CI that builds Windows, macOS and Linux installers
+  DESIGN.md               design tokens (both themes), type, spacing, icons, link colours
+  docs/screenshots/       light, dark, drag in progress, checker (deviceScaleFactor 2)
+src/suspkin/server/       the engine server: session.py (engine calls), http.py (routes, token, events)
+```
+
+## Run in development (browser)
+
+Two terminals, from `suspkin/`:
+
+```bash
+python -m suspkin serve --port 8765 --token dev        # the engine (127.0.0.1 only)
+cd desktop/ui && npm ci && npm run dev                  # http://localhost:5173, /api is proxied to 8765
+```
+
+Or one process with the production build: `cd desktop/ui && npm run build`, then
+`python -m suspkin serve --port 8765 --ui desktop/ui/dist` and open the printed URL (the server injects its token
+into the page).
+
+The server prints one line on start, `{"event": "listening", "port": …, "token": …}`. Every `/api` call needs the
+token (`X-Suspkin-Token` header, or `?token=` for the event stream). Routes are listed in
+`src/suspkin/server/http.py`.
+
+## Using it
+
+- **Open a car**: File or the folder button. The bundled examples are ULM019 (`data/examples/ulm019/project.yaml`,
+  the team's hardpoint pair) and the generic FS car. A project file or a front / rear hardpoint YAML pair can be
+  opened by path.
+- **Model tree**: axles, corners and hardpoints; squares are inboard (chassis-side) points, circles outboard ones,
+  coloured by link family. Selecting a point shows its design position; type a new value and press Enter: the car
+  is rebuilt and re-solved. Ctrl+Z / Ctrl+Y undo and redo edits. An edit moves the left template, so both corners of
+  the axle follow (the car is symmetric).
+- **3D view**: drag a tyre vertically with the left button to move that corner in bump. The readout next to the
+  wheel shows bump, motion ratio, wheel rate (k MR², no static spring-force term), camber, toe and damper length;
+  the plot cursors follow. While dragging, values are interpolated from a 0.25 mm sweep the server precomputes in
+  the background (each row an exact engine solve); on release the exact solve at that pose replaces them. At an
+  assembly limit the wheel stops and the message names the engine status (for example `TRAVEL_LIMIT`), or the end
+  of the swept range.
+- **Motion bar**: bump (selected corner), roll (full-vehicle solve, 0.1 deg table) and steer (rack, 0.25 mm table),
+  each with live dragging and a play button.
+- **Navigation**: View > Mouse picks Creo (default), SolidWorks, CATIA, NX or Fusion. Rotation is about the point
+  under the cursor; F fits; the view cube and View ribbon ease to standard views; perspective / orthographic toggle.
+
+  | Preset | Rotate | Pan | Zoom |
+  |---|---|---|---|
+  | Creo | middle | Shift+middle | Ctrl+middle, wheel |
+  | SolidWorks | middle | Ctrl+middle | Shift+middle, wheel |
+  | CATIA | middle+left or middle+right | middle | Ctrl+middle, wheel |
+  | NX | middle | Shift+middle, middle+right | Ctrl+middle, middle+left, wheel |
+  | Fusion | Shift+middle | middle | wheel |
+
+  The CATIA "click while holding middle" zoom is approximated by Ctrl+middle.
+- **Checks**: Checks > Run checks runs `suspkin.diagnostics` with the Formula Student, club race or road limits. The
+  list is the same as `python -m suspkin check` (an end-to-end test compares them). Selecting a finding shows why it
+  matters and the remedies; "Show at …" (or a click in the bottom Checks tab) moves the car to the pose of the
+  finding and highlights the corner.
+- **Theme**: View > Light, Dark or Follow system.
+- **Status bar**: residual and scaled condition number of the last exact solve, frame, units, limits preset.
+
+## Tests
+
+```bash
+cd suspkin && python -m pytest tests/unit/test_server.py         # server API (part of the full pytest)
+cd desktop/ui && npm run build && npx playwright test             # starts the server on 8777 itself
+```
+
+The Playwright tests cover loading a car, middle-drag rotation, wheel drag (interpolated readout against the
+engine, exact on release), a limit stop, the theme switch and the checker against the CLI. They also write
+`ui/test-results/perf.json` (frame times, readout latency, table compute times) and the screenshots in
+`docs/screenshots/`.
+
+## Build installers
+
+Tauri 2 needs Rust, the platform WebView (WebView2 / WebKit / webkit2gtk-4.1) and, for the sidecar, PyInstaller:
+
+```bash
+cd suspkin
+pip install -e . pyinstaller==6.11.1
+python desktop/sidecar/build_sidecar.py                  # -> desktop/src-tauri/binaries/suspkin-server-<triple>
+cd desktop/ui && npm ci && npm run build
+cd ../src-tauri && npx @tauri-apps/cli@2.1.0 build       # installers in src-tauri/target/release/bundle/
+```
+
+`.github-workflow-template.yml` does this on Windows, macOS (arm64 and x64) and Ubuntu; copy it to
+`.github/workflows/` at the repository root to use it (it is kept inside `suspkin/` because this branch may not
+change files outside it).
+
+## Not done in v1
+
+- **No Tauri build was run.** The development container has Rust but not webkit2gtk / GTK, so `cargo build` of the
+  shell cannot link here, and no installer was produced or tested. The Tauri config, `src-tauri/src/main.rs`, the
+  sidecar build and the workflow template are written but unverified; the app was tested in Chromium against the
+  local server.
+- Hardpoint picking from STEP (the ribbon entry is disabled; v2).
+- Only the double-wishbone family (push / pullrod, rocker, damper, rack or toe link) is drawn with named links; other
+  topologies open but show points and the upright only.
+- Rims and calipers are not drawn; the tyre is a cylinder from the wheel spec or a labelled default size.
+- Loads, compliance, design, clearance and the Table / Output tabs of the mockup are not in v1. Saving an edited car
+  back to YAML is not in v1 (edits live in the session).
+- Combined bump and roll: a wheel drag while the car is rolled resets the roll to 0 first.
+- Frame times were measured with software WebGL (SwiftShader) in headless Chromium; a GPU will be faster.
