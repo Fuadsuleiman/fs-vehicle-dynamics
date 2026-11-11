@@ -4,7 +4,8 @@ import '@fontsource/source-sans-3/400.css';
 import '@fontsource/source-sans-3/600.css';
 import '@fontsource/source-sans-3/700.css';
 import './styles.css';
-import { api } from './api';
+import { api, EngineDown, waitForEngine, watchEngine } from './api';
+import { Icon } from './icons';
 import { kin } from './kin';
 import { store, useStore } from './store';
 import { OpenDialog, Ribbon, StatusBar, TitleBar } from './components/Chrome';
@@ -14,8 +15,8 @@ import { Plots } from './components/Plots';
 import { Checker, ChecksBottom } from './components/Checker';
 
 function applyTheme() {
-  const t = store.get().theme;
-  const dark = t === 'dark' || (t === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  const s = store.get();
+  const dark = s.theme === 'dark' || (s.theme === 'system' && s.systemDark);
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
 }
 
@@ -33,17 +34,45 @@ function Results() {
   </section>;
 }
 
+/** Shown when the engine stops answering: the last solved pose stays on screen; Restart brings it back. */
+function EngineBanner() {
+  const down = useStore((s) => s.engineDown);
+  const msg = useStore((s) => s.message);
+  if (!down) return null;
+  return <div class="backdrop" role="alertdialog" aria-label="Engine stopped" data-testid="engine-down">
+    <div class="dialog">
+      <div class="phead"><span style={{ display: 'flex', gap: '6px', alignItems: 'center' }}><Icon name="alert-triangle" class="sev-critical" />Engine stopped</span></div>
+      <div class="body"><div>The suspkin engine is not answering, so nothing can be solved. The view shows the last pose the engine solved.</div>
+        <div class="muted">{msg}</div></div>
+      <div class="row"><button class="btn" data-testid="restart-engine" onClick={() => kin.restart()}>Restart</button></div>
+    </div>
+  </div>;
+}
+
 function App() {
   const tab = useStore((s) => s.tab);
   useStore((s) => s.theme);
   useEffect(() => {
     applyTheme();
     const un = store.sub(applyTheme);
+    // follow-system: the OS theme goes into the store, so the document, the 3D view and the plots all re-theme
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
-    mq.addEventListener('change', applyTheme);
-    api<any>('/api/examples').then((r) => store.set({ examples: r.examples })).catch((e) => store.set({ message: `Server not reachable: ${e.message}` }));
-    api<any>('/api/model').then(async (m) => { await kin.open({ path: m.path }); }).catch(() => store.set({ openDialog: true }));
-    return () => { un(); mq.removeEventListener('change', applyTheme); };
+    const onOs = () => store.set({ systemDark: mq.matches });
+    mq.addEventListener('change', onOs);
+    (async () => {
+      try {
+        await waitForEngine();
+      } catch (e: any) {
+        store.set({ engineDown: true, message: e.message });
+        return;
+      }
+      kin.connect();
+      watchEngine((why) => { if (!store.get().engineDown) store.set({ engineDown: true, message: why }); });
+      api<any>('/api/examples').then((r) => store.set({ examples: r.examples })).catch(() => null);
+      api<any>('/api/model').then(async (m) => { await kin.open({ path: m.path }); })
+        .catch((e) => { if (!(e instanceof EngineDown)) store.set({ openDialog: true }); });
+    })();
+    return () => { un(); mq.removeEventListener('change', onOs); };
   }, []);
   return <div class="shell">
     <TitleBar />
@@ -59,6 +88,7 @@ function App() {
     {tab === 'checks' && <Checker />}
     <StatusBar />
     <OpenDialog />
+    <EngineBanner />
   </div>;
 }
 

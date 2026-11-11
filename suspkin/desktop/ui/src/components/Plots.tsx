@@ -26,6 +26,7 @@ export function Plots() {
   const rack = useStore((s) => s.rack);
   const ready = useStore((s) => s.tablesReady);
   const theme = useStore((s) => s.theme);
+  const systemDark = useStore((s) => s.systemDark);
 
   const tables = (): { t: Table | undefined; rc: Table | undefined } => {
     if (!model) return { t: undefined, rc: undefined };
@@ -92,7 +93,7 @@ export function Plots() {
     const ro = new ResizeObserver(() => plots.current.forEach((u, i) => { const hst = hosts.current[i]; if (u && hst) u.setSize({ width: Math.max(120, hst.clientWidth), height: Math.max(90, hst.clientHeight) }); }));
     hosts.current.forEach((h) => h && ro.observe(h));
     return () => ro.disconnect();
-  }, [model, active, rack, ready, theme]);
+  }, [model, active, rack, ready, theme, systemDark]);
 
   useEffect(() => {
     kin.cursorListeners.add(cursor);

@@ -4,7 +4,13 @@
 // 0.1 deg of roll; every row an exact engine solve) are linearly interpolated here, for the drawn pose and the
 // readouts. On release the exact solve at that pose replaces the interpolated values. Before a table is ready a
 // drag falls back to exact solves (one request in flight at a time).
-import { api, events, type ServerEvent } from './api';
+import { api, events, EngineDown, inTauri, onEngineDown, restartEngine, type ServerEvent } from './api';
+
+/** Drag gain in mm of bump per pixel along the screen direction of the wheel's travel: Shift fine, Ctrl coarse. */
+export const DRAG_GAIN = { normal: 0.2, fine: 0.05, coarse: 1.0 };
+export function dragGain(e: { shiftKey: boolean; ctrlKey: boolean; metaKey?: boolean }) {
+  return e.shiftKey ? DRAG_GAIN.fine : e.ctrlKey || e.metaKey ? DRAG_GAIN.coarse : DRAG_GAIN.normal;
+}
 import type { Viewport } from './viewport/scene';
 import { AXLE_OF, CORNERS, SIDE_OF, store, type Corner, type Model, type Points, type Readouts, type Vec3, type Finding } from './store';
 
@@ -33,17 +39,51 @@ class Kin {
     exactSolveMs: [] as number[], interpMs: [] as number[] };
   private inflight = false;
   private queued: (() => Promise<void>) | null = null;
-  private dragState: { corner: Corner; x0: number; y0: number; b0: number; dir: { x: number; y: number } } | null = null;
+  private dragState: { corner: Corner; x: number; y: number; target: number; u: { x: number; y: number } } | null = null;
+  /** Last pose of each corner that the engine solved (what is drawn): a failed solve reverts to it. */
+  private good: Record<Corner, { bump: number; rack: number }> = { FL: { bump: 0, rack: 0 }, FR: { bump: 0, rack: 0 }, RL: { bump: 0, rack: 0 }, RR: { bump: 0, rack: 0 } };
+  private goodRoll = 0;
+  private tasks = new Map<string, number>();
   private playTimer: number | null = null;
   private gen = 0;
   /** Points of each corner as last drawn (body frame, mirrored for the right side). */
   points: Partial<Record<Corner, Points>> = {};
 
-  constructor() {
+  /** Start listening to the engine (after its address is known). */
+  connect() {
+    // progress per task: a 'done' event clears only its own task
     events((e: ServerEvent) => {
-      if (e.type === 'progress') store.set({ progress: { task: e.task, fraction: e.fraction ?? 0 } });
-      else store.set({ progress: null });
+      if (e.type === 'progress') this.tasks.set(e.task, e.fraction ?? 0);
+      else this.tasks.delete(e.task);
+      const first = this.tasks.entries().next();
+      store.set({ progress: first.done ? null : { task: first.value[0], fraction: first.value[1] } });
     });
+    onEngineDown(() => {
+      this.tasks.clear();
+      this.stopPlay();
+      store.set({ engineDown: true, progress: null, dragging: false, checking: false,
+        message: 'Engine stopped. The last solved pose is shown; restart the engine to continue.' });
+    });
+  }
+
+  /** Restart (Tauri) or reconnect to the engine, then reopen the car: the new engine has no session. */
+  async restart() {
+    store.set({ message: 'Restarting the engine…' });
+    try {
+      await restartEngine();
+    } catch {
+      store.set({ engineDown: true, message: inTauri() ? 'The engine did not start again. Close and reopen suspkin.'
+        : 'The engine is not running. Start it again (python -m suspkin serve) and press Restart.' });
+      return;
+    }
+    events();
+    const m = store.get().model;
+    store.set({ engineDown: false });
+    if (m?.path) {
+      await this.open({ path: m.path }).catch((e) => store.set({ message: e.message }));
+      if (m.edited) store.set({ message: 'Engine restarted. The car was reopened from its files; unsaved point moves were lost.' });
+      else store.set({ message: 'Engine restarted and the car reopened.' });
+    } else store.set({ openDialog: true, message: 'Engine restarted.' });
   }
 
   attach(vp: Viewport) {
@@ -73,6 +113,9 @@ class Kin {
   private reset(model: Model) {
     this.tables.clear(); this.pending.clear(); this.rollTables.clear(); this.rollPending.clear();
     this.gen = model.generation;
+    for (const c of CORNERS) this.good[c] = { bump: 0, rack: 0 };
+    this.goodRoll = 0;
+    store.set({ engineDown: false });
     store.set({ model, bump: { FL: 0, FR: 0, RL: 0, RR: 0 }, rack: 0, roll: 0, readouts: {}, readoutSource: {}, limit: null,
       report: null, findingIndex: -1, selection: null, highlight: [], tablesReady: {} });
     if (this.vp) { this.vp.setModel(model); this.vp.setTransform(null); this.vp.view('iso', false); }
@@ -82,9 +125,10 @@ class Kin {
   async precompute() {
     const s = store.get();
     // one at a time, the active axle first: parallel requests only share the engine's interpreter lock
-    const order: Corner[] = AXLE_OF[s.active] === 'front' ? ['FL', 'FR', 'RL'] : ['RL', 'FL', 'FR'];
-    for (const c of order) await this.bumpTable(c, s.rack).catch(() => null);
+    const first = AXLE_OF[s.active];
+    await this.bumpTable(first === 'front' ? 'FL' : 'RL', s.rack).catch(() => null);
     if (this.hasRack('FL')) await this.rackTable('front', 0).catch(() => null);
+    for (const c of ['FR', first === 'front' ? 'RL' : 'FL'] as Corner[]) await this.bumpTable(c, s.rack).catch(() => null);
     await this.rollTable(s.rack).catch(() => null);
     this.emitCursor();
   }
@@ -190,6 +234,8 @@ class Kin {
     const m = this.mirror(c, pts);
     this.points[c] = m;
     this.vp?.setCornerPoints(c, m);
+    const st = store.get();
+    this.vp?.setGhost(c, Math.abs(st.bump[c]) > 0.05 || (this.hasRack(c) && st.rack !== 0));
     if (readouts) store.set((s) => ({ readouts: { ...s.readouts, [c]: readouts }, readoutSource: { ...s.readoutSource, [c]: source } }));
     this.updateRC();
   }
@@ -215,19 +261,44 @@ class Kin {
   emitCursor() { this.cursorListeners.forEach((l) => l()); }
 
   // ------------------------------------------------------------------ exact solves
-  async exact(c: Corner): Promise<void> {
+  /** Exact solve of a corner at the store's bump and rack. On success it is drawn and becomes the corner's last
+   *  good pose; on a failed solve (or a stopped engine) the store goes back to the last good pose, so the drawn
+   *  geometry, the readouts and the pose label always belong together. Never throws. */
+  async exact(c: Corner): Promise<boolean> {
     const s = store.get();
+    const bump = s.bump[c], rack = s.rack;
     const t0 = performance.now();
-    const r = await api<any>('/api/solve', { corner: c, bump: s.bump[c], rack: s.rack });
+    let r: any;
+    try {
+      r = await api<any>('/api/solve', { corner: c, bump, rack });
+    } catch (e: any) {
+      this.revert(c, e instanceof EngineDown ? null : e.message);
+      return false;
+    }
     this.timings.exactSolveMs.push(performance.now() - t0);
-    if (r.generation !== this.gen) return;
+    if (r.generation !== this.gen) return false;
     if (r.ok) {
+      this.good[c] = { bump, rack };
       this.draw(c, r.points, r.readouts, 'exact');
       store.set({ lastSolve: { residual: r.readouts.residual_inf_mm, cond: r.readouts.cond_scaled, iterations: r.readouts.iterations, corner: c } });
     } else {
-      store.set({ limit: r.message || `${r.status}` });
+      this.revert(c, r.message || `${r.status}`);
     }
     this.emitCursor();
+    return !!r.ok;
+  }
+
+  /** Back to the last pose the engine solved for this corner (store values only; that pose is what is drawn). */
+  private revert(c: Corner, message: string | null) {
+    const g = this.good[c];
+    store.set((st) => ({ bump: { ...st.bump, [c]: g.bump }, ...(this.hasRack(c) ? { rack: g.rack } : {}),
+      readoutSource: { ...st.readoutSource, [c]: 'exact' }, ...(message ? { limit: message } : {}) }));
+    this.emitCursor();
+  }
+
+  /** Run a promise, turning an error into the status message (a stopped engine has its own banner). */
+  safe(p: Promise<unknown>) {
+    p.catch((e: any) => { if (!(e instanceof EngineDown)) store.set({ message: e.message, error: e.message }); });
   }
 
   async exactAll() {
@@ -237,7 +308,7 @@ class Kin {
 
   /** Throttled exact solve while a table is not ready (fallback fast path). */
   private exactLive(c: Corner) {
-    const job = async () => { await this.exact(c); store.set((s) => ({ readoutSource: { ...s.readoutSource, [c]: 'exact' } })); };
+    const job = async () => { await this.exact(c); };
     if (this.inflight) { this.queued = job; return; }
     this.inflight = true;
     job().finally(async () => {
@@ -265,14 +336,13 @@ class Kin {
     if (live && t) {
       const t0 = performance.now();
       const r = this.interp(t, b);
-      if (r) this.draw(c, r.points, r.readouts, 'interpolated');
+      if (r) { this.draw(c, r.points, r.readouts, 'interpolated'); this.good[c] = { bump: b, rack: store.get().rack }; }
       this.timings.readoutLatency.push(performance.now() - t0);
     } else if (live) {
-      store.set((st) => ({ readoutSource: { ...st.readoutSource, [c]: 'precomputing' } }));
-      this.exactLive(c);
+      this.exactLive(c);                       // no table yet: exact solves, one in flight
       this.bumpTable(c).catch(() => null);
     } else {
-      void this.exact(c);
+      this.safe(this.exact(c));
     }
     this.emitCursor();
     return b;
@@ -299,18 +369,24 @@ class Kin {
     const vp = this.vp!;
     const wc = vp.wheelCentre(c);
     if (!wc) return;
-    const dir = vp.screenZ(wc);
-    this.dragState = { corner: c, x0: e.clientX, y0: e.clientY, b0: store.get().bump[c], dir };
+    // screen direction of +z (bump) at the wheel centre; the gain is fixed in mm per pixel along it
+    const d = vp.screenZ(wc);
+    const L = Math.hypot(d.x, d.y);
+    const u = L > 1e-9 ? { x: d.x / L, y: d.y / L } : { x: 0, y: -1 };
+    this.dragState = { corner: c, x: e.clientX, y: e.clientY, target: store.get().bump[c], u };
     store.set({ dragging: true, motion: 'bump' });
     vp.highlight(c, ['wheel']);
     vp.perf.frameTimes = []; vp.perf.record = true;
     const el = vp.renderer.domElement;
     const move = (ev: PointerEvent) => {
-      const d = this.dragState!;
-      const dx = ev.clientX - d.x0, dy = ev.clientY - d.y0;
-      const L2 = d.dir.x * d.dir.x + d.dir.y * d.dir.y;
-      const mm = L2 > 1e-9 ? (dx * d.dir.x + dy * d.dir.y) / L2 : -dy;
-      this.setBump(c, Math.round((d.b0 + mm) * 100) / 100, true);
+      const d = this.dragState;
+      if (!d) return;
+      const px = (ev.clientX - d.x) * d.u.x + (ev.clientY - d.y) * d.u.y;
+      d.x = ev.clientX; d.y = ev.clientY;
+      d.target += px * dragGain(ev);                        // Shift fine, Ctrl coarse
+      const R = this.range();
+      d.target = Math.max(-R - 5, Math.min(R + 5, d.target));
+      this.setBump(c, Math.round(d.target * 100) / 100, true);
     };
     const up = () => {
       el.removeEventListener('pointermove', move);
@@ -319,7 +395,7 @@ class Kin {
       vp.perf.record = false;
       this.dragState = null;
       store.set({ dragging: false });
-      void this.exact(c);                    // release: the exact solve replaces the interpolated values
+      this.safe(this.exact(c));              // release: the exact solve replaces the interpolated values
     };
     el.addEventListener('pointermove', move);
     el.addEventListener('pointerup', up);
@@ -343,35 +419,68 @@ class Kin {
     const s = store.get();
     if (!this.hasRack('FL')) return 0;
     let limit: string | null = null;
+    const R = this.rackRange();
+    if (r < -R) { r = -R; limit = `Stopped at rack ${r.toFixed(2)} mm: end of the rack travel (${-R} to ${R} mm).`; }
+    if (r > R) { r = R; limit = `Stopped at rack +${r.toFixed(2)} mm: end of the rack travel (${-R} to ${R} mm).`; }
     const L = this.rackLimits();
     if (L) {
       if (r < L.lo) { r = L.lo; limit = L.loMsg; }
       if (r > L.hi) { r = L.hi; limit = L.hiMsg; }
     }
-    store.set({ rack: r, limit });
     if (s.roll !== 0) {           // in roll: the vehicle solve takes the rack
-      if (!live) void this.exactRoll();
+      store.set({ rack: r, limit });
+      if (!live) this.safe(this.exactRoll());
       else this.throttle(() => this.exactRoll());
       return r;
     }
-    for (const c of ['FL', 'FR'] as Corner[]) {
-      const t = this.peek('rack', 'front', r6(store.get().bump[c]));
-      const res = live && t ? this.interp(t, this.templateRack(c, r)) : null;
-      if (res) this.draw(c, res.points, res.readouts, 'interpolated');
-      else if (live) { this.exactLive(c); this.rackTable('front', r6(store.get().bump[c])).catch(() => null); }
+    const tables = (['FL', 'FR'] as Corner[]).map((c) => this.peek('rack', 'front', r6(store.get().bump[c])));
+    if (live && tables[0] && tables[1]) {
+      store.set({ rack: r, limit });
+      (['FL', 'FR'] as Corner[]).forEach((c, i) => {
+        const res = this.interp(tables[i]!, this.templateRack(c, r));
+        if (res) { this.draw(c, res.points, res.readouts, 'interpolated'); this.good[c] = { bump: store.get().bump[c], rack: r }; }
+      });
+    } else {
+      // no table yet (or the release): both front corners exactly, committed only if both solve
+      store.set({ limit });
+      const job = () => this.rackExact(r, limit);
+      if (live) this.throttle(job); else this.safe(job());
+      for (const c of ['FL', 'FR'] as Corner[]) this.rackTable('front', r6(store.get().bump[c])).catch(() => null);
     }
-    if (!live) {
-      void this.exact('FL').then(() => this.exact('FR'));
-      for (const c of ['FL', 'FR'] as Corner[]) this.bumpTable(c, r).catch(() => null);  // the drag fast path at this rack
-    }
+    if (!live) for (const c of ['FL', 'FR'] as Corner[]) this.bumpTable(c, r).catch(() => null);  // the drag fast path at this rack
     this.emitCursor();
     return r;
+  }
+
+  /** Exact solves of both front corners at rack r; the rack is committed only when both assemble, else it goes
+   *  back to the last good rack with the engine's message (which names the axis). */
+  private async rackExact(r: number, limit: string | null) {
+    const s = store.get();
+    const res = await Promise.all((['FL', 'FR'] as Corner[]).map((c) =>
+      api<any>('/api/solve', { corner: c, bump: s.bump[c], rack: r }).catch((e) => ({ ok: false, error: e }))));
+    if (res.some((x) => x.error instanceof EngineDown)) return;
+    if (res.some((x) => x.generation !== undefined && x.generation !== this.gen)) return;
+    const bad = res.find((x) => !x.ok);
+    if (bad) {
+      const back = this.good.FL.rack;
+      store.set({ rack: back, limit: bad.message || bad.error?.message || bad.status });
+      this.emitCursor();
+      return;
+    }
+    store.set({ rack: r, limit });
+    (['FL', 'FR'] as Corner[]).forEach((c, i) => {
+      this.good[c] = { bump: s.bump[c], rack: r };
+      this.draw(c, res[i].points, res[i].readouts, 'exact');
+    });
+    const a = res[store.get().active === 'FR' ? 1 : 0].readouts;
+    store.set({ lastSolve: { residual: a.residual_inf_mm, cond: a.cond_scaled, iterations: a.iterations, corner: store.get().active } });
+    this.emitCursor();
   }
 
   private throttle(fn: () => Promise<void>) {
     if (this.inflight) { this.queued = fn; return; }
     this.inflight = true;
-    fn().finally(async () => {
+    fn().catch(() => null).finally(async () => {
       while (this.queued) { const q = this.queued; this.queued = null; await q().catch(() => null); }
       this.inflight = false;
     });
@@ -403,7 +512,8 @@ class Kin {
     store.set({ roll: 0 });
     this.vp?.setTransform(null);
     for (const c of CORNERS) store.set((s) => ({ bump: { ...s.bump, [c]: 0 } }));
-    void this.exactAll();
+    this.goodRoll = 0;
+    this.safe(this.exactAll());
   }
 
   setRoll(phi: number, live: boolean): number {
@@ -417,9 +527,9 @@ class Kin {
     } else phi = Math.max(-R, Math.min(R, phi));
     store.set({ roll: phi, limit });
     if (phi === 0 && !live) { this.leaveRoll(); return 0; }
-    if (live && t) this.drawRoll(this.interpRoll(t, phi), 'interpolated');
+    if (live && t) { this.drawRoll(this.interpRoll(t, phi), 'interpolated'); this.goodRoll = phi; }
     else if (live) { this.throttle(() => this.exactRoll()); this.rollTable().catch(() => null); }
-    else void this.exactRoll();
+    else this.safe(this.exactRoll());
     return phi;
   }
 
@@ -461,6 +571,7 @@ class Kin {
       }
     }
     this.vp?.setTransform(p.transform);
+    for (const c of CORNERS) this.vp?.setGhost(c, p.roll !== 0);
     for (const ax of ['front', 'rear'] as const) {
       const a = p.axles[ax];
       const wc = this.points[ax === 'front' ? 'FL' : 'RL']?.WC;
@@ -471,11 +582,25 @@ class Kin {
     this.emitCursor();
   }
 
+  /** Exact vehicle pose at the store's roll and rack; a pose that does not assemble is not drawn and the roll
+   *  goes back to the last good one, with the engine's message (it names the roll). */
   async exactRoll() {
     const s = store.get();
-    const p = await api<RollPose & { generation: number }>('/api/vehicle', { roll: s.roll, rack: s.rack });
+    const roll = s.roll, rack = s.rack;
+    let p: RollPose & { generation: number; message?: string };
+    try {
+      p = await api<RollPose & { generation: number; message?: string }>('/api/vehicle', { roll, rack });
+    } catch (e: any) {
+      store.set({ roll: this.goodRoll, ...(e instanceof EngineDown ? {} : { limit: e.message }) });
+      return;
+    }
     if (p.generation !== this.gen) return;
-    if (!p.ok) store.set({ limit: `Roll ${s.roll.toFixed(2)} deg: ${p.status}. ${p.placards.join('; ')}` });
+    if (!p.ok) {
+      store.set({ roll: this.goodRoll, limit: p.message || `Cannot reach roll ${roll.toFixed(2)} deg: ${p.status}.` });
+      this.emitCursor();
+      return;
+    }
+    this.goodRoll = roll;
     this.drawRoll(p, 'exact');
     const c = p.corners[store.get().active];
     if (c?.readouts) store.set({ lastSolve: { residual: c.readouts.residual_inf_mm, cond: c.readouts.cond_scaled, iterations: null, corner: store.get().active } });
@@ -503,17 +628,22 @@ class Kin {
   }
 
   stop() {
-    if (this.playTimer !== null) cancelAnimationFrame(this.playTimer);
-    this.playTimer = null;
-    store.set({ playing: false });
+    this.stopPlay();
     const s = store.get();
-    if (s.motion === 'bump') void this.exact(s.active);
-    else if (s.motion === 'roll') void this.exactRoll();
+    if (s.motion === 'bump') this.safe(this.exact(s.active));
+    else if (s.motion === 'roll') this.safe(this.exactRoll());
     else this.setRack(s.rack, false);
   }
 
+  stopPlay() {
+    if (this.playTimer !== null) cancelAnimationFrame(this.playTimer);
+    this.playTimer = null;
+    store.set({ playing: false });
+  }
+
   // ------------------------------------------------------------------ edits
-  async edit(axle: 'front' | 'rear', key: string, after: Vec3 | null, record = true) {
+  /** Move a hardpoint (or undo a move); true when the engine accepted it. */
+  async edit(axle: 'front' | 'rear', key: string, after: Vec3 | null, record = true): Promise<boolean> {
     const m = this.model();
     const before = (m.axles[axle].edits[key] as Vec3 | undefined) ?? null;
     try {
@@ -528,23 +658,29 @@ class Kin {
       if (keep.roll !== 0) await this.exactRoll(); else await this.exactAll();
       store.set({ message: `Moved ${key} on the ${axle} axle and re-solved` });
       this.precompute();
+      return true;
     } catch (e: any) {
-      store.set({ error: e.message, message: e.message });
+      if (!(e instanceof EngineDown)) store.set({ error: e.message, message: e.message });
+      return false;
     }
   }
 
   async undo() {
     const s = store.get(); const e = s.undo[s.undo.length - 1];
     if (!e) return;
-    store.set({ undo: s.undo.slice(0, -1), redo: [...s.redo, e] });
-    await this.edit(e.axle, e.key, e.before, false);
+    if (await this.edit(e.axle, e.key, e.before, false)) {
+      const t = store.get();
+      store.set({ undo: t.undo.slice(0, -1), redo: [...t.redo, e] });
+    }
   }
 
   async redo() {
     const s = store.get(); const e = s.redo[s.redo.length - 1];
     if (!e) return;
-    store.set({ redo: s.redo.slice(0, -1), undo: [...s.undo, e] });
-    await this.edit(e.axle, e.key, e.after, false);
+    if (await this.edit(e.axle, e.key, e.after, false)) {
+      const t = store.get();
+      store.set({ redo: t.redo.slice(0, -1), undo: [...t.undo, e] });
+    }
   }
 
   // ------------------------------------------------------------------ checker
@@ -556,7 +692,7 @@ class Kin {
       store.set({ report, checking: false, findingIndex: -1,
         message: `Checks finished, ${report.counts.critical} errors, ${report.counts.warning} warnings` });
     } catch (e: any) {
-      store.set({ checking: false, message: e.message, error: e.message });
+      store.set({ checking: false, ...(e instanceof EngineDown ? {} : { message: e.message, error: e.message }) });
     }
   }
 

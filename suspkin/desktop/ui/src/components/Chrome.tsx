@@ -39,7 +39,7 @@ export function Ribbon() {
   const s = useStore((x) => x);
   const has = !!s.model;
   const counts = s.report?.counts;
-  const passed = s.report ? s.report.evaluated.length - new Set(s.report.findings.filter((f) => f.severity !== 'info').map((f) => f.id)).size : null;
+  const passed = s.report ? s.report.passed : null;     // from the engine: evaluated minus errors minus warnings
   const setTheme = (t: State['theme']) => { store.set({ theme: t }); persist('theme', t); };
   return <>
     <div class="tabs" role="tablist" aria-label="Ribbon">
@@ -80,7 +80,7 @@ export function Ribbon() {
         <Group cap="Show">
           <RB icon="circle-x" label={counts ? `${counts.critical} errors` : 'Errors'} cls="sev-critical" pressed={s.sevFilter.critical} onClick={() => store.set({ sevFilter: { ...s.sevFilter, critical: !s.sevFilter.critical } })} />
           <RB icon="alert-triangle" label={counts ? `${counts.warning} warnings` : 'Warnings'} cls="sev-warning" pressed={s.sevFilter.warning} onClick={() => store.set({ sevFilter: { ...s.sevFilter, warning: !s.sevFilter.warning } })} />
-          <RB icon="circle-check" label={passed !== null ? `${passed} passed` : 'Passed'} cls="sev-ok" disabled />
+          <RB icon="circle-check" label={passed !== null ? `${passed} passed` : 'Passed'} cls="sev-ok" disabled testid="passed" />
         </Group>
       </>}
       {s.tab === 'view' && <>
@@ -114,7 +114,7 @@ export function StatusBar() {
   const model = useStore((s) => s.model) as any;
   const res = last?.residual;
   return <div class="statusbar" data-testid="statusbar">
-    <span class="msg">{prog ? `${prog.task}…` : msg}{prog && <progress max="1" value={String(prog.fraction)} />}</span>
+    <span class="msg">{prog ? `${prog.task} (${Math.round(prog.fraction * 100)} %)` : msg}{prog && <progress max="1" value={String(prog.fraction)} />}</span>
     <span class="it num" data-testid="residual" title={last ? `Last exact solve: ${last.corner}` : ''}>Residual {res === null || res === undefined ? '-' : res === 0 ? '0' : res.toExponential(1)} mm</span>
     <span class="it num" data-testid="cond">Condition {fmt(last?.cond ?? null, 1)}</span>
     <span class="it">ISO 8855</span>

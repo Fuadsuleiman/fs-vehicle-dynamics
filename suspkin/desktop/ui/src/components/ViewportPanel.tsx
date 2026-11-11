@@ -69,7 +69,13 @@ export function ViewportPanel() {
         if (wc && s.model) {
           const p = vp.toScreen(wc);
           const w = host.current!.clientWidth, h = host.current!.clientHeight;
-          const x = Math.min(w - 200, Math.max(4, p.x + 30)), y = Math.min(h - 150, Math.max(4, p.y - 70));
+          // beside the tyre, not over it: offset by the tyre's projected radius, on the side with room
+          const r = s.model.axles[s.active === 'FL' || s.active === 'FR' ? 'front' : 'rear'].wheel.radius_mm;
+          const top = vp.toScreen(wc.clone().setZ(wc.z + r));
+          const rpx = Math.hypot(top.x - p.x, top.y - p.y);
+          const right = p.x + rpx + 16, left = p.x - rpx - 16 - 200;
+          const x = Math.max(4, Math.min(w - 200, right + 200 <= w ? right : left >= 4 ? left : p.x + 30));
+          const y = Math.min(h - 150, Math.max(4, p.y - 70));
           ro.current.style.transform = `translate(${x}px, ${y}px)`;
           ro.current.style.visibility = 'visible';
         } else ro.current.style.visibility = 'hidden';
@@ -96,7 +102,8 @@ export function ViewportPanel() {
 
   useEffect(() => { if (viewApi.vp) viewApi.vp.nav = nav; }, [nav]);
   useEffect(() => { viewApi.vp?.setOrtho(ortho); }, [ortho]);
-  useEffect(() => { requestAnimationFrame(() => viewApi.vp?.applyTheme()); }, [theme]);
+  const systemDark = useStore((s) => s.systemDark);
+  useEffect(() => { requestAnimationFrame(() => viewApi.vp?.applyTheme()); }, [theme, systemDark]);
   useEffect(() => {
     const vp = viewApi.vp;
     if (!vp) return;

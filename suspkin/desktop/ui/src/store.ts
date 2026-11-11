@@ -25,7 +25,7 @@ export type Finding = { id: string; severity: 'critical' | 'warning' | 'info'; t
   data: Record<string, any>; pose: { bump: number; rack: number; roll: number }; area: string; measured_text: string };
 export type Report = { subject: string; worst: string; counts: { critical: number; warning: number; info: number };
   findings: Finding[]; evaluated: string[]; skipped: Record<string, string>; meta: any; preset: string;
-  preset_label: string; areas_passed: string[] };
+  preset_label: string; areas_passed: string[]; passed: number };
 export type Selection = { type: 'point'; corner: Corner; key: string } | { type: 'corner'; corner: Corner } | null;
 export type Edit = { axle: 'front' | 'rear'; key: string; before: Vec3 | null; after: Vec3 | null };
 
@@ -63,6 +63,8 @@ export type State = {
   error: string | null;
   highlight: string[];
   tablesReady: Record<string, boolean>;
+  engineDown: boolean;
+  systemDark: boolean;
 };
 
 function load<T>(k: string, d: T): T {
@@ -77,7 +79,8 @@ export const initial: State = {
   readouts: {}, readoutSource: {}, dragging: false, playing: false, limit: null, message: 'Ready', progress: null,
   lastSolve: null, preset: load('preset', 'fs'), report: null, checking: false, findingIndex: -1, areaFilter: null,
   sevFilter: { critical: true, warning: true }, undo: [], redo: [], openDialog: false, error: null, highlight: [],
-  tablesReady: {},
+  tablesReady: {}, engineDown: false,
+  systemDark: typeof matchMedia !== 'undefined' && matchMedia('(prefers-color-scheme: dark)').matches,
 };
 
 type Listener = () => void;

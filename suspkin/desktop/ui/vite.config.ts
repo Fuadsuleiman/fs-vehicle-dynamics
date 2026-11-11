@@ -7,6 +7,7 @@ const target = process.env.SUSPKIN_SERVER ?? 'http://127.0.0.1:8765';
 export default defineConfig({
   plugins: [preact()],
   base: './',
-  server: { port: 5173, strictPort: true, proxy: { '/api': { target, changeOrigin: false } } },
+  // changeOrigin: the server checks the Host header, so the proxy sends the server's own host
+  server: { port: 5173, strictPort: true, proxy: { '/api': { target, changeOrigin: true } } },
   build: { target: 'es2022', chunkSizeWarningLimit: 1500 },
 });

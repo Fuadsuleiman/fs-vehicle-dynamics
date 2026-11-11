@@ -23,7 +23,7 @@ function cssColor(name: string): THREE.Color {
 type LinkVis = { mesh: THREE.Mesh; a: string; b: string; family: string };
 type CornerVis = {
   group: THREE.Group; links: LinkVis[]; points: Map<string, THREE.Mesh>; upright: THREE.Mesh; tyre: THREE.Group;
-  cp: THREE.Mesh; pts: Points;
+  cp: THREE.Mesh; pts: Points; ghost: THREE.LineSegments;
 };
 
 export type PickHit = { kind: 'wheel' | 'point' | 'link'; corner: Corner; key?: string; point: THREE.Vector3 };
@@ -55,6 +55,7 @@ export class Viewport {
   private anim: { t0: number; dur: number; from: any; to: any } | null = null;
   private drag: { action: NavAction; x: number; y: number; pivot: THREE.Vector3 } | null = null;
   private mats = new Map<string, THREE.MeshStandardMaterial>();
+  private ghostMats = new Set<THREE.LineBasicMaterial>();
   private hiMat: THREE.MeshStandardMaterial;
   private highlighted = new Set<THREE.Mesh>();
   private ray = new THREE.Raycaster();
@@ -140,6 +141,7 @@ export class Viewport {
 
   applyTheme() {
     for (const m of this.mats.values()) m.color.copy(cssColor(m.userData.var));
+    for (const m of this.ghostMats) m.color.copy(cssColor(m.userData.var));
     this.hiMat.color.copy(cssColor('--accent'));
     this.hiMat.emissive.copy(cssColor('--accent')).multiplyScalar(0.35);
     this.buildGround();
@@ -220,10 +222,22 @@ export class Viewport {
     cp.userData = { kind: 'wheel', corner };
     group.add(cp);
     this.car.add(group);
-    const vis: CornerVis = { group, links, points, upright, tyre, cp, pts: {} };
     const pts: Points = {};
     const mirror = SIDE_OF[corner] === 'right';
     for (const [k, p] of Object.entries(ax.points)) pts[k] = [p.xyz[0] + ax.offset[0], (mirror ? -1 : 1) * p.xyz[1], p.xyz[2] + ax.offset[2]];
+    // faint lines of the design pose, shown while the corner is away from it
+    const seg: number[] = [];
+    for (const l of ax.links) { const a = pts[l.a], b = pts[l.b]; if (a && b) seg.push(...a, ...b); }
+    const ghostGeom = new THREE.BufferGeometry();
+    ghostGeom.setAttribute('position', new THREE.Float32BufferAttribute(seg, 3));
+    const gm = new THREE.LineBasicMaterial({ transparent: true, opacity: 0.85, depthWrite: false, depthTest: false });
+    gm.userData.var = '--accent';
+    gm.color.copy(cssColor('--accent'));
+    this.ghostMats.add(gm);
+    const ghost = new THREE.LineSegments(ghostGeom, gm);
+    ghost.visible = false;
+    group.add(ghost);
+    const vis: CornerVis = { group, links, points, upright, tyre, cp, pts: {}, ghost };
     this.applyPoints(vis, pts);
     return vis;
   }
@@ -296,6 +310,12 @@ export class Viewport {
     const cp = pts.CP;
     v.cp.visible = !!cp;
     if (cp) v.cp.position.set(cp[0], cp[1], cp[2] + 0.6);
+  }
+
+  /** Show the faint design-pose lines of a corner. */
+  setGhost(corner: Corner, on: boolean) {
+    const v = this.corners[corner];
+    if (v && v.ghost.visible !== on) { v.ghost.visible = on; this.request(); }
   }
 
   /** Body -> world transform (row-major 4x4 from the server; the ground stays at z = 0); null = identity. */
@@ -494,24 +514,51 @@ export class Viewport {
     this.changed();
   }
 
-  private bounds(): THREE.Sphere {
+
+  private poseFor(dir: THREE.Vector3, up: THREE.Vector3, box?: THREE.Box3) {
+    // fit the bounding box itself (not its sphere): project its corners onto the view axes and choose the distance
+    // at which every corner is inside the frustum with a 4 % margin
+    const b = box ?? this.box();
+    const c = b.getCenter(new THREE.Vector3());
+    const tanH = Math.tan(THREE.MathUtils.degToRad(this.persp.fov / 2));
+    const aspect = Math.max(0.3, this.host.clientWidth / Math.max(1, this.host.clientHeight));
+    const back = dir.clone().normalize();
+    const m = new THREE.Matrix4().lookAt(back, new THREE.Vector3(), up);
+    const q = new THREE.Quaternion().setFromRotationMatrix(m);
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(q), upv = new THREE.Vector3(0, 1, 0).applyQuaternion(q);
+    let dist = 1, hx = 1, hy = 1;
+    for (let i = 0; i < 8; i++) {
+      const p = new THREE.Vector3(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z).sub(c);
+      const x = Math.abs(p.dot(right)), y = Math.abs(p.dot(upv)), z = p.dot(back);
+      dist = Math.max(dist, z + x / (tanH * aspect), z + y / tanH);
+      hx = Math.max(hx, x); hy = Math.max(hy, y);
+    }
+    dist *= 1.04;
+    const pos = c.clone().addScaledVector(back, dist);
+    const fh = 2 * Math.max(hy, hx / aspect) * 1.04;
+    return { pos, q, target: c, fh: this.camera === this.orthoCam ? fh : 2 * dist * tanH, zoom: 1 };
+  }
+
+  private box(): THREE.Box3 {
     const box = new THREE.Box3();
     this.car.updateMatrixWorld(true);
     for (const v of Object.values(this.corners)) box.expandByObject(v!.group);
     if (box.isEmpty()) box.set(new THREE.Vector3(-2000, -800, 0), new THREE.Vector3(500, 800, 600));
-    return box.getBoundingSphere(new THREE.Sphere());
+    return box;
   }
 
-  private poseFor(dir: THREE.Vector3, up: THREE.Vector3) {
-    const s = this.bounds();
-    const tanH = Math.tan(THREE.MathUtils.degToRad(this.persp.fov / 2));
-    const aspect = Math.max(0.3, this.host.clientWidth / Math.max(1, this.host.clientHeight));
-    const r = s.radius * 0.82;
-    const dist = r / Math.min(tanH, tanH * aspect);
-    const pos = s.center.clone().addScaledVector(dir.clone().normalize(), dist);
-    const m = new THREE.Matrix4().lookAt(pos, s.center, up);
-    const q = new THREE.Quaternion().setFromRotationMatrix(m);
-    return { pos, q, target: s.center.clone(), fh: 2 * dist * tanH, zoom: 1 };
+  /** Ease to a view of one corner (the wheel and its links fill the view). */
+  viewCorner(corner: Corner, name: ViewName, animate = true) {
+    const v = this.corners[corner];
+    if (!v) return;
+    this.car.updateMatrixWorld(true);
+    const box = new THREE.Box3().expandByObject(v.group);
+    box.expandByScalar(0.08 * box.getSize(new THREE.Vector3()).length());   // room for the overlays
+    const to = this.poseFor(new THREE.Vector3(...VIEWS[name].dir), new THREE.Vector3(...VIEWS[name].up), box);
+    const from = { pos: this.camera.position.clone(), q: this.camera.quaternion.clone(), target: this.target.clone(),
+      fh: this.frustumH, zoom: this.orthoCam.zoom };
+    this.anim = { t0: animate ? performance.now() : 0, dur: animate ? 380 : 0, from, to };
+    if (!animate) this.stepAnim(1); else this.request();
   }
 
   /** Ease the camera to a standard view (Fit keeps the current direction). */
