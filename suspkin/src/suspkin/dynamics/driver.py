@@ -76,7 +76,10 @@ class PathDriver:
             s = s % tr.length
         return float(np.interp(s, tr.s, self.profile))
 
+    _dt = 1e-3
+
     def __call__(self, st: State, ev: dict[str, Any] | None, dt: float) -> Inputs:
+        self._dt = dt
         p, tr, o = self.p, self.track, self.o
         R = st.R
         # reference point: the rear axle centre (pure pursuit geometry)
@@ -130,11 +133,11 @@ class PathDriver:
             thr = 1.0 if lim <= 0 else min(F / lim, 1.0)
             if V < 1.0:
                 thr = max(thr, self.o.launch_throttle if a_cmd > 0.5 else thr)
-            drive = p.powertrain.torques(thr, om, fz, slip, 1e-3)
+            drive = p.powertrain.torques(thr, om, fz, slip, self._dt)
             self.last_pedals = (thr, 0.0)
             return Inputs(0.0, drive, np.zeros(4))
         pedal = min(-F * self.R / max(p.brakes.max_total, 1.0), 1.0)
-        p.powertrain.torques(0.0, om, fz, slip, 1e-3)
+        p.powertrain.torques(0.0, om, fz, slip, self._dt)
         self.last_pedals = (0.0, pedal)
         return Inputs(0.0, np.zeros(4), p.brakes.torques(pedal))
 
@@ -158,6 +161,7 @@ class OpenLoop:
         self._pd.o = DriverOptions()
 
     def __call__(self, st: State, ev: dict[str, Any] | None, dt: float) -> Inputs:
+        self._pd._dt = dt
         r = float(self.rack(st.t))
         if self.v_target is None:
             inp = Inputs()

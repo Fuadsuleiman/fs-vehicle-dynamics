@@ -65,7 +65,7 @@ def save_run(run: Run, store: str | Path, setup: Any = None, run_id: str | None 
     if setup is not None:
         doc["setup"] = {"name": setup.name, "values": setup.values, "sources": setup.sources,
                         "assumed": setup.assumed, "front_file": str(setup.front_file), "rear_file": str(setup.rear_file),
-                        "raw": setup.raw}
+                        "raw": setup.raw, "base_dir": str(setup.base_dir)}
     (d / "run.json").write_text(json.dumps(_jsonable(doc), indent=1))
     arrays = {f"ch__{k}": v for k, v in run.channels.items()}
     arrays.update({f"fr__{k}": v for k, v in run.frames.items()})

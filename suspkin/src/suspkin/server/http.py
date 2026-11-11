@@ -27,6 +27,8 @@ POST /api/vehicle     ``{roll, rack}`` -> exact vehicle pose
 POST /api/edit        ``{axle, key, xyz | null}`` -> the model description after the edit
 POST /api/check       ``{preset}`` -> checker report (findings with pose and area)
 GET  /api/status      residual and condition number of the last exact solve
+/api/sim/*            the Simulation workspace (``server.sim``: setup, tyre, track, run with progress and cancel,
+                      runs, channels, replay, compare, sweep)
 ====================  ==========================================================================================
 """
 from __future__ import annotations
@@ -91,14 +93,19 @@ class App:
     """The server state: one ``Session``, the token, the event hub and the optional static UI folder."""
 
     def __init__(self, token: str, ui_dir: Path | None = None) -> None:
+        from suspkin.server.sim import SimSession
         self.session = Session()
         self.token = token
         self.events = Events()
+        self.sim = SimSession(self.events.publish)
         self.ui_dir = ui_dir
 
     # every handler takes the JSON body and returns a JSON-able answer
     def route(self, method: str, path: str, body: dict[str, Any]) -> Any:
         s = self.session
+        if path.startswith("/api/sim/"):
+            from suspkin.server.sim import route as sim_route
+            return sim_route(self.sim, method, path, body)
         if method == "GET" and path == "/api/health":
             return {"ok": True, "version": __version__}
         if method == "GET" and path == "/api/examples":

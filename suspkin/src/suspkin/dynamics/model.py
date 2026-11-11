@@ -56,13 +56,15 @@ NAMES = ("FL", "FR", "RL", "RR")
 
 def _cross(a: Arr, b: Arr) -> Arr:
     """Row-wise cross product of (n, 3) arrays (a 3-vector broadcasts against the rows)."""
+    out = np.empty(b.shape if a.ndim == 1 else a.shape)
     if a.ndim == 1:
-        a = np.broadcast_to(a, b.shape)
+        a0, a1, a2 = float(a[0]), float(a[1]), float(a[2])
+    else:
+        a0, a1, a2 = a[:, 0], a[:, 1], a[:, 2]
     if b.ndim == 1:
-        b = np.broadcast_to(b, a.shape)
-    out = np.empty(a.shape)
-    a0, a1, a2 = a[:, 0], a[:, 1], a[:, 2]
-    b0, b1, b2 = b[:, 0], b[:, 1], b[:, 2]
+        b0, b1, b2 = float(b[0]), float(b[1]), float(b[2])
+    else:
+        b0, b1, b2 = b[:, 0], b[:, 1], b[:, 2]
     out[:, 0] = a1 * b2 - a2 * b1
     out[:, 1] = a2 * b0 - a0 * b2
     out[:, 2] = a0 * b1 - a1 * b0

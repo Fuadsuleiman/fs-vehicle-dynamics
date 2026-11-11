@@ -226,10 +226,12 @@ class _Timer:
 def simulate(car: Any, track: Any, driver: Any = None, t_max: float = 120.0, dt: float = 1e-3, log_hz: float = 100.0,
              progress: Callable[[float, str], None] | None = None, cancel: Callable[[], bool] | None = None,
              stop_on: tuple[str, ...] = ("off_track", "spin", "numerical_failure"), name: str = "",
-             driver_options: DriverOptions | None = None, after_finish_s: float = 1.5) -> Run:
+             driver_options: DriverOptions | None = None, after_finish_s: float = 1.5,
+             driver_hz: float = 200.0) -> Run:
     """Run ``car`` on ``track`` (see the module docstring). ``driver`` None: the closed-loop path driver at the QSS
     speed profile (``driver_options.pct_of_limit`` of the GG-V envelope); else a callable ``driver(state, ev, dt) ->
-    Inputs`` (``PathDriver``, ``OpenLoop``)."""
+    Inputs`` (``PathDriver``, ``OpenLoop``), sampled at ``driver_hz`` (inputs held between samples, as a controller
+    would)."""
     from suspkin.dynamics.qss import ggv_for, speed_profile
     p = copy.copy(car.params)
     p.powertrain = copy.deepcopy(car.params.powertrain)
@@ -252,6 +254,7 @@ def simulate(car: Any, track: Any, driver: Any = None, t_max: float = 120.0, dt:
     st.rack = 0.0
     steer = SteerMap(car.maps, p.max_rack)
     log_every = max(int(round(1.0 / (log_hz * dt))), 1)
+    drv_every = max(int(round(1.0 / (driver_hz * dt))), 1)
     timer = _Timer(track.timing, track.length, track.closed)
     events: list[Event] = []
     logged: dict[str, list[Any]] = {k: [] for k in CHANNELS if k not in PER_CORNER}
@@ -270,7 +273,8 @@ def simulate(car: Any, track: Any, driver: Any = None, t_max: float = 120.0, dt:
         if cancel is not None and k % 200 == 0 and cancel():
             status = "cancelled"
             break
-        inp = driver(st, ev, dt)
+        if k % drv_every == 0:
+            inp = driver(st, ev, dt * drv_every)
         try:
             st_new, ev = model.step(st, inp, dt)
         except np.linalg.LinAlgError:
