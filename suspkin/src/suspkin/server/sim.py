@@ -32,6 +32,7 @@ from typing import Any, Callable
 
 import numpy as np
 
+from suspkin.dynamics.labels import label as field_label, run_label, value_text
 from suspkin.server.session import FAMILY, LINKS, SessionError, data_dir, finite
 
 #: editor fields: (group, dotted key, label, unit, kind, options)
@@ -51,8 +52,8 @@ FIELDS: list[tuple[str, str, str, str, str, Any]] = [
     ("Dampers", "dampers.front.rebound", "Front rebound", "", "table", None),
     ("Dampers", "dampers.rear.bump", "Rear bump", "", "table", None),
     ("Dampers", "dampers.rear.rebound", "Rear rebound", "", "table", None),
-    ("Anti-roll bars", "arb.front.at_bar_Nm_per_deg", "Front ARB at the bar", "N·m/deg", "number", None),
-    ("Anti-roll bars", "arb.rear.at_bar_Nm_per_deg", "Rear ARB at the bar", "N·m/deg", "number", None),
+    ("Anti-roll bars", "arb.front.at_bar_Nm_per_deg", "Front ARB at the bar", "Nm/deg", "number", None),
+    ("Anti-roll bars", "arb.rear.at_bar_Nm_per_deg", "Rear ARB at the bar", "Nm/deg", "number", None),
     ("Stops", "stops.front.bump_gap_mm", "Front bump-stop gap (damper)", "mm", "number", None),
     ("Stops", "stops.rear.bump_gap_mm", "Rear bump-stop gap (damper)", "mm", "number", None),
     ("Stops", "stops.front.bump_rate_N_per_mm", "Front bump-stop rate", "N/mm", "number", None),
@@ -64,13 +65,13 @@ FIELDS: list[tuple[str, str, str, str, str, Any]] = [
     ("Tyre", "tyre.LMUX", "Track grip scaling LMUX", "-", "number", None),
     ("Tyre", "tyre.LMUY", "Track grip scaling LMUY", "-", "number", None),
     ("Powertrain", "powertrain.layout", "Layout", "", "select", ["hub4", "rear_hub2", "rear_diff", "front_diff"]),
-    ("Powertrain", "powertrain.motor.peak_torque_Nm", "Motor peak torque", "N·m", "number", None),
+    ("Powertrain", "powertrain.motor.peak_torque_Nm", "Motor peak torque", "Nm", "number", None),
     ("Powertrain", "powertrain.motor.reduction", "Reduction", "-", "number", None),
     ("Powertrain", "powertrain.motor.max_power_kW", "Motor power", "kW", "number", None),
     ("Powertrain", "powertrain.total_power_limit_kW", "Power limit", "kW", "number", None),
     ("Powertrain", "powertrain.diff", "Differential", "", "select", ["open", "locked"]),
     ("Powertrain", "powertrain.traction_control.enabled", "Traction control", "", "bool", None),
-    ("Brakes", "brakes.max_total_torque_Nm", "Brake torque, all wheels", "N·m", "number", None),
+    ("Brakes", "brakes.max_total_torque_Nm", "Brake torque, all wheels", "Nm", "number", None),
     ("Brakes", "brakes.bias_front", "Brake bias front", "-", "number", None),
 ]
 
@@ -119,6 +120,32 @@ def _clean(x: Any, nd: int = 5) -> Any:
     return x
 
 
+def _ctx() -> Any:
+    """Process start method for the simulation children: spawn (safe beside the server's threads, same on every
+    platform)."""
+    import multiprocessing as mp
+    return mp.get_context("spawn")
+
+
+def _child_run(raw: dict[str, Any], base: str, spec: dict[str, Any], driver: Any, t_max: float, store: str,
+               name: str, q: Any, cancel: Any) -> None:
+    """Child-process body of one simulation: progress and the result go back through ``q``."""
+    import time as _t
+    last = [0.0]
+
+    def prog(f: float, m: str) -> None:
+        now = _t.monotonic()
+        if now - last[0] > 0.15 or f >= 1.0:
+            last[0] = now
+            q.put(("p", f, m))
+    try:
+        from suspkin.dynamics.sweep import run_one
+        res = run_one(raw, base, spec, driver, t_max, store, name, prog, cancel.is_set)
+        q.put(("done", res))
+    except Exception as exc:  # noqa: BLE001 - every failure goes back to the app as a message
+        q.put(("error", f"{type(exc).__name__}: {exc}"))
+
+
 class Job:
     def __init__(self, kind: str, name: str) -> None:
         self.id = uuid.uuid4().hex[:10]
@@ -129,6 +156,8 @@ class Job:
         self.result: Any = None
         self.error = ""
         self.cancel = threading.Event()
+        self.mp_cancel: Any = _ctx().Event()
+        self.procs: list[Any] = []
         self.started = time.time()
 
     def to_dict(self) -> dict[str, Any]:
@@ -149,6 +178,7 @@ class SimSession:
         self.jobs: dict[str, Job] = {}
         self._car_cache: dict[str, Any] = {}
         self._tyre_info: dict[str, Any] | None = None
+        self._ctx = _ctx()
 
     # ------------------------------------------------------------------ setup
     def _ensure(self) -> None:
@@ -200,6 +230,12 @@ class SimSession:
                 set_value(raw, base, cur)
                 continue
             set_value(raw, k, v)
+        # an edited value is the user's own: it no longer carries the file's "assumed" mark
+        na = raw.setdefault("not_assumed", [])
+        for k in changes:
+            base = k.rsplit(".", 1)[0] if k.split(".")[-1].isdigit() else k
+            if base not in na:
+                na.append(base)
         s = setup_from_dict(raw, self.base_dir, self.source)      # validates before keeping
         with self._lock:
             self.raw = raw
@@ -217,11 +253,10 @@ class SimSession:
             except KeyError:
                 v = None
             src = s.sources.get(base, "setup")
-            if key == "springs.front.preload_N" or key == "springs.rear.preload_N":
-                src = "setup" if base in (s.raw.get("springs") or {}).get(key.split(".")[1], {}) else "default"
             fields.append({"group": group, "key": key, "label": label, "unit": unit, "kind": kind, "options": opts,
                            "value": v, "source": src})
         return _clean({"name": s.name, "source": self.source, "fields": fields, "assumed": s.assumed,
+                       "assumed_labels": [f"{field_label(k)} ({value_text(k, s.get(k))})" for k in s.assumed],
                        "car": {"front": str(s.front_file), "rear": str(s.rear_file)}, "tyre": self.tyre_info(s),
                        "examples": example_setups(), "tracks": TRACKS,
                        "grip_note": "Rig (belt) grip is usually higher than a track surface's: LMUX and LMUY scale "
@@ -264,15 +299,61 @@ class SimSession:
         step = max(1, len(t.x) // 1500)
         return _clean(t.to_dict(step), 4)
 
-    # ------------------------------------------------------------------ runs
+    # ------------------------------------------------------------------ runs (each in its own process)
+    def _spawn(self, job: Job, raw: dict[str, Any], base: str, spec: dict[str, Any], driver: Any, t_max: float,
+               name: str, on_progress: Callable[[float, str], None]) -> dict[str, Any] | None:
+        """Run one simulation in a child process (so runs and sweeps use every core, not one GIL), forwarding its
+        progress; the job's cancel flag stops it within about 0.2 simulated seconds. Returns run_one's result, or None
+        when cancelled before it started."""
+        import multiprocessing as mp
+        import queue as _queue
+        if job.cancel.is_set():
+            return None
+        q = self._ctx.Queue()
+        p = self._ctx.Process(target=_child_run, args=(raw, base, spec, driver, t_max, str(store_dir()), name, q,
+                                                       job.mp_cancel), daemon=True)
+        p.start()
+        job.procs.append(p)
+        result: dict[str, Any] | None = None
+        err = ""
+        while True:
+            if job.cancel.is_set() and not job.mp_cancel.is_set():
+                job.mp_cancel.set()
+            try:
+                kind, *rest = q.get(timeout=0.1)
+            except _queue.Empty:
+                if not p.is_alive():
+                    err = err or f"the simulation process ended unexpectedly (exit code {p.exitcode})"
+                    break
+                continue
+            if kind == "p":
+                on_progress(float(rest[0]), str(rest[1]))
+            elif kind == "done":
+                result = rest[0]
+                break
+            elif kind == "error":
+                err = str(rest[0])
+                break
+        p.join(timeout=5)
+        if p.is_alive():
+            p.terminate()
+        del mp
+        if err:
+            raise RuntimeError(err)
+        return result
+
     def start_run(self, spec: dict[str, Any], driver: dict[str, Any] | None = None, name: str = "",
                   t_max: float = 120.0) -> dict[str, Any]:
-        from suspkin.dynamics.sweep import run_one, track_from_spec
+        from suspkin.dynamics.simulate import T_MAX_LIMIT
+        from suspkin.dynamics.sweep import track_from_spec
         self._ensure()
+        if not (0.0 < float(t_max) <= T_MAX_LIMIT):
+            raise SessionError(f"t_max must be in (0, {T_MAX_LIMIT:g}] s")
         track_from_spec(spec)                              # fail fast on a bad track
         s = self.setup()
         raw, base = copy.deepcopy(self.raw), str(self.base_dir)
-        job = Job("run", name or f"{s.name}{self._changed_label()} · {spec.get('kind')}")
+        label = run_label(raw, self.raw0 or {}, spec)
+        job = Job("run", name or label)
         self.jobs[job.id] = job
 
         def prog(f: float, m: str) -> None:
@@ -283,49 +364,62 @@ class SimSession:
         def work() -> None:
             try:
                 prog(0.0, "building the corner maps and the model")
-                job.result = run_one(raw, base, spec, driver, t_max, str(store_dir()), job.name, prog,
-                                     job.cancel.is_set)
-                job.state = "cancelled" if job.result.get("status") == "cancelled" else "done"
+                job.result = self._spawn(job, raw, base, spec, driver, t_max, job.name, prog)
+                job.state = "cancelled" if (job.result is None or job.result.get("status") == "cancelled") else "done"
             except Exception as exc:  # noqa: BLE001 - report every failure to the app
-                job.state, job.error = "failed", f"{type(exc).__name__}: {exc}"
+                job.state, job.error = "failed", f"{type(exc).__name__}: {exc}" if not isinstance(exc, RuntimeError) \
+                    else str(exc)
             self.publish({"type": "done", "task": f"Simulation: {job.name}", "job": job.id, "ok": job.state == "done",
                           "state": job.state, "message": job.error, "run": (job.result or {}).get("id")})
         threading.Thread(target=work, daemon=True, name=f"sim-{job.id}").start()
         return {"job": job.id, "name": job.name}
 
-    def start_sweep(self, key: str, values: list[Any], spec: dict[str, Any], driver: dict[str, Any] | None = None
-                    ) -> dict[str, Any]:
-        from suspkin.dynamics.sweep import sweep, track_from_spec
+    def start_sweep(self, key: str, values: list[Any], spec: dict[str, Any], driver: dict[str, Any] | None = None,
+                    workers: int | None = None) -> dict[str, Any]:
+        from concurrent.futures import ThreadPoolExecutor
+
+        from suspkin.dynamics.setup import set_value, setup_from_dict
+        from suspkin.dynamics.sweep import track_from_spec
         if not key or not isinstance(values, list) or len(values) < 1:
             raise SessionError("a sweep needs a dotted key and a list of values")
         track_from_spec(spec)
-        s = self.setup()
-        job = Job("sweep", f"{s.name}: {key} over {values}")
+        self._ensure()
+        assert self.raw is not None
+        raws = []
+        for v in values:
+            r = copy.deepcopy(self.raw)
+            set_value(r, key, v)
+            setup_from_dict(r, self.base_dir, self.source)        # validate every value before starting
+            raws.append(r)
+        base = str(self.base_dir)
+        job = Job("sweep", f"{field_label(key)}: " + ", ".join(value_text(key, v) for v in values))
         self.jobs[job.id] = job
+        n = max(1, min(len(values), workers or (os.cpu_count() or 2)))
+        done = [0]
+        lock = threading.Lock()
 
-        def prog(f: float, m: str) -> None:
-            job.fraction, job.message = float(f), m
-            self.publish({"type": "progress", "task": f"Sweep: {key}", "job": job.id, "fraction": round(f, 4),
-                          "message": m})
+        def one(i: int) -> dict[str, Any] | None:
+            nm = run_label(raws[i], self.raw0 or {}, spec)
+            res = self._spawn(job, raws[i], base, spec, driver, 120.0, nm, lambda f, m: None)
+            with lock:
+                done[0] += 1
+                job.fraction, job.message = done[0] / len(values), f"{done[0]} of {len(values)} runs"
+            self.publish({"type": "progress", "task": f"Sweep: {job.name}", "job": job.id,
+                          "fraction": round(job.fraction, 4), "message": job.message})
+            return res
 
         def work() -> None:
             try:
-                job.result = {"runs": sweep(s, key, values, spec, store_dir(), driver, progress=prog)}
-                job.state = "done"
+                with ThreadPoolExecutor(max_workers=n) as ex:
+                    res = list(ex.map(one, range(len(values))))
+                job.result = {"runs": [r for r in res if r is not None]}
+                job.state = "cancelled" if job.cancel.is_set() else "done"
             except Exception as exc:  # noqa: BLE001
-                job.state, job.error = "failed", f"{type(exc).__name__}: {exc}"
-            self.publish({"type": "done", "task": f"Sweep: {key}", "job": job.id, "ok": job.state == "done",
+                job.state, job.error = "failed", str(exc)
+            self.publish({"type": "done", "task": f"Sweep: {job.name}", "job": job.id, "ok": job.state == "done",
                           "state": job.state, "message": job.error})
         threading.Thread(target=work, daemon=True).start()
         return {"job": job.id, "name": job.name}
-
-    def _changed_label(self) -> str:
-        """The setup keys changed since the file was loaded, for run names ("front ARB 300 vs 0" at a glance)."""
-        from suspkin.dynamics.runs import _flat
-        a, b = _flat(self.raw0 or {}), _flat(self.raw or {})
-        ch = [f"{k.split('.', 1)[-1] if k.count('.') > 1 else k}={b[k]}" for k in sorted(b)
-              if k != "name" and a.get(k) != b[k] and not isinstance(b[k], list)]
-        return (" (" + ", ".join(ch[:3]) + (" …" if len(ch) > 3 else "") + ")") if ch else ""
 
     def cancel(self, job_id: str) -> dict[str, Any]:
         j = self.jobs.get(job_id)

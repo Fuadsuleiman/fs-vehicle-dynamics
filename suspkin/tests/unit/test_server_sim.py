@@ -39,12 +39,17 @@ def test_setup_fields_carry_their_source(server):
     code, out = call(base, "/api/sim/setup")
     assert code == 200
     f = {x["key"]: x for x in out["fields"]}
-    assert f["mass.total_kg"]["source"] == "car file" and f["aero.ClA_m2"]["source"] == "setup"
+    assert f["mass.total_kg"]["source"] == "car file" and f["arb.front.at_bar_Nm_per_deg"]["source"] == "setup"
     assert out["tyre"]["synthetic"] and 1.5 < out["tyre"]["peak_mu_y"] < 2.0
     assert "LMUY" in out["grip_note"]
-    code, out = call(base, "/api/sim/setup", {"changes": {"arb.front.at_bar_Nm_per_deg": 150, "mass.unsprung_kg.1": 15}})
+    assert f["aero.ClA_m2"]["source"] == "assumed"                # declared assumed by the baseline file
+    assert any(lbl.startswith("Air density") for lbl in out["assumed_labels"])
+    code, out = call(base, "/api/sim/setup", {"changes": {"arb.front.at_bar_Nm_per_deg": 150, "mass.unsprung_kg.1": 15,
+                                                          "aero.ClA_m2": 3.2}})
     f = {x["key"]: x for x in out["fields"]}
     assert code == 200 and f["arb.front.at_bar_Nm_per_deg"]["value"] == 150 and f["mass.unsprung_kg.1"]["value"] == 15
+    assert f["aero.ClA_m2"]["source"] == "setup"                  # an edit is the user's own value
+    call(base, "/api/sim/setup", {"changes": {"aero.ClA_m2": 3.0}})
     code, out = call(base, "/api/sim/setup", {"changes": {"brakes.bias_front": 3}})
     assert code == 400 and "bias_front" in out["error"]
     code, out = call(base, "/api/sim/tyre", {"path": "/nonexistent/tyre.tir"})
@@ -63,7 +68,7 @@ def test_run_progress_channels_replay_compare(server):
     base, app = server
     seen = []
     q = app.events.subscribe()
-    code, a = call(base, "/api/sim/run", {"track": {"kind": "bump", "height_mm": 25, "speed": 12}, "name": "bump A"})
+    code, a = call(base, "/api/sim/run", {"track": {"kind": "bump", "height_mm": 25, "speed": 12}})
     assert code == 200
     done = app.sim.wait(a["job"])
     assert done["state"] == "done", done
@@ -80,10 +85,12 @@ def test_run_progress_channels_replay_compare(server):
     assert code == 200 and len(rp["q"][0]) == 4 and len(rp["s_mm"][0]) == 4
     assert "front" in rp["tables"] and rp["tables"]["front"]["names"]
     code, b = call(base, "/api/sim/setup", {"changes": {"springs.front.rate_N_per_mm": 35}})
-    code, j = call(base, "/api/sim/run", {"track": {"kind": "bump", "height_mm": 25, "speed": 12}, "name": "bump B"})
+    code, j = call(base, "/api/sim/run", {"track": {"kind": "bump", "height_mm": 25, "speed": 12}})
     rid2 = app.sim.wait(j["job"])["result"]["id"]
     code, cmp = call(base, "/api/sim/compare", {"ids": [rid, rid2], "channels": ["damper_travel_FL"], "x": "time"})
-    assert code == 200 and any(d["key"] == "springs.front.rate_N_per_mm" for d in cmp["setup_deltas"])
+    d = next(d for d in cmp["setup_deltas"] if d["key"] == "springs.front.rate_N_per_mm")
+    assert code == 200 and d["label"] == "Front spring" and d["texts"][1] == "35 N/mm"
+    assert "·" not in cmp["names"][1] and "front spring 35 N/mm" in cmp["names"][1]
     code, runs = call(base, "/api/sim/runs")
     assert {rid, rid2} <= {r["id"] for r in runs["runs"]}
     assert call(base, "/api/sim/delete", {"id": rid2})[0] == 200
@@ -97,3 +104,40 @@ def test_cancel_stops_a_run(server):
     call(base, "/api/sim/cancel", {"job": j["job"]})
     out = app.sim.wait(j["job"])
     assert out["state"] == "cancelled" and out["result"]["status"] == "cancelled"
+
+
+def test_run_ids_are_confined_to_the_store(server, tmp_path):
+    base, _ = server
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    (victim / "run.json").write_text("{}")
+    (victim / "precious.txt").write_text("keep")
+    for bad in (str(victim), "../victim", "../../etc", "a/../b"):
+        assert call(base, "/api/sim/delete", {"id": bad})[0] == 400
+        assert call(base, "/api/sim/channels", {"id": bad})[0] == 400
+        assert call(base, "/api/sim/replay", {"id": bad})[0] == 400
+    assert call(base, "/api/sim/compare", {"ids": [str(victim), "../victim"]})[0] == 400
+    assert (victim / "precious.txt").read_text() == "keep"
+
+
+def test_sweep_cancel_stops_every_worker(server):
+    base, app = server
+    code, j = call(base, "/api/sim/sweep", {"key": "springs.front.rate_N_per_mm", "values": [35, 40, 45, 50],
+                                            "track": {"kind": "ramp_steer", "speed": 15}})
+    assert code == 200
+    time.sleep(3.0)
+    t0 = time.time()
+    call(base, "/api/sim/cancel", {"job": j["job"]})
+    out = app.sim.wait(j["job"], timeout=60)
+    assert out["state"] == "cancelled" and time.time() - t0 < 15
+    job = app.sim.jobs[j["job"]]
+    assert all(not p.is_alive() for p in job.procs)
+
+
+def test_two_runs_at_once_use_separate_processes(server):
+    base, app = server
+    ids = [call(base, "/api/sim/run", {"track": {"kind": "bump", "speed": 12}})[1]["job"] for _ in range(2)]
+    outs = [app.sim.wait(i) for i in ids]
+    assert all(o["state"] == "done" for o in outs)
+    pids = {p.pid for i in ids for p in app.sim.jobs[i].procs}
+    assert len(pids) == 2

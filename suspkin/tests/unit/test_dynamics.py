@@ -26,7 +26,7 @@ def test_values_come_from_the_setup_the_car_file_or_are_assumed():
     s = load_setup(BASELINE)
     assert s.sources["mass.total_kg"] == "car file" and s.get("mass.total_kg") == 280.0
     assert s.sources["springs.front.rate_N_per_mm"] == "car file"
-    assert s.sources["aero.ClA_m2"] == "setup"
+    assert s.sources["arb.front.at_bar_Nm_per_deg"] == "setup"
     assert "aero.air_density_kg_m3" in s.assumed
     assert "mass.total_kg" not in s.assumed
 
@@ -219,3 +219,118 @@ def test_bump_rig_runs_and_logs_every_channel(car, tmp_path):
     keys = [d["key"] for d in cmp["setup_deltas"]]
     assert "springs.front.rate_N_per_mm" in keys
     assert len(cmp["channels"]["damper_travel_FL"]) == 2
+
+
+# ------------------------------------------------------------------ review fixes
+
+def test_run_ids_cannot_leave_the_store(tmp_path):
+    from suspkin.dynamics.runs import RunIdError, delete_run, load_run
+    store = tmp_path / "store"
+    store.mkdir()
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    (victim / "run.json").write_text("{}")
+    (victim / "precious.txt").write_text("keep")
+    (store / "link").symlink_to(victim)
+    for bad in ("../victim", str(victim), "/etc", "link", "a/b", "", ".", "..", "x" * 65, None):
+        with pytest.raises(RunIdError):
+            delete_run(store, bad)
+        with pytest.raises(RunIdError):
+            load_run(store, bad)
+    assert (victim / "precious.txt").read_text() == "keep"
+
+
+def test_track_has_no_shared_cursor():
+    t = tracks.skidpad()
+    s_a, lat_a, _ = t.project(-14.0, 0.0)
+    t.project(5.0, -18.0)                     # elsewhere (another run on the same track object)
+    s_b, lat_b, _ = t.project(-14.0, 0.0)
+    assert s_a == pytest.approx(s_b) and abs(lat_b) < 0.01 and s_b < 2.0
+    # a stale hint far away falls back to the global search
+    s_c, lat_c, _ = t.project(-14.0, 0.0, hint=700)
+    assert s_c == pytest.approx(s_a) and abs(lat_c) < 0.01
+
+
+def test_reused_track_object_runs_twice(car):
+    t = tracks.acceleration()
+    a = simulate(car, t)
+    b = simulate(car, t)
+    assert a.status == b.status == "completed"
+    assert a.timing["time_s"] == pytest.approx(b.timing["time_s"], abs=1e-9)
+
+
+def test_brakes_hold_on_a_grade_and_against_drive(car):
+    def grade(x, y):
+        return 0.1 * x, np.full_like(x, 0.1), np.zeros_like(x)
+    for road, drive in ((grade, 0.0), (None, 100.0)):
+        t = tracks.straight(100, width_m=50, speed=0.0, road=road)
+
+        def drv(st, ev, dt, drive=drive):
+            return Inputs(0.0, np.full(4, drive), car.params.brakes.torques(1.0))
+        r = simulate(car, t, drv, t_max=4.0, stop_on=())
+        c = r.channels
+        moved = c["x"][-1] - c["x"][len(c["x"]) // 4]           # after the initial settling
+        assert abs(moved) < 1e-3, (road, drive, moved)
+        assert abs(c["vx"][-1]) < 1e-3
+
+
+def test_rollover_ends_the_run():
+    from suspkin.dynamics.setup import load_setup
+    s = load_setup(BASELINE).with_values({"arb.front.at_bar_Nm_per_deg": 3000, "mass.cg_height_mm": 420,
+                                          "tyre.LMUY": 1.6})
+    c2 = build_car(s)
+    t = tracks.straight(400, width_m=400, speed=13.0)
+    r = simulate(c2, t, OpenLoop(c2, rack=lambda tt: -22.0 if tt > 0.3 else 0.0, v_target=None), t_max=6.0, stop_on=())
+    assert r.status == "rollover" and r.events[-1].kind == "rollover"
+
+
+def test_t_max_is_bounded(car):
+    with pytest.raises(ValueError, match="t_max"):
+        simulate(car, tracks.acceleration(), t_max=1e6)
+
+
+def test_tyre_errors_do_not_echo_file_contents(tmp_path):
+    from suspkin.tyre import TyreFileError, load_tir
+    f = tmp_path / "secret.tir"
+    f.write_text("[MODEL]\nsecret-token-content-xyz\n")
+    with pytest.raises(TyreFileError) as e:
+        load_tir(f)
+    assert "secret-token" not in str(e.value) and "line 2" in str(e.value)
+    f.write_text("[UNITS]\nFORCE = 'secret-unit'\n")
+    with pytest.raises(TyreFileError) as e:
+        load_tir(f)
+    assert "secret" not in str(e.value).replace(str(f), "")
+
+
+def test_missing_longitudinal_relaxation_is_warned():
+    from suspkin.tyre import SYNTHETIC_TYRE, parse_tir
+    from suspkin.tyre.mf52 import MF52Tyre
+    txt = SYNTHETIC_TYRE.read_text().replace("PTX1                      = 0.60", "PTX1                      = 0.0")
+    t = MF52Tyre(parse_tir(txt))
+    assert any("longitudinal relaxation" in w for w in t.tir.warnings)
+    sk, sa = t.relaxation_lengths(1000.0)
+    assert float(sk) == pytest.approx(float(sa))
+
+
+def test_assumed_values_are_marked_and_edits_clear_the_mark():
+    s = load_setup(BASELINE)
+    assert s.sources["aero.ClA_m2"] == "assumed"                   # declared by the baseline file
+    assert s.sources["dampers.front.bump"] == "assumed"
+    assert s.sources["springs.front.preload_N"] == "derived"       # ride-height mode, not an assumption
+    assert s.sources["tyre.vertical_stiffness_N_per_mm"] == "derived"
+    assert s.sources["mass.total_kg"] == "car file"
+    raw = dict(s.raw)
+    raw["not_assumed"] = ["aero.ClA_m2"]
+    s2 = setup_from_dict(raw, s.base_dir)
+    assert s2.sources["aero.ClA_m2"] == "setup" and s2.sources["aero.CdA_m2"] == "assumed"
+
+
+def test_human_labels():
+    from suspkin.dynamics.labels import change_text, run_label
+    assert change_text("arb.front.at_bar_Nm_per_deg", 300) == "Front ARB 300 Nm/deg"
+    assert change_text("springs.rear.rate_N_per_mm", 35) == "Rear spring 35 N/mm"
+    s = load_setup(BASELINE)
+    raw = s.with_values({"arb.front.at_bar_Nm_per_deg": 300}).raw
+    name = run_label(raw, s.raw, {"kind": "skidpad"})
+    assert name == "Skidpad, front ARB 300 Nm/deg" and "·" not in name
+    assert run_label(s.raw, s.raw, {"kind": "accel"}) == "Acceleration, baseline"

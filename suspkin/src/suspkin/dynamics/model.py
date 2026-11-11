@@ -221,6 +221,8 @@ _IU = np.triu_indices(14, 1)
 _IL = (_IU[1], _IU[0])
 _N_FLAT = np.tile(Z, (4, 1))
 _D6 = np.arange(6, 10)
+#: wheel speed relative to the upright (rad/s) below which a braked wheel may stick (static friction)
+STICK_SPEED = 0.5
 _D10 = np.arange(10, 14)
 
 
@@ -314,7 +316,11 @@ class Model:
         Q_arb = np.array([-T_arb[0] * ths[0], T_arb[0] * ths[1], -T_arb[1] * ths[2], T_arb[1] * ths[3]])
         # wheel torques
         T_drive = inp.drive
-        T_brake = -inp.brake * np.tanh(om_rel / 0.3)
+        # brakes: Coulomb friction while the wheel turns relative to the upright; below STICK_SPEED the wheel is a
+        # stick candidate and ``step`` solves the holding torque that stops it (stick-slip, capacity-limited)
+        brake = np.asarray(inp.brake, float)
+        stick = (np.abs(om_rel) < STICK_SPEED) & (brake > 0.0)
+        T_brake = np.where(stick, 0.0, -brake * np.sign(om_rel))
         Jsum, Jg, Jg2 = p.J_w + p.J_r, p.J_w + p.J_r * p.G_r, p.J_w + p.J_r * p.G_r ** 2
         T_cpl = p.powertrain.coupling(om_rel, Jg2, dt)
         T_wheel = T_drive + T_brake + T_cpl
@@ -340,6 +346,12 @@ class Model:
         Q[0:3] = F_b.sum(0) + p.M_total * g_b + F_af + F_ar + F_dr
         Q[3:6] = (_cross(rhoP, F_b).sum(0) + Mt_b.sum(0) + _c3(mr_g := (m_u[:, None] * rhoW).sum(0), g_b)
                   + _c3(pf - p.r_cg, F_af) + _c3(pr - p.r_cg, F_ar) + _c3(pdr - p.r_cg, F_dr))
+        if force_override is not None:
+            # prescribed tyre forces (quasi-static): the wheel torque that sustains each Fx is dist·Fx, reacted on
+            # the upright when it comes from an outboard brake or a hub motor (the outboard anti path)
+            T_eq = dist * Fx
+            hub = p.powertrain.layout in ("hub4", "rear_hub2")
+            T_out = np.where(Fx < 0, T_eq if p.brakes.outboard else 0.0, T_eq if hub else 0.0)
         Q[6:10] = (_dot(P_mat_s, F_b) + _dot(Om_perp, Mt_b) + m_u * (Ws @ g_b) + F_susp * Ls + Q_arb
                    - T_out * Om_par)
         Q[10:14] = -dist * Fx + _dot(a_b, Mt_b) + T_wheel
@@ -385,7 +397,8 @@ class Model:
                 "sa": sa, "Re": Re, "dist": dist, "pen": pen, "Pw": Pw, "Ww": Ww, "rhoP": rhoP, "P_lock_s": P_lock_s,
                 "x_w": x_w, "y_w": y_w, "n": n, "om_rel": om_rel, "comp": comp, "vd": vd, "F_sp": F_sp,
                 "F_dm": F_dm, "F_bs": F_bs, "F_ds": F_ds, "T_arb": T_arb, "tw": tw, "Q_arb": Q_arb, "Ls": Ls,
-                "aero": (Df, Dr, Dd), "dh": (dh_f, dh_r), "contact": contact, "T_wheel": T_wheel}
+                "aero": (Df, Dr, Dd), "dh": (dh_f, dh_r), "contact": contact, "T_wheel": T_wheel,
+                "stick": stick, "brake_cap": brake, "Om_par": Om_par, "T_brake": T_brake}
 
     # ------------------------------------------------------------------ stepping
     def accelerations(self, st: State, inp: Inputs, dt: float = 1e-3) -> tuple[Arr, dict[str, Any]]:
@@ -399,6 +412,8 @@ class Model:
         """One semi-implicit Euler step of length dt (s). Returns the new state and the evaluation at the old one."""
         p = self.p
         ud, ev = self.accelerations(st, inp, dt)
+        if ev["stick"].any():
+            ud = self._hold(st, ev, ud, dt)
         n = st.copy()
         n.w = st.w + dt * ud[3:6]
         # body-frame velocity: the applied acceleration, then the frame's rotation over the step (V̇ = a − ω × V)
@@ -430,6 +445,49 @@ class Model:
         n.spin_angle = st.spin_angle + dt * n.Om
         ev["ud"] = ud
         return n, ev
+
+    def _hold(self, st: State, ev: dict[str, Any], ud: Arr, dt: float) -> Arr:
+        """Static brake friction: for the stick candidates find the brake torques that bring the wheel's spin
+        relative to the upright to zero at the end of the step; a wheel whose holding torque exceeds its capacity
+        slips with the capacity (opposing the torque it would need), the rest stay locked."""
+        p = self.p
+        idx = [i for i in range(4) if ev["stick"][i]]
+        cap = ev["brake_cap"]
+        G_ = np.zeros((14, len(idx)))
+        for c, i in enumerate(idx):
+            G_[10 + i, c] = 1.0
+            if p.brakes.outboard:
+                G_[6 + i, c] = -float(ev["Om_par"][i])
+        B = np.linalg.solve(ev["M"], G_)
+        rows = [10 + i for i in idx]
+        om_par = ev["Om_par"]
+        target = np.array([-(st.Om[i] - om_par[i] * st.sd[i]) / dt for i in idx])  # wanted d(om_rel)/dt
+        locked = list(range(len(idx)))
+        T = np.zeros(len(idx))
+        for _ in range(len(idx) + 1):
+            if not locked:
+                break
+            free = [c for c in range(len(idx)) if c not in locked]
+            base = ud[rows] + (B[np.ix_(rows, free)] @ T[free] if free else 0.0)
+            A = B[np.ix_([rows[c] for c in locked], locked)]
+            rhs = target[locked] - base[locked]
+            try:
+                Tl = np.linalg.solve(A, rhs)
+            except np.linalg.LinAlgError:
+                break
+            over = [c for c, t in zip(locked, Tl) if abs(t) > cap[idx[c]]]
+            for c, t in zip(locked, Tl):
+                T[c] = t
+            if not over:
+                break
+            for c in over:
+                T[c] = math.copysign(cap[idx[c]], T[c])
+                locked.remove(c)
+        ev["T_brake"] = ev["T_brake"].copy()
+        for c, i in enumerate(idx):
+            ev["T_brake"][i] = T[c]
+        ev["held"] = [idx[c] for c in locked]
+        return ud + B @ T
 
     # ------------------------------------------------------------------ energy (verification)
     def energy(self, st: State, ev: dict[str, Any] | None = None) -> dict[str, float]:

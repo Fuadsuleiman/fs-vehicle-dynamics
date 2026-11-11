@@ -4,6 +4,8 @@
 # ASSUMED, not measured: the app marks it "assumed". The tyre is the invented synthetic tyre (not a real tyre).
 schema: suspkin.dynsetup/1
 name: baseline
+# the values below that are typical FS values, not measured: the app marks them "assumed"
+assumed: [mass.wheel_inertia_kgm2, dampers, aero, powertrain, brakes]
 car: {project: ../project.yaml}
 tyre:
   file: ../../../tyres/synthetic_generic_fs.tir     # SYNTHETIC: load your own .tir from your disk for real work

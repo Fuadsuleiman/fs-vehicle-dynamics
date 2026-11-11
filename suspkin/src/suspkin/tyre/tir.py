@@ -71,7 +71,7 @@ class TirFile:
         try:
             return float(v)
         except (TypeError, ValueError) as exc:
-            raise TyreFileError(f"{self.source}: {key} must be a number, got {v!r}") from exc
+            raise TyreFileError(f"{self.source}: {key} must be a number") from exc
 
     @property
     def use_mode(self) -> int:
@@ -132,7 +132,7 @@ def parse_tir(text: str, source: str = "<text>", allow_mf6: bool = False) -> Tir
         if s.startswith("["):
             m = re.match(r"^\[\s*([A-Za-z0-9_ ]+?)\s*\]", s)
             if not m:
-                raise TyreFileError(f"{source}:{n}: bad section header {s!r}")
+                raise TyreFileError(f"{source}: line {n}: not a valid section header")
             sec = m.group(1).upper().replace(" ", "_")
             sections.setdefault(sec, [])
             continue
@@ -151,7 +151,7 @@ def parse_tir(text: str, source: str = "<text>", allow_mf6: bool = False) -> Tir
         try:
             row = [float(x.replace("D", "E")) for x in body.split()]
         except ValueError as exc:
-            raise TyreFileError(f"{source}:{n}: cannot read line {s!r}") from exc
+            raise TyreFileError(f"{source}: line {n} is neither KEY = value nor a table row: not a .tir file?") from None
         tables.setdefault(sec, []).append(row)
     tf = TirFile(params, sections, tables, source=source, header_comments=comments)
     _check_units(tf)
@@ -178,9 +178,9 @@ def _check_units(tf: TirFile) -> None:
     length, force = _unit(tf, "LENGTH", "meter"), _unit(tf, "FORCE", "newton")
     angle, time = _unit(tf, "ANGLE", "radians"), _unit(tf, "TIME", "second")
     if force not in {"newton", "n"}:
-        raise TyreFileError(f"{tf.source}: [UNITS] FORCE {force!r} is not supported (newton only)")
+        raise TyreFileError(f"{tf.source}: [UNITS] FORCE is not supported (newton only)")
     if time not in {"second", "sec", "s"}:
-        raise TyreFileError(f"{tf.source}: [UNITS] TIME {time!r} is not supported (second only)")
+        raise TyreFileError(f"{tf.source}: [UNITS] TIME is not supported (second only)")
     if length in {"mm", "millimeter", "millimetre"}:
         for k in LENGTH_KEYS:
             if isinstance(tf.params.get(k), float):
@@ -190,17 +190,17 @@ def _check_units(tf: TirFile) -> None:
                 tf.params[k] *= 1e3
         tf.warnings.append("lengths converted from mm to m")
     elif length not in {"meter", "metre", "m"}:
-        raise TyreFileError(f"{tf.source}: [UNITS] LENGTH {length!r} is not supported (meter or mm)")
+        raise TyreFileError(f"{tf.source}: [UNITS] LENGTH is not supported (meter or mm)")
     if angle in {"deg", "degree", "degrees"}:
         for k in ANGLE_KEYS:
             if isinstance(tf.params.get(k), float):
                 tf.params[k] = math.radians(tf.params[k])
     elif angle not in {"radians", "radian", "rad"}:
-        raise TyreFileError(f"{tf.source}: [UNITS] ANGLE {angle!r} is not supported (radians or degrees)")
+        raise TyreFileError(f"{tf.source}: [UNITS] ANGLE is not supported (radians or degrees)")
 
 
 def _detect_model(tf: TirFile, allow_mf6: bool) -> str:
-    fmt = str(tf.params.get("PROPERTY_FILE_FORMAT", "")).strip().upper()
+    fmt = re.sub(r"[^A-Z0-9_.\-]", "", str(tf.params.get("PROPERTY_FILE_FORMAT", "")).strip().upper())[:16]
     fit = tf.params.get("FITTYP")
     fit_i = int(fit) if isinstance(fit, float) and math.isfinite(fit) else None
     is6 = fmt in MF6_FORMATS or fit_i in MF6_FITTYP
@@ -229,7 +229,7 @@ def _check_essentials(tf: TirFile) -> None:
     for k in ("UNLOADED_RADIUS", "FNOMIN"):
         v = tf.params.get(k)
         if not isinstance(v, float) or not (v > 0 and math.isfinite(v)):
-            raise TyreFileError(f"{tf.source}: {k} must be a positive number (got {v!r})")
+            raise TyreFileError(f"{tf.source}: {k} must be a positive number")
     for k in ("PCY1", "PDY1", "PKY1"):
         if not isinstance(tf.params.get(k), float):
             raise TyreFileError(f"{tf.source}: lateral coefficient {k} is missing: not an MF tyre file")

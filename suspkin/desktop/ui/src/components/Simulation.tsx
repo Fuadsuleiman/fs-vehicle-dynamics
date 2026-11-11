@@ -58,7 +58,7 @@ export const replayApi = {
 function SourceTag(p: { src: string }) {
   if (p.src === 'assumed') return <span class="srctag assumed" title="Not given by the setup or the car's files: a typical value (dynamics_defaults.yaml)">assumed</span>;
   if (p.src === 'car file') return <span class="srctag" title="From the car's hardpoint files">car file</span>;
-  if (p.src === 'default') return <span class="srctag" title="Not set: the default mode">default</span>;
+  if (p.src === 'derived') return <span class="srctag" title="Left empty: derived (ride-height preload, or the tyre file's own value)">derived</span>;
   return null;
 }
 
@@ -103,6 +103,52 @@ function FieldInput(p: { f: Field }) {
     onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') { setV(null); (e.target as HTMLInputElement).blur(); } }} />;
 }
 
+/** Damper editor: velocity against force rows for bump and rebound, and a force-velocity preview (rebound drawn at
+ *  negative velocity and force). */
+function DamperEditor(p: { axle: 'front' | 'rear'; fields: Field[] }) {
+  const get = (side: string) => (p.fields.find((f) => f.key === `dampers.${p.axle}.${side}`)?.value ?? []) as number[][];
+  const src = p.fields.find((f) => f.key === `dampers.${p.axle}.bump`)?.source ?? 'setup';
+  const bump = get('bump'), reb = get('rebound');
+  const commit = (side: string, rows: number[][]) => {
+    const v = rows.map((r) => r[0]);
+    if (rows.length < 2 || v[0] !== 0 || v.some((x, i) => i > 0 && x <= v[i - 1]) || rows.flat().some((x) => !isFinite(x))) {
+      sim.set({ error: `${p.axle === 'front' ? 'Front' : 'Rear'} ${side}: velocities must start at 0 and increase` });
+      return;
+    }
+    void simApi.change(`dampers.${p.axle}.${side}`, rows);
+  };
+  const cell = (side: string, rows: number[][], i: number, j: number) =>
+    <input class="gin num dcell" value={String(rows[i][j])} aria-label={`${p.axle} ${side} row ${i + 1} ${j ? 'force' : 'velocity'}`}
+      data-testid={`sim-damper-${p.axle}-${side}-${i}-${j}`}
+      onChange={(e) => { const x = parseFloat((e.target as HTMLInputElement).value); const r = rows.map((row) => [...row]); r[i][j] = x; commit(side, r); }} />;
+  const W = 320, H = 90;
+  const vmax = Math.max(...bump.map((r) => r[0]), ...reb.map((r) => r[0]), 0.1);
+  const fmax = Math.max(...bump.map((r) => r[1]), ...reb.map((r) => r[1]), 1);
+  const px = (v: number, f: number) => `${(W / 2 + v / vmax * (W / 2 - 4)).toFixed(1)},${(H / 2 - f / fmax * (H / 2 - 4)).toFixed(1)}`;
+  const curve = [...reb.map((r) => px(-r[0], -r[1])).reverse(), ...bump.map((r) => px(r[0], r[1]))].join(' ');
+  return <div class="damper" data-testid={`sim-damper-${p.axle}`}>
+    <div class="dhead">{p.axle === 'front' ? 'Front' : 'Rear'} damper<SourceTag src={src} /></div>
+    <div class="dbody">
+      <table class="dtab"><thead><tr><th>v (m/s)</th><th>bump F (N)</th><th>v (m/s)</th><th>rebound F (N)</th></tr></thead>
+        <tbody>{Array.from({ length: Math.max(bump.length, reb.length) }, (_, i) => <tr>
+          <td>{i < bump.length ? cell('bump', bump, i, 0) : null}</td><td>{i < bump.length ? cell('bump', bump, i, 1) : null}</td>
+          <td>{i < reb.length ? cell('rebound', reb, i, 0) : null}</td><td>{i < reb.length ? cell('rebound', reb, i, 1) : null}</td>
+        </tr>)}</tbody></table>
+      <svg width={W} height={H} class="dplot" aria-label={`${p.axle} damper force against velocity`}>
+        <line x1={0} y1={H / 2} x2={W} y2={H / 2} class="padgrid" /><line x1={W / 2} y1={0} x2={W / 2} y2={H} class="padgrid" />
+        <polyline points={curve} class="padline" />
+        <text x={W - 4} y={H / 2 - 4} class="dlbl" text-anchor="end">bump</text><text x={4} y={H / 2 + 12} class="dlbl">rebound</text>
+      </svg>
+    </div>
+    <div class="row2 small">
+      <button class="linkbtn" onClick={() => { const l = bump[bump.length - 1]; commit('bump', [...bump, [+(l[0] * 1.5).toFixed(3), Math.round(l[1] * 1.3)]]); }}>Add bump row</button>
+      <button class="linkbtn" disabled={bump.length <= 2} onClick={() => commit('bump', bump.slice(0, -1))}>Remove</button>
+      <button class="linkbtn" onClick={() => { const l = reb[reb.length - 1]; commit('rebound', [...reb, [+(l[0] * 1.5).toFixed(3), Math.round(l[1] * 1.3)]]); }}>Add rebound row</button>
+      <button class="linkbtn" disabled={reb.length <= 2} onClick={() => commit('rebound', reb.slice(0, -1))}>Remove</button>
+    </div>
+  </div>;
+}
+
 function SetupPanel() {
   const setup = useSim((s) => s.setup);
   const [tyrePath, setTyrePath] = useState('');
@@ -123,7 +169,7 @@ function SetupPanel() {
         <div class="muted small">Car: {setup.car.front.split('/').slice(-2).join('/')}, {setup.car.rear.split('/').pop()}</div>
         <button class="linkbtn small" data-testid="sim-assumed-toggle" onClick={() => setShowAssumed(!showAssumed)}>
           {setup.assumed.length} values assumed{showAssumed ? '' : ': show'}</button>
-        {showAssumed && <div class="assumedlist small" data-testid="sim-assumed-list">{setup.assumed.join(', ')}</div>}
+        {showAssumed && <div class="assumedlist small" data-testid="sim-assumed-list">{(setup as any).assumed_labels?.join('; ') ?? setup.assumed.join(', ')}</div>}
       </div>
       {Object.entries(groups).map(([g, fs]) => <div class="grid-sim">
         <div class="gh">{g}</div>
@@ -131,12 +177,14 @@ function SetupPanel() {
           <div class="small"><b>{ty.model ?? '-'}</b>{ty.synthetic ? ', synthetic generic tyre (invented coefficients, not a real tyre)' : ''}</div>
           {ty.error ? <div class="err small">{ty.error}</div> :
             <div class="small num" data-testid="sim-tyre-mu">Peak μy {fmt(ty.peak_mu_y, 2)}, μx {fmt(ty.peak_mu_x, 2)} at {fmt(ty.fnomin_N, 0)} N; R0 {fmt((ty.unloaded_radius_m ?? 0) * 1000, 0)} mm</div>}
+          {(ty.warnings ?? []).map((w: string) => <div class="small warnnote" data-testid="sim-tyre-warning">{w}</div>)}
           <div class="row2"><input class="gin" placeholder="/path/to/your_tyre.tir" aria-label="Tyre file" value={tyrePath} data-testid="sim-tyre-path"
             onInput={(e) => setTyrePath((e.target as HTMLInputElement).value)} />
             <button class="btn" disabled={!tyrePath} onClick={() => void simApi.tyre(tyrePath)}>Load</button></div>
           <div class="note small">{setup.grip_note}</div>
         </div>}
-        {fs.filter((f) => f.kind !== 'file').map((f) => <>
+        {g === 'Dampers' && <><DamperEditor axle="front" fields={fs} /><DamperEditor axle="rear" fields={fs} /></>}
+        {fs.filter((f) => f.kind !== 'file' && f.kind !== 'table').map((f) => <>
           <div class="gc l" title={f.key}>{f.label}</div>
           <div class="gc v"><FieldInput f={f} /></div>
           <div class="gc u">{f.unit}<SourceTag src={f.source} /></div>
@@ -198,7 +246,7 @@ function RunPanel() {
   };
   const toggle = (id: string) => {
     const ids = cmpIds.includes(id) ? cmpIds.filter((x) => x !== id) : [...cmpIds, id];
-    void simApi.compare(ids);
+    void simApi.compare(ids, true);
   };
   return <aside class="panel simside right" aria-label="Track and runs" data-testid="sim-runpanel">
     <div class="phead">Track and run</div>
@@ -228,7 +276,7 @@ function RunPanel() {
         <div class="gc v"><input type="range" min="0.5" max="1" step="0.01" value={pct} aria-label="Share of the limit" data-testid="sim-pct"
           onInput={(e) => sim.set({ pct: parseFloat((e.target as HTMLInputElement).value) })} /></div>
         <div class="gc u num">{Math.round(pct * 100)} %</div>
-        <div class="gc span3 small muted">Speed target: the GG-V envelope of the full model (quasi-static), times this share. Path following: pure pursuit; speed: feed-forward and PI.</div>
+        <div class="gc span3 small muted">Speed target: the GG-V envelope of the full model (quasi-static), times this share. Steering: steady-state feed-forward on the previewed curvature plus course and lateral-error feedback; speed: feed-forward and PI.</div>
       </div>
       <div class="runrow">
         <button class="btn primary" data-testid="sim-run" disabled={!!job || !setup} onClick={() => void simApi.run()}><Icon name="player-play" size={14} />Run</button>
@@ -257,12 +305,17 @@ function RunSummary(p: { d: RunData }) {
   const s = d.summary ?? {};
   const rows: [string, any, string, number][] = [
     ['Time', t.time_s, 's', 3], ['Max speed', s.v_max_kmh, 'km/h', 1], ['Peak lateral acceleration', s.ay_peak_g, 'g', 2],
-    ['Roll gradient', s.roll_gradient_deg_per_g, 'deg/g', 2], ['Understeer gradient', s.understeer_gradient_deg_per_g, 'deg/g', 2],
-    ['LLTD front', s.lltd_front, '', 3], ['Min tyre load', s.Fz_min_N, 'N', 0], ['Sim speed', d.perf?.realtime_factor, '× real time', 2],
+    ['Min tyre load', s.Fz_min_N, 'N', 0], ['Sim speed', d.perf?.realtime_factor, '× real time', 2],
   ];
+  const grads: [string, any, string, number][] = [['Understeer gradient', s.understeer_gradient_deg_per_g, 'deg/g', 2],
+    ['Roll gradient', s.roll_gradient_deg_per_g, 'deg/g', 2], ['LLTD front', s.lltd_front, '', 3]];
+  const cones = d.events.filter((e) => e.kind === 'track_limit').length;
   return <div class="grid-sim" data-testid="sim-summary">
     <div class="gh">Result: <span class={'st-' + d.status}>{d.status.replace('_', ' ')}</span></div>
     {rows.filter((r) => r[1] !== null && r[1] !== undefined).map((r) => <><div class="gc l">{r[0]}</div><div class="gc v num">{fmt(r[1], r[3])}</div><div class="gc u">{r[2]}</div></>)}
+    {grads.map((r) => <><div class="gc l">{r[0]}</div><div class="gc v num" data-testid={`sim-kpi-${r[0].split(' ')[0].toLowerCase()}`}>{r[1] === null || r[1] === undefined ? 'not available' : fmt(r[1], r[3])}</div><div class="gc u">{r[1] === null || r[1] === undefined ? '' : r[2]}</div></>)}
+    {s.gradients_method && <div class="gc span3 small muted" data-testid="sim-gradient-method">Gradients: {s.gradients_method}</div>}
+    {d.meta?.track_kind !== 'rig' && <div class="gc span3 small" data-testid="sim-cones">{cones === 0 ? 'No cones hit' : `${cones} track-limit contact${cones > 1 ? 's' : ''} (cones)`}</div>}
     {t.laps_s && <div class="gc span3 small num">Laps: {t.laps_s.map((x: number) => fmt(x, 3)).join(', ')} s{t.kind === 'skidpad' ? ' (timed: 2nd right, 2nd left)' : ''}</div>}
     {d.events.length > 0 && <div class="gc span3 events" data-testid="sim-events">{d.events.slice(0, 8).map((e) =>
       <div class={'ev ' + e.severity}><Icon name={e.severity === 'error' ? 'circle-x' : e.severity === 'info' ? 'info-circle' : 'alert-triangle'} size={13} />
@@ -455,9 +508,12 @@ function PlotStack() {
 function DeltaTable() {
   const c = useSim((s) => s.compare);
   if (!c) return null;
+  const dec = (u: string) => ({ s: 3, 'km/h': 1, g: 2, deg: 2, 'deg/g': 2, N: 0 } as Record<string, number>)[u] ?? 3;
   const v = (x: any, d = 3) => (typeof x === 'number' ? fmt(x, d) : Array.isArray(x) ? x.map((y) => (typeof y === 'number' ? fmt(y, 3) : String(y))).join(', ') : x === null || x === undefined ? '-' : String(x));
   return <section class="panel deltas" aria-label="Run comparison" data-testid="sim-deltas">
-    <div class="phead">Comparison<span class="muted small" style={{ fontWeight: 400 }}>delta from the first run</span></div>
+    <div class="phead">Comparison<span class="muted small" style={{ fontWeight: 400 }}>Reference <select aria-label="Reference run" data-testid="sim-reference"
+      value={c.ids[0]} onChange={(e) => { const id = (e.target as HTMLSelectElement).value; void simApi.compare([id, ...c.ids.filter((x) => x !== id)]); }}>
+      {c.ids.map((id, i) => <option value={id}>Run {i + 1}</option>)}</select></span></div>
     <div class="simscroll">
       <div class="cmpkey small">{c.names.map((n, i) => <span><span class="sw" style={{ background: `var(${RUN_COLORS[i % RUN_COLORS.length]})` }} />Run {i + 1}: {n}</span>)}</div>
       <table class="dtable">
@@ -465,11 +521,11 @@ function DeltaTable() {
         <tbody>
           <tr class="sec"><td colSpan={c.names.length + 1}>Setup differences</td></tr>
           {c.setup_deltas.length === 0 && <tr><td colSpan={c.names.length + 1} class="muted">The setups are identical.</td></tr>}
-          {c.setup_deltas.map((d) => <tr data-testid="sim-setup-delta"><td>{d.key}</td>{d.values.map((x) => <td class="num">{v(x)}</td>)}</tr>)}
+          {c.setup_deltas.map((d: any) => <tr data-testid="sim-setup-delta"><td title={d.label}>{d.label}</td>{(d.texts ?? d.values).map((x: any) => <td class="num">{typeof x === 'string' ? x : v(x)}</td>)}</tr>)}
           <tr class="sec"><td colSpan={c.names.length + 1}>Results</td></tr>
           {c.kpis.filter((k) => k.values.some((x) => x !== null && x !== undefined)).map((k) => <tr data-testid="sim-kpi">
             <td>{k.label}{k.unit && k.unit !== '-' ? ` (${k.unit})` : ''}</td>
-            {k.values.map((x, i) => <td class="num">{v(x)}{k.deltas && i > 0 && k.deltas[i] !== null ? <span class={'dlt ' + ((k.deltas[i] ?? 0) > 0 ? 'up' : 'dn')}> {(k.deltas[i] ?? 0) > 0 ? '+' : ''}{fmt(k.deltas[i], 3)}</span> : null}</td>)}
+            {k.values.map((x, i) => <td class="num">{v(x, dec(k.unit))}{k.deltas && i > 0 && k.deltas[i] !== null ? <span class={'dlt ' + ((k.deltas[i] ?? 0) > 0 ? 'up' : 'dn')}> {(k.deltas[i] ?? 0) > 0 ? '+' : ''}{fmt(k.deltas[i], dec(k.unit))}</span> : null}</td>)}
           </tr>)}
           <tr><td>Status</td>{c.status.map((s) => <td class={'st-' + s}>{s.replace('_', ' ')}</td>)}</tr>
         </tbody>

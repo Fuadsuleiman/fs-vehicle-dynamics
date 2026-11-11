@@ -160,6 +160,12 @@ def build_car(s: Setup, progress: Callable[[float, str], None] | None = None, us
                     bool(s.get("powertrain.traction_control.enabled")),
                     float(s.get("powertrain.traction_control.slip_target")),
                     split=str(s.get("powertrain.torque_split")))
+    if hasattr(tyre, "fx0"):
+        fzg = np.linspace(0.0, 4.0 * float(getattr(tyre, "Fz0", 1000.0)), 41)
+        kk = np.linspace(0.0, 0.5, 101)
+        pk = [float(np.max(np.abs(tyre.fx0(np.full(101, f), kk, np.zeros(101))[0]))) if f > 0 else 0.0 for f in fzg]
+        pt.fx_peak_table = (fzg, np.asarray(pk))
+        pt.wheel_radius = float(tyre.R0)
     br = Brakes(float(s.get("brakes.max_total_torque_Nm")), float(s.get("brakes.bias_front")),
                 s.get("brakes.location") == "outboard")
     crr = s.get("tyre.rolling_resistance")

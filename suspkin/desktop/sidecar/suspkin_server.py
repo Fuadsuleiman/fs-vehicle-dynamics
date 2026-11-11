@@ -12,4 +12,6 @@ if getattr(sys, "frozen", False):
 from suspkin.__main__ import main  # noqa: E402
 
 if __name__ == "__main__":
+    import multiprocessing
+    multiprocessing.freeze_support()     # simulation runs execute in child processes (server.sim)
     sys.exit(main())

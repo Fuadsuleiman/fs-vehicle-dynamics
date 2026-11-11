@@ -58,7 +58,6 @@ class Track:
         self.length = float(self.s[-1])
         self.psi = np.unwrap(np.arctan2(np.gradient(self.y), np.gradient(self.x)))
         self.kappa = np.gradient(self.psi, self.s)
-        self._i = 0
 
     # ------------------------------------------------------------------ geometry
     def at(self, s: float) -> tuple[float, float, float, float]:
@@ -70,17 +69,25 @@ class Track:
         return x, y, float(np.interp(s, self.s, self.psi)), float(np.interp(s, self.s, self.kappa))
 
     def project(self, x: float, y: float, hint: int | None = None, window: int = 60) -> tuple[float, float, int]:
-        """(arc length, lateral offset (left +), index) of the point nearest (x, y); a local search around ``hint``
-        (the previous index) keeps it O(1) per step and on the right branch of a self-crossing path."""
+        """(arc length, lateral offset (left +), index) of the point nearest (x, y). The track holds no cursor: the
+        caller passes the previous index as ``hint`` (a local search, O(1) per step and on the right branch of a
+        self-crossing path); without a hint, or when the local search finds nothing within 5 m, the whole centreline
+        is searched."""
         n = len(self.x)
-        i0 = self._i if hint is None else hint
-        if hint is None and i0 == 0:
-            idx = np.arange(n)
-        else:
-            idx = np.arange(i0 - window // 4, i0 + window) % n if self.closed else \
-                np.arange(max(i0 - window // 4, 0), min(i0 + window, n))
-        d2 = (self.x[idx] - x) ** 2 + (self.y[idx] - y) ** 2
-        k = int(idx[int(np.argmin(d2))])
+        k = -1
+        if hint is not None:
+            idx = np.arange(hint - window // 4, hint + window) % n if self.closed else \
+                np.arange(max(hint - window // 4, 0), min(hint + window, n))
+            d2 = (self.x[idx] - x) ** 2 + (self.y[idx] - y) ** 2
+            j0 = int(np.argmin(d2))
+            if d2[j0] < 25.0:
+                k = int(idx[j0])
+        if k < 0:
+            d2 = (self.x - x) ** 2 + (self.y - y) ** 2
+            if hint is not None:
+                # prefer the branch nearest the hint along the track among near-equal candidates (figure eight)
+                d2 = d2 + 1e-6 * np.abs(np.arange(n) - hint)
+            k = int(np.argmin(d2))
         j = min(k, n - 2)
         ex, ey = self.x[j + 1] - self.x[j], self.y[j + 1] - self.y[j]
         L2 = ex * ex + ey * ey
@@ -88,7 +95,6 @@ class Track:
         t = min(max(t, -1.0), 2.0)
         s = float(self.s[j] + t * math.sqrt(L2))
         lat = float((-(x - self.x[j]) * ey + (y - self.y[j]) * ex) / math.sqrt(L2)) if L2 > 0 else 0.0
-        self._i = k
         return s, lat, k
 
     def edges(self) -> tuple[Arr, Arr]:

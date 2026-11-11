@@ -17,7 +17,7 @@ export type TrackGeo = { name: string; kind: string; closed: boolean; length_m: 
   left: number[][]; right: number[][]; timing: any; start: any; info: any };
 export type Compare = { ids: string[]; names: string[]; x: string; grid: number[]; channels: Record<string, (number[] | null)[]>;
   kpis: { key: string; label: string; unit: string; values: any[]; deltas: (number | null)[] | null }[];
-  setup_deltas: { key: string; values: any[] }[]; status: string[]; units: Record<string, string> };
+  setup_deltas: { key: string; label: string; values: any[]; texts: string[] }[]; status: string[]; units: Record<string, string> };
 
 export type SimState = {
   setup: SetupDesc | null;
@@ -104,7 +104,12 @@ export const simApi = {
       sim.set({ data, replay, t: replay.t.length ? replay.t[0] : 0, error: '' });
     } catch (e: any) { sim.set({ error: e.message }); }
   },
-  async compare(ids: string[]) {
+  async compare(ids: string[], order = false) {
+    if (order) {
+      // the oldest ticked run is the reference (the runs list is newest first)
+      const runs = sim.get().runs.map((r) => r.id);
+      ids = [...ids].sort((a, b) => runs.indexOf(b) - runs.indexOf(a));
+    }
     sim.set({ compareIds: ids });
     if (ids.length < 2) { sim.set({ compare: null, compareData: {} }); return; }
     try {

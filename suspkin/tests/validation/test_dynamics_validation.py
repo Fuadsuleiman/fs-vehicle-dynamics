@@ -39,3 +39,15 @@ def test_step_steer_response_and_timestep_convergence():
 
 def test_fs_event_times_are_plausible():
     _assert(V.event_times_case())
+
+
+def test_effective_anti_dive_matches_the_engine():
+    _assert(V.anti_case())
+
+
+def test_driver_hits_no_cones():
+    _assert(V.driver_case())
+
+
+def test_front_arb_gives_more_understeer_in_the_run_kpis():
+    _assert(V.kpi_sign_case())

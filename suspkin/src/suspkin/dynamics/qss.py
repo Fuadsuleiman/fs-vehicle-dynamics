@@ -3,7 +3,8 @@
 For a forward speed V and a body-frame acceleration (a_x, a_y) the full model is solved in quasi-static equilibrium:
 the body height, roll, pitch and the four bumps balance gravity, aero at V, the d'Alembert loads −m a on the sprung
 and unsprung masses, the springs, ARBs and stops, the tyre vertical stiffness and the tyre horizontal forces applied
-at the contact points (so the jacking and anti terms of the geometry act exactly as in the time domain). The
+at the contact points with the wheel torques that sustain them reacted on the upright for outboard brakes and hub
+motors (so the jacking and anti terms of the geometry act as in the time domain). The
 horizontal forces are distributed as the car would: lateral per axle from the yaw-moment balance, each tyre's share
 in proportion to its capacity; longitudinal by the drive layout (driving) or the brake bias (braking). Two passes
 update the distribution with the new loads.
@@ -187,7 +188,7 @@ class QuasiStatic:
         return GGV(sp, ay, axp, axn, {"method": "quasi-static full model, MF peak ellipse per tyre"})
 
 
-GGV_VERSION = 2
+GGV_VERSION = 3
 
 
 def _ggv_key(car: Any) -> str | None:

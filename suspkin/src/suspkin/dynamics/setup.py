@@ -34,6 +34,12 @@ AXLES = ("front", "rear")
 LAYOUTS = ("hub4", "rear_diff", "front_diff", "rear_hub2")
 
 
+#: keys whose empty value means "derive it" (not an assumption): the spring preload in ride-height mode, the tyre's
+#: vertical stiffness and rolling resistance from the .tir
+DERIVED_WHEN_EMPTY = ("springs.front.preload_N", "springs.rear.preload_N", "tyre.vertical_stiffness_N_per_mm",
+                      "tyre.rolling_resistance")
+
+
 class SetupError(ValueError):
     """A setup that does not validate (user-facing)."""
 
@@ -211,7 +217,7 @@ def setup_from_dict(doc: Mapping[str, Any], base_dir: str | Path = ".", source: 
     """Resolve a setup mapping (see the module docstring)."""
     if doc.get("schema", SCHEMA) != SCHEMA:
         raise SetupError(f"{source}: schema must be {SCHEMA!r}")
-    unknown = set(doc) - set(SECTIONS) - {"schema", "name", "car", "notes"}
+    unknown = set(doc) - set(SECTIONS) - {"schema", "name", "car", "notes", "assumed", "not_assumed"}
     if unknown:
         raise SetupError(f"{source}: unknown sections {sorted(unknown)} (known: {', '.join(SECTIONS)}, car, name)")
     base = Path(base_dir).resolve()
@@ -232,6 +238,24 @@ def setup_from_dict(doc: Mapping[str, Any], base_dir: str | Path = ".", source: 
             get_value(car, k)
             sources[k] = "car file"
         except KeyError:
+            sources[k] = "assumed"
+    # values left empty on purpose are derived, not assumed: ride-height preload, the tyre file's own data
+    for k in DERIVED_WHEN_EMPTY:
+        if k in sources and get_value(values, k) in (None, ""):
+            sources[k] = "derived"
+    for k in ("arb.front.rate_deg_per_mm", "arb.rear.rate_deg_per_mm"):
+        if k in sources and get_value(values, k) in (None, ""):
+            sources[k] = "unused"
+    if k_ := "aero.ride_height_map":
+        if sources.get(k_) == "assumed" and not get_value(values, k_):
+            sources[k_] = "unused"
+    # values the setup's author declares assumed (a list of dotted keys or prefixes)
+    declared = doc.get("assumed") or []
+    if not isinstance(declared, list):
+        raise SetupError(f"{source}: assumed must be a list of setup keys or sections")
+    for k in sources:
+        if any(k == d or k.startswith(str(d) + ".") for d in declared) and sources[k] == "setup" and \
+                k not in (doc.get("not_assumed") or []):
             sources[k] = "assumed"
     s = Setup(str(doc.get("name", Path(source).stem if source != "<dict>" else "setup")), values, sources, front,
               rear, base, source, copy.deepcopy(dict(doc)))

@@ -35,7 +35,7 @@ CHANNELS: dict[str, tuple[str, str]] = {
     "lateral_error": ("m", "front axle offset from the centreline (left +)"), "v_target": ("km/h", "driver target speed"),
     "understeer_angle": ("deg", "δ − L r/V (Gillespie understeer angle)"),
     "downforce": ("N", "total aero downforce"), "drag": ("N", "aero drag"),
-    "lap": ("-", "timed segment index"),
+    "lap": ("-", "timed segment index"), "path_curvature": ("1/m", "curvature of the track at the front axle"),
     "Fz": ("N", "tyre load"), "Fx": ("N", "tyre longitudinal force"), "Fy": ("N", "tyre lateral force"),
     "Mz": ("N m", "aligning moment"), "slip_angle": ("deg", "slip angle (ISO-W, relaxed)"),
     "slip_ratio": ("-", "slip ratio (relaxed)"), "camber_ground": ("deg", "camber to ground, top outboard +"),
@@ -50,6 +50,12 @@ CHANNELS: dict[str, tuple[str, str]] = {
 PER_CORNER = ("Fz", "Fx", "Fy", "Mz", "slip_angle", "slip_ratio", "camber_ground", "damper_travel", "damper_velocity",
               "spring_force", "damper_force", "arb_force", "bumpstop_force", "bumpstop_contact", "wheel_travel",
               "wheel_speed", "drive_torque", "brake_torque", "toe", "spin_angle")
+
+
+#: |roll| or |pitch| beyond this ends the run as a rollover (the wheel-disc contact cannot carry an upside-down car)
+ROLLOVER_RAD = math.radians(60.0)
+#: longest simulated time a run may ask for (s): logging costs about 5.6 kB per 100 Hz sample
+T_MAX_LIMIT = 600.0
 
 
 class Cancelled(Exception):
@@ -114,6 +120,13 @@ def place_car(model: Model, track: Any, speed: float | None = None) -> State:
     # put the front axle centre at (x, y)
     off = st.R @ (np.array([p.x_axle[0], 0.0, 0.0]) - p.r_cg)
     st.X[0], st.X[1] = x - off[0], y - off[1]
+    # on a road profile or elevation: start on the local road height and grade
+    zr, nr = model.road.at(np.array([float(st.X[0])]), np.array([float(st.X[1])]))
+    if abs(float(zr[0])) > 0 or abs(float(nr[0, 2]) - 1.0) > 0:
+        g_along = -(nr[0, 0] * math.cos(psi) + nr[0, 1] * math.sin(psi)) / nr[0, 2]
+        st.R = R_from_euler(0.0, -math.atan(g_along), psi)
+        st.X[2] += float(zr[0])
+        st.V = st.R.T @ (np.array([math.cos(psi), math.sin(psi), g_along]) * v / math.hypot(1.0, g_along))
     return static_equilibrium(model, st, solve_preload=False)
 
 
@@ -233,6 +246,8 @@ def simulate(car: Any, track: Any, driver: Any = None, t_max: float = 120.0, dt:
     Inputs`` (``PathDriver``, ``OpenLoop``), sampled at ``driver_hz`` (inputs held between samples, as a controller
     would)."""
     from suspkin.dynamics.qss import ggv_for, speed_profile
+    if not (0.0 < float(t_max) <= T_MAX_LIMIT):
+        raise ValueError(f"t_max must be in (0, {T_MAX_LIMIT:g}] s, got {t_max}")
     p = copy.copy(car.params)
     p.powertrain = copy.deepcopy(car.params.powertrain)
     car_run = copy.copy(car)
@@ -301,8 +316,13 @@ def simulate(car: Any, track: Any, driver: Any = None, t_max: float = 120.0, dt:
         acc = ud[0:3]                                   # V̇ + ω × V (see Model.accelerations)
         # events
         sp = float(np.hypot(st.V[0], st.V[1]))
-        _, _, psi_t, _ = track.at(s_f)
+        _, _, psi_t, kap_t = track.at(s_f)
         head_err = (psi - psi_t + math.pi) % (2 * math.pi) - math.pi
+        if abs(phi) > ROLLOVER_RAD or abs(th) > ROLLOVER_RAD:
+            events.append(Event(st.t, "rollover", f"the car rolled over: roll {math.degrees(phi):.0f}°, pitch "
+                                                  f"{math.degrees(th):.0f}° at {s_f:.1f} m", "error"))
+            status = "rollover"
+            break
         follows_path = track.kind != "rig"
         if sp > 3.0 and (abs(beta) > 25.0 or (follows_path and abs(math.degrees(head_err)) > 70.0)):
             events.append(Event(st.t, "spin", f"the car spun: body slip {beta:.0f}°, heading error "
@@ -368,6 +388,7 @@ def simulate(car: Any, track: Any, driver: Any = None, t_max: float = 120.0, dt:
         logged["downforce"].append(Df + Dr)
         logged["drag"].append(Dd)
         logged["lap"].append(float(len(timer.cross)))
+        logged["path_curvature"].append(kap_t)
         side = np.array([1.0, -1.0, 1.0, -1.0])
         e = ev["e"]
         cl = corner_log
@@ -388,7 +409,7 @@ def simulate(car: Any, track: Any, driver: Any = None, t_max: float = 120.0, dt:
         cl["wheel_travel"].append(st.s * 1e3)
         cl["wheel_speed"].append(st.Om.copy())
         cl["drive_torque"].append(np.asarray(inp.drive, float).copy())
-        cl["brake_torque"].append(np.asarray(inp.brake, float).copy())
+        cl["brake_torque"].append(np.abs(np.asarray(ev.get("T_brake", inp.brake), float)))
         cl["toe"].append(np.degrees(e["toe"]))
         cl["spin_angle"].append(st.spin_angle.copy())
         frames["t"].append(st.t)
@@ -437,32 +458,86 @@ def simulate(car: Any, track: Any, driver: Any = None, t_max: float = 120.0, dt:
     return run
 
 
+def steady_mask(c: dict[str, Arr], log_hz: float = 100.0) -> Arr:
+    """Quasi-steady cornering samples: speed above 3 m/s, |a_y| above 0.2 g, and over ±0.5 s the lateral
+    acceleration, the yaw rate and the path curvature all nearly constant (|da_y/dt| < 0.5 g/s, |dr/dt| < 10 deg/s²,
+    curvature within 0.005 1/m)."""
+    n = len(c["time"])
+    if n < 10:
+        return np.zeros(n, bool)
+    w = max(int(0.5 * log_hz), 1)
+
+    def spread(x: Arr) -> Arr:
+        from numpy.lib.stride_tricks import sliding_window_view
+        xp = np.pad(x, (w, w), mode="edge")
+        v = sliding_window_view(xp, 2 * w + 1)
+        return v.max(1) - v.min(1)
+    dt = 1.0 / log_hz
+    day = np.abs(np.gradient(c["ay"], dt))
+    dr = np.abs(np.gradient(c["yaw_rate"], dt))
+    kap = c.get("path_curvature", np.zeros(n))
+    m = (c["vx"] > 3.0) & (np.abs(c["ay"]) > 0.2) & (day < 0.5) & (dr < 10.0) & (spread(kap) < 0.005) & \
+        (spread(c["ay"]) < 0.25)
+    return m
+
+
+def gradients(c: dict[str, Arr], log_hz: float = 100.0) -> dict[str, Any]:
+    """Understeer gradient (deg/g), roll gradient (deg/g) and front LLTD from the quasi-steady samples only. With a
+    spread of lateral acceleration (ramp steer, constant radius at rising speed) they are slopes against a_y; with one
+    steady level (a skidpad lap) they are secants through the origin, the understeer angle being δ − L r/V (steer
+    minus the Ackermann angle). None, with the reason, when the run has no quasi-steady cornering."""
+    m = steady_mask(c, log_hz)
+    if m.sum() < max(int(0.5 * log_hz), 20):
+        return {"gradients_method": "not available: no quasi-steady cornering in this run (use a skidpad, constant "
+                                    "radius or ramp-steer run)", "understeer_gradient_deg_per_g": None,
+                "roll_gradient_deg_per_g": None, "lltd_front": None, "steady_samples": int(m.sum())}
+    lin = m & (np.abs(c["ay"]) < 0.6)
+    if lin.sum() > log_hz and float(np.abs(c["ay"][lin]).max() - np.abs(c["ay"][lin]).min()) > 0.25:
+        m = lin                                      # a ramp through the linear range: use only that part
+    ay = c["ay"][m]
+    ua, roll = c["understeer_angle"][m], c["roll"][m]
+    spread = float(np.abs(ay).max() - np.abs(ay).min())
+    out: dict[str, Any] = {"steady_samples": int(m.sum())}
+    if spread > 0.25:
+        A = np.vstack((ay, np.ones(len(ay)))).T
+        out["understeer_gradient_deg_per_g"] = float(np.linalg.lstsq(A, ua, rcond=None)[0][0])
+        out["roll_gradient_deg_per_g"] = float(np.linalg.lstsq(A, roll, rcond=None)[0][0])
+        out["gradients_method"] = (f"slope over quasi-steady samples, a_y {np.abs(ay).min():.2f} to "
+                                   f"{np.abs(ay).max():.2f} g")
+    else:
+        out["understeer_gradient_deg_per_g"] = float(np.sum(ua * ay) / np.sum(ay * ay))
+        out["roll_gradient_deg_per_g"] = float(np.sum(roll * ay) / np.sum(ay * ay))
+        out["gradients_method"] = f"steady-state secant (δ − L r/V)/a_y at {np.mean(np.abs(ay)):.2f} g"
+    fz = {n: c[f"Fz_{n}"][m] for n in CORNER_NAMES}
+    dfz_f = (fz["FL"] - fz["FR"]) / 2
+    dfz_r = (fz["RL"] - fz["RR"]) / 2
+    tot = dfz_f + dfz_r
+    out["lltd_front"] = float(np.sum(dfz_f * tot) / np.sum(tot ** 2)) if np.sum(tot ** 2) > 0 else None
+    return out
+
+
 def summarise(run: Run, car: Any) -> dict[str, Any]:
-    """Run KPIs: time, max speed, peak and mean |a_y|, peak a_x, max roll and pitch, min tyre load, the roll gradient
-    and understeer gradient fitted in the linear range when the run has lateral acceleration."""
+    """Run KPIs over the timed part of the run: time, max speed, peak accelerations, max roll and pitch, min tyre load;
+    the understeer and roll gradients and the LLTD from quasi-steady cornering only (``gradients``)."""
     c = run.channels
     out: dict[str, Any] = {"status": run.status, "time_s": run.timing.get("time_s")}
     if len(c.get("time", [])) == 0:
         return out
+    # peaks over the timed part when the event is timed (not the run-in and the run-out)
+    tt = c["time"]
+    cr = run.timing.get("crossings_s") or []
+    w = (tt >= cr[0]) & (tt <= cr[-1]) if len(cr) >= 2 else np.ones(len(tt), bool)
+    if w.sum() < 2:
+        w = np.ones(len(tt), bool)
     ay, roll = c["ay"], c["roll"]
-    out.update({"v_max_kmh": float(c["speed"].max()), "ay_peak_g": float(np.abs(ay).max()),
-                "ax_peak_g": float(c["ax"].max()), "ax_min_g": float(c["ax"].min()),
-                "roll_max_deg": float(np.abs(roll).max()), "pitch_max_deg": float(np.abs(c["pitch"]).max()),
-                "Fz_min_N": float(min(c[f"Fz_{n}"].min() for n in CORNER_NAMES)),
-                "bump_stop_time_s": float(sum((c[f"bumpstop_contact_{n}"] > 0).sum() for n in CORNER_NAMES)
-                                          / run.meta.get("log_hz", 100.0) / 4.0)})
-    m = (np.abs(ay) > 0.1) & (np.abs(ay) < 0.6) & (c["vx"] > 3.0)
-    if m.sum() > 20:
-        A = np.vstack((ay[m], np.ones(m.sum()))).T
-        out["roll_gradient_deg_per_g"] = float(np.linalg.lstsq(A, roll[m], rcond=None)[0][0])
-        out["understeer_gradient_deg_per_g"] = float(np.linalg.lstsq(A, c["understeer_angle"][m], rcond=None)[0][0])
-        fz = {n: c[f"Fz_{n}"][m] for n in CORNER_NAMES}
-        dfz_f = (fz["FL"] - fz["FR"]) / 2
-        dfz_r = (fz["RL"] - fz["RR"]) / 2
-        tot = dfz_f + dfz_r
-        ok = np.abs(tot) > 20
-        if ok.sum() > 10:
-            out["lltd_front"] = float(np.sum(dfz_f[ok] * tot[ok]) / np.sum(tot[ok] ** 2))
+    out.update({"v_max_kmh": float(c["speed"][w].max()), "ay_peak_g": float(np.abs(ay[w]).max()),
+                "ax_peak_g": float(c["ax"][w].max()), "ax_min_g": float(c["ax"][w].min()),
+                "roll_max_deg": float(np.abs(roll[w]).max()), "pitch_max_deg": float(np.abs(c["pitch"][w]).max()),
+                "Fz_min_N": float(min(c[f"Fz_{n}"][w].min() for n in CORNER_NAMES)),
+                "bump_stop_time_s": float(sum((c[f"bumpstop_contact_{n}"][w] > 0).sum() for n in CORNER_NAMES)
+                                          / run.meta.get("log_hz", 100.0) / 4.0),
+                "kpi_window": "timed part" if len(cr) >= 2 else "whole run"})
+    out.update(gradients(c, run.meta.get("log_hz", 100.0)))
     if run.timing.get("laps_s"):
         out["laps_s"] = run.timing["laps_s"]
     out["events"] = len(run.events)

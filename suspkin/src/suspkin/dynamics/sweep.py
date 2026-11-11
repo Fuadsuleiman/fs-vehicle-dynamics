@@ -73,7 +73,7 @@ def run_one(raw: dict[str, Any], base_dir: str, track_spec: dict[str, Any], driv
     t = float(track_spec.get("t_max", t_max)) if drv is not None else t_max
     if drv is not None and track_spec.get("kind") in ("step_steer", "ramp_steer", "bump", "kerb", "sine", "straight"):
         t = float(track_spec.get("duration_s", 4.0 if track_spec.get("kind") != "ramp_steer" else 12.0))
-    run = simulate(car, tr, drv, t_max=t, driver_options=opts, name=name or f"{s.name} · {tr.name}", progress=progress,
+    run = simulate(car, tr, drv, t_max=t, driver_options=opts, name=name or f"{tr.name}, {s.name}", progress=progress,
                    cancel=cancel)
     rid = save_run(run, store, s) if store else None
     return {"id": rid, "name": run.name, "status": run.status, "summary": run.summary, "timing": run.timing,

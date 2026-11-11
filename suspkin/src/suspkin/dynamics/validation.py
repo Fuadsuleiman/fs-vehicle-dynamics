@@ -163,12 +163,12 @@ def energy_case() -> list[dict]:
         P0 = _momentum(m, st0)
         for k in range(int(3.0 / dt)):
             st, _ = m.step(st, Inputs(), dt)
-            if k % 25 == 0:
-                dE = max(dE, abs(m.energy(st)["total"] - E0["total"]))
+            dE = max(dE, abs(m.energy(st)["total"] - E0["total"]))      # every step
         dP = float(np.linalg.norm(_momentum(m, st)[:2] - P0[:2]) / np.linalg.norm(P0[:2]))
         res[dt] = (dE / e_osc, dP)
-    return [_check("energy drift / oscillation energy over 3 s, h = 1 ms", res[1e-3][0], 0.0, 0.02, "-", rel=False,
-                   note="no damping, no tyre slip; heave, roll, pitch, yaw and wheel-hop motion with spinning wheels"),
+    return [_check("largest energy error / oscillation energy over 3 s, every step, h = 1 ms", res[1e-3][0], 0.0, 0.03,
+                   "-", rel=False, note="no damping, no tyre slip; heave, roll, pitch, yaw and wheel-hop motion with "
+                                        "spinning wheels. Symplectic Euler: bounded, O(h), no secular drift"),
             {"name": "energy drift ratio h = 0.25 ms / h = 1 ms", "sim": res[2.5e-4][0] / res[1e-3][0],
              "analytic": None, "tolerance": "< 0.5", "unit": "-", "pass": res[2.5e-4][0] / res[1e-3][0] < 0.5,
              "note": "the drift is the integrator's: it falls with the step"},
@@ -271,8 +271,93 @@ def event_times_case() -> list[dict]:
                      f"{s.perf['realtime_factor']:.2f}"}]
 
 
+def anti_case() -> list[dict]:
+    """Effective anti-dive of the time-domain model in steady braking against the engine's s03 anti-dive (contact-point
+    side-view swing arm, CG height and wheelbase) times the front share of the braking force. The model's anti is the
+    share of the front load transfer that the tyre forces and the outboard brake reaction carry through the linkage;
+    it is evaluated at level attitude, because the s03 value is a design-attitude quantity (the body's pitch in
+    braking turns the side-view geometry a little further, reported as well)."""
+    from suspkin.dynamics.model import R_from_euler, _dot, euler_from_R
+    from suspkin.dynamics.simulate import place_car
+    from suspkin.sweeps import sweep
+    s = load_setup(BASELINE).with_values({"aero.ClA_m2": 0.0, "aero.CdA_m2": 0.0})
+    car = build_car(s)
+    p = car.params
+    m = Model(p)
+    st = place_car(m, tracks.straight(400, width_m=50, speed=20.0))
+    ev0 = m.evaluate(st, Inputs())
+    for k in range(1300):
+        st, _ = m.step(st, Inputs(0.0, np.zeros(4), p.brakes.torques(0.35) if k > 100 else np.zeros(4)), 1e-3)
+    out = []
+    eng = float(sweep(str(s.front_file), bump=(0.0, 0.0, 1.0))["anti_braking_full_share_pct"][0]) / 100.0
+
+    ev = m.evaluate(st, Inputs(0.0, np.zeros(4), p.brakes.torques(0.35)))
+    e = ev["e"]
+    om_par = _dot(e["Om"], e["a"])
+    om_perp = e["Om"] - om_par[:, None] * e["a"]
+    Pm = e["W_s"] + np.cross(om_perp, (ev["rhoP"] + p.r_cg) - e["W"])
+    F_w = ev["Fx"][:, None] * ev["x_w"] + ev["Fy"][:, None] * ev["y_w"]
+    dFz = float(ev["Fz"][0] + ev["Fz"][1] - ev0["Fz"][0] - ev0["Fz"][1])
+    share = float((ev["Fx"][0] + ev["Fx"][1]) / ev["Fx"].sum())
+
+    def jack(R: np.ndarray, with_vertical: bool = False) -> float:
+        # generalised force on the front bumps from the horizontal tyre forces (and the outboard brake reaction)
+        F = F_w + (ev["Fz"][:, None] * ev["n"] if with_vertical else 0.0)
+        J = _dot(Pm, F @ R) - ev["T_brake"] * om_par
+        if with_vertical:
+            J = J - ev["Fz"] * _dot(Pm, ev["n"] @ R_from_euler(0.0, 0.0, euler_from_R(R)[2]))
+        return -float(J[0] + J[1]) / dFz
+    a_lvl = jack(R_from_euler(0.0, 0.0, euler_from_R(st.R)[2]))
+    a_att = jack(st.R, with_vertical=True)
+    out.append(_check("front anti-dive, model at level attitude vs engine s03 × brake share", a_lvl * 100,
+                      eng * share * 100, 1.0, "%", rel=False,
+                      note=f"with the body's pitch in braking: {a_att * 100:.1f} %"))
+    return out
+
+
+AUTOCROSS = ROOT / "data" / "examples" / "tracks" / "autocross_example.csv"
+
+
+def driver_case() -> list[dict]:
+    """The closed-loop driver keeps the car inside the cones: skidpad at 85 % and 95 % of the GG-V limit and the
+    example autocross at 85 %, zero track-limit contacts."""
+    from suspkin.dynamics.build import load_car
+    from suspkin.dynamics.driver import DriverOptions
+    car = load_car(BASELINE)
+    out = []
+    for name, tr, pct in (("skidpad", tracks.skidpad(), 0.85), ("skidpad", tracks.skidpad(), 0.95),
+                          ("example autocross", tracks.from_csv(AUTOCROSS), 0.85)):
+        r = simulate(car, tr, driver_options=DriverOptions(pct_of_limit=pct))
+        cones = sum(e.kind == "track_limit" for e in r.events)
+        lat = float(np.max(np.abs(r.channels["lateral_error"])))
+        out.append({"name": f"{name} at {pct * 100:.0f} % of the limit: cones hit", "sim": cones, "analytic": None,
+                    "tolerance": "0", "unit": "-", "pass": cones == 0 and r.status == "completed",
+                    "note": f"{r.status}, time {r.timing.get('time_s')}, largest lateral error {lat:.2f} m"})
+    return out
+
+
+def kpi_sign_case() -> list[dict]:
+    """The run KPIs move the right way for a stiffer front ARB on the skidpad: more understeer, less roll, more front
+    load transfer (quasi-steady laps only)."""
+    from suspkin.dynamics.build import build_car as _b
+    s = load_setup(BASELINE)
+    res = {}
+    for arb in (0.0, 300.0):
+        r = simulate(_b(s.with_values({"arb.front.at_bar_Nm_per_deg": arb})), tracks.skidpad())
+        res[arb] = r.summary
+    d = {k: res[300.0][k] - res[0.0][k] for k in ("understeer_gradient_deg_per_g", "roll_gradient_deg_per_g",
+                                                    "lltd_front")}
+    return [{"name": "front ARB 0 → 300 Nm/deg on the skidpad: understeer gradient change", "sim":
+             d["understeer_gradient_deg_per_g"], "analytic": None, "tolerance": "> 0 (more understeer)", "unit": "deg/g",
+             "pass": d["understeer_gradient_deg_per_g"] > 0, "note": res[300.0].get("gradients_method", "")},
+            {"name": "… roll gradient change", "sim": d["roll_gradient_deg_per_g"], "analytic": None,
+             "tolerance": "< 0", "unit": "deg/g", "pass": d["roll_gradient_deg_per_g"] < 0, "note": ""},
+            {"name": "… LLTD front change", "sim": d["lltd_front"], "analytic": None, "tolerance": "> 0", "unit": "-",
+             "pass": d["lltd_front"] > 0, "note": ""}]
+
+
 CASES = {"understeer": understeer_case, "roll_lltd": roll_lltd_case, "frequencies": frequency_case,
-         "energy": energy_case, "gyro": gyro_case, "step_steer": step_steer_case, "events": event_times_case}
+         "energy": energy_case, "gyro": gyro_case, "anti": anti_case, "driver": driver_case, "kpi_sign": kpi_sign_case, "step_steer": step_steer_case, "events": event_times_case}
 
 
 def run_all(only: list[str] | None = None) -> dict[str, list[dict]]:

@@ -101,6 +101,13 @@ class MF52Tyre:
             self.lam[ku] = float(v)
         for k, v in self.c.items():
             setattr(self, k, v)
+        # a fit without longitudinal relaxation (PTX1 = PTX2 = 0, common in lateral-only fits): say so, and use the
+        # lateral relaxation length instead of an instantaneous longitudinal slip
+        self.no_sigma_kappa = self.c["PTX1"] == 0.0 and self.c["PTX2"] == 0.0
+        msg = ("the file has no longitudinal relaxation fit (PTX1, PTX2): the longitudinal relaxation length is "
+               "taken equal to the lateral one")
+        if self.no_sigma_kappa and msg not in t.warnings:
+            t.warnings.append(msg)
         for k, v in self.lam.items():
             setattr(self, k, v)
 
@@ -141,7 +148,10 @@ class MF52Tyre:
         pty2 = self.PTY2 if self.PTY2 != 0 else 1.0
         sa = self.PTY1 * np.sin(2.0 * np.arctan(Fz / (pty2 * self.Fz0 * self.LFZO))) * (1.0 - self.PKY3 * np.abs(g)) \
             * self.R0 * self.LFZO * self.LSGAL
-        return np.maximum(np.abs(sk), 0.005), np.maximum(np.abs(sa), 0.005)
+        sa = np.maximum(np.abs(sa), 0.005)
+        if self.no_sigma_kappa:
+            return sa.copy(), sa
+        return np.maximum(np.abs(sk), 0.005), sa
 
     # ------------------------------------------------------------------ pure slip
     def fx0(self, Fz: Arr, kappa: Arr, gamma: Arr) -> tuple[Arr, Arr, Arr, Arr, Arr]:

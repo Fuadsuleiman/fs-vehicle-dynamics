@@ -124,6 +124,11 @@ class Powertrain:
     tc_enabled: bool = True
     slip_target: float = 0.10
     tc_gain: Arr = field(default_factory=lambda: np.ones(4))
+    #: traction control's feed-forward: (Fz table N, peak longitudinal force table N) of the tyre, and the radius;
+    #: each driven wheel's torque is capped at tc_margin × peak Fx(Fz) × R before the slip feedback trims it
+    fx_peak_table: tuple[Arr, Arr] | None = None
+    wheel_radius: float = 0.23
+    tc_margin: float = 0.95
     split: str = "axle_load"           # axle_load: axles by load, equal left/right; load: every wheel by its load
 
     @property
@@ -182,6 +187,9 @@ class Powertrain:
             w = w / w.sum() if w.sum() > 0 else free / free.sum()
             T = np.minimum(T + rest * w, lim)
             free = free & (T < lim - 1e-9)
+        if self.tc_enabled and self.fx_peak_table is not None:
+            cap = self.tc_margin * np.interp(np.maximum(fz, 0.0), *self.fx_peak_table) * self.wheel_radius
+            T = np.minimum(T, cap)
         if self.tc_enabled:
             over = np.maximum(slip - self.slip_target, 0.0) / 0.04
             target = np.clip(1.0 - over, 0.0, 1.0)

@@ -57,7 +57,7 @@ def save_run(run: Run, store: str | Path, setup: Any = None, run_id: str | None 
     if run_id is None:
         slug = re.sub(r"[^a-zA-Z0-9]+", "-", run.name).strip("-")[:40].lower() or "run"
         run_id = time.strftime("%Y%m%d-%H%M%S") + f"-{int(time.time() * 1000) % 1000:03d}-{slug}"
-    d = root / run_id
+    d = run_dir(root, run_id)
     d.mkdir(parents=True, exist_ok=True)
     doc = {"id": run_id, "name": run.name, "status": run.status, "units": run.units, "timing": run.timing,
            "summary": run.summary, "meta": run.meta, "perf": run.perf, "events": [e.to_dict() for e in run.events],
@@ -73,9 +73,28 @@ def save_run(run: Run, store: str | Path, setup: Any = None, run_id: str | None 
     return run_id
 
 
+RUN_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+class RunIdError(KeyError):
+    """A run id that is not a plain store entry name."""
+
+
+def run_dir(store: str | Path, run_id: Any) -> Path:
+    """The folder of a run, checked: the id is a plain name ([A-Za-z0-9_-], at most 64 characters) and the resolved
+    folder (symlinks followed) lies directly inside the resolved store. Raises ``RunIdError`` otherwise."""
+    if not isinstance(run_id, str) or not RUN_ID.match(run_id):
+        raise RunIdError(f"not a run id: {str(run_id)[:80]!r}")
+    root = Path(store).resolve()
+    d = (root / run_id).resolve()
+    if d.parent != root:
+        raise RunIdError(f"run '{run_id}' is not inside the run store")
+    return d
+
+
 def load_run(store: str | Path, run_id: str) -> tuple[Run, dict[str, Any]]:
     """(Run, its json document) of a stored run."""
-    d = Path(store) / run_id
+    d = run_dir(store, run_id)
     if not (d / "run.json").is_file():
         raise KeyError(f"no run '{run_id}' in {store}")
     doc = json.loads((d / "run.json").read_text())
@@ -96,6 +115,10 @@ def list_runs(store: str | Path) -> list[dict[str, Any]]:
         return out
     for f in sorted(root.glob("*/run.json"), reverse=True):
         try:
+            run_dir(root, f.parent.name)
+        except RunIdError:
+            continue
+        try:
             doc = json.loads(f.read_text())
         except (OSError, ValueError):
             continue
@@ -107,8 +130,8 @@ def list_runs(store: str | Path) -> list[dict[str, Any]]:
 
 def delete_run(store: str | Path, run_id: str) -> None:
     import shutil
-    d = Path(store) / run_id
-    if (d / "run.json").is_file():
+    d = run_dir(store, run_id)
+    if (d / "run.json").is_file() and not (Path(store) / run_id).is_symlink():
         shutil.rmtree(d)
 
 
@@ -121,7 +144,8 @@ def setup_deltas(docs: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
         vals = [f.get(k) for f in flats]
         if any(json.dumps(v, sort_keys=True, default=str) != json.dumps(vals[0], sort_keys=True, default=str)
                for v in vals[1:]):
-            out.append({"key": k, "values": vals})
+            from suspkin.dynamics.labels import label, value_text
+            out.append({"key": k, "label": label(k), "values": vals, "texts": [value_text(k, v) for v in vals]})
     return out
 
 
