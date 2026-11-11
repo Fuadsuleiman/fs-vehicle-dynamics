@@ -53,7 +53,7 @@ function CadRows(p: { open: Record<string, boolean>; tog: (k: string) => void; q
           onClick={(e) => { e.stopPropagation(); store.set((s) => ({ cadHidden: { ...s.cadHidden, [k]: !s.cadHidden[k] } })); }}>
           <Icon name={hidden[k] ? 'eye-off' : 'eye'} size={14} /></button>
         <span class="name">{pt.display}</span>
-        {(opac[k] ?? 1) < 1 && <span class="meta">{Math.round((opac[k] ?? 1) * 100)} %</span>}
+        {(opac[k] ?? 1) < 1 && <span class="meta">{Math.round((1 - (opac[k] ?? 1)) * 100)} % see-through</span>}
       </div>);
     }
   }
@@ -237,8 +237,8 @@ export function Properties() {
         </>;
       })}
       <div class="gh">Front and side view</div>
-      {icRows(roll ? null : cornerIC(model, corner, ro)).map(([l, k, v, u]) => <>
-        <span class="gc">{l}</span><span class="gc v num" data-testid={`prop-${k}`}>{roll ? '-' : v}</span><span class="gc u">{u}</span>
+      {icRows(cornerIC(model, corner, ro)).map(([l, k, v, u]) => <>
+        <span class="gc">{l}</span><span class="gc v num" data-testid={`prop-${k}`}>{v}</span><span class="gc u">{u}</span>
       </>)}
     </div>
     <div class="foot">

@@ -10,6 +10,8 @@ export type CornerIC = {
   svic: { x: number; z: number } | null; svicInfinity: boolean;
   cp: { x: number; y: number; z: number } | null; wc: { x: number; y: number; z: number } | null;
   krc: { y: number; z: number } | null;
+  /** Direction (front: y, z; side: x, z) of the swing-arm / force line when the instant centre is at infinity. */
+  fvicDir: { y: number; z: number } | null; svicDir: { x: number; z: number } | null;
   braking: Anti; driving: Anti;
 };
 
@@ -17,7 +19,10 @@ const v = (r: Readouts, k: string) => (r[k] == null || !isFinite(r[k] as number)
 
 export function cornerIC(model: Model, c: Corner, r: Readouts | undefined): CornerIC | null {
   if (!r) return null;
-  const ax = AXLE_OF[c], off = model.axles[ax].offset, sy = SIDE_OF[c] === 'right' ? -1 : 1;
+  // corner solves are on the left template (axle offset added, right side mirrored here); a vehicle (roll) pose
+  // sends its values in the body frame already (ic_frame_vehicle)
+  const veh = !!r.ic_frame_vehicle;
+  const ax = AXLE_OF[c], off = veh ? [0, 0, 0] : model.axles[ax].offset, sy = !veh && SIDE_OF[c] === 'right' ? -1 : 1;
   const fy = v(r, 'fvic_y_mm'), fz = v(r, 'fvic_z_mm'), sx = v(r, 'svic_x_mm'), sz = v(r, 'svic_z_mm');
   const cx = v(r, 'cp_x_mm'), cy = v(r, 'cp_y_mm'), cz = v(r, 'cp_z_mm');
   const wx = v(r, 'wc_x_mm'), wy = v(r, 'wc_y_mm'), wz = v(r, 'wc_z_mm');
@@ -36,6 +41,10 @@ export function cornerIC(model: Model, c: Corner, r: Readouts | undefined): Corn
     cp: cx != null && cy != null && cz != null ? { x: cx + off[0], y: sy * (cy + off[1]), z: cz + off[2] } : null,
     wc: wx != null && wy != null && wz != null ? { x: wx + off[0], y: sy * (wy + off[1]), z: wz + off[2] } : null,
     krc: ky != null && kz != null ? { y: ky, z: kz + off[2] } : null,
+    // at infinity: homogeneous direction (Y_P w - v_z, Z_P w + v_y) with w = 0, i.e. (-v_z, v_y) ~ (-1, v_y / v_z);
+    // side view (v_z, -v_x) ~ (1, -v_x / v_z) (outputs/instant.py)
+    fvicDir: r.fvic_at_infinity && v(r, 'swing_arm_slope') != null ? { y: -sy, z: v(r, 'swing_arm_slope')! } : null,
+    svicDir: r.svic_at_infinity && v(r, 'pitch_arm_slope') != null ? { x: 1, z: -v(r, 'pitch_arm_slope')! } : null,
     braking: anti('braking'), driving: anti('driving'),
   };
 }

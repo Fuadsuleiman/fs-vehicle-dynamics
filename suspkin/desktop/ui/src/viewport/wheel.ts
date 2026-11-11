@@ -6,6 +6,7 @@
 // camber and toe at every pose are exactly the engine's.
 import * as THREE from 'three';
 import type { RimSpec, TyreSpec } from '../store';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 export type MatFn = (cssVar: string, opts?: THREE.MeshStandardMaterialParameters) => THREE.Material;
 
@@ -62,42 +63,65 @@ export function rimProfile(r: RimSpec): THREE.Vector2[] {
   return p.map(([x, y]) => new THREE.Vector2(x, y + o));
 }
 
-export type WheelParts = { group: THREE.Group; tyre: THREE.Mesh; rim: THREE.Group; spec: { tyre: TyreSpec; rim: RimSpec } };
+export type WheelParts = { group: THREE.Group; tyre: THREE.LOD; rim: THREE.LOD; spec: { tyre: TyreSpec; rim: RimSpec } };
 
-/** A wheel: tyre and rim with ``spokes`` spokes and a hub, local +Y outboard along the spin axis, origin at the
- *  wheel centre. */
-export function buildWheel(spec: { tyre: TyreSpec; rim: RimSpec }, mat: MatFn = defaultMat, segments = 72): WheelParts {
-  const group = new THREE.Group();
-  group.name = 'wheel';
+/** Segments around the wheel near the camera and beyond ``FAR_MM`` (THREE.LOD picks one per frame). */
+export const WHEEL_SEGMENTS = { near: 48, far: 18 };
+export const FAR_MM = 3500;
+
+const geomCache = new Map<string, { tyre: THREE.BufferGeometry; rim: THREE.BufferGeometry }>();
+
+/** Tyre and rim geometry of a wheel spec at a segment count, shared by every wheel with that spec (the four
+ *  corners of a car usually need two). The rim is one geometry: barrel, hub and spokes merged (one draw call). */
+export function wheelGeometry(spec: { tyre: TyreSpec; rim: RimSpec }, segments: number) {
+  const key = JSON.stringify([spec.tyre, spec.rim, segments]);
+  let g = geomCache.get(key);
+  if (g) return g;
   const t = spec.tyre, r = spec.rim;
-  const tyreGeom = new THREE.LatheGeometry(tyreProfile(t, Math.min(r.width_mm / 2, t.section_width_mm / 2 - 4)), segments);
-  const tyre = new THREE.Mesh(tyreGeom, mat('--tyre', { transparent: true, opacity: 0.6, side: THREE.DoubleSide, depthWrite: false, roughness: 0.9 }));
-  tyre.name = 'tyre';
-  tyre.renderOrder = 2;
-  group.add(tyre);
-  const rim = new THREE.Group();
-  rim.name = 'rim';
-  const rimMat = mat('--rim', { metalness: 0.35, roughness: 0.4, side: THREE.DoubleSide, transparent: true, opacity: 0.9 });
-  rim.add(new THREE.Mesh(new THREE.LatheGeometry(rimProfile(r), segments), rimMat));
-  // wheel face near the outboard edge of the barrel: hub, spokes, centre bore
+  const tyre = new THREE.LatheGeometry(tyreProfile(t, Math.min(r.width_mm / 2, t.section_width_mm / 2 - 4)), segments);
+  const parts: THREE.BufferGeometry[] = [new THREE.LatheGeometry(rimProfile(r), segments)];
+  // wheel face near the outboard edge of the barrel: hub and spokes
   const faceY = r.offset_mm + r.width_mm * 0.18;
   const rb = Math.min(r.barrel_radius_mm, r.diameter_mm / 2 - 6);
   const hubR = Math.max(35, rb * 0.28);
-  const hub = new THREE.Mesh(new THREE.CylinderGeometry(hubR, hubR, 28, 32, 1, false), rimMat);
-  hub.position.y = faceY;
-  rim.add(hub);
+  parts.push(new THREE.CylinderGeometry(hubR, hubR, 28, Math.max(12, Math.round(segments / 2)), 1, false).translate(0, faceY, 0));
   const n = Math.max(0, Math.round(r.spokes));
   const spokeLen = rb - hubR + 4;
-  const spokeGeom = new THREE.BoxGeometry(Math.max(14, rb * 0.13), 16, spokeLen);
   for (let i = 0; i < n; i++) {
     const a = i / n * Math.PI * 2;
-    const s = new THREE.Mesh(spokeGeom, rimMat);
     const rad = hubR + spokeLen / 2 - 2;
-    s.position.set(Math.cos(a) * rad, faceY + 4, Math.sin(a) * rad);
-    s.rotation.y = -a + Math.PI / 2;
-    rim.add(s);
+    const b = new THREE.BoxGeometry(Math.max(14, rb * 0.13), 16, spokeLen);
+    b.applyMatrix4(new THREE.Matrix4().makeRotationY(-a + Math.PI / 2).setPosition(Math.cos(a) * rad, faceY + 4, Math.sin(a) * rad));
+    parts.push(b);
   }
-  group.add(rim);
+  const flat = parts.map((p) => (p.index ? p.toNonIndexed() : p));
+  for (const p of flat) { p.deleteAttribute('uv'); if (!p.getAttribute('normal')) p.computeVertexNormals(); }
+  const rim = mergeGeometries(flat, false)!;
+  rim.userData.spokes = n;
+  g = { tyre, rim };
+  geomCache.set(key, g);
+  return g;
+}
+
+/** A wheel: tyre and rim with ``spokes`` spokes and a hub, local +Y outboard along the spin axis, origin at the
+ *  wheel centre. Geometry is shared between wheels of one spec; fewer segments beyond FAR_MM from the camera.
+ *  The tyre is single-sided and see-through (the linkage reads through it), the rim opaque. */
+export function buildWheel(spec: { tyre: TyreSpec; rim: RimSpec }, mat: MatFn = defaultMat): WheelParts {
+  const group = new THREE.Group();
+  group.name = 'wheel';
+  const near = wheelGeometry(spec, WHEEL_SEGMENTS.near), far = wheelGeometry(spec, WHEEL_SEGMENTS.far);
+  const tyreMat = mat('--tyre', { transparent: true, opacity: 0.6, side: THREE.FrontSide, depthWrite: false, roughness: 0.9 });
+  const rimMat = mat('--rim', { metalness: 0.35, roughness: 0.4, side: THREE.DoubleSide });
+  const tyre = new THREE.LOD();
+  tyre.name = 'tyre';
+  const tn = new THREE.Mesh(near.tyre, tyreMat); tn.name = 'tyre-mesh'; tn.renderOrder = 2;
+  const tf = new THREE.Mesh(far.tyre, tyreMat); tf.renderOrder = 2;
+  tyre.addLevel(tn, 0); tyre.addLevel(tf, FAR_MM);
+  const rim = new THREE.LOD();
+  rim.name = 'rim';
+  rim.userData.spokes = near.rim.userData.spokes;
+  rim.addLevel(new THREE.Mesh(near.rim, rimMat), 0); rim.addLevel(new THREE.Mesh(far.rim, rimMat), FAR_MM);
+  group.add(tyre, rim);
   return { group, tyre, rim, spec };
 }
 

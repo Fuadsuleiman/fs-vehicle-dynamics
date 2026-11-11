@@ -44,6 +44,11 @@ function toward(a: P2, b: P2, box: [number, number, number, number]): P2 {
   if (b[1] < z0 && dz) t = Math.min(t, (z0 - a[1]) / dz); if (b[1] > z1 && dz) t = Math.min(t, (z1 - a[1]) / dz);
   return [a[0] + du * Math.max(0, t), a[1] + dz * Math.max(0, t)];
 }
+/** A construction line through ``p`` along ``d``, across the drawing box (a centre at infinity: parallel lines). */
+function across(p: P2, d: P2, box: [number, number, number, number]): [P2, P2] {
+  const n = Math.hypot(d[0], d[1]) || 1, e: P2 = [d[0] / n * 1e5, d[1] / n * 1e5];
+  return [toward(p, [p[0] - e[0], p[1] - e[1]], box), toward(p, [p[0] + e[0], p[1] + e[1]], box)];
+}
 const inside = (p: P2, box: [number, number, number, number]) => p[0] >= box[0] && p[0] <= box[1] && p[1] >= box[2] && p[1] <= box[3];
 
 function Links(p: { model: Model; c: Corner; pts: Points; m: Map2; proj: (q: number[]) => P2 }) {
@@ -73,13 +78,15 @@ function Marker(p: { x: number; y: number; kind: 'ic' | 'rc' }) {
     : <g stroke="var(--accent)" stroke-width="1.5" fill="var(--surface)"><circle cx={p.x} cy={p.y} r="4" /></g>;
 }
 
-const SHORT: Record<string, string> = { fvic_y: 'IC y', fvic_z: 'IC z', svic_x: 'IC x', svic_z: 'IC z', krc_z: 'Roll-centre height' };
+const SHORT: Record<string, string> = { fvic_y: 'IC y', fvic_z: 'IC z', svic_x: 'IC x', svic_z: 'IC z', krc_z: 'RC height' };
 
 function Values(p: { rows: [string, string, string, string][]; keys: string[]; extra?: [string, string, string, string][] }) {
   const rows = [...p.rows.filter((r) => p.keys.includes(r[1])), ...(p.extra ?? [])]
-    .map(([l, k, v, u]) => [SHORT[k] ?? l.replace(' (full share)', ', full share'), k, v, u] as [string, string, string, string]);
+    .map(([l, k, v, u]) => [SHORT[k] ?? l.replace(' (full share)', ''), k, v, u, l] as [string, string, string, string, string]);
+  const full = p.rows.some((r) => p.keys.includes(r[1]) && r[0].includes('(full share)'));
   return <div class="v2d-values num">
-    {rows.map(([l, k, v, u]) => <div><span>{l}</span><b data-testid={`v2d-${k}`}>{v}</b><i>{v === 'undriven' || v === 'at infinity' ? '' : u}</i></div>)}
+    {rows.map(([l, k, v, u, long]) => <div title={long}><span>{l}</span><b data-testid={`v2d-${k}`}>{v}</b><i>{v === 'undriven' || v === 'at infinity' ? '' : u}</i></div>)}
+    {full && <div class="muted" style={{ gridColumn: '1 / -1', display: 'block' }}>Anti values for this axle taking the whole force (full share)</div>}
   </div>;
 }
 
@@ -116,7 +123,10 @@ export function FrontView() {
   for (const c of cs) for (const [k, q] of Object.entries(kin.points[c] ?? {})) if (q && k !== 'SP') { us.push(q[1]); zs.push(q[2]); }
   for (const c of cs) { const wc = kin.points[c]?.WC; if (wc) { us.push(wc[1] + Math.sign(wc[1]) * W.width_mm * 0.6); zs.push(wc[2] + W.radius_mm); } }
   const sym = Math.abs(bump[cs[0]] - bump[cs[1]]) < 1e-9 && (rack === 0 || !model.axles[axle].has_rack) && roll === 0;
-  const rc = sym ? ics[0]?.krc : null;
+  // the engine's kinematic roll centre: of the axle in symmetric heave (corner solves), or of the rolled car (vehicle
+  // pose, body frame); a single wheel moved has neither, so none is drawn
+  const rc = sym || roll !== 0 ? ics[0]?.krc : null;
+  const rcRaw = sym || roll !== 0 ? readouts[cs[0]]?.krc_z_mm ?? null : null;
   if (rc) { us.push(rc.y); zs.push(rc.z); }
   const m = fit(us, zs, size.w, size.h, false);
   const ic0 = ics[cs.indexOf(active)];
@@ -132,6 +142,16 @@ export function FrontView() {
     if (out) body.push(<polygon points={out.map((p) => `${X(p)},${Y(p)}`).join(' ')} fill="var(--tyre)" fill-opacity="0.18" stroke="var(--tyre-edge)" stroke-width="1" />);
     const ic = ics[i];
     const cp = ic?.cp, icp = ic?.fvic;
+    if (cp && ic?.fvicInfinity && ic.fvicDir) {
+      // instant centre at infinity: the ball-joint and swing-arm lines are parallel
+      const d: P2 = [ic.fvicDir.y, ic.fvicDir.z];
+      for (const [k, col, dash] of [['UBJ', 'var(--text-3)', '4 3'], ['LBJ', 'var(--text-3)', '4 3'], ['CP', 'var(--roll-centre)', '']] as const) {
+        const q = k === 'CP' ? [0, cp.y, cp.z] : pts[k]; if (!q) continue;
+        const [a, b] = across([q[1], q[2]], d, m.box);
+        body.push(<line x1={X(a)} y1={Y(a)} x2={X(b)} y2={Y(b)} stroke={col} stroke-width={k === 'CP' ? 1.2 : 1} stroke-dasharray={dash} />);
+      }
+      body.push(<text x={X([cp.y, cp.z]) + (cp.y > 0 ? -90 : 6)} y={Y([cp.y, cp.z]) - 8} class="v2d-t" data-testid={`v2d-ic-inf-${c}`}>IC at infinity</text>);
+    }
     if (cp && icp) {
       // construction: both ball joints to the IC, then the swing-arm line from the contact patch through the IC
       for (const k of ['UBJ', 'LBJ']) {
@@ -152,13 +172,16 @@ export function FrontView() {
   });
   if (rc) body.push(<g data-testid="v2d-rc"><Marker x={m.x(rc.y)} y={m.y(rc.z)} kind="rc" /><text x={m.x(rc.y) + 9} y={m.y(rc.z) + 14} class="v2d-t">RC</text></g>);
   const rows = icRows(ic0);
-  const extra: [string, string, string, string][] = [['Roll-centre height', 'krc_z', rc ? fmt(rc.z, 2) : 'symmetric poses only', rc ? 'mm' : '']];
+  const extra: [string, string, string, string][] = [['Roll-centre height', 'krc_z', rc ? fmt(rcRaw, 2) : 'one wheel moved', rc ? 'mm' : '']];
+  const rcNote = roll !== 0 ? 'Roll centre of the rolled car, body frame (z above the static ground).'
+    : !sym ? 'No roll centre: the two wheels are at different bumps. Use Roll for the rolled car.' : '';
   return <section class="v2d" aria-label="Front view, instant centres" data-testid="view-front">
     <div class="phead">Front view, instant centres<span class="muted" style={{ fontWeight: 400 }}>{axle === 'front' ? 'Front axle' : 'Rear axle'}, from the front</span></div>
     <div class="v2d-host" ref={ref}>
       <svg width={size.w} height={size.h} role="img" aria-label="Front view of the axle with instant centres and roll centre">{body}</svg>
     </div>
     <Values rows={rows} keys={['fvic_y', 'fvic_z']} extra={extra} />
+    {rcNote && <div class="v2d-foot muted" data-testid="v2d-rc-note">{rcNote}</div>}
   </section>;
 }
 
@@ -167,6 +190,7 @@ export function SideView() {
   const active = useStore((s) => s.active);
   const ro = useStore((s) => s.readouts[s.active]);
   useStore((s) => s.bump);
+  useStore((s) => s.roll);
   useStore((s) => s.theme);
   const [ref, size] = useSize();
   if (!model) return null;
@@ -200,6 +224,15 @@ export function SideView() {
     body.push(<line x1={X(a)} y1={Y(a)} x2={X(b)} y2={Y(b)} stroke="var(--text-3)" stroke-width="1" stroke-dasharray="2 3" />);
     body.push(<text x={X(b) + (s > 0 ? -38 : 4)} y={Y(b) + 12} class="v2d-t muted">100 %</text>);
   }
+  if (cp && ic?.svicInfinity && ic.svicDir) {
+    const d: P2 = [ic.svicDir.x, ic.svicDir.z];
+    for (const [from, col, dash] of [[[cp.x, cp.z] as P2, 'var(--accent)', ''], [wc ? [wc[0], wc[2]] as P2 : null, 'var(--text-3)', '5 3']] as [P2 | null, string, string][]) {
+      if (!from) continue;
+      const [a, b] = across(from, d, m.box);
+      body.push(<line x1={X(a)} y1={Y(a)} x2={X(b)} y2={Y(b)} stroke={col} stroke-width="1.2" stroke-dasharray={dash} />);
+    }
+    body.push(<text x={8} y={14} class="v2d-t" data-testid="v2d-svic-inf">IC at infinity (parallel force lines)</text>);
+  }
   if (cp && (ic?.svic || ic?.svicInfinity)) {
     const target: P2 = ic!.svic ? [ic!.svic.x, ic!.svic.z] : [cp.x, cp.z];
     for (const [from, dash, col] of [[[cp.x, cp.z] as P2, '', 'var(--accent)'], [wc ? [wc[0], wc[2]] as P2 : null, '5 3', 'var(--text-3)']] as [P2 | null, string, string][]) {
@@ -212,8 +245,7 @@ export function SideView() {
       const ip: P2 = [ic!.svic.x, ic!.svic.z];
       if (inside(ip, m.box)) body.push(<g data-testid="v2d-svic"><Marker x={X(ip)} y={Y(ip)} kind="ic" /><text x={X(ip) + 7} y={Y(ip) - 6} class="v2d-t">IC</text></g>);
       else {
-        const e = toward([cp.x, cp.z], [cp.x + (ip[0] - cp.x) * 3, cp.z + (ip[1] - cp.z) * 3], m.box);
-        body.push(<text x={Math.min(size.w - 150, Math.max(4, X(e) + (X(e) > size.w / 2 ? -150 : 6)))} y={Math.max(12, Y(e) - 6)} class="v2d-t" data-testid="v2d-svic-off">IC off view, x {fmt(ip[0], 0)} mm</text>);
+        body.push(<text x={size.w - 8} y={14} text-anchor="end" class="v2d-t" data-testid="v2d-svic-off">IC off view at x {fmt(ip[0], 0)} mm</text>);
       }
     }
   }

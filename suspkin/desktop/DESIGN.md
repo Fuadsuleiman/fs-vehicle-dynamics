@@ -115,12 +115,12 @@ Axis triad: x `--link-lower`, y `--roll-centre`, z `--link-upper` (as in the moc
 
 | Token | Light | Dark | Use |
 |---|---|---|---|
-| `--force-c2` | `#4B2A85` | `#CEC5F0` | full compression (ramp end) |
-| `--force-c1` | `#8C80C0` | `#988FCB` | half compression |
-| `--force-0` | `#A9AEB4` | `#6E7780` | no force |
-| `--force-t1` | `#E39A43` | `#CF8A36` | half tension |
-| `--force-t2` | `#A6530B` | `#FFC27F` | full tension (ramp end) |
-| `--force-none` | `#C3C8CE` | `#5C646C` | a link with no member force (rocker axis, spindle) |
+| `--force-c2` | `#2E1166` | `#E4DEFF` | full compression (ramp end) |
+| `--force-c1` | `#54439A` | `#B6A9F2` | half compression |
+| `--force-0` | `#6E747B` | `#8E979F` | no force |
+| `--force-t1` | `#B35F0E` | `#E8932E` | half tension |
+| `--force-t2` | `#7A3500` | `#FFB25E` | full tension (ramp end) |
+| `--force-none` | `#4A5057` | `#C3CAD1` | a link with no member force (rocker axis, spindle) |
 | `--cad-fixed` | `#B9C1C9` | `#5E666F` | CAD parts on the chassis |
 | `--cad-moving` | `#8E99A5` | `#7C8690` | CAD parts on a moving body |
 | `--cad-upright` | `#7C8792` | `#8E98A2` | CAD parts on an upright or wheel |
@@ -130,9 +130,11 @@ Axis triad: x `--link-lower`, y `--roll-centre`, z `--link-upper` (as in the moc
 | `--clr-ok` | `#4E5862` | `#AEB6BE` | clearance dimension otherwise |
 | `--measure` | `#1F5FAF` | `#4C8BE0` | measurement lines (as `--accent`) |
 
-- The force ramp is diverging purple (compression) to orange (tension) after ColorBrewer PuOr, which stays distinct
-  for the common colour-vision deficiencies; its ends are darker than the light viewport and lighter than the dark one,
-  and the scale is symmetric (a round number at or above the largest drawn force). The legend says "Compression" and
+- The force ramp is diverging purple (compression) to orange (tension) after ColorBrewer PuOr. Every stop has at
+  least 3:1 contrast against both ends of the viewport gradient in its theme (light: 3.0 to 10.0; dark: 3.4 to 7.8),
+  and the stops stay apart under simulated protan, deutan and tritan vision (Machado 2009, CIELAB dE: full compression
+  to full tension 80 / 87 / 56 light, 69 / 70 / 43 dark; half compression to zero at least 13). The scale is symmetric
+  and ends at the largest drawn |force| rounded up to a 1-2-5 step of a tenth of it (3619 N gives 4000 N). The legend says "Compression" and
   "Tension" and the unit N; a hover readout gives the value.
 - Clearance: red below the threshold, amber within twice it, a dimension line between the closest points and the
   value beside it. Severity colours only; a dot plus words in the table.

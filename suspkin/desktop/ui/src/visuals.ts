@@ -5,8 +5,9 @@ import * as THREE from 'three';
 import { api, EngineDown } from './api';
 import { kin } from './kin';
 import { CORNERS, SIDE_OF, store, type CadState, type Corner, type ForceCase, type MeasureRef, type Measurement, type Vec3 } from './store';
-import { LOD_TRIANGLES, parseMesh } from './viewport/cad';
+import { LOD_TRIANGLES, cadOptions, parseMesh } from './viewport/cad';
 import { forceColor, forceText, niceMax } from './viewport/forces';
+import { fixedRateRecorder } from './viewport/capture';
 import type { PickHit, Viewport } from './viewport/scene';
 import { sectionRange, type SectionAxis } from './viewport/section';
 
@@ -21,6 +22,20 @@ async function token(): Promise<{ base: string; token: string }> {
   let t: string | null = null;
   try { t = sessionStorage.getItem('suspkin.token'); } catch { /* */ }
   return { base: '', token: t ?? ((import.meta as any).env?.VITE_SUSPKIN_TOKEN ?? 'dev') };
+}
+
+/** One sphere geometry for every clearance end point (shared, never disposed). */
+const DOT = new THREE.SphereGeometry(2.5, 10, 8);
+
+/** Remove a group's children and free their GPU buffers (overlays are rebuilt on every update). */
+export function disposeChildren(g: THREE.Object3D) {
+  for (const o of [...g.children]) {
+    const m = o as THREE.Mesh;
+    if (m.geometry && m.geometry !== DOT) m.geometry.dispose();
+    const mats = Array.isArray(m.material) ? m.material : m.material ? [m.material] : [];
+    for (const x of mats) x.dispose();
+  }
+  g.clear();
 }
 
 /** A member's link in the drawing (unordered end pair). */
@@ -264,7 +279,7 @@ class Visuals {
   }
 
   drawClearance() {
-    this.clrLines.clear();
+    disposeChildren(this.clrLines);
     const c = store.get().clearance;
     if (!c || store.get().bottom !== 'clearance') { this.vp?.request(); return; }
     for (const r of c.rows) {
@@ -277,7 +292,7 @@ class Visuals {
       line.renderOrder = 10;
       this.clrLines.add(line);
       for (const p of [a, b]) {
-        const dot = new THREE.Mesh(new THREE.SphereGeometry(2.5, 10, 8), new THREE.MeshBasicMaterial({ color: col, depthTest: false }));
+        const dot = new THREE.Mesh(DOT, new THREE.MeshBasicMaterial({ color: col, depthTest: false }));
         dot.position.copy(p); dot.renderOrder = 10;
         this.clrLines.add(dot);
       }
@@ -385,7 +400,7 @@ class Visuals {
     const s = store.get();
     const seen = new Set<string>();
     // measurements: lines in the world, labels in the DOM
-    this.measureLines.clear();
+    disposeChildren(this.measureLines);
     const mcol = css('--measure');
     for (const m of s.measurements) {
       const P = m.refs.map((r) => this.world(r));
@@ -473,9 +488,32 @@ class Visuals {
   private recorder: MediaRecorder | null = null;
 
   /** Record a bump, roll or steer sweep (or, with 'animation', whatever moves until stopped) to WebM. */
+  /** Sweep frames per direction (a sweep video is there and back: 2 x this + 1 frames at 30 fps). */
+  recordFrames = 90;
+
+  /** Record a bump, roll or steer sweep to WebM at a fixed 30 fps (each frame drawn, then encoded with its own
+   *  timestamp: the video lasts frames / 30 s however slowly the machine draws), or, with 'animation', whatever
+   *  moves until Stop recording (real time, MediaRecorder). */
   async record(kind: 'bump' | 'roll' | 'steer' | 'animation') {
     if (!this.vp) return;
     if (this.recorder) { this.recorder.stop(); return; }
+    const name = (store.get().model?.name ?? 'suspkin').replace(/[^\w.-]+/g, '_');
+    if (kind !== 'animation') {
+      store.set({ recording: kind, message: `Recording the ${kind} sweep…` });
+      try {
+        await this.prepareSweep(kind);
+        const rec = await fixedRateRecorder(this.vp.renderer.domElement, 30);
+        await this.sweep(kind, async () => { this.vp!.renderNow(); await rec.frame(); });
+        const blob = await rec.finish();
+        (window as any).__lastVideo = { size: blob.size, type: blob.type, kind, frames: rec.frames, method: rec.method,
+          durationMs: rec.frames * 1000 / 30 };
+        this.download(blob, `${name}-${kind}.webm`);
+        store.set({ recording: null, message: `Saved the ${kind} video (${rec.frames} frames, ${(rec.frames / 30).toFixed(1)} s, ${(blob.size / 1e6).toFixed(1)} MB WebM)` });
+      } catch (e: any) {
+        store.set({ recording: null, message: `Video not saved: ${e.message}` });
+      }
+      return;
+    }
     const canvas = this.vp.renderer.domElement;
     const stream = (canvas as any).captureStream(30) as MediaStream;
     const mime = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'].find((m) => MediaRecorder.isTypeSupported(m)) ?? 'video/webm';
@@ -484,41 +522,42 @@ class Visuals {
     rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
     const done = new Promise<void>((res) => { rec.onstop = () => res(); });
     this.recorder = rec;
-    store.set({ recording: kind, message: kind === 'animation' ? 'Recording: play or drag, then press Stop recording' : `Recording the ${kind} sweep…` });
+    store.set({ recording: kind, message: 'Recording: play or drag, then press Stop recording' });
     rec.start(200);
-    if (kind !== 'animation') {
-      await this.sweep(kind);
-      rec.stop();
-    }
     await done;
     this.recorder = null;
     stream.getTracks().forEach((t) => t.stop());
     const blob = new Blob(chunks, { type: 'video/webm' });
-    (window as any).__lastVideo = { size: blob.size, type: blob.type, kind };
-    this.download(blob, `${(store.get().model?.name ?? 'suspkin').replace(/[^\w.-]+/g, '_')}-${kind}.webm`);
+    (window as any).__lastVideo = { size: blob.size, type: blob.type, kind, method: 'MediaRecorder' };
+    this.download(blob, `${name}-${kind}.webm`);
     store.set({ recording: null, message: `Saved the ${kind} video (${(blob.size / 1e6).toFixed(1)} MB WebM)` });
   }
 
-  /** Drive one sweep there and back over its range at 30 frames per second (table interpolation, then exact). */
-  private async sweep(kind: 'bump' | 'roll' | 'steer') {
+  /** The precomputed table of the sweep, so every frame is an interpolated engine pose (no waiting on solves). */
+  private async prepareSweep(kind: 'bump' | 'roll' | 'steer') {
+    const s = store.get();
+    if (kind === 'bump') await kin.bumpTable(s.active);
+    else if (kind === 'roll') await kin.rollTable();
+    else await Promise.all((['FL', 'FR'] as Corner[]).map((c) => kin.rackTable('front', Math.round(s.bump[c] * 1e6) / 1e6)));
+  }
+
+  /** Drive one sweep there and back over its range, ``frame`` after each pose; then back to zero, exactly. */
+  private async sweep(kind: 'bump' | 'roll' | 'steer', frame: () => Promise<void>) {
     const s = store.get();
     const c = s.active;
     const R = kind === 'bump' ? kin.travel() : kind === 'roll' ? kin.rollRange() - 1 : kin.rackRange();
     const set = (x: number) => (kind === 'bump' ? kin.setBump(c, x, true) : kind === 'roll' ? kin.setRoll(x, true) : kin.setRack(x, true));
     if (kind === 'roll') store.set({ motion: 'roll' });
-    const n = 90;
-    const frame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 1000 / 30 - 16)));
+    const n = Math.max(2, Math.round(this.recordFrames));
     for (let i = 0; i <= n * 2; i++) {
       const u = i <= n ? i / n : 2 - i / n;
       set(-R + 2 * R * u);
-      this.vp!.request();
       await frame();
     }
     set(0);
     if (kind === 'bump') await kin.exact(c);
     else if (kind === 'roll') kin.setRoll(0, false);
     else kin.setRack(0, false);
-    await frame();
   }
 
   mirrorSide(c: Corner) { return SIDE_OF[c] === 'right'; }
@@ -530,3 +569,4 @@ export { Visuals };
 export type { Vec3 };
 (window as any).__THREE = THREE;
 (window as any).__forceColor = forceColor;
+(window as any).__cadOptions = cadOptions;

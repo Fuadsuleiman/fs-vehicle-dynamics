@@ -77,14 +77,16 @@ test('wheels: parametric tyre and rim, camber and toe exactly on the engine spin
   expect(w.rim.spokes).toBe(5);
   const geo = await page.evaluate(() => {
     const t = (window as any).__vp.corners.FL.tyre;
-    const tyre = t.getObjectByName('tyre'); tyre.geometry.computeBoundingBox();
+    const tyre = t.getObjectByName('tyre-mesh'); tyre.geometry.computeBoundingBox();
     const bb = tyre.geometry.boundingBox;
-    return { r: bb.max.x, w: bb.max.y - bb.min.y, spokes: t.getObjectByName('rim').children.length - 2 };
+    return { r: bb.max.x, w: bb.max.y - bb.min.y, spokes: t.getObjectByName('rim').userData.spokes,
+      shared: (window as any).__vp.corners.FL.tyre.getObjectByName('tyre-mesh').geometry === (window as any).__vp.corners.FR.tyre.getObjectByName('tyre-mesh').geometry };
   });
   expect(geo.r).toBeGreaterThan(w.tyre.outer_radius_mm - 1);
   expect(geo.r).toBeLessThan(w.tyre.outer_radius_mm + 2);
   expect(geo.w).toBeCloseTo(w.tyre.section_width_mm, 0);
   expect(geo.spokes).toBe(5);
+  expect(geo.shared).toBe(true);                               // one geometry for the wheels of one spec
   // camber and toe of the drawn wheel against the engine at several poses, both sides
   for (const [c, bump, rack] of [['FL', 0, 0], ['FL', 22, 0], ['FR', -18, 10], ['RL', 15, 0]] as [string, number, number][]) {
     await page.evaluate(async ({ c, bump, rack }) => {
@@ -152,6 +154,29 @@ test('2D views: front and side values match the Properties panel and follow the 
   // the rear axle: anti-rise and anti-squat
   await page.evaluate(() => (window as any).__store.set({ active: 'RL', selection: { type: 'corner', corner: 'RL' } }));
   await expect(page.getByTestId('view-side')).toContainText('Anti-squat');
+  await check();
+  // one wheel moved: no roll centre, and the note says why
+  await page.evaluate(() => (window as any).__store.set({ active: 'FL', selection: { type: 'corner', corner: 'FL' } }));
+  await expect(page.getByTestId('v2d-rc-note')).toContainText('different bumps');
+  // in roll: the rolled car's instant centres and roll centre from the engine's vehicle pose
+  await page.evaluate(async () => { (window as any).__store.set({ motion: 'roll' }); (window as any).__kin.setRoll(1.5, false); });
+  await page.waitForFunction(() => { const s = (window as any).__store.get(); return s.roll === 1.5 && s.readoutSource.FL === 'exact' && s.readouts.FL.ic_frame_vehicle === 1; }, null, { timeout: 60_000 });
+  const vr = await api(page, '/api/vehicle', { roll: 1.5, rack: 0 });
+  for (const c of ['FL', 'FR']) {
+    await page.evaluate((c) => (window as any).__store.set({ active: c, selection: { type: 'corner', corner: c } }), c);
+    await check();
+    expect(parseFloat(await text(page, 'v2d-fvic_y'))).toBeCloseTo(vr.corners[c].readouts.fvic_y_mm, 2);
+    expect(parseFloat(await text(page, 'v2d-svic_x'))).toBeCloseTo(vr.corners[c].readouts.svic_x_mm, 2);
+  }
+  expect(await text(page, 'v2d-krc_z')).toBe(vr.axles.front.krc_z_mm.toFixed(2));
+  await expect(page.getByTestId('v2d-rc')).toBeVisible();
+  await expect(page.getByTestId('v2d-rc-note')).toContainText('rolled car');
+  await page.evaluate(() => (window as any).__kin.setRoll(0, false));
+  // parallel side-view arms: the side-view instant centre is at infinity, drawn as parallel force lines
+  await open(page, 'ulm019');
+  await page.evaluate(() => (window as any).__store.set({ views2d: true }));
+  await expect(page.getByTestId('v2d-svic_x')).toHaveText('at infinity');
+  await expect(page.getByTestId('v2d-svic-inf')).toBeVisible();
   await check();
 });
 
@@ -301,6 +326,20 @@ test('forces: links coloured by axial force under a load case, legend in N and h
   await page.evaluate(() => (window as any).__vp.view('iso', false));
   await page.mouse.move(5, 5);
   await both(page, 'forces');
+  // every ramp stop has at least 3:1 contrast against both ends of the viewport gradient, in both themes
+  for (const t of ['light', 'dark'] as const) {
+    await theme(page, t);
+    const worst = await page.evaluate(() => {
+      const css = (n: string) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+      const lum = (h: string) => { const c = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((x) => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4));
+        return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+      const cr = (a: string, b: string) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => p - q); return (y + 0.05) / (x + 0.05); };
+      let w = 99;
+      for (const s of ['--force-c2', '--force-c1', '--force-0', '--force-t1', '--force-t2', '--force-none']) for (const b of ['--viewport-top', '--viewport-bottom']) w = Math.min(w, cr(css(s), css(b)));
+      return w;
+    });
+    expect(worst, t).toBeGreaterThanOrEqual(3);
+  }
   // the ramp is themed: the tension end differs between light and dark
   await theme(page, 'dark');
   const dark = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--force-t2').trim());
@@ -348,6 +387,18 @@ test('measuring: point to point, point to line, angle and ground; measurements f
   await open(page, 'generic_fs_car_cad');
   await page.waitForFunction(() => !!(window as any).__store.get().cad, null, { timeout: 120_000 });
   await page.getByTestId('bottom-measure').click();
+  // with the CAD parts drawn in front of the joints, a click on a hardpoint still snaps to the hardpoint
+  await page.evaluate(() => (window as any).__vp.viewCorner('FL', 'iso', false));
+  await page.getByTestId('measure-p2p').click();
+  for (const k of ['UBJ', 'LBJ']) {
+    const q = await page.evaluate((k) => { const vp = (window as any).__vp; const r = vp.renderer.domElement.getBoundingClientRect();
+      const s = vp.toScreen(vp.pointWorld('FL', k)); return { x: r.left + s.x + 2, y: r.top + s.y - 2 }; }, k);
+    await page.mouse.click(q.x, q.y);
+  }
+  const m0 = (await store(page)).measurements[0];
+  expect(m0.refs).toEqual([{ kind: 'point', corner: 'FL', key: 'UBJ' }, { kind: 'point', corner: 'FL', key: 'LBJ' }]);
+  await page.evaluate(() => (window as any).__store.set({ measurements: [] }));
+  await page.evaluate(() => (window as any).__vp.view('iso', false));
   await page.getByTestId('measure-ground').click();
   const box = (await page.getByTestId('viewport').boundingBox())!;
   const hit = await page.evaluate(({ x, y, w, h }) => {
@@ -392,26 +443,91 @@ test('section view: clipping plane along x, y or z with an offset and caps', asy
   expect(await page.evaluate(() => (window as any).__vp.cad.material.clippingPlanes)).toBeNull();
 });
 
-test('export: bump sweep video as WebM and a PNG snapshot at 2x', async ({ page }) => {
+test.describe('export at device scale 1', () => {
+  test.use({ deviceScaleFactor: 1 });
+  test('export: a short bump sweep video at a fixed 30 fps (WebM) and a PNG snapshot at 2x', async ({ page }) => {
+    await open(page, 'generic_fs_car');
+    await page.waitForFunction(() => !!(window as any).__store.get().tablesReady['bump:front:0'], null, { timeout: 120_000 });
+    await page.evaluate(() => { (window as any).__visuals.recordFrames = 12; });      // 25 frames, 0.83 s
+    await page.getByTestId('tab-view').click();
+    const dl = page.waitForEvent('download', { timeout: 120_000 });
+    await page.getByTestId('rec-bump').click();
+    const d = await dl;
+    expect(d.suggestedFilename()).toMatch(/-bump\.webm$/);
+    const f = (await d.path())!;
+    const bytes = fs.readFileSync(f);
+    expect([...bytes.subarray(0, 4)]).toEqual([0x1a, 0x45, 0xdf, 0xa3]);              // EBML (WebM) magic
+    await expect.poll(async () => (await store(page)).recording).toBeNull();
+    const info = await page.evaluate(() => (window as any).__lastVideo);
+    expect(info.frames).toBe(25);
+    expect(info.method).toContain('WebCodecs');
+    // the browser plays it for frames / 30 s, however long the drawing took
+    const dur = await page.evaluate(async (b64) => {
+      const v = document.createElement('video');
+      v.src = URL.createObjectURL(new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], { type: 'video/webm' }));
+      await new Promise((r, j) => { v.onloadedmetadata = r; v.onerror = () => j(new Error('not playable')); });
+      return v.duration;
+    }, bytes.toString('base64'));
+    expect(Math.abs(dur - 25 / 30)).toBeLessThan(0.05);
+    const dl2 = page.waitForEvent('download');
+    await page.getByTestId('snapshot').click();
+    const png = fs.readFileSync((await (await dl2).path())!);
+    const w = png.readUInt32BE(16), h = png.readUInt32BE(20);
+    const css = (await page.getByTestId('viewport').boundingBox())!;
+    expect(w).toBe(Math.round(css.width) * 2);
+    expect(h).toBe(Math.round(css.height) * 2);
+  });
+});
+
+test('overlays free their GPU buffers: geometries stay flat over 50 drag frames with measurements and clearance', async ({ page }) => {
   await open(page, 'generic_fs_car');
   await page.waitForFunction(() => !!(window as any).__store.get().tablesReady['bump:front:0'], null, { timeout: 120_000 });
-  await page.getByTestId('tab-view').click();
-  const dl = page.waitForEvent('download', { timeout: 120_000 });
-  await page.getByTestId('rec-bump').click();
-  const d = await dl;
-  expect(d.suggestedFilename()).toMatch(/-bump\.webm$/);
-  const f = await d.path();
-  const head = fs.readFileSync(f!).subarray(0, 4);
-  expect([...head]).toEqual([0x1a, 0x45, 0xdf, 0xa3]);              // EBML (WebM) magic
-  expect(fs.statSync(f!).size).toBeGreaterThan(10_000);
-  await expect.poll(async () => (await store(page)).recording).toBeNull();
-  const dl2 = page.waitForEvent('download');
-  await page.getByTestId('snapshot').click();
-  const png = fs.readFileSync((await (await dl2).path())!);
-  const w = png.readUInt32BE(16), h = png.readUInt32BE(20);
-  const css = (await page.getByTestId('viewport').boundingBox())!;
-  expect(w).toBe(Math.round(css.width) * 2);
-  expect(h).toBe(Math.round(css.height) * 2);
+  await page.getByTestId('bottom-clearance').click();
+  await expect(page.getByTestId('clr-row').first()).toBeVisible();
+  await page.evaluate(() => {
+    const v = (window as any).__visuals;
+    v.setMeasureMode('p2p'); v.measureClick({ kind: 'point', corner: 'FL', key: 'LF' }); v.measureClick({ kind: 'point', corner: 'FL', key: 'UBJ' });
+    v.setMeasureMode('ground'); v.measureClick({ kind: 'point', corner: 'FL', key: 'LBJ' });
+    v.setMeasureMode(null);
+  });
+  const geoms = () => page.evaluate(() => (window as any).__vp.renderer.info.memory.geometries);
+  const drag = async (from: number, n: number) => {
+    for (let i = 0; i < n; i++) {
+      await page.evaluate((b) => { (window as any).__kin.setBump('FL', b, true); (window as any).__vp.renderNow(); }, from + i * 0.4);
+      await page.waitForTimeout(20);
+    }
+  };
+  await drag(-10, 10);                                     // warm up: every overlay drawn once
+  await page.waitForFunction(() => !(window as any).__store.get().clearance?.busy);
+  const g0 = await geoms();
+  await drag(-6, 50);
+  await page.waitForFunction(() => !(window as any).__store.get().clearance?.busy);
+  await page.evaluate(() => (window as any).__vp.renderNow());
+  const g1 = await geoms();
+  expect(g1 - g0).toBeLessThanOrEqual(2);
+});
+
+test('CAD parts without WEBGL_multi_draw: merged meshes per body, still visible per part and following their body', async ({ page }) => {
+  await api(page, '/api/open', { example: 'generic_fs_car_cad' });
+  await page.goto('about:blank');
+  await page.goto('/#token=' + TOKEN);
+  await page.waitForFunction(() => !!(window as any).__store.get().cad, null, { timeout: 120_000 });
+  await page.evaluate(() => { (window as any).__cadOptions.forceMerged = true; (window as any).__visuals.loadCad(); });
+  await page.waitForFunction(() => { const s = (window as any).__store.get(); return !!s.cad && (window as any).__vp.cad.batch?.drawCalls > 0; }, null, { timeout: 120_000 });
+  const st = await page.evaluate(() => { const c = (window as any).__vp.cad; return { merged: c.merged, calls: c.batch.drawCalls, bodies: new Set(c.parts.map((p: any) => p.body)).size }; });
+  expect(st.merged).toBe(true);
+  expect(st.calls).toBe(st.bodies);
+  const cad = (await store(page)).cad;
+  const up = cad.parts.findIndex((p: any) => p.display === 'upright_fl');
+  await page.evaluate(async () => { const s = (window as any).__store; s.set({ bump: { ...s.get().bump, FL: 20 } }); await (window as any).__kin.exact('FL'); (window as any).__vp.renderNow(); });
+  const ex = await api(page, '/api/solve', { corner: 'FL', bump: 20, rack: 0 });
+  const m = await page.evaluate((k) => (window as any).__vp.cad.batch.getMatrixAt((window as any).__vp.cad['inst'][k], new (window as any).__THREE.Matrix4()).elements, up);
+  for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) expect(m[c * 4 + r]).toBeCloseTo(ex.transforms.upright[r * 4 + c], 5);
+  const calls0 = st.calls;
+  await page.evaluate((k) => { (window as any).__store.set((s: any) => ({ cadHidden: { ...s.cadHidden, [k]: true } })); (window as any).__vp.renderNow(); }, up);
+  expect(await page.evaluate((k) => (window as any).__vp.cad.batch.getVisibleAt((window as any).__vp.cad['inst'][k]), up)).toBe(false);
+  expect(await page.evaluate(() => (window as any).__vp.cad.batch.drawCalls)).toBe(calls0);   // the body still has its rim
+  await page.evaluate(() => { (window as any).__cadOptions.forceMerged = false; });
 });
 
 test('the readout box never covers the view toolbar', async ({ page }) => {

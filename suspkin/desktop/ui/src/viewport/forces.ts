@@ -11,12 +11,13 @@ function css(name: string): THREE.Color {
   return new THREE.Color(v.slice(0, 7));
 }
 
-/** A round scale end at or above |max| (1, 2, 2.5, 5 x 10^n N). */
+/** End of the symmetric scale: the largest |force| rounded up to a 1-2-5 step of about a tenth of it (3619 N
+ *  gives 4000 N), so the strongest link reaches the end colours and the others keep visible colour. */
 export function niceMax(max: number): number {
-  if (!(max > 0)) return 1000;
-  const p = Math.pow(10, Math.floor(Math.log10(max)));
-  for (const m of [1, 2, 2.5, 5, 10]) if (m * p >= max) return m * p;
-  return 10 * p;
+  if (!(max > 0) || !isFinite(max)) return 1000;
+  const t = max / 10, p = Math.pow(10, Math.floor(Math.log10(t)));
+  const step = [1, 2, 5, 10].map((m) => m * p).find((x) => x >= t)!;
+  return Math.ceil(max / step - 1e-9) * step;
 }
 
 /** Colour of an axial force (N, tension +) on a symmetric scale of +-scale. */

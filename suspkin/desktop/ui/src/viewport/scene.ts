@@ -77,6 +77,8 @@ export class Viewport {
   /** Clicks also hit CAD parts (the measuring tool). */
   pickCad = false;
   onCamera: (() => void) | null = null;
+  /** frameTimes: intervals between frames that were actually drawn while ``record`` (an idle animation frame,
+   *  with nothing to draw, is not a frame); lastRenderMs: command submission only, not the GPU's work. */
   perf = { renders: 0, lastRenderMs: 0, frameTimes: [] as number[], record: false, lastT: 0 };
   private geomCyl = new THREE.CylinderGeometry(1, 1, 1, 14, 1, false);
   private geomBox = new THREE.BoxGeometry(16, 16, 16);
@@ -102,6 +104,8 @@ export class Viewport {
     this.car.add(this.rc.front, this.rc.rear, this.cad.group, this.carOverlay);
     this.scene.add(this.worldOverlay);
     this.renderer.localClippingEnabled = true;
+    // one draw call per frame for all CAD parts needs WEBGL_multi_draw; without it, merged meshes per body
+    this.cad.multiDraw = this.renderer.extensions.has('WEBGL_multi_draw');
     this.hiMat = new THREE.MeshStandardMaterial({ roughness: 0.5 });
     this.applyTheme();
     const ro = new ResizeObserver(() => this.resize());
@@ -109,13 +113,14 @@ export class Viewport {
     this.resize();
     this.bindPointer();
     const loop = (t: number) => {
-      if (this.perf.record && this.perf.lastT) this.perf.frameTimes.push(t - this.perf.lastT);
-      this.perf.lastT = t;
       if (this.anim) this.stepAnim(t);
       // level of detail: the coarse CAD mesh while the view or the car moves, the full one 300 ms after
       const lod = this.drag || this.anim || performance.now() < this.movingUntil ? 1 : 0;
       if (lod !== this.cad.lod && this.cad.coarse) { this.cad.setLod(lod); this.dirty = true; }
       if (this.dirty) {
+        this.cad.flush();
+        if (this.perf.record && this.perf.lastT) this.perf.frameTimes.push(t - this.perf.lastT);
+        this.perf.lastT = this.perf.record ? t : 0;
         const t0 = performance.now();
         this.renderer.render(this.scene, this.camera);
         this.perf.lastRenderMs = performance.now() - t0;
@@ -129,6 +134,14 @@ export class Viewport {
   }
 
   request() { this.dirty = true; }
+
+  /** Draw now (video export: the frame is complete before it is captured). */
+  renderNow() {
+    this.cad.flush();
+    this.car.updateMatrixWorld(true);
+    this.renderer.render(this.scene, this.camera);
+    this.onFrame?.();
+  }
 
   private movingUntil = 0;
   /** Something moves (camera or car): draw the coarse level of detail for a moment. */
@@ -230,7 +243,7 @@ export class Viewport {
     // wheel: parametric tyre and rim from the engine's wheel description (tyre file, tyre block, rims preset or a
     // labelled default), placed on the engine's spin axis at every pose (wheel.ts)
     const tyre = buildWheel({ tyre: ax.wheel.tyre, rim: ax.wheel.rim }, (v, o) => this.mat(v, o)).group;
-    tyre.traverse((o) => { o.userData = { kind: 'wheel', corner }; });
+    tyre.traverse((o) => { Object.assign(o.userData, { kind: 'wheel', corner }); });
     group.add(tyre);
     const cp = new THREE.Mesh(new THREE.CircleGeometry(22, 32), this.mat('--tyre-edge', { transparent: true, opacity: 0.5 }));
     cp.userData = { kind: 'wheel', corner };
@@ -453,7 +466,27 @@ export class Viewport {
     return new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
   }
 
+  /** The hardpoint drawn nearest the cursor within ``px`` screen pixels (in front of the section plane). */
+  pointNear(e: { clientX: number; clientY: number }, px = 10): PickHit | null {
+    const r = this.renderer.domElement.getBoundingClientRect();
+    const x = e.clientX - r.left, y = e.clientY - r.top;
+    const pl = this.section.on ? sectionPlane(this.section.axis, this.section.offset, this.car) : null;
+    let best: PickHit | null = null, bd = px;
+    const w = new THREE.Vector3();
+    for (const [c, v] of Object.entries(this.corners)) for (const [k, m] of v!.points) {
+      if (!m.visible) continue;
+      m.getWorldPosition(w);
+      if (pl && pl.distanceToPoint(w) < 0) continue;
+      const q = this.toScreen(w);
+      const d = Math.hypot(q.x - x, q.y - y);
+      if (d < bd) { bd = d; best = { kind: 'point', corner: c as Corner, key: k, point: w.clone() }; }
+    }
+    return best;
+  }
+
   pick(e: { clientX: number; clientY: number }, withCad = false, throughWheels = false): PickHit | null {
+    // measuring with CAD parts shown: a hardpoint under the cursor wins over the part drawn in front of it
+    if (withCad) { const p = this.pointNear(e); if (p) return p; }
     this.ray.setFromCamera(this.ndc(e), this.camera);
     const objs: THREE.Object3D[] = [];
     for (const v of Object.values(this.corners)) objs.push(v!.group);
