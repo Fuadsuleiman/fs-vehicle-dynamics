@@ -9,6 +9,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SUSPKIN = path.resolve(__dirname, '../..');
 export default defineConfig({
   testDir: './tests',
+  // the docs screenshots are regenerated only on purpose: `npm run screenshots`
+  testIgnore: process.env.SUSPKIN_DOCS ? [] : ['**/docs-screenshots.spec.ts'],
   timeout: 180_000,
   expect: { timeout: 60_000 },
   workers: 1,
