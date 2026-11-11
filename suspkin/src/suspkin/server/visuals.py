@@ -271,11 +271,22 @@ def mirror_transform(T: Sequence[float]) -> list[float]:
 
 # ================================================================================================= CAD
 
+#: accepted tessellation tolerance (mm): finer is useless for viewing, coarser is not a part any more
+DEFLECTION_RANGE = (0.01, 50.0)
+#: longest tessellation allowed (s; ``SUSPKIN_CAD_TIMEOUT_S``): the worker process is killed after it
+CAD_TIMEOUT_S = 1800.0
+
+
 def cache_dir() -> Path:
-    """Folder for tessellated STEP files: ``SUSPKIN_CACHE`` or ``~/.cache/suspkin/cad``."""
+    """Folder for tessellated STEP files: ``SUSPKIN_CACHE`` or ``~/.cache/suspkin/cad``, user-only (0700): the
+    meshes are the team's CAD."""
     env = os.environ.get("SUSPKIN_CACHE")
     p = Path(env) if env else Path.home() / ".cache" / "suspkin" / "cad"
-    p.mkdir(parents=True, exist_ok=True)
+    p.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        os.chmod(p, 0o700)
+    except OSError:
+        pass
     return p
 
 
@@ -287,29 +298,35 @@ def _sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def tessellate(step: str | Path, deflection: float | None = None, angular: float = 0.5,
-               progress: Any = None) -> dict[str, Any]:
-    """Per-part viewing meshes of a STEP assembly in its own global frame (mm), from the cache when the same file
-    (SHA-256) was tessellated with the same tolerances. ``deflection`` None picks 1/4000 of the model's size, at
-    least 0.1 mm. Returns vertices (V, 3) float32, triangles (T, 3) uint32 and one row per instance (path,
-    display name, occurrence, part name, vertex and triangle ranges)."""
-    step = Path(step).resolve()
-    if not step.is_file():
-        raise FileNotFoundError(f"no such STEP file: {step}")
-    sha = _sha256(step)
-    tag = "auto" if deflection is None else f"{float(deflection):g}"
-    f = cache_dir() / f"{sha[:24]}_{tag}_{angular:g}.npz"
-    if f.is_file():
+def _read_cache(f: Path) -> dict[str, Any] | None:
+    """A cached tessellation, or None. A file that does not load (truncated, not a zip, missing arrays) is deleted
+    so that the caller tessellates again."""
+    if not f.is_file():
+        return None
+    try:
+        with np.load(f, allow_pickle=False) as z:
+            out = {"vertices": np.asarray(z["vertices"]), "triangles": np.asarray(z["triangles"]),
+                   "parts": _rows_from(z), "deflection_mm": float(z["deflection"])}
+        if out["vertices"].ndim != 2 or out["triangles"].ndim != 2:
+            raise ValueError("bad shapes")
+        return out
+    except Exception:  # noqa: BLE001 - any broken cache file (BadZipFile, EOFError, KeyError ...) is rebuilt
         try:
-            z = np.load(f, allow_pickle=False)
-            return {"vertices": z["vertices"], "triangles": z["triangles"], "parts": _rows_from(z),
-                    "sha256": sha, "cached": True, "deflection_mm": float(z["deflection"]), "path": str(step)}
-        except (OSError, KeyError, ValueError):
+            f.unlink()
+        except OSError:
             pass
+        return None
+
+
+def _tessellate_to(step: str, deflection: float | None, angular: float, out: str) -> None:
+    """Worker: tessellate ``step`` and write the cache file ``out`` atomically (a temporary file in the same folder,
+    then ``os.replace``), user-only (0600). Runs in its own process (``tessellate``)."""
+    if os.environ.get("SUSPKIN_TEST_TESSELLATE_HANG"):          # tests: a tessellation that never finishes
+        import time
+        while True:
+            time.sleep(1)
     from suspkin.cad.pick.assembly import _mesh, load_assembly
 
-    if progress:
-        progress(0.05, "reading the STEP file")
     asm = load_assembly(step, mesh=False)
     if deflection is None:
         # 1/4000 of the model's size (face centroids), at least 0.1 mm: about 1 mm for a whole car
@@ -319,8 +336,6 @@ def tessellate(step: str | Path, deflection: float | None = None, angular: float
         defl = max(0.1, diag / 4000.0)
     else:
         defl = float(deflection)
-    if progress:
-        progress(0.5, f"tessellating at {defl:.2f} mm")
     m = _mesh(asm.instances, asm.faces, defl, angular)
     tri_inst = m.face_instance[m.face_id] if len(m.face_id) else np.zeros(0, np.int32)
     order = np.argsort(tri_inst, kind="stable")
@@ -341,12 +356,80 @@ def tessellate(step: str | Path, deflection: float | None = None, angular: float
             "part": np.array([i.part for i in asm.instances], dtype=str),
             "occurrence": np.array([i.occurrence for i in asm.instances], np.int32),
             "t_start": t_start.astype(np.int64), "t_end": t_end.astype(np.int64), "v_start": v_start, "v_end": v_end}
+    import tempfile
+    fd, tmp = tempfile.mkstemp(prefix=".tess-", suffix=".npz", dir=os.path.dirname(out))
     try:
-        np.savez(f, vertices=V, triangles=tris.astype(np.uint32), deflection=np.float64(defl), **rows)
-    except OSError:
-        pass
-    return {"vertices": V, "triangles": tris.astype(np.uint32), "parts": _rows_from(rows), "sha256": sha,
-            "cached": False, "deflection_mm": defl, "path": str(step)}
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "wb") as fh:
+            np.savez(fh, vertices=V, triangles=tris.astype(np.uint32), deflection=np.float64(defl), **rows)
+        os.replace(tmp, out)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _worker(step: str, deflection: float | None, angular: float, out: str, errors: Any) -> None:
+    try:
+        _tessellate_to(step, deflection, angular, out)
+    except BaseException as exc:  # noqa: BLE001 - reported to the parent, which raises it as a user error
+        errors.put(f"{type(exc).__name__}: {exc}")
+        raise SystemExit(1)
+
+
+def tessellate(step: str | Path, deflection: float | None = None, angular: float = 0.5,
+               progress: Any = None, timeout_s: float | None = None) -> dict[str, Any]:
+    """Per-part viewing meshes of a STEP assembly in its own global frame (mm), from the cache when the same file
+    (SHA-256) was tessellated with the same tolerances. ``deflection`` None picks 1/4000 of the model's size, at
+    least 0.1 mm. Returns vertices (V, 3) float32, triangles (T, 3) uint32 and one row per instance (path,
+    display name, occurrence, part name, vertex and triangle ranges).
+
+    OpenCascade runs in a separate process (it holds the interpreter lock and can hang on a bad file or tolerance),
+    killed after ``timeout_s`` (default ``SUSPKIN_CAD_TIMEOUT_S`` or 1800 s): the engine keeps answering."""
+    step = Path(step).resolve()
+    if not step.is_file():
+        raise FileNotFoundError(f"no such STEP file: {step}")
+    if deflection is not None and not (math.isfinite(float(deflection)) and
+                                       DEFLECTION_RANGE[0] <= float(deflection) <= DEFLECTION_RANGE[1]):
+        raise ValueError("deflection_mm must be between {:g} and {:g} mm".format(*DEFLECTION_RANGE))
+    sha = _sha256(step)
+    tag = "auto" if deflection is None else f"{float(deflection):g}"
+    f = cache_dir() / f"{sha[:24]}_{tag}_{angular:g}.npz"
+    got = _read_cache(f)
+    if got is not None:
+        return {**got, "sha256": sha, "cached": True, "path": str(step)}
+    import multiprocessing as mp
+    import time
+    if progress:
+        progress(0.05, "tessellating the STEP file in a worker process")
+    ctx = mp.get_context("spawn")
+    errors = ctx.Queue()
+    proc = ctx.Process(target=_worker, args=(str(step), deflection, angular, str(f), errors), daemon=True)
+    proc.start()
+    limit = float(timeout_s if timeout_s is not None else os.environ.get("SUSPKIN_CAD_TIMEOUT_S", CAD_TIMEOUT_S))
+    t0 = time.monotonic()
+    while proc.is_alive() and time.monotonic() - t0 < limit:
+        proc.join(0.5)
+        if progress:
+            progress(0.5, f"tessellating ({time.monotonic() - t0:.0f} s)")
+    if proc.is_alive():
+        proc.kill()
+        proc.join(5)
+        raise TimeoutError(f"tessellating {step.name} did not finish within {limit:g} s; the worker was stopped "
+                           "(try a larger deflection_mm)")
+    if proc.exitcode != 0:
+        msg = ""
+        try:
+            msg = errors.get(timeout=1)
+        except Exception:  # noqa: BLE001
+            pass
+        raise ValueError(f"{step.name}: the STEP file could not be tessellated ({msg or f'exit code {proc.exitcode}'})")
+    got = _read_cache(f)
+    if got is None:
+        raise ValueError(f"{step.name}: the tessellation worker wrote no usable mesh")
+    return {**got, "sha256": sha, "cached": False, "path": str(step)}
 
 
 def _rows_from(z: Any) -> list[dict[str, Any]]:
@@ -696,6 +779,16 @@ def cad_load(s: Any, step: str | None = None, frame: Any = None, origin_offset_m
     step = step or spec.get("step")
     if not step:
         raise ValueError("this car names no STEP file: give one (project cad.step, or a path)")
+    if not Path(str(step)).is_absolute():
+        # a relative path is relative to the project file's folder, never to the server's working directory
+        base = Path(s.project.path).parent if getattr(s.project, "path", None) else None
+        if base is None:
+            raise ValueError("a relative STEP path needs a project file: give an absolute path")
+        step = str((base / str(step)).resolve())
+    rules = rules if rules is not None else spec.get("rules")
+    bad = {k: v for k, v in (rules or {}).items() if v not in valid_bodies(s)}
+    if bad:
+        raise ValueError(f"assignment rules name unknown bodies {bad} (known: {sorted(valid_bodies(s))})")
     frame = frame if frame is not None else spec.get("frame")
     off = origin_offset_mm if origin_offset_mm is not None else spec.get("origin_offset_mm")
     defl = deflection_mm if deflection_mm is not None else spec.get("deflection_mm")
@@ -705,7 +798,7 @@ def cad_load(s: Any, step: str | None = None, frame: Any = None, origin_offset_m
     cp = CadParts(tess, frame_matrix(frame, off), {"step": str(step), "frame": frame, "origin_offset_mm": off})
     if progress:
         progress(0.9, "proposing part-to-body assignments")
-    cp.propose(_corner_info(s), rules if rules is not None else spec.get("rules"))
+    cp.propose(_corner_info(s), rules)
     s.cad = cp
     out = cp.describe()
     out["load_s"] = round(time.perf_counter() - t0, 3)
@@ -882,6 +975,9 @@ def clearance(s: Any, corner: str, bump: float, rack: float, pairs: Sequence[Seq
     if sweep:
         has_rack = "rack_travel" in model.drivers
         bl = [float(x) for x in sweep.get("bump", (-25.0, 25.0, 5.0))]
+        _check_grid("bump", bl)
+        if sweep.get("rack"):
+            _check_grid("rack", [float(x) for x in sweep["rack"]])
         rl = sweep.get("rack")
         rt = (rack if side == "left" else -rack) if has_rack else 0.0
         if rl and has_rack:
@@ -907,6 +1003,21 @@ def clearance(s: Any, corner: str, bump: float, rack: float, pairs: Sequence[Seq
                                                  "point_a": out_pt(b[3]), "point_b": out_pt(b[4])}
         res["sweep"] = {"bump": bl, "rack": rl, "poses": len(t), "unsolved": bad}
     return res
+
+
+#: clearance sweep grid: step bounds (mm) and the largest number of poses one request may ask for
+SWEEP_STEP_MM = (0.5, 25.0)
+SWEEP_MAX_POSES = 2000
+
+
+def _check_grid(name: str, g: Sequence[float]) -> None:
+    from suspkin.server.session import SessionError
+    if len(g) != 3 or not all(math.isfinite(x) for x in g) or g[1] < g[0]:
+        raise SessionError(f"sweep {name} must be [lo, hi, step] with finite lo <= hi")
+    if not SWEEP_STEP_MM[0] <= g[2] <= SWEEP_STEP_MM[1]:
+        raise SessionError(f"sweep {name} step must be between {SWEEP_STEP_MM[0]:g} and {SWEEP_STEP_MM[1]:g} mm")
+    if (g[1] - g[0]) / g[2] + 1 > SWEEP_MAX_POSES or abs(g[0]) > 500 or abs(g[1]) > 500:
+        raise SessionError(f"sweep {name}: at most {SWEEP_MAX_POSES} poses within +-500 mm")
 
 
 # ================================================================================================= forces

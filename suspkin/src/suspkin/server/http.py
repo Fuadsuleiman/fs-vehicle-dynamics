@@ -41,6 +41,7 @@ POST /api/forces      ``{case, vehicle?, poses?}`` -> axial member forces of the
 from __future__ import annotations
 
 import json
+import math
 import mimetypes
 import queue
 import secrets
@@ -154,9 +155,17 @@ class App:
             xyz = body.get("xyz")
             return s.edit(str(body.get("axle", "")), str(body.get("key", "")), xyz)
         if path == "/api/cad/load":
+            defl = None if body.get("deflection_mm") is None else _num(body, "deflection_mm", 0.0)
+            if defl is not None and not visuals.DEFLECTION_RANGE[0] <= defl <= visuals.DEFLECTION_RANGE[1]:
+                raise SessionError("deflection_mm must be between {:g} and {:g} mm".format(*visuals.DEFLECTION_RANGE))
+            step = body.get("step")
+            if step is not None and not isinstance(step, str):
+                raise SessionError("step must be a file path")
+            rules = body.get("rules")
+            if rules is not None and not isinstance(rules, dict):
+                raise SessionError("rules must map a part name pattern to a body")
             return self._task("Loading the CAD parts", lambda p: visuals.cad_load(
-                s, body.get("step"), body.get("frame"), body.get("origin_offset_mm"),
-                None if body.get("deflection_mm") is None else _num(body, "deflection_mm", 0.0), body.get("rules"), p))
+                s, step, body.get("frame"), body.get("origin_offset_mm"), defl, rules, p))
         if path == "/api/cad/assign":
             ch = body.get("changes") or {}
             if not isinstance(ch, dict):
@@ -200,9 +209,14 @@ class App:
 
 def _num(body: dict[str, Any], key: str, default: float) -> float:
     v = body.get(key, default)
-    if isinstance(v, bool) or not isinstance(v, (int, float)):
-        raise SessionError(f"'{key}' must be a number")
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(float(v)):
+        raise SessionError(f"'{key}' must be a finite number")
     return float(v)
+
+
+def _no_constant(name: str) -> Any:
+    """json.loads hook: NaN, Infinity and -Infinity are not JSON numbers here (every numeric input must be finite)."""
+    raise ValueError(f"{name} is not allowed: every number must be finite")
 
 
 def make_handler(app: App) -> type[BaseHTTPRequestHandler]:
@@ -280,7 +294,7 @@ def make_handler(app: App) -> type[BaseHTTPRequestHandler]:
                 self.close_connection = True
                 return self._send(413, {"error": f"request body larger than {MAX_BODY} bytes"})
             try:
-                body = json.loads(self.rfile.read(n) or b"{}") if n else {}
+                body = json.loads(self.rfile.read(n) or b"{}", parse_constant=_no_constant) if n else {}
                 if not isinstance(body, dict):
                     raise ValueError("the request body must be a JSON object")
             except ValueError as exc:

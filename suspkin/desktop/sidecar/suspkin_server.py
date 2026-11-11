@@ -12,4 +12,6 @@ if getattr(sys, "frozen", False):
 from suspkin.__main__ import main  # noqa: E402
 
 if __name__ == "__main__":
+    import multiprocessing
+    multiprocessing.freeze_support()      # the CAD tessellation worker is a spawned process (server/visuals.py)
     sys.exit(main())

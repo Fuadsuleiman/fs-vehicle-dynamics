@@ -599,17 +599,60 @@ class Session:
                                      "wheel_rate_N_per_mm": self._wheel_rate(vc.axle, mr),
                                      "residual_inf_mm": finite(sol.pose.residual_inf),
                                      "cond_scaled": finite(sol.cond_scaled)}
+                entry["readouts"].update(self._roll_geometry(vp, name, o))
             corners[name] = entry
         axles = {}
         for ax in ("front", "rear"):
             try:
                 a = axle_outputs(vp, ax)
-                axles[ax] = {"krc_y_mm": finite(a.get("krc_y_mm")), "krc_z_mm": finite(a.get("krc_z_mm"))}
+                axles[ax] = {"krc_y_mm": finite(a.get("krc_y_mm")), "krc_z_mm": finite(a.get("krc_z_mm")),
+                             "krc_ground_z_mm": finite(a.get("krc_ground_z_mm")),
+                             "krc_at_infinity": finite(a.get("krc_at_infinity"))}
             except Exception:  # noqa: BLE001 - a failed corner leaves no axle outputs
-                axles[ax] = {"krc_y_mm": None, "krc_z_mm": None}
+                axles[ax] = {"krc_y_mm": None, "krc_z_mm": None, "krc_ground_z_mm": None, "krc_at_infinity": None}
+        for name, entry in corners.items():          # the rolled car's roll centre beside each corner's readouts
+            ro = entry.get("readouts")
+            if ro is not None:
+                ax = vm.corners[name].axle
+                ro.update({"krc_y_mm": axles[ax]["krc_y_mm"], "krc_z_mm": axles[ax]["krc_z_mm"],
+                           "krc_ground_z_mm": axles[ax]["krc_ground_z_mm"]})
         return {"roll": vp.motion.roll_deg, "rack": vp.motion.rack_mm, "status": vp.status.value,
                 "ok": bool(vp.ok), "placards": list(vp.placards), "corners": corners, "axles": axles,
                 "transform": [finite(x) for x in T.ravel()]}
+
+    def _roll_geometry(self, vp: Any, name: str, o: Mapping[str, float]) -> dict[str, Any]:
+        """Front / side view outputs of a corner of the rolled car, in the body (vehicle) frame: the instant centres
+        and anti percentages of ``outputs.instant`` from the corner's contact-point twist at the vehicle pose
+        (``vehicle.outputs._contact_kin``), and its wheel centre and contact point. ``ic_frame_vehicle`` 1 tells the
+        client that no axle offset or mirror applies (corner solves are on the left template)."""
+        from suspkin.outputs.instant import AntiConfig, anti_outputs, fvic, svic
+        from suspkin.vehicle.outputs import _contact_kin
+        vm = vp.vehicle
+        sol = vp.corners[name]
+        out: dict[str, Any] = {"ic_frame_vehicle": 1.0}
+        for k in ("wc_x_mm", "wc_y_mm", "wc_z_mm", "cp_x_mm", "cp_y_mm", "cp_z_mm"):
+            out[k] = finite(o.get(k))
+        try:
+            P, vP, om, vC = _contact_kin(vm, sol)
+        except Exception:  # noqa: BLE001 - no twist: the 2D views show '-'
+            return out
+        f, sv = fvic(P, vP, om), svic(P, vP, om)
+        out.update({"fvic_y_mm": finite(f.point[0]) if f.point is not None else None,
+                    "fvic_z_mm": finite(f.point[1]) if f.point is not None else None,
+                    "fvic_at_infinity": float(f.at_infinity),
+                    "svic_x_mm": finite(sv.point[0]) if sv.point is not None else None,
+                    "svic_z_mm": finite(sv.point[1]) if sv.point is not None else None,
+                    "svic_at_infinity": float(sv.at_infinity),
+                    "swing_arm_slope": finite(vP[1] / vP[2]) if vP[2] else None,
+                    "pitch_arm_slope": finite(vP[0] / vP[2]) if vP[2] else None})
+        axle = vm.corners[name].axle
+        a = self._anti(self.edited(axle))
+        if a is not None:
+            ao = anti_outputs(axle, vP, vC, AntiConfig(cg_height_mm=a["cg_height_mm"], wheelbase_mm=a["wheelbase_mm"]))
+            out.update({"anti_braking_full_share_pct": finite(ao.braking_full_share_pct),
+                        "anti_driving_full_share_pct": finite(ao.driving_full_share_pct),
+                        "anti_braking_pct": finite(ao.braking_pct), "anti_driving_pct": finite(ao.driving_pct)})
+        return out
 
     # ------------------------------------------------------------------ edits
     def edit(self, axle: str, key: str, xyz: list[float] | None) -> dict[str, Any]:

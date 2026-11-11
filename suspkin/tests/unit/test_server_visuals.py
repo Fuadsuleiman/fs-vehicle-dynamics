@@ -341,3 +341,83 @@ def test_forces_name_a_missing_vehicle_value(server, monkeypatch):
     assert not out["ok"] and out["missing"] == ["mass_kg"] and "mass_kg" in out["message"]
     out = visuals.forces(app.session, {"name": "braking", "ax_g": -1.5}, {"mass_kg": 280.0})
     assert out["ok"] and out["vehicle"]["mass_kg"] == 280.0
+
+
+# ----------------------------------------------------------------------------------------------- robustness
+
+def test_non_finite_numbers_are_refused_everywhere(server):
+    base, _ = server
+    call(base, "/api/open", {"example": "generic_fs_car"})
+    req = urllib.request.Request(base + "/api/solve", data=b'{"corner": "FL", "bump": NaN}', method="POST")
+    req.add_header("X-Suspkin-Token", TOKEN)
+    try:
+        urllib.request.urlopen(req, timeout=30)
+        raise AssertionError("NaN accepted")
+    except urllib.error.HTTPError as e:
+        assert e.code == 400 and "finite" in json.loads(e.read())["error"]
+    for body in ({"deflection_mm": 1e9}, {"deflection_mm": 0.0}, {"deflection_mm": -1}):
+        code, out = call(base, "/api/cad/load", body)
+        assert code == 400 and "deflection_mm" in out["error"]
+    code, out = call(base, "/api/clearance", {"corner": "FL", "bump": 0, "rack": 0, "sweep": {"bump": [-25, 25, 1e-4]}})
+    assert code == 400 and "step" in out["error"]
+    code, out = call(base, "/api/cad/load", {"rules": {"*": "FL:nothing"}, "step": "x.step"})
+    assert code == 400
+    assert call(base, "/api/health")[0] == 200
+
+
+def test_a_hanging_tessellation_is_stopped_and_the_engine_keeps_answering(server, synthetic_step, monkeypatch):
+    base, _ = server
+    monkeypatch.setenv("SUSPKIN_TEST_TESSELLATE_HANG", "1")
+    monkeypatch.setenv("SUSPKIN_CAD_TIMEOUT_S", "4")
+    import threading
+    import time
+    call(base, "/api/open", {"example": "generic_fs_car"})
+    res = {}
+    t = threading.Thread(target=lambda: res.update(r=call(base, "/api/cad/load", {"step": synthetic_step,
+                                                                                 "deflection_mm": 0.77})))
+    t.start()
+    time.sleep(1.0)
+    t0 = time.perf_counter()
+    assert call(base, "/api/health")[0] == 200          # answered during the tessellation
+    assert time.perf_counter() - t0 < 2.0
+    t.join(60)
+    code, out = res["r"]
+    assert code == 400 and "did not finish" in out["error"]
+
+
+def test_relative_step_resolves_against_the_project_folder(server):
+    pytest.importorskip("OCP")
+    base, _ = server
+    call(base, "/api/open", {"example": "generic_fs_car_cad"})
+    code, cad = call(base, "/api/cad/load", {"step": "car.step"})
+    assert code == 200 and len(cad["parts"]) == 33
+
+
+def test_a_broken_cache_file_is_rebuilt_and_the_cache_is_private(tmp_path, monkeypatch, synthetic_step):
+    monkeypatch.setenv("SUSPKIN_CACHE", str(tmp_path / "c"))
+    a = visuals.tessellate(synthetic_step, 0.9)
+    files = list((tmp_path / "c").glob("*.npz"))
+    assert len(files) == 1 and not a["cached"]
+    assert (os.stat(tmp_path / "c").st_mode & 0o777) == 0o700 and (os.stat(files[0]).st_mode & 0o777) == 0o600
+    data = files[0].read_bytes()
+    files[0].write_bytes(data[: len(data) // 3])                   # truncated, as after a killed first load
+    b = visuals.tessellate(synthetic_step, 0.9)
+    assert not b["cached"] and len(b["triangles"]) == len(a["triangles"])
+    assert visuals.tessellate(synthetic_step, 0.9)["cached"]
+    assert not list((tmp_path / "c").glob(".tess-*"))              # no temporary file left behind
+
+
+def test_vehicle_pose_carries_the_front_and_side_view_outputs(server):
+    from suspkin.outputs.instant import svic
+    base, app = server
+    call(base, "/api/open", {"example": "generic_fs_car"})
+    _, v0 = call(base, "/api/vehicle", {"roll": 0.0, "rack": 0.0})
+    _, fl = call(base, "/api/solve", {"corner": "FL", "bump": 0.0, "rack": 0.0})
+    for k in ("fvic_y_mm", "fvic_z_mm", "svic_x_mm", "svic_z_mm", "anti_braking_full_share_pct", "krc_z_mm"):
+        assert v0["corners"]["FL"]["readouts"][k] == pytest.approx(fl["readouts"][k], abs=1e-6), k
+    assert v0["corners"]["FR"]["readouts"]["fvic_y_mm"] == pytest.approx(-fl["readouts"]["fvic_y_mm"], abs=1e-6)
+    _, v = call(base, "/api/vehicle", {"roll": 2.0, "rack": 0.0})
+    r = v["corners"]["FL"]["readouts"]
+    assert r["ic_frame_vehicle"] == 1.0 and r["krc_z_mm"] == v["axles"]["front"]["krc_z_mm"]
+    assert abs(r["krc_y_mm"]) > 10.0                               # the roll centre moves sideways in roll
+    assert r["fvic_y_mm"] != pytest.approx(fl["readouts"]["fvic_y_mm"], abs=1.0)
