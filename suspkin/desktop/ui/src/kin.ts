@@ -387,14 +387,14 @@ class Kin {
 
   // ------------------------------------------------------------------ wheel drag
   private onPick(h: { kind: string; corner: Corner; key?: string } | null, e: PointerEvent): boolean {
-    if (!h) { store.set({ selection: null }); this.vp?.highlight(null, []); return false; }
+    if (!h) { store.set({ selection: null, partSel: null }); this.vp?.highlight(null, []); return false; }
     if (h.kind === 'wheel') {
-      store.set({ selection: { type: 'corner', corner: h.corner }, active: h.corner });
+      store.set({ selection: { type: 'corner', corner: h.corner }, active: h.corner, partSel: null });
       this.startDrag(h.corner, e);
       return true;
     }
     if (h.kind === 'point' && h.key) {
-      store.set({ selection: { type: 'point', corner: h.corner, key: h.key }, active: h.corner });
+      store.set({ selection: { type: 'point', corner: h.corner, key: h.key }, active: h.corner, partSel: null });
       this.vp?.highlight(h.corner, [], h.key);
     } else {
       store.set({ selection: { type: 'corner', corner: h.corner }, active: h.corner });

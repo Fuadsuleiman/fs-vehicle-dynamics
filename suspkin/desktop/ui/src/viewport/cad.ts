@@ -163,7 +163,8 @@ export class CadLayer {
   hitInfo(h: THREE.Intersection): { part: number; point: THREE.Vector3; vertex: THREE.Vector3; local: THREE.Vector3 } | null {
     const part = h.object === this.batch ? this.inst.indexOf((h as any).batchId) : h.object.userData?.part;
     if (part === undefined || part < 0 || !h.face) return null;
-    const g = this.geoms[part];
+    // a batch hit's face indices address the batch's own vertex buffer (which holds the part-local positions)
+    const g = h.object === this.batch ? this.batch.geometry : this.geoms[part];
     const pos = g.getAttribute('position') as THREE.BufferAttribute;
     const toWorld = new THREE.Matrix4().multiplyMatrices(this.group.matrixWorld, this.matrices[part]);
     let best: THREE.Vector3 | null = null, local: THREE.Vector3 | null = null, bd = Infinity;

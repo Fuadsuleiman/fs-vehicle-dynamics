@@ -306,27 +306,22 @@ def tessellate(step: str | Path, deflection: float | None = None, angular: float
                     "sha256": sha, "cached": True, "deflection_mm": float(z["deflection"]), "path": str(step)}
         except (OSError, KeyError, ValueError):
             pass
-    from suspkin.cad.pick.assembly import load_assembly
+    from suspkin.cad.pick.assembly import _mesh, load_assembly
 
     if progress:
         progress(0.05, "reading the STEP file")
+    asm = load_assembly(step, mesh=False)
     if deflection is None:
-        asm0 = load_assembly(step, mesh=False)
-        lo, hi = np.full(3, np.inf), np.full(3, -np.inf)
-        for inst in asm0.instances:
-            for fi in asm0.faces[inst.first_face: inst.first_face + inst.n_faces]:
-                c = np.asarray(fi.signature.get("centroid", [np.nan] * 3), float)
-                if np.all(np.isfinite(c)):
-                    lo, hi = np.minimum(lo, c), np.maximum(hi, c)
-        diag = float(np.linalg.norm(hi - lo)) if np.all(np.isfinite(lo)) else 1000.0
+        # 1/4000 of the model's size (face centroids), at least 0.1 mm: about 1 mm for a whole car
+        C = np.array([f.signature.get("centroid", [np.nan] * 3) for f in asm.faces], float).reshape(-1, 3)
+        C = C[np.all(np.isfinite(C), axis=1)]
+        diag = float(np.linalg.norm(C.max(0) - C.min(0))) if len(C) else 1000.0
         defl = max(0.1, diag / 4000.0)
     else:
         defl = float(deflection)
     if progress:
-        progress(0.2, f"tessellating at {defl:.2f} mm")
-    asm = load_assembly(step, deflection=defl, angular_deflection=angular, mesh=True)
-    m = asm.mesh
-    assert m is not None
+        progress(0.5, f"tessellating at {defl:.2f} mm")
+    m = _mesh(asm.instances, asm.faces, defl, angular)
     tri_inst = m.face_instance[m.face_id] if len(m.face_id) else np.zeros(0, np.int32)
     order = np.argsort(tri_inst, kind="stable")
     tris = m.triangles[order]

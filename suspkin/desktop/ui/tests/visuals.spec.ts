@@ -189,12 +189,15 @@ test('CAD parts: proposals, per-part visibility and transparency, parts follow t
   await page.getByTestId(`part-eye-${up}`).click();
   expect(await page.evaluate((k) => (window as any).__vp.cad.batch.getVisibleAt((window as any).__vp.cad['inst'][k]), up)).toBe(false);
   await page.getByTestId(`part-eye-${up}`).click();
+  await page.getByTestId(`tree-part-${up}`).click();
+  await expect(page.getByTestId('part-props')).toContainText('upright_fl');
   await page.getByTestId(`part-opacity-${up}`).selectOption('0.5');
   const loose = await page.evaluate((k) => { const m = (window as any).__vp.cad['loose'].get(k); return m && { vis: m.visible, op: m.material.opacity }; }, up);
   expect(loose).toEqual({ vis: true, op: 0.5 });
   // change one body and confirm
   const dmp = id('damper_fl');
   await page.getByTestId('tree-body-FL:damper').locator('span').first().click();
+  await page.getByTestId(`tree-part-${dmp}`).click();
   await page.getByTestId(`part-body-${dmp}`).selectOption('FL:rocker');
   await expect.poll(async () => (await store(page)).cad.parts[dmp].body).toBe('FL:rocker');
   await page.getByTestId('cad-confirm').click();
@@ -361,6 +364,11 @@ test('measuring: point to point, point to line, angle and ground; measurements f
   await expect(page.getByTestId('measure-row')).toHaveCount(1);
   const ms = (await store(page)).measurements[0];
   expect(ms.refs[0].kind).toBe('cad');
+  // the snapped vertex is a vertex of that part (inside its box) and the value is its height above the ground
+  const part = (await store(page)).cad.parts[ms.refs[0].part];
+  const loc = ms.refs[0].local;
+  for (let i = 0; i < 3; i++) { expect(loc[i]).toBeGreaterThanOrEqual(part.bbox[0][i] - 1e-3); expect(loc[i]).toBeLessThanOrEqual(part.bbox[1][i] + 1e-3); }
+  expect(await text(page, 'measure-value')).toBe(`${loc[2].toFixed(2)} mm`);
   await page.evaluate(() => (window as any).__visuals.setMeasureMode(null));
   await both(page, 'measure');
 });

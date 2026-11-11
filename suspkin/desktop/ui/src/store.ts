@@ -93,6 +93,7 @@ export type State = {
   cadLoading: boolean;
   cadHidden: Record<number, boolean>;
   cadOpacity: Record<number, number>;
+  partSel: number | null;
   showCad: boolean;
   colourBy: 'family' | 'force';
   forceCases: ForceCase[];
@@ -120,7 +121,7 @@ export const initial: State = {
   lastSolve: null, preset: load('preset', 'fs'), report: null, checking: false, findingIndex: -1, areaFilter: null,
   sevFilter: { critical: true, warning: true }, undo: [], redo: [], openDialog: false, error: null, highlight: [],
   tablesReady: {}, engineDown: false,
-  views2d: load('views2d', false), cad: null, cadLoading: false, cadHidden: {}, cadOpacity: {}, showCad: true,
+  views2d: load('views2d', false), cad: null, cadLoading: false, cadHidden: {}, cadOpacity: {}, partSel: null, showCad: true,
   colourBy: 'family', forceCases: [], forceCase: null, forceVehicle: {}, forces: null, clearance: null,
   measureMode: null, measurements: [], section: { on: false, axis: 'x', offset: 0 }, recording: null,
   systemDark: typeof matchMedia !== 'undefined' && matchMedia('(prefers-color-scheme: dark)').matches,
