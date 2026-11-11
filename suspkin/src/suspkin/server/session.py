@@ -79,11 +79,16 @@ def data_dir() -> Path:
 
 
 def examples() -> dict[str, dict[str, str]]:
-    """Bundled example cars: id -> {name, path} (project files)."""
-    d = data_dir() / "examples"
-    out = {"ulm019": {"name": "ULM019 (team car)", "path": str(d / "ulm019" / "project.yaml")},
-           "generic_fs_car": {"name": "Generic FS car", "path": str(d / "generic_fs_car" / "project.yaml")}}
-    return {k: v for k, v in out.items() if Path(v["path"]).is_file()}
+    """Bundled example cars: every ``data/examples/<id>/project.yaml``, id -> {name, path}."""
+    import yaml
+    out: dict[str, dict[str, str]] = {}
+    for p in sorted((data_dir() / "examples").glob("*/project.yaml")):
+        try:
+            name = str((yaml.safe_load(p.read_text()) or {}).get("name") or p.parent.name)
+        except (OSError, yaml.YAMLError):
+            continue
+        out[p.parent.name] = {"name": name, "path": str(p)}
+    return out
 
 
 def finite(x: Any, nd: int = 9) -> float | None:

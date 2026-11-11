@@ -80,6 +80,21 @@ engine, exact on release), a limit stop, the theme switch and the checker agains
 `ui/test-results/perf.json` (frame times, readout latency, table compute times) and the screenshots in
 `docs/screenshots/`.
 
+## Measured performance
+
+From `python scripts/desktop_perf.py` (engine alone, ULM019) and `ui/test-results/perf.json` (the wheel-drag
+end-to-end test, headless Chromium with software WebGL):
+
+| Quantity | Value |
+|---|---|
+| Bump table, 241 rows (0.25 mm over ±30 mm), front / rear | 3.3 s / 2.2 s alone; 4.2 s / 2.9 s during the UI test |
+| Rack table, 241 rows | 3.2-3.4 s |
+| Roll table, 61 poses (0.1 deg over ±3 deg) | 3.6 s |
+| Exact corner solve (release) | 38 ms median in the engine; about 100 ms round trip from the page |
+| Largest interpolation error of the 0.25 mm table | motion ratio 5e-6, camber 4e-6 deg, toe 4e-6 deg, damper 5e-5 mm, wheel rate 6e-4 N/mm, UBJ position 3.5e-5 mm |
+| Readout latency during a drag (interpolate + update) | 0.1 ms median, 0.5 ms max |
+| Frame time during a drag | 16.7 ms median and p95 (display-locked 60 fps), 33 ms max; render 2-6 ms |
+
 ## Build installers
 
 Tauri 2 needs Rust, the platform WebView (WebView2 / WebKit / webkit2gtk-4.1) and, for the sidecar, PyInstaller:
