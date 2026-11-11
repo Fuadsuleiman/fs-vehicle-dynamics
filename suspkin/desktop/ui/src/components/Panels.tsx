@@ -2,6 +2,67 @@ import { useState } from 'preact/hooks';
 import { Glyph, Icon } from '../icons';
 import { kin } from '../kin';
 import { AXLE_OF, CORNER_NAME, SIDE_OF, store, useStore, fmt, type Corner, type Vec3 } from '../store';
+import { cornerIC, icRows } from '../geometry2d';
+import { visuals } from '../visuals';
+
+const BODY_LABEL: Record<string, string> = { upright: 'upright and wheel', lower_wishbone: 'lower wishbone', upper_wishbone: 'upper wishbone',
+  tie_rod: 'tie rod', toe_link: 'toe link', pushrod: 'pushrod', pullrod: 'pullrod', rocker: 'rocker', damper: 'damper', rack: 'steering rack' };
+export function bodyLabel(b: string): string {
+  if (b === 'chassis') return 'Chassis';
+  const [c, n] = b.split(':');
+  return `${CORNER_NAME[c as Corner] ?? c}, ${BODY_LABEL[n] ?? n}`;
+}
+
+/** CAD parts in the model tree: grouped by body, with visibility, transparency and the body each part follows. */
+function CadRows(p: { open: Record<string, boolean>; tog: (k: string) => void; q: string }) {
+  const cad = useStore((s) => s.cad);
+  const hidden = useStore((s) => s.cadHidden);
+  const opac = useStore((s) => s.cadOpacity);
+  const loading = useStore((s) => s.cadLoading);
+  const rows: any[] = [];
+  const folder = <Icon name="box-multiple" size={16} stroke={1.6} style={{ stroke: 'var(--text-muted)' }} />;
+  if (loading) { rows.push(<Row pad={16} icon={folder} name="CAD parts" meta="loading…" />); return <>{rows}</>; }
+  if (!cad) return null;
+  rows.push(<div class={'trow'} style={{ paddingLeft: '16px' }} data-testid="tree-cad">
+    <span style={{ width: '12px', display: 'inline-flex' }} onClick={() => p.tog('cad')}><Icon name={p.open.cad ? 'chevron-down' : 'chevron-right'} size={12} stroke={2.2} class="chev" /></span>
+    {folder}<span class="name">CAD parts</span>
+    <span class="meta">{cad.parts.length} parts{cad.confirmed ? ', confirmed' : ''}</span>
+    {!cad.confirmed && <button class="btn tbtn" data-testid="cad-confirm" title="Confirm the proposed part-to-body assignments" onClick={() => visuals.assign({}, true)}>Confirm</button>}
+  </div>);
+  if (!p.open.cad && !p.q) return <>{rows}</>;
+  const groups = new Map<string, number[]>();
+  cad.parts.forEach((pt, k) => { if (!p.q || pt.display.toLowerCase().includes(p.q)) { const g = groups.get(pt.body) ?? []; g.push(k); groups.set(pt.body, g); } });
+  const order = [...groups.keys()].sort((a, b) => (a === 'chassis' ? -1 : b === 'chassis' ? 1 : a.localeCompare(b)));
+  for (const b of order) {
+    const ks = groups.get(b)!;
+    const gk = `cadg:${b}`;
+    const allHidden = ks.every((k) => hidden[k]);
+    rows.push(<div class="trow" style={{ paddingLeft: '28px' }} data-testid={`tree-body-${b}`}>
+      <span style={{ width: '12px', display: 'inline-flex' }} onClick={() => p.tog(gk)}><Icon name={p.open[gk] || p.q ? 'chevron-down' : 'chevron-right'} size={12} stroke={2.2} class="chev" /></span>
+      <button class="iconbtn tiny" aria-label={`${allHidden ? 'Show' : 'Hide'} ${bodyLabel(b)}`} onClick={() => store.set((s) => ({ cadHidden: { ...s.cadHidden, ...Object.fromEntries(ks.map((k) => [k, !allHidden])) } }))}>
+        <Icon name={allHidden ? 'eye-off' : 'eye'} size={14} /></button>
+      <span class="name">{bodyLabel(b)}</span><span class="meta">{ks.length}</span>
+    </div>);
+    if (!p.open[gk] && !p.q) continue;
+    for (const k of ks) {
+      const pt = cad.parts[k];
+      rows.push(<div class="trow" style={{ paddingLeft: '44px' }} title={pt.proposal ? `Proposed: ${bodyLabel(pt.proposal.body)}, ${pt.proposal.reason}` : pt.path} data-testid={`tree-part-${k}`}>
+        <button class="iconbtn tiny" aria-label={`${hidden[k] ? 'Show' : 'Hide'} ${pt.display}`} data-testid={`part-eye-${k}`} onClick={() => store.set((s) => ({ cadHidden: { ...s.cadHidden, [k]: !s.cadHidden[k] } }))}>
+          <Icon name={hidden[k] ? 'eye-off' : 'eye'} size={14} /></button>
+        <span class="name">{pt.display}</span>
+        <select class="tsel" aria-label={`Transparency of ${pt.display}`} data-testid={`part-opacity-${k}`} value={String(opac[k] ?? 1)}
+          onChange={(e) => { const v = parseFloat((e.target as HTMLSelectElement).value); store.set((s) => ({ cadOpacity: { ...s.cadOpacity, [k]: v } })); }}>
+          <option value="1">Opaque</option><option value="0.5">50 %</option><option value="0.2">20 %</option>
+        </select>
+        <select class="tsel" aria-label={`Body of ${pt.display}`} data-testid={`part-body-${k}`} value={pt.body}
+          onChange={(e) => visuals.assign({ [k]: (e.target as HTMLSelectElement).value })}>
+          {cad.bodies.map((b2) => <option value={b2}>{bodyLabel(b2)}</option>)}
+        </select>
+      </div>);
+    }
+  }
+  return <>{rows}</>;
+}
 
 export const FAMILY_COLOR: Record<string, string> = {
   lower: 'var(--link-lower)', upper: 'var(--link-upper)', tierod: 'var(--link-tierod)', rod: 'var(--link-rod)', upright: 'var(--upright)',
@@ -52,7 +113,8 @@ export function ModelTree() {
     }
   }
   const w = model.axles.front.wheel;
-  rows.push(<Row pad={16} icon={folder} name="Tyres and wheels" meta={w.default ? 'no wheel spec' : 'wheel spec'} />);
+  rows.push(<Row pad={16} icon={folder} name="Tyres and wheels" meta={w.default ? 'default size' : `${fmt(w.tyre.section_width_mm, 0)}/${fmt(w.tyre.aspect_ratio * 100, 0)} R${fmt(w.tyre.rim_diameter_mm / 25.4, 0)}, ${w.rim.spokes} spokes`} />);
+  rows.push(<CadRows open={open} tog={tog} q={ql} />);
   return <aside class="panel" style={{ flex: '0 0 268px' }} aria-label="Model">
     <div class="phead">Model</div>
     <div class="search"><Icon name="search" size={15} /><input placeholder="Find point or part" aria-label="Find in model" value={q} onInput={(e) => setQ((e.target as HTMLInputElement).value)} /></div>
@@ -142,6 +204,10 @@ export function Properties() {
           <span class="gc u">{u}</span>
         </>;
       })}
+      <div class="gh">Front and side view</div>
+      {icRows(roll ? null : cornerIC(model, corner, ro)).map(([l, k, v, u]) => <>
+        <span class="gc">{l}</span><span class="gc v num" data-testid={`prop-${k}`}>{roll ? '-' : v}</span><span class="gc u">{u}</span>
+      </>)}
     </div>
     <div class="foot">
       {report ? <>

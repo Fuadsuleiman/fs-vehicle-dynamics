@@ -1,9 +1,12 @@
 // three.js viewport: the full car drawn from engine points (ISO 8855 body frame, mm; z up). No kinematics here:
 // every position comes from the server (exact solves or rows of its precomputed tables).
 import * as THREE from 'three';
-import type { AxleModel, Corner, Model, Points, Vec3 } from '../store';
+import type { AxleModel, Corner, Model, Points, Transforms, Vec3 } from '../store';
 import { AXLE_OF, CORNERS, SIDE_OF } from '../store';
 import { navAction, type NavAction, type NavPreset } from './nav';
+import { buildWheel, placeWheel } from './wheel';
+import { CadLayer } from './cad';
+import { applySectionTheme, capOn, capped, sectionPlane, type SectionAxis } from './section';
 
 const FAMILY_VAR: Record<string, string> = {
   lower: '--link-lower', upper: '--link-upper', tierod: '--link-tierod', rod: '--link-rod', rocker: '--link-rod',
@@ -23,10 +26,11 @@ function cssColor(name: string): THREE.Color {
 type LinkVis = { mesh: THREE.Mesh; a: string; b: string; family: string };
 type CornerVis = {
   group: THREE.Group; links: LinkVis[]; points: Map<string, THREE.Mesh>; upright: THREE.Mesh; tyre: THREE.Group;
-  cp: THREE.Mesh; pts: Points; ghost: THREE.LineSegments;
+  cp: THREE.Mesh; pts: Points; ghost: THREE.LineSegments; spinSign: number;
 };
 
-export type PickHit = { kind: 'wheel' | 'point' | 'link'; corner: Corner; key?: string; point: THREE.Vector3 };
+export type PickHit = { kind: 'wheel' | 'point' | 'link' | 'cad'; corner: Corner; key?: string; point: THREE.Vector3;
+  part?: number; vertex?: THREE.Vector3; local?: THREE.Vector3 };
 
 export type ViewName = 'front' | 'back' | 'left' | 'right' | 'top' | 'bottom' | 'iso';
 const VIEWS: Record<ViewName, { dir: Vec3; up: Vec3 }> = {
@@ -51,6 +55,15 @@ export class Viewport {
   rc: Record<'front' | 'rear', THREE.Group> = { front: new THREE.Group(), rear: new THREE.Group() };
   model: Model | null = null;
   nav: NavPreset = 'creo';
+  /** CAD parts around the linkage (body frame, inside the car group). */
+  cad = new CadLayer();
+  /** Overlays in the body frame (clearance dimensions) and in the world (measurements). */
+  carOverlay = new THREE.Group();
+  worldOverlay = new THREE.Group();
+  section: { on: boolean; axis: SectionAxis; offset: number } = { on: false, axis: 'x', offset: 0 };
+  onHover: ((h: PickHit | null, e: PointerEvent) => void) | null = null;
+  private linkColour: ((corner: Corner, a: string, b: string) => THREE.Color | null) | null = null;
+  private ownMats = new Map<THREE.Mesh, THREE.MeshStandardMaterial>();
   private dirty = true;
   private anim: { t0: number; dur: number; from: any; to: any } | null = null;
   private drag: { action: NavAction; x: number; y: number; pivot: THREE.Vector3 } | null = null;
@@ -61,6 +74,8 @@ export class Viewport {
   private ray = new THREE.Raycaster();
   onPick: ((h: PickHit | null, e: PointerEvent) => boolean) | null = null;   // true = the caller takes the drag
   onFrame: (() => void) | null = null;
+  /** Clicks also hit CAD parts (the measuring tool). */
+  pickCad = false;
   onCamera: (() => void) | null = null;
   perf = { renders: 0, lastRenderMs: 0, frameTimes: [] as number[], record: false, lastT: 0 };
   private geomCyl = new THREE.CylinderGeometry(1, 1, 1, 14, 1, false);
@@ -84,7 +99,9 @@ export class Viewport {
     this.scene.add(dl);
     this.scene.add(this.ground, this.car);
     this.car.matrixAutoUpdate = false;
-    this.car.add(this.rc.front, this.rc.rear);
+    this.car.add(this.rc.front, this.rc.rear, this.cad.group, this.carOverlay);
+    this.scene.add(this.worldOverlay);
+    this.renderer.localClippingEnabled = true;
     this.hiMat = new THREE.MeshStandardMaterial({ roughness: 0.5 });
     this.applyTheme();
     const ro = new ResizeObserver(() => this.resize());
@@ -131,8 +148,10 @@ export class Viewport {
     const key = varName + JSON.stringify(opts);
     let m = this.mats.get(key);
     if (!m) {
-      m = new THREE.MeshStandardMaterial({ roughness: 0.55, metalness: 0.05, ...opts });
+      m = capped(new THREE.MeshStandardMaterial({ roughness: 0.55, metalness: 0.05, ...opts }));
       m.userData.var = varName;
+      m.userData.side = m.side;
+      if (this.section?.on) this.clipMat(m);
       m.color.copy(cssColor(varName));
       this.mats.set(key, m);
     }
@@ -144,6 +163,9 @@ export class Viewport {
     for (const m of this.ghostMats) m.color.copy(cssColor(m.userData.var));
     this.hiMat.color.copy(cssColor('--accent'));
     this.hiMat.emissive.copy(cssColor('--accent')).multiplyScalar(0.35);
+    this.cad.applyTheme();
+    applySectionTheme();
+    this.recolourLinks();
     this.buildGround();
     this.request();
   }
@@ -198,24 +220,9 @@ export class Viewport {
     upright.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3));
     upright.userData = { kind: 'link', corner, key: 'upright', family: 'upright' };
     group.add(upright);
-    // tyre: tread (open cylinder) + sidewalls + rim disc, axis along the spin axis; size from the wheel spec or a
-    // labelled default (Session._wheel)
-    const tyre = new THREE.Group();
-    const r = ax.wheel.radius_mm, w = ax.wheel.width_mm;
-    const tmat = this.mat('--tyre', { transparent: true, opacity: 0.62, side: THREE.DoubleSide, depthWrite: false, roughness: 0.9 });
-    const tread = new THREE.Mesh(new THREE.CylinderGeometry(r, r, w, 64, 1, true), tmat);
-    tyre.add(tread);
-    for (const s of [-1, 1]) {
-      const side = new THREE.Mesh(new THREE.RingGeometry(r * 0.64, r, 64), tmat);
-      side.rotation.x = Math.PI / 2;
-      side.position.y = s * w / 2;
-      tyre.add(side);
-      const rim = new THREE.Mesh(new THREE.RingGeometry(r * 0.2, r * 0.64, 48),
-        this.mat('--rim', { transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false }));
-      rim.rotation.x = Math.PI / 2;
-      rim.position.y = s * w * 0.42;
-      tyre.add(rim);
-    }
+    // wheel: parametric tyre and rim from the engine's wheel description (tyre file, tyre block, rims preset or a
+    // labelled default), placed on the engine's spin axis at every pose (wheel.ts)
+    const tyre = buildWheel({ tyre: ax.wheel.tyre, rim: ax.wheel.rim }, (v, o) => this.mat(v, o)).group;
     tyre.traverse((o) => { o.userData = { kind: 'wheel', corner }; });
     group.add(tyre);
     const cp = new THREE.Mesh(new THREE.CircleGeometry(22, 32), this.mat('--tyre-edge', { transparent: true, opacity: 0.5 }));
@@ -237,7 +244,7 @@ export class Viewport {
     const ghost = new THREE.LineSegments(ghostGeom, gm);
     ghost.visible = false;
     group.add(ghost);
-    const vis: CornerVis = { group, links, points, upright, tyre, cp, pts: {}, ghost };
+    const vis: CornerVis = { group, links, points, upright, tyre, cp, pts: {}, ghost, spinSign: ax.wheel.spin_sign ?? -1 };
     this.applyPoints(vis, pts);
     return vis;
   }
@@ -302,14 +309,82 @@ export class Viewport {
     } else v.upright.visible = false;
     const wc = pts.WC, sp = pts.SP;
     if (wc && sp) {
-      D.set(sp[0] - wc[0], sp[1] - wc[1], sp[2] - wc[2]).normalize();
-      v.tyre.position.set(wc[0], wc[1], wc[2]);
-      v.tyre.quaternion.setFromUnitVectors(UP, D);
+      placeWheel(v.tyre, wc, sp, v.spinSign);
       v.tyre.visible = true;
     } else v.tyre.visible = false;
     const cp = pts.CP;
     v.cp.visible = !!cp;
     if (cp) v.cp.position.set(cp[0], cp[1], cp[2] + 0.6);
+  }
+
+  /** Body transforms of a corner (design -> pose, body frame, already mirrored for a right corner): the CAD parts
+   *  of each body follow them. */
+  setCornerTransforms(corner: Corner, tr: Transforms | null | undefined) {
+    if (!tr) return;
+    const M = new THREE.Matrix4();
+    for (const [b, m] of Object.entries(tr)) {
+      if (!m) continue;
+      M.set(...(m as [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number]));
+      this.cad.setBody(`${corner}:${b}`, M);
+    }
+    this.request();
+  }
+
+  /** Colour every link by a function (corner, end a, end b) -> colour, or back to the link families (null). */
+  setLinkColours(fn: ((corner: Corner, a: string, b: string) => THREE.Color | null) | null) {
+    this.linkColour = fn;
+    this.recolourLinks();
+    this.request();
+  }
+
+  private recolourLinks() {
+    for (const [c, v] of Object.entries(this.corners)) for (const l of v!.links) {
+      const col = this.linkColour?.(c as Corner, l.a, l.b) ?? null;
+      const base = this.mat(FAMILY_VAR[l.family] ?? '--link-rod');
+      let target: THREE.Material = base;
+      if (col) {
+        let m = this.ownMats.get(l.mesh);
+        if (!m) { m = capped(base.clone()); m.userData = { ...base.userData }; this.ownMats.set(l.mesh, m); if (this.section.on) this.clipMat(m); }
+        m.color.copy(col);
+        target = m;
+      }
+      if (this.highlighted.has(l.mesh)) l.mesh.userData.baseMat = target; else l.mesh.material = target;
+    }
+  }
+
+  private clipMat(m: THREE.Material) {
+    const on = this.section.on;
+    m.clippingPlanes = on ? [sectionPlane(this.section.axis, this.section.offset, this.car)] : null;
+    if (on) m.side = THREE.DoubleSide; else m.side = m.userData.side ?? m.side;
+    m.needsUpdate = true;
+  }
+
+  /** Section view: a clipping plane normal to x, y or z at ``offset`` (mm, body frame); cut solids are capped. */
+  setSection(on: boolean, axis: SectionAxis = this.section.axis, offset = this.section.offset) {
+    this.section = { on, axis, offset };
+    capOn.value = on ? 1 : 0;
+    const planes = on ? [sectionPlane(axis, offset, this.car)] : null;
+    for (const m of [...this.mats.values(), ...this.ownMats.values(), this.hiMat]) this.clipMat(m);
+    this.cad.setClipping(planes);
+    this.request();
+  }
+
+  /** Body-frame bounding box of the car (links, wheels and CAD parts). */
+  bodyBox(): THREE.Box3 {
+    const inv = this.car.matrixWorld.clone().invert();
+    return this.box().applyMatrix4(inv);
+  }
+
+  /** PNG of the view at ``scale`` x its CSS size (2 = a 2x snapshot). */
+  async snapshot(scale = 2): Promise<Blob> {
+    const pr = this.renderer.getPixelRatio();
+    this.renderer.setPixelRatio(scale);
+    this.renderer.setSize(Math.max(1, this.host.clientWidth), Math.max(1, this.host.clientHeight));
+    this.renderer.render(this.scene, this.camera);
+    const blob = await new Promise<Blob>((res, rej) => this.renderer.domElement.toBlob((b) => (b ? res(b) : rej(new Error('no PNG'))), 'image/png'));
+    this.renderer.setPixelRatio(pr);
+    this.resize();
+    return blob;
   }
 
   /** Show the faint design-pose lines of a corner. */
@@ -329,7 +404,7 @@ export class Viewport {
 
   /** Highlight a set of meshes: corner and families ('lower', 'upper', 'tierod', 'rod', 'upright', 'wheel', 'all') or one point. */
   highlight(corner: Corner | null, families: string[], pointKey?: string) {
-    for (const m of this.highlighted) m.material = m.userData.baseMat;
+    for (const m of this.highlighted) { m.material = m.userData.baseMat; delete m.userData.baseMat; }
     this.highlighted.clear();
     if (!corner) { this.request(); return; }
     const v = this.corners[corner];
@@ -370,11 +445,20 @@ export class Viewport {
     return new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
   }
 
-  pick(e: { clientX: number; clientY: number }): PickHit | null {
+  pick(e: { clientX: number; clientY: number }, withCad = false): PickHit | null {
     this.ray.setFromCamera(this.ndc(e), this.camera);
     const objs: THREE.Object3D[] = [];
     for (const v of Object.values(this.corners)) objs.push(v!.group);
-    const hits = this.ray.intersectObjects(objs, true).filter((h) => h.object.visible && (h.object as any).userData?.kind);
+    if (withCad) objs.push(...this.cad.pickables());
+    let hits = this.ray.intersectObjects(objs, true).filter((h) => h.object.visible && (h.object as any).userData?.kind);
+    if (this.section.on) {
+      const pl = sectionPlane(this.section.axis, this.section.offset, this.car);
+      hits = hits.filter((h) => pl.distanceToPoint(h.point) >= 0);
+    }
+    if (withCad && hits[0]?.object.userData.kind === 'cad') {
+      const ci = this.cad.hitInfo(hits[0]);
+      if (ci) return { kind: 'cad', corner: 'FL', point: ci.point, part: ci.part, vertex: ci.vertex, local: ci.local };
+    }
     // the nearest hit wins (the tyre in front of the upright is grabbed for a drag); a point beats a link or tyre
     // surface at the same depth
     const near = hits[0];
@@ -411,10 +495,15 @@ export class Viewport {
         return;
       }
       if (e.button === 0 && this.onPick) {
-        if (this.onPick(this.pick(e), e)) el.setPointerCapture(e.pointerId);
+        if (this.onPick(this.pick(e, this.pickCad), e)) el.setPointerCapture(e.pointerId);
       }
     });
+    let hoverQueued = false;
     el.addEventListener('pointermove', (e) => {
+      if (!this.drag && e.buttons === 0 && this.onHover && !hoverQueued) {
+        hoverQueued = true;
+        requestAnimationFrame(() => { hoverQueued = false; this.onHover?.(this.pick(e), e); });
+      }
       if (!this.drag) return;
       const act = navAction(this.nav, e.buttons, e.shiftKey, e.ctrlKey);
       if (act && act !== this.drag.action) this.drag.action = act;
@@ -543,6 +632,10 @@ export class Viewport {
     const box = new THREE.Box3();
     this.car.updateMatrixWorld(true);
     for (const v of Object.values(this.corners)) box.expandByObject(v!.group);
+    if (this.cad.batch && this.cad.group.visible) {
+      const b = new THREE.Box3();
+      for (const p of this.cad.parts) { b.set(new THREE.Vector3(...p.bbox[0]), new THREE.Vector3(...p.bbox[1])).applyMatrix4(this.car.matrixWorld); box.union(b); }
+    }
     if (box.isEmpty()) box.set(new THREE.Vector3(-2000, -800, 0), new THREE.Vector3(500, 800, 600));
     return box;
   }

@@ -1,7 +1,7 @@
 // Tabler Icons (MIT, @tabler/icons 3.24.0), outline set; the inner paths of each SVG are inlined at build time.
 import type { JSX } from 'preact';
 
-const raw = import.meta.glob('../node_modules/@tabler/icons/icons/outline/{file-import,folder-open,vector-triangle,list-check,arrows-vertical,rotate-clockwise,steering-wheel,player-play,player-pause,maximize,zoom-in,zoom-out,cube,perspective,box,folder,chevron-down,chevron-right,x,arrow-back-up,arrow-forward-up,refresh,circle-x,alert-triangle,circle-check,chart-line,sun,moon,device-desktop,mouse,search,crosshair,info-circle,eye}.svg', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+const raw = import.meta.glob('../node_modules/@tabler/icons/icons/outline/{file-import,folder-open,vector-triangle,list-check,arrows-vertical,rotate-clockwise,steering-wheel,player-play,player-pause,maximize,zoom-in,zoom-out,cube,perspective,box,folder,chevron-down,chevron-right,x,arrow-back-up,arrow-forward-up,refresh,circle-x,alert-triangle,circle-check,chart-line,sun,moon,device-desktop,mouse,search,crosshair,info-circle,eye,eye-off,ruler-measure,ruler-2,video,camera,scissors,layout-columns,arrows-horizontal,weight,box-multiple,player-record,player-stop,photo,angle}.svg', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
 
 const inner: Record<string, string> = {};
 for (const [path, svg] of Object.entries(raw)) {
