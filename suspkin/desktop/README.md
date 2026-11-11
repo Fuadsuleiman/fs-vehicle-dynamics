@@ -25,12 +25,15 @@ cd desktop/ui && npm ci && npm run dev                  # http://localhost:5173,
 ```
 
 Or one process with the production build: `cd desktop/ui && npm run build`, then
-`python -m suspkin serve --port 8765 --ui desktop/ui/dist` and open the printed URL (the server injects its token
-into the page).
+`python -m suspkin serve --port 8765 --ui desktop/ui/dist` and open the printed URL. It carries the token in the
+fragment (`http://127.0.0.1:8765/#token=…`); a fragment is never sent over the network, and the served page itself
+never contains the token.
 
-The server prints one line on start, `{"event": "listening", "port": …, "token": …}`. Every `/api` call needs the
-token (`X-Suspkin-Token` header, or `?token=` for the event stream). Routes are listed in
-`src/suspkin/server/http.py`.
+The server prints one line on start, `{"event": "listening", "port": …, "token": …, "url": …}`. Every `/api` call
+needs the token (`X-Suspkin-Token` header, or `?token=` for the event stream). Every request must name the server
+in its `Host` header (`127.0.0.1:<port>` or `localhost:<port>`; anything else is refused with 421, which stops DNS
+rebinding); request bodies are limited to 16 MB (413), and a bad `Content-Length` is a 400. Routes are listed in
+`src/suspkin/server/http.py`. `--exit-with-stdin` (the desktop shell's mode) stops the server when its parent goes.
 
 ## Using it
 
@@ -41,12 +44,19 @@ token (`X-Suspkin-Token` header, or `?token=` for the event stream). Routes are 
   coloured by link family. Selecting a point shows its design position; type a new value and press Enter: the car
   is rebuilt and re-solved. Ctrl+Z / Ctrl+Y undo and redo edits. An edit moves the left template, so both corners of
   the axle follow (the car is symmetric).
-- **3D view**: drag a tyre vertically with the left button to move that corner in bump. The readout next to the
+- **3D view**: drag a tyre with the left button to move that corner in bump: 0.2 mm of bump per pixel of mouse
+  movement along the wheel's travel on screen, whatever the zoom; hold Shift for fine (0.05 mm/px) or Ctrl for coarse
+  (1 mm/px). While a corner is away from its design pose, its design pose is drawn as thin lines. The readout next to the
   wheel shows bump, motion ratio, wheel rate (k MR², no static spring-force term), camber, toe and damper length;
   the plot cursors follow. While dragging, values are interpolated from a 0.25 mm sweep the server precomputes in
   the background (each row an exact engine solve); on release the exact solve at that pose replaces them. At an
-  assembly limit the wheel stops and the message names the engine status (for example `TRAVEL_LIMIT`), or the end
-  of the swept range.
+  assembly limit the wheel stops and the message names the axis and the engine status (for example
+  "Stopped at rack -27.75 mm: TRAVEL_LIMIT …"), or the end of the swept range. Before a table is ready, bump, rack
+  and roll fall back to exact solves; a pose that does not assemble is never drawn: the value goes back to the last
+  pose the engine solved and the message says why.
+- **Engine stopped**: if the engine stops answering, a dialog says so and the view keeps the last solved pose.
+  Restart starts a new sidecar (desktop) or reconnects to a restarted `python -m suspkin serve` (browser) and
+  reopens the car from its files.
 - **Motion bar**: bump (selected corner), roll (full-vehicle solve, 0.1 deg table) and steer (rack, 0.25 mm table),
   each with live dragging and a play button.
 - **Navigation**: View > Mouse picks Creo (default), SolidWorks, CATIA, NX or Fusion. Rotation is about the point
@@ -73,12 +83,14 @@ token (`X-Suspkin-Token` header, or `?token=` for the event stream). Routes are 
 ```bash
 cd suspkin && python -m pytest tests/unit/test_server.py         # server API (part of the full pytest)
 cd desktop/ui && npm run build && npx playwright test             # starts the server on 8777 itself
+cd desktop/ui && npm run screenshots                              # regenerates docs/screenshots on purpose
 ```
 
 The Playwright tests cover loading a car, middle-drag rotation, wheel drag (interpolated readout against the
-engine, exact on release), a limit stop, the theme switch and the checker against the CLI. They also write
-`ui/test-results/perf.json` (frame times, readout latency, table compute times) and the screenshots in
-`docs/screenshots/`.
+engine, exact on release), limit stops (including steer typed before the rack table exists), the theme switch
+(including the 3D view following the OS theme), the checker and its pass count against the CLI, and a stopped and
+restarted engine. They write `ui/test-results/perf.json` (frame times, readout latency, table compute times) and
+their screenshots to `ui/test-results/shots/` (ignored). Only `npm run screenshots` writes `docs/screenshots/`.
 
 ## Measured performance
 
@@ -101,22 +113,29 @@ Tauri 2 needs Rust, the platform WebView (WebView2 / WebKit / webkit2gtk-4.1) an
 
 ```bash
 cd suspkin
-pip install -e . pyinstaller==6.11.1
+pip install -e . pyinstaller==6.22.3
 python desktop/sidecar/build_sidecar.py                  # -> desktop/src-tauri/binaries/suspkin-server-<triple>
 cd desktop/ui && npm ci && npm run build
-cd ../src-tauri && npx @tauri-apps/cli@2.1.0 build       # installers in src-tauri/target/release/bundle/
+cd ../src-tauri && npx @tauri-apps/cli@2.12.4 build       # installers in src-tauri/target/release/bundle/
 ```
 
-`.github-workflow-template.yml` does this on Windows, macOS (arm64 and x64) and Ubuntu; copy it to
+The `beforeBuildCommand` / `beforeDevCommand` in `tauri.conf.json` use the object form with `"cwd": "../ui"`. A
+plain-string command runs in the frontend directory the Tauri 2 CLI discovers; the `cwd` of the object form is
+resolved from `src-tauri/`, where the CLI changes directory first (tauri-cli `dev.rs` / `build.rs`). `Cargo.lock`
+is committed (made with `cargo generate-lockfile`; CI builds with `--locked`).
+
+`.github-workflow-template.yml` does this on Windows, macOS (arm64 on `macos-latest`, x64 on `macos-15-intel`;
+`macos-13` was retired) and Ubuntu; copy it to
 `.github/workflows/` at the repository root to use it (it is kept inside `suspkin/` because this branch may not
 change files outside it).
 
 ## Not done in v1
 
-- **No Tauri build was run.** The development container has Rust but not webkit2gtk / GTK, so `cargo build` of the
-  shell cannot link here, and no installer was produced or tested. The Tauri config, `src-tauri/src/main.rs`, the
-  sidecar build and the workflow template are written but unverified; the app was tested in Chromium against the
-  local server.
+- **Desktop builds tested on Linux only.** In this container `cargo check`, the PyInstaller sidecar and
+  `tauri build --bundles deb` succeed (an 80 MB `.deb`), and the built app was run under Xvfb (WebKitGTK): it starts the
+  sidecar, opens and draws a car, shows the Engine stopped dialog when the sidecar is killed, restarts it, and leaves
+  no engine process behind when the app is terminated. Windows and macOS installers come only from the workflow
+  template, which has not been run.
 - Hardpoint picking from STEP (the ribbon entry is disabled; v2).
 - Only the double-wishbone family (push / pullrod, rocker, damper, rack or toe link) is drawn with named links; other
   topologies open but show points and the upright only.

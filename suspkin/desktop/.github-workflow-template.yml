@@ -19,8 +19,8 @@ jobs:
       matrix:
         include:
           - os: windows-latest
-          - os: macos-latest          # Apple silicon
-          - os: macos-13              # Intel
+          - os: macos-latest          # Apple silicon (arm64)
+          - os: macos-15-intel        # Intel x64 (macos-13 was retired in 2025; drop this line for arm64 only)
           - os: ubuntu-22.04
     runs-on: ${{ matrix.os }}
     defaults:
@@ -36,6 +36,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+          cache: npm
+          cache-dependency-path: suspkin/desktop/ui/package-lock.json
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -43,12 +45,12 @@ jobs:
         if: startsWith(matrix.os, 'ubuntu')
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev libxdo-dev
 
       - name: Engine tests (the sidecar must be green before it is frozen)
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[test]" pyinstaller==6.11.1
+          python -m pip install -e ".[test]" pyinstaller==6.22.3
           python -m pytest -q tests/unit/test_server.py
 
       - name: Freeze the engine sidecar (PyInstaller)
@@ -59,19 +61,21 @@ jobs:
         run: |
           BIN=$(ls desktop/src-tauri/binaries/suspkin-server-*)
           "$BIN" serve --port 0 --token ci > sidecar.log &
+          PID=$!
           for i in $(seq 1 30); do grep -q listening sidecar.log && break; sleep 1; done
           cat sidecar.log
+          kill $PID || true
           grep -q listening sidecar.log
 
-      - name: Build the UI
+      - name: Install the UI dependencies
         working-directory: suspkin/desktop/ui
-        run: |
-          npm ci
-          npm run build
+        run: npm ci
 
+      # The UI itself is built by tauri.conf.json's beforeBuildCommand (npm run build in ../ui).
+      # Cargo.lock is committed (desktop/src-tauri/Cargo.lock, made with `cargo generate-lockfile`); --locked keeps it.
       - name: Build the installers (Tauri 2)
         working-directory: suspkin/desktop/src-tauri
-        run: npx --yes @tauri-apps/cli@2.1.0 build
+        run: npx --yes @tauri-apps/cli@2.12.4 build -- --locked
 
       - uses: actions/upload-artifact@v4
         with:

@@ -1,16 +1,29 @@
 // suspkin desktop shell (Tauri 2).
 //
-// Starts the Python engine (`suspkin-server`, a PyInstaller build of `python -m suspkin serve`) as a sidecar on
-// 127.0.0.1 with a random port and token, reads its first stdout line {"event":"listening","port":…,"token":…},
-// then opens the window with that address injected as `window.SUSPKIN_SERVER` before the page loads. The sidecar
-// is killed when the app exits.
+// Opens the window at once and starts the Python engine (`suspkin-server`, a PyInstaller build of
+// `python -m suspkin serve`) as a sidecar on 127.0.0.1 with a random port and token. The page asks for the
+// engine's address with the `engine_info` command (polled while the sidecar starts) and gets the port and token
+// from the sidecar's first stdout line {"event":"listening","port":…,"token":…}; the token never appears in a URL or
+// a served page. If the sidecar exits (crash, killed, failed start), `engine_info` reports it, the page shows its
+// "Engine stopped" dialog, and its Restart button calls `restart_engine`, which spawns a new sidecar. The sidecar is
+// killed when the app exits.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::sync::Mutex;
-use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_shell::{process::CommandChild, process::CommandEvent, ShellExt};
 
-struct Sidecar(Mutex<Option<CommandChild>>);
+#[derive(Default)]
+struct Engine {
+    child: Option<CommandChild>,
+    port: Option<u16>,
+    token: Option<String>,
+    stopped: Option<String>,
+    /// incremented on every spawn, so events of an old sidecar are ignored
+    generation: u64,
+}
+
+struct EngineState(Mutex<Engine>);
 
 #[derive(serde::Deserialize)]
 struct Listening {
@@ -18,50 +31,127 @@ struct Listening {
     token: String,
 }
 
-fn main() {
-    let app = tauri::Builder::default()
-        .plugin(tauri_plugin_shell::init())
-        .manage(Sidecar(Mutex::new(None)))
-        .setup(|app| {
-            let handle = app.handle().clone();
-            let (mut rx, child) = app
-                .shell()
-                .sidecar("suspkin-server")?
-                .args(["serve", "--port", "0"])
-                .spawn()?;
-            app.state::<Sidecar>().0.lock().unwrap().replace(child);
-            tauri::async_runtime::spawn(async move {
-                let mut opened = false;
-                while let Some(ev) = rx.recv().await {
-                    if let CommandEvent::Stdout(line) = ev {
-                        if opened {
-                            continue;
-                        }
+#[derive(serde::Serialize)]
+struct EngineInfo {
+    port: Option<u16>,
+    token: Option<String>,
+    stopped: Option<String>,
+}
+
+fn spawn_engine(app: &AppHandle) {
+    let state = app.state::<EngineState>();
+    let generation = {
+        let mut e = state.0.lock().unwrap();
+        if let Some(child) = e.child.take() {
+            let _ = child.kill();
+        }
+        e.generation += 1;
+        e.port = None;
+        e.token = None;
+        e.stopped = None;
+        e.generation
+    };
+    let spawned = app
+        .shell()
+        .sidecar("suspkin-server")
+        .and_then(|c| c.args(["serve", "--port", "0", "--exit-with-stdin"]).spawn());
+    let (mut rx, child) = match spawned {
+        Ok(x) => x,
+        Err(err) => {
+            state.0.lock().unwrap().stopped =
+                Some(format!("The engine could not be started: {err}"));
+            return;
+        }
+    };
+    state.0.lock().unwrap().child = Some(child);
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut stderr_tail = String::new();
+        while let Some(ev) = rx.recv().await {
+            let state = handle.state::<EngineState>();
+            let mut e = state.0.lock().unwrap();
+            if e.generation != generation {
+                return;
+            }
+            match ev {
+                CommandEvent::Stdout(line) => {
+                    if e.port.is_none() {
                         let text = String::from_utf8_lossy(&line);
                         if let Ok(l) = serde_json::from_str::<Listening>(text.trim()) {
-                            let script = format!(
-                                "window.SUSPKIN_SERVER = {{ base: 'http://127.0.0.1:{}', token: {} }};",
-                                l.port,
-                                serde_json::to_string(&l.token).unwrap()
-                            );
-                            let _ = WebviewWindowBuilder::new(&handle, "main", WebviewUrl::App("index.html".into()))
-                                .title("suspkin")
-                                .inner_size(1440.0, 900.0)
-                                .min_inner_size(1024.0, 640.0)
-                                .initialization_script(&script)
-                                .build();
-                            opened = true;
+                            e.port = Some(l.port);
+                            e.token = Some(l.token);
                         }
                     }
                 }
-            });
+                CommandEvent::Stderr(line) => {
+                    stderr_tail.push_str(&String::from_utf8_lossy(&line));
+                    if stderr_tail.len() > 4000 {
+                        let mut cut = stderr_tail.len() - 2000;
+                        while !stderr_tail.is_char_boundary(cut) {
+                            cut += 1;
+                        }
+                        stderr_tail = stderr_tail[cut..].to_string();
+                    }
+                }
+                CommandEvent::Terminated(payload) => {
+                    e.child = None;
+                    e.port = None;
+                    e.token = None;
+                    let code = payload
+                        .code
+                        .map(|c| c.to_string())
+                        .unwrap_or_else(|| "a signal".into());
+                    let tail = stderr_tail.trim();
+                    e.stopped = Some(if tail.is_empty() {
+                        format!("The engine exited (code {code}).")
+                    } else {
+                        format!("The engine exited (code {code}): {tail}")
+                    });
+                    return;
+                }
+                CommandEvent::Error(err) => {
+                    e.stopped = Some(format!("The engine failed: {err}"));
+                }
+                _ => {}
+            }
+        }
+    });
+}
+
+#[tauri::command]
+fn engine_info(state: tauri::State<EngineState>) -> EngineInfo {
+    let e = state.0.lock().unwrap();
+    EngineInfo {
+        port: e.port,
+        token: e.token.clone(),
+        stopped: e.stopped.clone(),
+    }
+}
+
+#[tauri::command]
+fn restart_engine(app: AppHandle) {
+    spawn_engine(&app);
+}
+
+fn main() {
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_shell::init())
+        .manage(EngineState(Mutex::new(Engine::default())))
+        .invoke_handler(tauri::generate_handler![engine_info, restart_engine])
+        .setup(|app| {
+            spawn_engine(app.handle());
+            WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+                .title("suspkin")
+                .inner_size(1440.0, 900.0)
+                .min_inner_size(1024.0, 640.0)
+                .build()?;
             Ok(())
         })
         .build(tauri::generate_context!())
         .expect("error while building the suspkin app");
     app.run(|handle, event| {
         if let RunEvent::Exit = event {
-            if let Some(child) = handle.state::<Sidecar>().0.lock().unwrap().take() {
+            if let Some(child) = handle.state::<EngineState>().0.lock().unwrap().child.take() {
                 let _ = child.kill();
             }
         }

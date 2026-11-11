@@ -16,6 +16,26 @@ def triple() -> str:
     return next(line.split(": ")[1] for line in out.splitlines() if line.startswith("host: "))
 
 
+def bundled_data(data: Path) -> list[tuple[Path, str]]:
+    """(file, folder inside the bundle) for every example project ``data/examples/<id>/project.yaml`` and every file
+    it references (corners and the other sections), at the same relative place under ``data/``. Discovered by folder,
+    so no car is named here."""
+    import yaml
+    out: dict[Path, str] = {}
+    for proj in sorted((data / "examples").glob("*/project.yaml")):
+        out[proj] = str(proj.parent.relative_to(data.parent))
+        doc = yaml.safe_load(proj.read_text()) or {}
+        refs: list[str] = list((doc.get("corners") or {}).values())
+        for sec in ("load_cases", "design_problems", "clearance_envelopes", "arb_studies", "compliance_studies", "axles"):
+            refs += [v for v in (doc.get(sec) or {}).values() if isinstance(v, str)]
+        refs += [v["file"] for v in (doc.get("tolerance_specs") or {}).values() if isinstance(v, dict) and "file" in v]
+        for r in refs:
+            f = (proj.parent / r).resolve()
+            if f.is_file() and data.resolve() in f.parents:
+                out[f] = str(f.parent.relative_to(data.resolve().parent))
+    return sorted(out.items())
+
+
 def main() -> int:
     sep = ";" if os.name == "nt" else ":"
     data = ROOT / "data"
@@ -24,11 +44,10 @@ def main() -> int:
             "--distpath", str(work / "dist"), "--workpath", str(work / "tmp"), "--specpath", str(work),
             "--paths", str(ROOT / "src"), "--collect-data", "suspkin", "--collect-submodules", "suspkin",
             "--exclude-module", "matplotlib", "--exclude-module", "OCP", "--exclude-module", "tkinter",
-            "--add-data", f"{data / 'ulm019_front.yaml'}{sep}data",
-            "--add-data", f"{data / 'ulm019_rear.yaml'}{sep}data",
-            "--add-data", f"{data / 'examples' / 'ulm019'}{sep}data/examples/ulm019",
-            "--add-data", f"{data / 'examples' / 'generic_fs_car'}{sep}data/examples/generic_fs_car",
-            str(HERE / "suspkin_server.py")]
+            "--exclude-module", "pkg_resources", "--exclude-module", "setuptools"]
+    for f, dest in bundled_data(data):
+        args += ["--add-data", f"{f}{sep}{dest}"]
+    args.append(str(HERE / "suspkin_server.py"))
     subprocess.run(args, check=True, cwd=ROOT)
     exe = ".exe" if os.name == "nt" else ""
     dest = ROOT / "desktop" / "src-tauri" / "binaries"
