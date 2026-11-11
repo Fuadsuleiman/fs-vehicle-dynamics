@@ -2,6 +2,20 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
+## Unreleased (2026-11-11): desktop app v1
+
+- **New: `python -m suspkin serve`** (`suspkin.server`), a stdlib JSON-over-HTTP server on 127.0.0.1 with a random
+  port and token and a Server-Sent Events progress stream. It wraps the engine: open a project, a hardpoint pair or
+  a bundled example; exact corner solves; fine bump / rack tables (0.25 mm) and roll tables (0.1 deg) for the
+  drag fast path, with the reachable range and the engine status that ends it; full-vehicle roll poses; hardpoint
+  edits (rebuilt and refused when the s06 input checks fail); the setup checker with the pose of each finding.
+  Tests: `tests/unit/test_server.py`.
+- **New: desktop UI** in `desktop/` (Vite, TypeScript, Preact, three.js, uPlot; Tauri 2 shell with the engine as a
+  PyInstaller sidecar, plus a CI template for installers). See `desktop/README.md`; the Tauri build was not run in
+  the development container (no webkit2gtk).
+- `SweepTable` keeps the solved coordinates of each row (`q`), so a pose can be drawn.
+- ULM019 has a bundled project file, `data/examples/ulm019/project.yaml`.
+
 ## Unreleased (2026-11-11): first real CAD exports
 
 Tested on the team's Creo exports (a 32 MB AP203 chassis + suspension file, and a 71 MB AP214 full car with
