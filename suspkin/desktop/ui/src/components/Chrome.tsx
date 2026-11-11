@@ -5,6 +5,7 @@ import { persist, store, useStore, fmt, type State } from '../store';
 import { NAV_HELP, NAV_LABELS, type NavPreset } from '../viewport/nav';
 import { viewApi } from './ViewportPanel';
 import { SimRibbon } from './SimRibbon';
+import { visuals } from '../visuals';
 
 function RB(p: { icon: string; label: string; onClick?: () => void; pressed?: boolean; disabled?: boolean; cls?: string; title?: string; testid?: string }) {
   return <button class="rb" aria-pressed={p.pressed} onClick={p.onClick} disabled={p.disabled}
@@ -53,6 +54,9 @@ export function Ribbon() {
           <RB icon="folder-open" label="Open car" onClick={() => store.set({ openDialog: true })} />
           <RB icon="file-import" label="Import STEP" disabled title="Hardpoint picking from a STEP file comes in v2" />
           <RB icon="list-check" label="Check setup" disabled={!has} onClick={() => { store.set({ tab: 'checks' }); void kin.check(); }} />
+          <RB icon="box-multiple" label={s.cadLoading ? 'Loading CAD' : 'CAD parts'} disabled={!has || s.cadLoading} pressed={!!s.cad && s.showCad}
+            title={s.cad ? 'Show or hide the CAD parts' : 'Load the CAD parts of a STEP file'} testid="cad-parts"
+            onClick={() => { if (s.cad) store.set({ showCad: !s.showCad }); else store.set({ openDialog: true }); }} />
         </Group>
         <Group cap="Motion">
           <RB icon="arrows-vertical" label="Bump" cls="motion" pressed={s.motion === 'bump'} disabled={!has} onClick={() => { if (s.roll) kin.setRoll(0, false); store.set({ motion: 'bump' }); }} testid="motion-bump" />
@@ -64,6 +68,13 @@ export function Ribbon() {
           <RB icon="maximize" label="Fit" disabled={!has} onClick={() => viewApi.view('fit')} title="Fit (F)" />
           <RB icon="cube" label="Isometric" disabled={!has} onClick={() => viewApi.view('iso')} />
           <RB icon="perspective" label={s.ortho ? 'Orthographic' : 'Perspective'} pressed={s.ortho} onClick={() => { store.set({ ortho: !s.ortho }); persist('ortho', !s.ortho); }} testid="projection" />
+        </Group>
+        <Group cap="Analysis">
+          <RB icon="layout-columns" label="2D views" pressed={s.views2d} disabled={!has} testid="rb-2d" onClick={() => { store.set({ views2d: !s.views2d }); persist('views2d', !s.views2d); }} />
+          <RB icon="ruler-2" label="Clearance" pressed={s.bottom === 'clearance'} disabled={!has} testid="rb-clearance" onClick={() => store.set({ bottom: 'clearance' })} />
+          <RB icon="weight" label="Forces" pressed={s.colourBy === 'force'} disabled={!has} testid="rb-forces" onClick={() => { store.set({ bottom: 'forces' }); visuals.setColourBy(s.colourBy === 'force' ? 'family' : 'force'); }} />
+          <RB icon="ruler-measure" label="Measure" pressed={!!s.measureMode} disabled={!has} testid="rb-measure" onClick={() => { store.set({ bottom: 'measure' }); visuals.setMeasureMode(s.measureMode ? null : 'p2p'); }} />
+          <RB icon="scissors" label="Section" pressed={s.section.on} disabled={!has} testid="rb-section" onClick={() => visuals.setSection(!s.section.on)} />
         </Group>
         <Group cap="Results">
           <RB icon="chart-line" label="Curves" pressed={s.bottom === 'curves'} onClick={() => store.set({ bottom: 'curves' })} />
@@ -102,6 +113,15 @@ export function Ribbon() {
           <RB icon="maximize" label="Fit" onClick={() => viewApi.view('fit')} />
           <RB icon="cube" label="Isometric" onClick={() => viewApi.view('iso')} />
           <RB icon="perspective" label={s.ortho ? 'Orthographic' : 'Perspective'} pressed={s.ortho} onClick={() => { store.set({ ortho: !s.ortho }); persist('ortho', !s.ortho); }} />
+          <RB icon="layout-columns" label="2D views" pressed={s.views2d} disabled={!has} onClick={() => { store.set({ views2d: !s.views2d }); persist('views2d', !s.views2d); }} />
+          <RB icon="scissors" label="Section" pressed={s.section.on} disabled={!has} testid="view-section" onClick={() => visuals.setSection(!s.section.on)} />
+        </Group>
+        <Group cap="Export">
+          <RB icon="video" label="Bump video" disabled={!has || (!!s.recording && s.recording !== 'bump')} pressed={s.recording === 'bump'} testid="rec-bump" onClick={() => visuals.record('bump')} />
+          <RB icon="video" label="Roll video" disabled={!has || (!!s.recording && s.recording !== 'roll')} pressed={s.recording === 'roll'} testid="rec-roll" onClick={() => visuals.record('roll')} />
+          <RB icon="video" label="Steer video" disabled={!has || !s.model?.axles.front.has_rack || (!!s.recording && s.recording !== 'steer')} pressed={s.recording === 'steer'} testid="rec-steer" onClick={() => visuals.record('steer')} />
+          <RB icon={s.recording === 'animation' ? 'player-stop' : 'player-record'} label={s.recording === 'animation' ? 'Stop recording' : 'Record view'} disabled={!has || (!!s.recording && s.recording !== 'animation')} pressed={s.recording === 'animation'} testid="rec-anim" onClick={() => visuals.record('animation')} />
+          <RB icon="camera" label="PNG at 2x" disabled={!has || !!s.recording} testid="snapshot" onClick={() => visuals.snapshot()} />
         </Group>
       </>}
     </div>
@@ -133,6 +153,8 @@ export function OpenDialog() {
   const [front, setFront] = useState('');
   const [rear, setRear] = useState('');
   const [err, setErr] = useState('');
+  const [step, setStep] = useState('');
+  const [frame, setFrame] = useState('');
   const [busy, setBusy] = useState(false);
   if (!open) return null;
   const go = async (req: any) => {
@@ -149,6 +171,14 @@ export function OpenDialog() {
         <label>Front hardpoints<input class="field" value={front} placeholder="front.yaml" onInput={(e) => setFront((e.target as HTMLInputElement).value)} /></label>
         <label>Rear hardpoints<input class="field" value={rear} placeholder="rear.yaml" onInput={(e) => setRear((e.target as HTMLInputElement).value)} /></label>
         <div class="row" style={{ padding: 0, border: 0 }}><button class="btn" disabled={busy || !front || !rear} onClick={() => go({ front, rear })}>Open pair</button></div>
+        {has && <>
+          <label>CAD parts (STEP)<input class="field" value={step} placeholder="/path/to/assembly.step" data-testid="cad-step" onInput={(e) => setStep((e.target as HTMLInputElement).value)} /></label>
+          <label>STEP frame<select value={frame} onChange={(e) => setFrame((e.target as HTMLSelectElement).value)}>
+            <option value="">ISO 8855 (x forward, y left, z up)</option><option value="Z_FORWARD_Y_UP">z forward, y up, x left</option>
+            <option value="SAE">SAE (x forward, y right, z down)</option></select></label>
+          <div class="row" style={{ padding: 0, border: 0 }}><button class="btn" disabled={busy || !step} data-testid="cad-load"
+            onClick={() => { store.set({ openDialog: false }); void visuals.loadCad(step, frame || undefined); }}>Load CAD parts</button></div>
+        </>}
         {busy && <div class="muted">Opening and solving the design pose…</div>}
         {err && <div class="err">{err}</div>}
       </div>

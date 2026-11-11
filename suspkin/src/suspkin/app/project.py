@@ -18,6 +18,7 @@ clearance_envelopes: {default: ../studies/ulm019_envelope.yaml}
 arb_studies: {ulm019: ../studies/ulm019_arb.yaml}                  # suspkin.arbstudy/1 (optional)
 compliance_studies: {ulm019: ../studies/ulm019_compliance.yaml}    # suspkin.compliance/1 (optional)
 results_dir: runs
+cad: {step: car.step, frame: Z_FORWARD_Y_UP, origin_offset_mm: [0, 0, 0]}   # optional CAD parts for the desktop app
 ```
 
 Schema versions: ``SCHEMA_VERSION`` is the current one; ``MIGRATIONS[v]`` upgrades a version-v document to
@@ -163,7 +164,7 @@ def validate_project(doc: Any, base_dir: Path, source: str = "<project>", check_
     if not isinstance(doc.get("name"), str) or not doc.get("name"):
         issues.append("name (text) is missing")
     known = {"schema", "schema_version", "name", "corners", "vehicle", "results_dir", "notes",
-             "check_thresholds"} | set(SECTIONS)
+             "check_thresholds", "cad"} | set(SECTIONS)
     for k in doc:
         if k not in known:
             issues.append(f"unknown key '{k}'")
@@ -214,6 +215,24 @@ def validate_project(doc: Any, base_dir: Path, source: str = "<project>", check_
                 file_ok(f"tolerance_specs.{name}.file", v["file"])
             else:
                 file_ok(f"{sec}.{name}", v)
+    cad = doc.get("cad")
+    if cad is not None:
+        if not isinstance(cad, Mapping) or "step" not in cad:
+            issues.append("cad must be {step: file.step, frame?, origin_offset_mm?, deflection_mm?, assign?}")
+        else:
+            file_ok("cad.step", cad["step"])
+            unknown = set(cad) - {"step", "frame", "origin_offset_mm", "deflection_mm", "assign"}
+            if unknown:
+                issues.append(f"cad: unknown keys {sorted(unknown)}")
+            off = cad.get("origin_offset_mm")
+            if off is not None and not (isinstance(off, list) and len(off) == 3 and all(
+                    isinstance(x, (int, float)) and not isinstance(x, bool) for x in off)):
+                issues.append("cad.origin_offset_mm must be [x, y, z] in the STEP file's mm")
+            d = cad.get("deflection_mm")
+            if d is not None and not (isinstance(d, (int, float)) and not isinstance(d, bool) and d > 0):
+                issues.append("cad.deflection_mm must be a positive number")
+            if cad.get("assign") is not None and not isinstance(cad.get("assign"), Mapping):
+                issues.append("cad.assign must map a part name pattern to a body (FL:upright, chassis ...)")
     rd = doc.get("results_dir", "runs")
     if not isinstance(rd, str) or not rd:
         issues.append("results_dir must be a folder name")

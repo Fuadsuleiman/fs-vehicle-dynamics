@@ -14,6 +14,7 @@ import { ModelTree, Properties } from './components/Panels';
 import { Plots } from './components/Plots';
 import { Checker, ChecksBottom } from './components/Checker';
 import { Simulation } from './components/Simulation';
+import { ClearancePanel, ForcesPanel, MeasurePanel } from './components/Analysis';
 
 function applyTheme() {
   const s = store.get();
@@ -29,9 +30,15 @@ function Results() {
     <div class="ptabs" role="tablist" aria-label="Result panels">
       <button role="tab" aria-selected={(bottom === 'curves')} onClick={() => store.set({ bottom: 'curves' })}>Curves</button>
       <button role="tab" aria-selected={(bottom === 'checks')} onClick={() => store.set({ bottom: 'checks' })} data-testid="bottom-checks">Checks{n !== null ? ` (${n})` : ''}</button>
+      <button role="tab" aria-selected={(bottom === 'clearance')} onClick={() => store.set({ bottom: 'clearance' })} data-testid="bottom-clearance">Clearance</button>
+      <button role="tab" aria-selected={(bottom === 'forces')} onClick={() => store.set({ bottom: 'forces' })} data-testid="bottom-forces">Forces</button>
+      <button role="tab" aria-selected={(bottom === 'measure')} onClick={() => store.set({ bottom: 'measure' })} data-testid="bottom-measure">Measurements</button>
     </div>
     <div style={{ flex: 1, minHeight: 0, display: bottom === 'curves' ? 'grid' : 'none' }}><Plots /></div>
     {bottom === 'checks' && <ChecksBottom />}
+    {bottom === 'clearance' && <ClearancePanel />}
+    {bottom === 'forces' && <ForcesPanel />}
+    {bottom === 'measure' && <MeasurePanel />}
   </section>;
 }
 

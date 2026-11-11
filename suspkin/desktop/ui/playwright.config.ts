@@ -26,8 +26,8 @@ export default defineConfig({
   webServer: {
     command: `python -m suspkin serve --port ${PORT} --token e2e --ui ${path.join(SUSPKIN, 'desktop/ui/dist')}`,
     cwd: SUSPKIN,
-    // simulation runs go to a fresh store inside the ignored test-results folder
-    env: { PYTHONPATH: path.join(SUSPKIN, 'src'), SUSPKIN_SIM_STORE: path.join(__dirname, 'test-results', `sim-store-${Date.now()}`) },
+    // simulation runs and CAD tessellations go to ignored folders inside the UI folder
+    env: { PYTHONPATH: path.join(SUSPKIN, 'src'), SUSPKIN_SIM_STORE: path.join(__dirname, 'test-results', `sim-store-${Date.now()}`), SUSPKIN_CACHE: path.join(__dirname, '.cad-cache') },
     url: `http://127.0.0.1:${PORT}/`,
     reuseExistingServer: false,
     timeout: 60_000,

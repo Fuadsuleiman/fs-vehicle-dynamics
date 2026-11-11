@@ -13,14 +13,14 @@ export function dragGain(e: { shiftKey: boolean; ctrlKey: boolean; metaKey?: boo
   return e.shiftKey ? DRAG_GAIN.fine : e.ctrlKey || e.metaKey ? DRAG_GAIN.coarse : DRAG_GAIN.normal;
 }
 import type { Viewport } from './viewport/scene';
-import { AXLE_OF, CORNERS, SIDE_OF, store, type Corner, type Model, type Points, type Readouts, type Vec3, type Finding } from './store';
+import { AXLE_OF, CORNERS, SIDE_OF, store, type Corner, type Model, type Points, type Readouts, type Transforms, type Vec3, type Finding } from './store';
 
 type Limits = { lo: { value: number; status: string; message: string }; hi: { value: number; status: string; message: string } };
 export type Table = {
   kind: 'bump' | 'rack'; axle: 'front' | 'rear'; at: number; x: Float64Array; cols: Record<string, Float64Array>;
-  pts: Record<string, Float64Array>; status: string[]; limits: Limits; compute_s: number; generation: number;
+  pts: Record<string, Float64Array>; tr: Record<string, Float64Array>; status: string[]; limits: Limits; compute_s: number; generation: number;
 };
-type RollPose = { roll: number; ok: boolean; status: string; corners: Record<string, { ok: boolean; status: string; points?: Points; readouts?: Readouts }>;
+type RollPose = { roll: number; ok: boolean; status: string; corners: Record<string, { ok: boolean; status: string; points?: Points; readouts?: Readouts; transforms?: Transforms }>;
   axles: Record<'front' | 'rear', { krc_y_mm: number | null; krc_z_mm: number | null }>; transform: (number | null)[]; placards: string[] };
 type RollTable = { x: number[]; poses: RollPose[]; limits: Limits; compute_s: number; generation: number; rack: number };
 
@@ -49,6 +49,14 @@ class Kin {
   private gen = 0;
   /** Points of each corner as last drawn (body frame, mirrored for the right side). */
   points: Partial<Record<Corner, Points>> = {};
+  /** Body transforms of each corner as last drawn (body frame, mirrored for the right side). */
+  transforms: Partial<Record<Corner, Transforms>> = {};
+  /** Called after any corner is drawn (2D views, clearance, measurements). */
+  drawListeners = new Set<(c: Corner) => void>();
+  /** Called when a car is opened (not after an edit). */
+  openListeners = new Set<(m: Model) => void>();
+  /** Called after "Show at" moved the car to a finding's pose (the clearance tab shows a clearance finding). */
+  findingListeners = new Set<(f: Finding) => void>();
 
   /** Start listening to the engine (after its address is known). */
   connect() {
@@ -120,7 +128,9 @@ class Kin {
     store.set({ engineDown: false });
     store.set({ model, bump: { FL: 0, FR: 0, RL: 0, RR: 0 }, rack: 0, roll: 0, readouts: {}, readoutSource: {}, limit: null,
       report: null, findingIndex: -1, selection: null, highlight: [], tablesReady: {} });
+    this.transforms = {};
     if (this.vp) { this.vp.setModel(model); this.vp.setTransform(null); this.vp.view('iso', false); }
+    this.openListeners.forEach((l) => l(model));
   }
 
   /** Background precompute: bump tables of both axles at the current rack, the front rack table, the roll table. */
@@ -187,12 +197,18 @@ class Kin {
       rows.forEach((p, i) => { if (p) { a[3 * i] = p[0]; a[3 * i + 1] = p[1]; a[3 * i + 2] = p[2]; } });
       pts[k] = a;
     }
-    return { kind: j.kind, axle: j.axle, at: j.at, x: Float64Array.from(j.x), cols, pts, status: j.status, limits: j.limits,
+    const tr: Record<string, Float64Array> = {};
+    for (const [k, rows] of Object.entries<any[]>(j.transforms ?? {})) {
+      const a = new Float64Array(n * 16).fill(NaN);
+      rows.forEach((m, i) => { if (m) a.set(m, 16 * i); });
+      tr[k] = a;
+    }
+    return { kind: j.kind, axle: j.axle, at: j.at, x: Float64Array.from(j.x), cols, pts, tr, status: j.status, limits: j.limits,
       compute_s: j.compute_s, generation: j.generation };
   }
 
   /** Linear interpolation of a table at x (clamped to the reachable range by the caller). */
-  interp(t: Table, x: number): { readouts: Readouts; points: Points } | null {
+  interp(t: Table, x: number): { readouts: Readouts; points: Points; transforms: Transforms } | null {
     const t0 = performance.now();
     const xs = t.x, n = xs.length;
     if (x < xs[0] - 1e-9 || x > xs[n - 1] + 1e-9) return null;
@@ -212,8 +228,15 @@ class Kin {
       const j = 3 * i;
       points[k] = isFinite(a[j]) ? [a[j] + (a[j + 3] - a[j]) * u, a[j + 1] + (a[j + 4] - a[j + 1]) * u, a[j + 2] + (a[j + 5] - a[j + 2]) * u] : null;
     }
+    // body transforms between two rows 0.25 mm apart: element-wise interpolation (the rotation changes by
+    // micro-radians, so the result is rigid to round-off for drawing)
+    const transforms: Transforms = {};
+    for (const [k, a] of Object.entries(t.tr)) {
+      const j = 16 * i;
+      transforms[k] = isFinite(a[j]) && isFinite(a[j + 16]) ? Array.from({ length: 16 }, (_, m) => a[j + m] + (a[j + 16 + m] - a[j + m]) * u) : null;
+    }
     this.timings.interpMs.push(performance.now() - t0);
-    return { readouts, points };
+    return { readouts, points, transforms };
   }
 
   private row(t: Table, i: number) {
@@ -221,7 +244,9 @@ class Kin {
     for (const [k, c] of Object.entries(t.cols)) readouts[k] = isFinite(c[i]) ? c[i] : null;
     const points: Points = {};
     for (const [k, a] of Object.entries(t.pts)) points[k] = isFinite(a[3 * i]) ? [a[3 * i], a[3 * i + 1], a[3 * i + 2]] : null;
-    return { readouts, points };
+    const transforms: Transforms = {};
+    for (const [k, a] of Object.entries(t.tr)) transforms[k] = isFinite(a[16 * i]) ? Array.from(a.subarray(16 * i, 16 * i + 16)) : null;
+    return { readouts, points, transforms };
   }
 
   // ------------------------------------------------------------------ drawing
@@ -232,14 +257,26 @@ class Kin {
     return o;
   }
 
-  draw(c: Corner, pts: Points, readouts: Readouts | null, source: 'exact' | 'interpolated') {
+  /** Right corner: M T M of the template transform (M = diag(1, -1, 1)), as the points are mirrored. */
+  mirrorTransforms(c: Corner, tr: Transforms | undefined): Transforms | undefined {
+    if (!tr || SIDE_OF[c] === 'left') return tr;
+    const o: Transforms = {};
+    // M T M flips the sign of the elements (0,1), (1,0), (1,2), (2,1) and (1,3)
+    for (const [k, m] of Object.entries(tr)) o[k] = m ? m.map((x, i) => ([1, 4, 6, 9, 7].includes(i) ? -x : x)) : null;
+    return o;
+  }
+
+  draw(c: Corner, pts: Points, readouts: Readouts | null, source: 'exact' | 'interpolated', transforms?: Transforms) {
     const m = this.mirror(c, pts);
     this.points[c] = m;
     this.vp?.setCornerPoints(c, m);
+    const tr = this.mirrorTransforms(c, transforms);
+    if (tr) { this.transforms[c] = tr; this.vp?.setCornerTransforms(c, tr); }
     const st = store.get();
     this.vp?.setGhost(c, Math.abs(st.bump[c]) > 0.05 || (this.hasRack(c) && st.rack !== 0));
     if (readouts) store.set((s) => ({ readouts: { ...s.readouts, [c]: readouts }, readoutSource: { ...s.readoutSource, [c]: source } }));
     this.updateRC();
+    this.drawListeners.forEach((l) => l(c));
   }
 
   private updateRC() {
@@ -256,7 +293,7 @@ class Kin {
   }
 
   redrawAll() {
-    for (const c of CORNERS) { const p = this.points[c]; if (p) this.vp?.setCornerPoints(c, p); }
+    for (const c of CORNERS) { const p = this.points[c]; if (p) this.vp?.setCornerPoints(c, p); this.vp?.setCornerTransforms(c, this.transforms[c]); }
     this.updateRC();
   }
 
@@ -281,7 +318,7 @@ class Kin {
     if (r.generation !== this.gen) return false;
     if (r.ok) {
       this.good[c] = { bump, rack };
-      this.draw(c, r.points, r.readouts, 'exact');
+      this.draw(c, r.points, r.readouts, 'exact', r.transforms);
       store.set({ lastSolve: { residual: r.readouts.residual_inf_mm, cond: r.readouts.cond_scaled, iterations: r.readouts.iterations, corner: c } });
     } else {
       this.revert(c, r.message || `${r.status}`);
@@ -338,7 +375,7 @@ class Kin {
     if (live && t) {
       const t0 = performance.now();
       const r = this.interp(t, b);
-      if (r) { this.draw(c, r.points, r.readouts, 'interpolated'); this.good[c] = { bump: b, rack: store.get().rack }; }
+      if (r) { this.draw(c, r.points, r.readouts, 'interpolated', r.transforms); this.good[c] = { bump: b, rack: store.get().rack }; }
       this.timings.readoutLatency.push(performance.now() - t0);
     } else if (live) {
       this.exactLive(c);                       // no table yet: exact solves, one in flight
@@ -352,14 +389,14 @@ class Kin {
 
   // ------------------------------------------------------------------ wheel drag
   private onPick(h: { kind: string; corner: Corner; key?: string } | null, e: PointerEvent): boolean {
-    if (!h) { store.set({ selection: null }); this.vp?.highlight(null, []); return false; }
+    if (!h) { store.set({ selection: null, partSel: null }); this.vp?.highlight(null, []); return false; }
     if (h.kind === 'wheel') {
-      store.set({ selection: { type: 'corner', corner: h.corner }, active: h.corner });
+      store.set({ selection: { type: 'corner', corner: h.corner }, active: h.corner, partSel: null });
       this.startDrag(h.corner, e);
       return true;
     }
     if (h.kind === 'point' && h.key) {
-      store.set({ selection: { type: 'point', corner: h.corner, key: h.key }, active: h.corner });
+      store.set({ selection: { type: 'point', corner: h.corner, key: h.key }, active: h.corner, partSel: null });
       this.vp?.highlight(h.corner, [], h.key);
     } else {
       store.set({ selection: { type: 'corner', corner: h.corner }, active: h.corner });
@@ -440,7 +477,7 @@ class Kin {
       store.set({ rack: r, limit });
       (['FL', 'FR'] as Corner[]).forEach((c, i) => {
         const res = this.interp(tables[i]!, this.templateRack(c, r));
-        if (res) { this.draw(c, res.points, res.readouts, 'interpolated'); this.good[c] = { bump: store.get().bump[c], rack: r }; }
+        if (res) { this.draw(c, res.points, res.readouts, 'interpolated', res.transforms); this.good[c] = { bump: store.get().bump[c], rack: r }; }
       });
     } else {
       // no table yet (or the release): both front corners exactly, committed only if both solve
@@ -472,7 +509,7 @@ class Kin {
     store.set({ rack: r, limit });
     (['FL', 'FR'] as Corner[]).forEach((c, i) => {
       this.good[c] = { bump: s.bump[c], rack: r };
-      this.draw(c, res[i].points, res[i].readouts, 'exact');
+      this.draw(c, res[i].points, res[i].readouts, 'exact', res[i].transforms);
     });
     const a = res[store.get().active === 'FR' ? 1 : 0].readouts;
     store.set({ lastSolve: { residual: a.residual_inf_mm, cond: a.cond_scaled, iterations: a.iterations, corner: store.get().active } });
@@ -552,7 +589,12 @@ class Kin {
       }
       const ro: Readouts = {};
       for (const k of Object.keys(a.readouts ?? {})) ro[k] = lerp(a.readouts![k], b.readouts?.[k] ?? null);
-      corners[c] = { ok: true, status: 'OK', points: pts, readouts: ro };
+      const tr: Transforms = {};
+      for (const k of Object.keys(a.transforms ?? {})) {
+        const p = a.transforms![k], q = b.transforms?.[k];
+        tr[k] = p && q ? p.map((x, i) => x + (q[i] - x) * u) : null;
+      }
+      corners[c] = { ok: true, status: 'OK', points: pts, readouts: ro, transforms: tr };
     }
     const axles = { front: { krc_y_mm: lerp(A.axles.front.krc_y_mm, B.axles.front.krc_y_mm), krc_z_mm: lerp(A.axles.front.krc_z_mm, B.axles.front.krc_z_mm) },
       rear: { krc_y_mm: lerp(A.axles.rear.krc_y_mm, B.axles.rear.krc_y_mm), krc_z_mm: lerp(A.axles.rear.krc_z_mm, B.axles.rear.krc_z_mm) } };
@@ -568,6 +610,7 @@ class Kin {
       if (cc?.ok && cc.points) {
         this.points[c] = cc.points;
         this.vp?.setCornerPoints(c, cc.points);
+        if (cc.transforms) { this.transforms[c] = cc.transforms; this.vp?.setCornerTransforms(c, cc.transforms); }
         ro[c] = cc.readouts!;
         bump[c] = cc.readouts?.bump_mm ?? 0;
       }
@@ -581,6 +624,7 @@ class Kin {
     }
     store.set((s) => ({ readouts: { ...s.readouts, ...ro }, bump,
       readoutSource: Object.fromEntries(CORNERS.map((c) => [c, source])) as any }));
+    CORNERS.forEach((c) => this.drawListeners.forEach((l) => l(c)));
     this.emitCursor();
   }
 
@@ -722,6 +766,7 @@ class Kin {
     }
     this.vp?.highlight(corner, fam);
     store.set({ message: `${f.title} (${f.id}) at ${f.where.corner ?? ''} ${f.where.pose ?? ''}` });
+    this.findingListeners.forEach((l) => l(f));
     this.emitCursor();
   }
 }

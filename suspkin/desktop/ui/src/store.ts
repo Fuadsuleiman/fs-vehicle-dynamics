@@ -11,13 +11,35 @@ export const CORNER_NAME: Record<Corner, string> = { FL: 'Front left', FR: 'Fron
 export type Vec3 = [number, number, number];
 export type PointInfo = { xyz: Vec3; kind: 'inboard' | 'outboard'; family: string; label: string; sheet_id: string;
   source: string; note: string; editable: boolean };
+export type TyreSpec = { outer_radius_mm: number; section_width_mm: number; aspect_ratio: number; rim_diameter_mm: number;
+  default: boolean; source: string };
+export type RimSpec = { diameter_mm: number; width_mm: number; offset_mm: number; spokes: number; barrel_radius_mm: number;
+  default: boolean; source: string };
+export type WheelSpec = { radius_mm: number; width_mm: number; default: boolean; source: string; loaded_radius_mm: number;
+  tyre: TyreSpec; rim: RimSpec; spin_sign: number };
+/** Row-major 4 x 4 rigid transforms of each body from the design pose (engine, see server/visuals.py). */
+export type Transforms = Record<string, number[] | null>;
 export type AxleModel = { corner_id: string; name: string; file: string; topology: any; has_rack: boolean;
   points: Record<string, PointInfo>; links: { a: string; b: string; family: string }[]; offset: Vec3;
-  wheel: { radius_mm: number; width_mm: number; default: boolean; source: string; loaded_radius_mm: number };
+  wheel: WheelSpec; bodies: Record<string, string[]>;
+  anti: { cg_height_mm: number; wheelbase_mm: number; brakes: string; drive: string; note: string } | null;
   spring_rate_N_per_mm: number | null; max_rack_travel_mm: number | null; damper_travel_mm: [number, number] | null;
   edits: Record<string, Vec3>; upright_keys: string[] };
 export type Model = { name: string; path: string; axles: { front: AxleModel; rear: AxleModel }; generation: number;
-  frame: string; wheelbase_mm: number; edited: boolean; presets?: Record<string, { label: string; travel: Record<string, number> }> };
+  frame: string; wheelbase_mm: number; edited: boolean; presets?: Record<string, { label: string; travel: Record<string, number> }>;
+  cad: { step: string; frame: any; origin_offset_mm: any; deflection_mm: number | null } | null; cad_loaded: boolean };
+export type CadPart = { id: number; path: string; display: string; occurrence: number; triangles: number; bbox: [Vec3, Vec3];
+  v: [number, number]; t: [number, number]; proposal: { body: string; hits: string[]; reason: string } | null; body: string };
+export type CadState = { parts: CadPart[]; bodies: string[]; confirmed: boolean; vertices: number; triangles: number;
+  cached: boolean; load_s: number; deflection_mm: number; source: any };
+export type ForceCase = { name: string; label: string; description: string; ax_g: number; ay_g: number; vertical_g: number };
+export type ForceResult = { ok: boolean; missing?: string[]; message?: string; case?: any;
+  corners?: Record<string, { ok: boolean; status: string; members: { name: string; i: string; j: string; axial_N: number | null; label: string }[] }>;
+  vehicle?: Record<string, number>; vehicle_sources?: Record<string, string> };
+export type ClearanceRow = { pair: string; a: string; b: string; label_a: string; label_b: string; required_mm: number;
+  now: { mm: number | null; point_a: Vec3; point_b: Vec3 }; sweep?: { min_mm: number | null; bump: number; rack: number; point_a: Vec3; point_b: Vec3 } | null };
+export type MeasureRef = { kind: 'point'; corner: Corner; key: string } | { kind: 'cad'; part: number; local: Vec3 } | { kind: 'world'; xyz: Vec3 };
+export type Measurement = { id: number; type: 'p2p' | 'p2l' | 'angle' | 'ground'; refs: MeasureRef[] };
 export type Readouts = Record<string, number | null>;
 export type Points = Record<string, Vec3 | null>;
 export type Finding = { id: string; severity: 'critical' | 'warning' | 'info'; title: string; measured: any; unit: string;
@@ -37,7 +59,7 @@ export type State = {
   ortho: boolean;
   tab: 'kinematics' | 'checks' | 'simulation' | 'view';
   motion: 'bump' | 'roll' | 'steer';
-  bottom: 'curves' | 'checks';
+  bottom: 'curves' | 'checks' | 'clearance' | 'forces' | 'measure';
   selection: Selection;
   active: Corner;
   bump: Record<Corner, number>;
@@ -65,6 +87,25 @@ export type State = {
   tablesReady: Record<string, boolean>;
   engineDown: boolean;
   systemDark: boolean;
+  // visuals
+  views2d: boolean;
+  cad: CadState | null;
+  cadLoading: boolean;
+  cadHidden: Record<number, boolean>;
+  cadOpacity: Record<number, number>;
+  partSel: number | null;
+  showCad: boolean;
+  colourBy: 'family' | 'force';
+  forceCases: ForceCase[];
+  forceCase: ForceCase | null;
+  forceVehicle: Record<string, number>;
+  forces: ForceResult | null;
+  clearance: { corner: Corner; rows: ClearanceRow[]; threshold: number; items: { name: string; label: string; kind: string; body: string }[];
+    pairs: string[][]; sweep: boolean; busy: boolean; error: string | null; rim: string } | null;
+  measureMode: Measurement['type'] | null;
+  measurements: Measurement[];
+  section: { on: boolean; axis: 'x' | 'y' | 'z'; offset: number };
+  recording: string | null;
 };
 
 function load<T>(k: string, d: T): T {
@@ -80,6 +121,9 @@ export const initial: State = {
   lastSolve: null, preset: load('preset', 'fs'), report: null, checking: false, findingIndex: -1, areaFilter: null,
   sevFilter: { critical: true, warning: true }, undo: [], redo: [], openDialog: false, error: null, highlight: [],
   tablesReady: {}, engineDown: false,
+  views2d: load('views2d', false), cad: null, cadLoading: false, cadHidden: {}, cadOpacity: {}, partSel: null, showCad: true,
+  colourBy: 'family', forceCases: [], forceCase: null, forceVehicle: {}, forces: null, clearance: null,
+  measureMode: null, measurements: [], section: { on: false, axis: 'x', offset: 0 }, recording: null,
   systemDark: typeof matchMedia !== 'undefined' && matchMedia('(prefers-color-scheme: dark)').matches,
 };
 

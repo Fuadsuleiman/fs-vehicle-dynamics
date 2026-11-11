@@ -62,3 +62,69 @@ test('docs screenshots', async ({ page }) => {
   await page.waitForTimeout(300);
   await page.screenshot({ path: path.join(DOCS, 'checker.png') });
 });
+
+async function openExample(page: Page, example: string) {
+  const r = await page.request.post('/api/open', { headers: { 'X-Suspkin-Token': 'e2e' }, data: { example } });
+  expect(r.ok()).toBeTruthy();
+  await page.goto('about:blank');
+  await page.goto('/#token=e2e');
+  await expect(page.getByTestId('readout-source')).toHaveText('exact', { timeout: 120_000 });
+  await page.waitForFunction(() => { const s = (window as any).__store.get(); return s.tablesReady['bump:front:0'] && s.progress === null; }, null, { timeout: 120_000 });
+}
+
+test('docs screenshots of the visuals (generic examples only)', async ({ page }) => {
+  // 2D views with the front left wheel in bump
+  await openExample(page, 'generic_fs_car');
+  await page.evaluate(async () => { const s = (window as any).__store; s.set({ views2d: true, bump: { ...s.get().bump, FL: 15 } }); await (window as any).__kin.exact('FL'); });
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: path.join(DOCS, 'views-2d.png') });
+  await page.evaluate(async () => { const s = (window as any).__store; s.set({ views2d: false, bump: { ...s.get().bump, FL: 0 } }); await (window as any).__kin.exact('FL'); });
+
+  // clearance: front view of the front left corner, threshold so one pair is red and one amber
+  await page.getByTestId('bottom-clearance').click();
+  await expect(page.getByTestId('clr-row').first()).toBeVisible();
+  await page.getByTestId('clr-threshold').fill('29');
+  await page.getByTestId('clr-threshold').press('Enter');
+  await page.getByTestId('clr-sweep').click();
+  await expect(page.locator('[data-testid=clr-min]').first()).not.toHaveText('-', { timeout: 60_000 });
+  await page.getByTestId('projection').click();
+  await page.evaluate(() => (window as any).__vp.viewCorner('FL', 'front', false));
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: path.join(DOCS, 'clearance.png') });
+  await page.getByTestId('projection').click();
+
+  // forces: combined braking and cornering, links coloured by axial force
+  await page.getByTestId('bottom-forces').click();
+  await page.getByTestId('case-brake_corner').click();
+  await page.getByTestId('colour-force').click();
+  await expect(page.getByTestId('force-legend')).toBeVisible();
+  await page.evaluate(() => (window as any).__vp.viewCorner('FL', 'iso', false));
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: path.join(DOCS, 'forces.png') });
+  await page.getByTestId('colour-force').click();
+
+  // measurements that follow the car
+  await page.getByTestId('bottom-measure').click();
+  await page.evaluate(async () => {
+    const v = (window as any).__visuals;
+    v.setMeasureMode('p2p'); v.measureClick({ kind: 'point', corner: 'FL', key: 'LF' }); v.measureClick({ kind: 'point', corner: 'FL', key: 'UBJ' });
+    v.setMeasureMode('ground'); v.measureClick({ kind: 'point', corner: 'FL', key: 'LBJ' });
+    v.setMeasureMode('angle'); v.measureClick({ kind: 'link', corner: 'FL', key: 'LF-LBJ' }); v.measureClick({ kind: 'link', corner: 'FL', key: 'UF-UBJ' });
+    v.setMeasureMode(null);
+    const s = (window as any).__store; s.set({ bump: { ...s.get().bump, FL: 12 } }); await (window as any).__kin.exact('FL');
+  });
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: path.join(DOCS, 'measure.png') });
+
+  // CAD parts: the placeholder assembly of the generic car (made from its hardpoints), one rim see-through
+  await openExample(page, 'generic_fs_car_cad');
+  await page.waitForFunction(() => !!(window as any).__store.get().cad, null, { timeout: 120_000 });
+  await page.getByTestId('tree-cad').locator('span').first().click();
+  await page.getByTestId('tree-body-FL:upright').locator('span').first().click();
+  const rim = await page.evaluate(() => (window as any).__store.get().cad.parts.findIndex((p: any) => p.display === 'rim_fl'));
+  await page.getByTestId(`tree-part-${rim}`).click();
+  await page.getByTestId(`part-opacity-${rim}`).selectOption('0.2');
+  await page.evaluate(async () => { const s = (window as any).__store; s.set({ bump: { ...s.get().bump, FL: 20 } }); await (window as any).__kin.exact('FL'); (window as any).__vp.view('iso', false); });
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: path.join(DOCS, 'cad-parts.png') });
+});
