@@ -1,0 +1,201 @@
+// End-to-end tests of the desktop UI against the real engine server (see playwright.config.ts).
+import { expect, test, type Page } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+const SUSPKIN = path.resolve(__dirname, '../../..');
+const SHOTS = path.join(SUSPKIN, 'desktop/docs/screenshots');
+const PERF = path.join(__dirname, '../test-results/perf.json');
+const TOKEN = 'e2e';
+
+async function api(page: Page, p: string, body?: unknown) {
+  const r = body === undefined
+    ? await page.request.get(p, { headers: { 'X-Suspkin-Token': TOKEN } })
+    : await page.request.post(p, { headers: { 'X-Suspkin-Token': TOKEN }, data: body });
+  expect(r.ok()).toBeTruthy();
+  return r.json();
+}
+
+async function openCar(page: Page, example = 'ulm019') {
+  await page.goto('/');
+  const ex = page.getByTestId(`example-${example}`);
+  // a car already open on the server is reopened by the app (fresh pose, no edits); otherwise the dialog shows
+  await page.waitForFunction(() => { const s = (window as any).__store.get();
+    return s.openDialog || (s.model && s.readoutSource[s.active] === 'exact' && s.message.startsWith('Opened')); }, null, { timeout: 120_000 });
+  const fresh = await page.evaluate(() => (window as any).__store.get().openDialog);
+  if (fresh) await ex.click();
+  else expect(await page.evaluate(() => (window as any).__store.get().model.name)).toBe('ULM019');
+  await expect(page.getByTestId('prop-camber_deg')).not.toHaveText('-');
+  await expect(page.getByTestId('readout-source')).toHaveText('exact');
+}
+
+async function waitTable(page: Page, key: string) {
+  await page.waitForFunction((k) => !!(window as any).__store.get().tablesReady[k], key, { timeout: 120_000 });
+}
+
+/** A screen point on the tyre of a corner that picks that wheel (searched around the wheel centre). */
+async function tyrePoint(page: Page, corner: string) {
+  const p = await page.evaluate((c) => {
+    const vp = (window as any).__vp;
+    const r = vp.renderer.domElement.getBoundingClientRect();
+    const wc = vp.toScreen(vp.wheelCentre(c));
+    for (let rad = 10; rad < 200; rad += 6) for (let a = 0; a < 360; a += 20) {
+      const x = wc.x + rad * Math.cos(a * Math.PI / 180), y = wc.y + rad * Math.sin(a * Math.PI / 180);
+      if (x < 5 || y < 5 || x > r.width - 5 || y > r.height - 5) continue;
+      const h = vp.pick({ clientX: r.left + x, clientY: r.top + y });
+      if (h && h.kind === 'wheel' && h.corner === c) return { x: r.left + x, y: r.top + y };
+    }
+    return null;
+  }, corner);
+  expect(p).not.toBeNull();
+  return p!;
+}
+
+const num = async (page: Page, id: string) => parseFloat((await page.getByTestId(id).textContent())!);
+
+test('loads a car and shows the engine design values', async ({ page }) => {
+  await openCar(page);
+  await expect(page.getByTestId('tree-FL-LBJ')).toBeVisible();
+  const ex = await api(page, '/api/solve', { corner: 'FL', bump: 0, rack: 0 });
+  expect(await num(page, 'prop-camber_deg')).toBeCloseTo(ex.readouts.camber_deg, 3);
+  expect(await num(page, 'prop-motion_ratio')).toBeCloseTo(ex.readouts.motion_ratio, 4);
+  expect(await num(page, 'prop-krc_z_mm')).toBeCloseTo(ex.readouts.krc_z_mm, 2);
+  await expect(page.getByTestId('residual')).toContainText('Residual');
+  await expect(page.getByTestId('cond')).toContainText(ex.readouts.cond_scaled.toFixed(1));
+  await expect(page.getByTestId('preset-label')).toHaveText('Formula Student limits');
+});
+
+test('middle-drag rotates the camera (Creo preset)', async ({ page }) => {
+  await openCar(page);
+  const q0 = await page.evaluate(() => (window as any).__vp.camera.quaternion.toArray());
+  const box = (await page.getByTestId('viewport').boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down({ button: 'middle' });
+  await page.mouse.move(box.x + box.width / 2 + 120, box.y + box.height / 2 + 40, { steps: 8 });
+  await page.mouse.up({ button: 'middle' });
+  const q1 = await page.evaluate(() => (window as any).__vp.camera.quaternion.toArray());
+  const d = q0.reduce((a: number, v: number, i: number) => a + Math.abs(v - q1[i]), 0);
+  expect(d).toBeGreaterThan(0.05);
+});
+
+test('wheel drag: interpolated readout matches the engine, release gives the exact value', async ({ page }) => {
+  await openCar(page);
+  await waitTable(page, 'bump:front:0');
+  // closer view of the front left wheel, so a pixel is a fraction of a millimetre of travel
+  await page.evaluate(() => { const vp = (window as any).__vp; vp.view('iso', false); });
+  const p = await tyrePoint(page, 'FL');
+  await page.evaluate(() => { (window as any).__kin.timings.readoutLatency = []; (window as any).__kin.timings.interpMs = []; });
+  await page.mouse.move(p.x, p.y);
+  await page.mouse.down();
+  // aim for about 12.3 mm of bump: the screen length of a millimetre of wheel travel at the wheel centre
+  const pxPerMm = await page.evaluate(() => { const vp = (window as any).__vp; const d = vp.screenZ(vp.wheelCentre('FL')); return Math.hypot(d.x, d.y); });
+  const steps = 20, total = 12.3 * pxPerMm;
+  for (let i = 1; i <= steps; i++) await page.mouse.move(p.x, p.y - (total * i) / steps);
+  await expect(page.getByTestId('readout-source')).toHaveText('interpolated');
+  const bump = await num(page, 'ro-bump');
+  const mr = await num(page, 'ro-mr');
+  const camber = await num(page, 'ro-camber');
+  expect(bump).toBeGreaterThan(3);
+  expect(bump).toBeLessThan(29);
+  // the engine's exact value at the same bump (the readout shows 4 decimals; the 0.25 mm table is within 2e-4)
+  const ex = await api(page, '/api/solve', { corner: 'FL', bump, rack: 0 });
+  expect(Math.abs(mr - ex.readouts.motion_ratio)).toBeLessThan(2e-4 + 5e-5);
+  expect(Math.abs(camber - ex.readouts.camber_deg)).toBeLessThan(2e-4 + 5e-4);
+  // plot cursor follows the drag
+  await expect(page.getByTestId('plot-value-motion_ratio')).toContainText(bump.toFixed(2));
+  await page.screenshot({ path: path.join(SHOTS, 'drag-in-progress.png') });
+  const perf = await page.evaluate(() => {
+    const vp = (window as any).__vp, k = (window as any).__kin;
+    const ft = vp.perf.frameTimes.slice(1);
+    return { frameTimesMs: ft, renderMs: vp.perf.lastRenderMs, readoutLatencyMs: k.timings.readoutLatency, interpMs: k.timings.interpMs,
+      sweeps: k.timings.sweepPrecompute };
+  });
+  await page.mouse.up();
+  await expect(page.getByTestId('readout-source')).toHaveText('exact');
+  const mrExact = await num(page, 'ro-mr');
+  const b2 = await num(page, 'ro-bump');
+  const ex2 = await api(page, '/api/solve', { corner: 'FL', bump: b2, rack: 0 });
+  expect(mrExact).toBeCloseTo(ex2.readouts.motion_ratio, 4);
+  expect(await num(page, 'ro-wr')).toBeCloseTo(ex2.readouts.wheel_rate_N_per_mm, 2);
+  const exp = await page.evaluate(() => (window as any).__kin.timings.exactSolveMs.slice(-1)[0]);
+  fs.mkdirSync(path.dirname(PERF), { recursive: true });
+  fs.writeFileSync(PERF, JSON.stringify({ ...perf, exactSolveRoundTripMs: exp }, null, 1));
+});
+
+test('a limit stop names the engine status', async ({ page }) => {
+  await openCar(page);
+  await waitTable(page, 'rack:front:0');
+  await page.getByTestId('motion-steer').click();
+  const v = page.getByTestId('slider-value');
+  await v.fill('-29.5');
+  await v.press('Enter');
+  await expect(page.getByTestId('limit')).toContainText('TRAVEL_LIMIT');
+  const rack = await page.evaluate(() => (window as any).__store.get().rack);
+  expect(rack).toBeGreaterThan(-29.5);
+  expect(rack).toBeLessThan(-20);
+  // and the bump drag stops at the end of the swept range with its own message
+  await page.getByTestId('motion-bump').click();
+  await v.fill('0'); await v.press('Enter');
+  await waitTable(page, 'bump:front:0');
+  await page.evaluate(() => (window as any).__store.set({ rack: 0, limit: null }));
+  await v.fill('45'); await v.press('Enter');
+  await expect(page.getByTestId('limit')).toContainText('end of the swept range');
+});
+
+test('theme switch: light, dark, follow system', async ({ page }) => {
+  await openCar(page);
+  await waitTable(page, 'bump:front:0');
+  await page.waitForFunction(() => (window as any).__store.get().progress === null, null, { timeout: 120_000 });
+  await page.getByTestId('tab-view').click();
+  await page.getByTestId('theme-light').click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  const bgLight = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  await page.screenshot({ path: path.join(SHOTS, 'main-light.png') });
+  await page.getByTestId('theme-dark').click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  const bgDark = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  expect(bgDark).not.toEqual(bgLight);
+  await page.getByTestId('tab-kinematics').click();
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: path.join(SHOTS, 'main-dark.png') });
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.getByTestId('tab-view').click();
+  await page.getByTestId('theme-system').click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await page.emulateMedia({ colorScheme: 'light' });
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await page.getByTestId('theme-light').click();
+});
+
+test('checker shows the same findings as python -m suspkin check', async ({ page }) => {
+  await openCar(page);
+  await page.getByTestId('tab-checks').click();
+  await page.getByTestId('run-checks').click();
+  const rows = page.getByTestId('finding-row');
+  await expect(rows.first()).toBeVisible({ timeout: 120_000 });
+  const ui = await rows.evaluateAll((els) => els.map((e) => `${(e as HTMLElement).dataset.check} ${(e as HTMLElement).dataset.corner} ${(e as HTMLElement).dataset.pose}`));
+  let out: string;
+  try {
+    out = execFileSync('python', ['-m', 'suspkin', 'check', 'data/examples/ulm019/project.yaml', '--preset', 'fs'],
+      { cwd: SUSPKIN, env: { ...process.env, PYTHONPATH: path.join(SUSPKIN, 'src') }, encoding: 'utf8' });
+  } catch (e: any) { out = e.stdout; }              // the CLI exits 2 when it finds critical issues
+  const cli = out.split('\n').filter((l) => /^(CRITICAL|WARNING|INFO)\s/.test(l)).map((l) => {
+    const m = l.match(/^(\S+)\s+(\S+)\s+(\S+)\s+(.*?)\s{2,}/)!;
+    return `${m[2]} ${m[3]} ${m[4]}`;
+  });
+  expect(ui).toEqual(cli);
+  await rows.first().click();
+  await expect(page.getByText('Why it matters')).toBeVisible();
+  // select the damper finding, see its detail, then show it in 3D at its pose
+  await page.locator('[data-testid=finding-row][data-check="damper.stroke"][data-corner="FL"]').click();
+  await page.screenshot({ path: path.join(SHOTS, 'checker.png') });
+  await page.getByTestId('show-in-3d').click();
+  await expect(page.getByTestId('info-bump')).toHaveText('-25.00');
+  await expect(page.getByTestId('readout-source')).toHaveText('exact');
+  const sel = await page.evaluate(() => (window as any).__store.get().selection);
+  expect(sel).toEqual({ type: 'corner', corner: 'FL' });
+});
