@@ -85,12 +85,14 @@ def _list(a: argparse.Namespace) -> int:
     asm = load_assembly(a.step, deflection=a.deflection, mesh=bool(a.mesh))
     print(f"{Path(a.step).name}: {len(asm.instances)} instance(s), {len(asm.faces)} face(s); length unit "
           f"{asm.units['step_length_unit']} (coordinates in mm)")
+    for w in asm.warnings:
+        print(f"warning: {w}")
     rows = [r for r in asm.summary_rows() if (a.surface is None or r["surface"] == a.surface)
             and (a.instance is None or a.instance in r["instance"])]
-    print("id | instance | occ | face | surface | parameters | centroid (mm)")
+    print("id | part | occ | face | surface | parameters | centroid (mm)")
     for r in rows:
         par = ", ".join(f"{k}={v:.6g}" if isinstance(v, float) else f"{k}={v}" for k, v in r["params"].items())
-        print(f"{r['id']} | {r['instance']} | {r['occurrence']} | {r['face']} | {r['surface']} | {par} | "
+        print(f"{r['id']} | {r['display']} | {r['occurrence']} | {r['face']} | {r['surface']} | {par} | "
               f"{_fmt(r['centroid'])}")
     print(f"coordinate systems: {asm.csys_note}")
     for c in asm.csys:

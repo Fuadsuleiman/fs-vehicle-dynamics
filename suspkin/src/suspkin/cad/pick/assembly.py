@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping
@@ -88,6 +89,40 @@ class Instance:
     n_faces: int
     shape: object = field(repr=False, default=None)
 
+    @property
+    def display_name(self) -> str:
+        """A readable name for the GUI and listings (``display_name(path)``); the ``path`` stays the reference."""
+        return display_name(self.path)
+
+
+#: Names CAD exporters give to unnamed bodies (Creo: "SOLID", "COMPOUND", "SHELL"; other systems:
+#: "PRODUCT_ID_1_PRODUCT_DEFINITION", "Body1", "Part__Feature", "", "NONE" …). Matched case-insensitively.
+_GENERIC_NAME = re.compile(
+    r"^\s*$|^(solid|compound|compsolid|shell|open_shell|closed_shell|face|body|part|unnamed|noname|none|"
+    r"brep|mesh|surface|part__feature|product)[ _-]*\d*$|^product_id_\d+_product_definition$", re.I)
+
+
+def is_generic_name(name: str) -> bool:
+    """True for an exporter's placeholder name (see ``_GENERIC_NAME``), which says nothing about the part."""
+    return bool(_GENERIC_NAME.match(name or ""))
+
+
+def display_name(path: str) -> str:
+    """The name to show for an instance path: its last element, or, when that is an exporter placeholder
+    (``SOLID``, ``COMPOUND``, ``PRODUCT_ID_1_PRODUCT_DEFINITION`` …), the nearest named parent followed by the
+    placeholder, e.g. ``FS-26-024-WT-01869 › COMPOUND``. Display only: references keep the full ``path``."""
+    parts = [p for p in path.split("/") if p != ""]
+    if not parts:
+        return "(unnamed)"
+    if not is_generic_name(parts[-1]):
+        return parts[-1]
+    tail = [parts[-1] or "(unnamed)"]
+    for p in reversed(parts[:-1]):
+        if not is_generic_name(p):
+            return " › ".join([p] + list(reversed(tail)))
+        tail.append(p or "(unnamed)")
+    return " › ".join(reversed(tail))
+
 
 @dataclass
 class FaceInfo:
@@ -119,12 +154,15 @@ class Mesh:
     instance_paths: list[str]
     deflection: float
     angular_deflection: float
+    #: (I,) readable names per instance (``display_name``); show these, keep ``instance_paths`` as references
+    instance_display: list[str] = field(default_factory=list)
 
     def to_arrays(self) -> dict[str, Any]:
         """The arrays as a dict (for ``numpy.savez`` or a GUI's vertex buffers)."""
         return {"vertices": self.vertices, "triangles": self.triangles, "face_id": self.face_id,
                 "face_instance": self.face_instance, "face_surface": np.array(self.face_surface, dtype=str),
                 "instance_paths": np.array(self.instance_paths, dtype=str),
+                "instance_display": np.array(self.instance_display, dtype=str),
                 "deflection": np.float64(self.deflection)}
 
 
@@ -157,6 +195,9 @@ class Assembly:
     csys: list[CoordinateSystem]
     csys_note: str
     warnings: list[str] = field(default_factory=list)
+    #: instance paths (unique, file order) that came through with no faces: datum-only parts, or components that
+    #: were excluded, suppressed or exported as an empty simplified representation. Nothing on them can be picked.
+    empty_instances: list[str] = field(default_factory=list)
 
     def face(self, ref: "int | FaceRef | Mapping[str, Any] | FaceInfo") -> FaceInfo | None:
         """The face named by a global ID, a ``FaceRef`` (or its dict) or a ``FaceInfo``; None when there is no such
@@ -199,7 +240,8 @@ class Assembly:
         rows = []
         for f in self.faces:
             inst = self.instances[f.instance]
-            rows.append({"id": f.id, "instance": inst.path, "occurrence": inst.occurrence, "face": f.index,
+            rows.append({"id": f.id, "instance": inst.path, "display": inst.display_name,
+                         "occurrence": inst.occurrence, "face": f.index,
                          "surface": f.surface, "params": f.signature.get("params", {}),
                          "area_mm2": f.signature.get("area"), "centroid": f.signature.get("centroid")})
         return rows
@@ -387,7 +429,8 @@ def _mesh(instances: list[Instance], faces: list[FaceInfo], deflection: float, a
                 (np.concatenate(T) if T else np.zeros((0, 3), np.int64)).astype(np.int32),
                 np.concatenate(FID) if FID else np.zeros(0, np.int32),
                 np.array([f.instance for f in faces], np.int32), [f.surface for f in faces],
-                [i.path for i in instances], float(deflection), float(angular))
+                [i.path for i in instances], float(deflection), float(angular),
+                [i.display_name for i in instances])
 
 
 def load_assembly(step: str | Path, deflection: float = 0.1, angular_deflection: float = 0.5,
@@ -426,7 +469,21 @@ def load_assembly(step: str | Path, deflection: float = 0.1, angular_deflection:
             fi = FaceInfo(len(faces), inst.index, k, sig["surface"], sig, f)
             fi.ref = FaceRef(path, k, inst.occurrence, sig, inst.placement.copy())
             faces.append(fi)
+    empty = list(dict.fromkeys(i.path for i in instances if i.n_faces == 0))
+    if empty:
+        counts: dict[str, int] = {}
+        for p in empty:  # one entry per name, with a count when the same part repeats
+            counts[display_name(p)] = counts.get(display_name(p), 0) + 1
+        items = [f"{n} ×{c}" if c > 1 else n for n, c in counts.items()]
+        shown = ", ".join(items[:15]) + (f" … (+{len(items) - 15} more names)" if len(items) > 15 else "")
+        warnings.append(
+            f"{len(empty)} part(s) or sub-assembly(ies) came through with no geometry, so nothing on them can be "
+            f"picked: {shown}. Typical causes: datum-only parts (datum points/axes are not exported as geometry), "
+            "or components excluded, suppressed or in an empty simplified representation when the STEP was written. "
+            "If they should hold geometry, re-export them; otherwise ignore this.")
+    if not faces:
+        warnings.append("the file holds no faces at all: nothing can be picked")
     csys, note = read_coordinate_systems(step, nodes, mm)
     m = _mesh(instances, faces, deflection, angular_deflection) if mesh else None
     return Assembly(step, hashlib.sha256(step.read_bytes()).hexdigest(), units, instances, faces, m, csys, note,
-                    warnings)
+                    warnings, empty)

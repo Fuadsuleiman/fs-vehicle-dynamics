@@ -393,3 +393,15 @@ Relocation (tests in `test_cad_pick.py` and the review regressions in `test_cad_
 - Tessellated faces: tested on an AP242 file written by OpenCascade, not on a CAD system's export.
 - The GUI itself (viewer, ray casting onto the mesh) is not part of this module. The GUI maps a click to `face_id`
   and the hit point.
+
+
+## Real-file behaviour (added 2026-11-11)
+
+- `Assembly.empty_instances` lists instance paths with no faces, and `Assembly.warnings` holds one message naming
+  them. **The GUI should show this warning on load.** A Creo datum-points part, for example, exports with no
+  geometry.
+- Show `Instance.display_name`, also available as `Mesh.instance_display` and `summary_rows()[i]["display"]`, in
+  trees and listings. Keep `path` and `FaceRef.instance` as the references.
+- Measured on a 71 MB Creo AP214 full car (1474 instances, 61,752 faces): `load_assembly(mesh=False)` takes 70 s.
+  All 1528 spherical faces snap exactly. The wheel-bearing ball rows fit circles to 1e-7 mm, giving exact spin
+  axes.

@@ -2,6 +2,22 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
+## Unreleased (2026-11-11): first real CAD exports
+
+Tested on the team's Creo exports (a 32 MB AP203 chassis + suspension file, and a 71 MB AP214 full car with
+1474 instances and 61,752 faces; not committed).
+
+- **Fixed: segfault reading part names.** `label.FindAttribute(id, TDataStd_Name())` crashed inside OpenCascade on
+  the AP214 file and killed the process. `cad.step._name` now walks the label's attributes.
+- **New: warning for parts with no geometry.** `load_assembly` lists them in `Assembly.empty_instances`, and one
+  warning names them, with counts, and the likely causes: datum-only parts, and excluded, suppressed or empty
+  simplified-representation components. The `list-faces` CLI prints it.
+- **New: readable names for placeholder bodies.** `display_name` / `Instance.display_name` show the nearest named
+  parent, e.g. `FS-26-024-WT-01869 › COMPOUND`, for an exporter's placeholder body name (`SOLID`, `COMPOUND`,
+  `SHELL`, `PRODUCT_ID_n_PRODUCT_DEFINITION` …). They are in `summary_rows()["display"]`,
+  `Mesh.instance_display` and the CLI. References keep the full path.
+- Tests: `tests/unit/test_cad_pick_realfile.py`.
+
 ## Unreleased (2026-11-10): CAD pick engine, independent-review fixes
 
 The review is in `theory/notes/review_pick/review_pick.md`. Each finding has a regression test in
