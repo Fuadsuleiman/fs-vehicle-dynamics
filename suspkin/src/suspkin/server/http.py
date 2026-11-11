@@ -27,6 +27,14 @@ POST /api/vehicle     ``{roll, rack}`` -> exact vehicle pose
 POST /api/edit        ``{axle, key, xyz | null}`` -> the model description after the edit
 POST /api/check       ``{preset}`` -> checker report (findings with pose and area)
 GET  /api/status      residual and condition number of the last exact solve
+POST /api/cad/load    ``{step?, frame?, origin_offset_mm?, deflection_mm?}`` -> CAD parts with body proposals
+GET  /api/cad/parts   the loaded CAD parts (no vertex data)
+GET  /api/cad/mesh    binary mesh of every part (``visuals.CadParts.mesh_bytes``)
+POST /api/cad/assign  ``{changes: {part id: body}, confirm}`` -> the parts after the change
+POST /api/clearance/items  ``{corner}`` -> clearance primitives and the default nominated pairs
+POST /api/clearance   ``{corner, bump, rack, pairs?, sweep?}`` -> clearance now and over a sweep
+GET  /api/forces/cases     the load cases of the force colouring
+POST /api/forces      ``{case, vehicle?, poses?}`` -> axial member forces of the four corners
 ====================  ==========================================================================================
 """
 from __future__ import annotations
@@ -44,6 +52,7 @@ from typing import Any, Callable
 from urllib.parse import parse_qs, urlparse
 
 from suspkin import __version__
+from suspkin.server import visuals
 from suspkin.server.session import Session, SessionError, examples
 
 #: origins of the desktop shell and the Vite dev server (the token still guards every call)
@@ -107,6 +116,16 @@ class App:
             return s.describe()
         if method == "GET" and path == "/api/status":
             return {"last_solve": s.last_solve, "generation": s.generation}
+        if method == "GET" and path == "/api/cad/parts":
+            if s.cad is None:
+                raise SessionError("no CAD parts are loaded")
+            return {**s.cad.describe(), "bodies": sorted(visuals.valid_bodies(s))}
+        if method == "GET" and path == "/api/cad/mesh":
+            if s.cad is None:
+                raise SessionError("no CAD parts are loaded")
+            return s.cad.mesh_bytes()
+        if method == "GET" and path == "/api/forces/cases":
+            return {"cases": visuals.force_cases()}
         if method != "POST":
             raise LookupError(path)
         if path == "/api/open":
@@ -129,6 +148,32 @@ class App:
         if path == "/api/edit":
             xyz = body.get("xyz")
             return s.edit(str(body.get("axle", "")), str(body.get("key", "")), xyz)
+        if path == "/api/cad/load":
+            return self._task("Loading the CAD parts", lambda p: visuals.cad_load(
+                s, body.get("step"), body.get("frame"), body.get("origin_offset_mm"),
+                None if body.get("deflection_mm") is None else _num(body, "deflection_mm", 0.0), body.get("rules"), p))
+        if path == "/api/cad/assign":
+            ch = body.get("changes") or {}
+            if not isinstance(ch, dict):
+                raise SessionError("changes must map a part id to a body")
+            return visuals.cad_assign(s, ch, bool(body.get("confirm", False)))
+        if path == "/api/clearance/items":
+            return visuals.clearance_items(s, str(body.get("corner", "FL")))
+        if path == "/api/clearance":
+            pairs = body.get("pairs")
+            if pairs is not None and not (isinstance(pairs, list) and all(
+                    isinstance(x, list) and len(x) == 2 for x in pairs)):
+                raise SessionError("pairs must be a list of [a, b] item names")
+            sw = body.get("sweep")
+            task = "Clearance over the sweep" if sw else None
+            fn = lambda p: visuals.clearance(s, str(body.get("corner", "FL")), _num(body, "bump", 0.0),  # noqa: E731
+                                             _num(body, "rack", 0.0), pairs, sw)
+            return self._task(task, fn) if task else fn(None)
+        if path == "/api/forces":
+            case = body.get("case") or {}
+            if not isinstance(case, dict):
+                raise SessionError("case must be {name, ax_g, ay_g, vertical_g}")
+            return visuals.forces(s, case, body.get("vehicle") or {}, body.get("poses") or {})
         if path == "/api/check":
             preset = str(body.get("preset", "fs"))
             return self._task(f"Running the setup checks ({preset})", lambda p: s.check(preset))
@@ -172,9 +217,10 @@ def make_handler(app: App) -> type[BaseHTTPRequestHandler]:
                 self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 
         def _send(self, code: int, obj: Any) -> None:
-            data = json.dumps(obj, allow_nan=False, separators=(",", ":")).encode()
+            binary = isinstance(obj, (bytes, bytearray))
+            data = bytes(obj) if binary else json.dumps(obj, allow_nan=False, separators=(",", ":")).encode()
             self.send_response(code)
-            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Type", "application/octet-stream" if binary else "application/json")
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
             self._cors()
@@ -243,7 +289,7 @@ def make_handler(app: App) -> type[BaseHTTPRequestHandler]:
                 out = app.route(method, path, body)
             except LookupError:
                 return self._send(404, {"error": f"no route {method} {path}"})
-            except (SessionError, ProjectError, HardpointError, ValueError, OSError) as exc:
+            except (SessionError, ProjectError, HardpointError, ValueError, OSError, ImportError) as exc:
                 return self._send(400, {"error": str(exc), "kind": type(exc).__name__})
             except Exception as exc:  # noqa: BLE001 - never crash the server on one request
                 return self._send(500, {"error": f"{type(exc).__name__}: {exc}"})

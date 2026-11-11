@@ -1,0 +1,13 @@
+# The generic FS car with a placeholder CAD assembly (car.step, made from its hardpoints by
+# python -m suspkin.cad.demo ../generic_fs_car/front.yaml ../generic_fs_car/rear.yaml car.step).
+# The desktop app shows the parts around the linkage and moves each with its body.
+schema: suspkin.project/1
+schema_version: 1
+name: generic FS car with CAD
+corners:
+  front: ../generic_fs_car/front.yaml
+  rear: ../generic_fs_car/rear.yaml
+vehicle: {}
+cad:
+  step: car.step
+  deflection_mm: 0.5
