@@ -156,6 +156,10 @@ end-to-end test, headless Chromium with software WebGL):
 | Largest interpolation error of the 0.25 mm table | motion ratio 5e-6, camber 4e-6 deg, toe 4e-6 deg, damper 5e-5 mm, wheel rate 6e-4 N/mm, UBJ position 3.5e-5 mm |
 | Readout latency during a drag (interpolate + update) | 0.1 ms median, 0.5 ms max |
 | Frame time during a drag | 16.7 ms median and p95 (display-locked 60 fps), 33 ms max; render 2-6 ms |
+| Frame time during a drag with the synthetic CAD parts (33 parts, 10.6 k triangles) | 16.7 ms median (display-locked); render 3.7 ms |
+| Large STEP, manual check (1457 parts, 71 MB): first tessellation at 0.89 mm | 86 s, 1.86 M triangles; cached reload 1.5 s in the engine, 0.4 s to build the batch |
+| Same, coarse level of detail (10 mm vertex clustering, drawn while the view moves) | 222 k triangles, 1.7 s to make |
+| Same, frame time in software WebGL (SwiftShader, 2 CPU cores, no GPU) | full detail 1.85 s per frame, coarse 0.26 s; orbit and drag median 0.17-0.27 s |
 
 ## Build installers
 
@@ -193,4 +197,11 @@ change files outside it).
 - Loads, compliance, design, clearance and the Table / Output tabs of the mockup are not in v1. Saving an edited car
   back to YAML is not in v1 (edits live in the session).
 - Combined bump and roll: a wheel drag while the car is rolled resets the roll to 0 first.
-- Frame times were measured with software WebGL (SwiftShader) in headless Chromium; a GPU will be faster.
+- Frame times were measured with software WebGL (SwiftShader) in headless Chromium; a GPU will be faster. With the
+  large STEP loaded, about 60 fps on a mid laptop is not verified here (no GPU in the container); the coarse level of
+  detail cuts the triangles drawn while moving by 88 %.
+- CAD parts: the part-to-body proposals are only as good as the STEP frame and origin in the project's `cad` block;
+  a rim spins with nothing (it follows the upright). Mesh-to-mesh clearance treats intersecting parts as touching.
+  Clearance with CAD parts is per corner (parts of that corner's bodies and chassis parts within 700 mm).
+- Video export records the 3D canvas only (no labels or panels); the PNG is the 3D view at twice its size.
+- The 2D views show instant centres at infinity as values only (no direction line) and nothing in roll.

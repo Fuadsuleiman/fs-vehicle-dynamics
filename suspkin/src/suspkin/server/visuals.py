@@ -350,6 +350,7 @@ def tessellate(step: str | Path, deflection: float | None = None, angular: float
 
 
 def _rows_from(z: Any) -> list[dict[str, Any]]:
+    z = {k: np.asarray(z[k]) for k in ("path", "display", "part", "occurrence", "t_start", "t_end", "v_start", "v_end")}
     n = len(z["path"])
     return [{"index": i, "path": str(z["path"][i]), "display": str(z["display"][i]), "part": str(z["part"][i]),
              "occurrence": int(z["occurrence"][i]), "t": [int(z["t_start"][i]), int(z["t_end"][i])],

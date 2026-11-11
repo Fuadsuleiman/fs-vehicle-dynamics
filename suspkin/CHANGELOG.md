@@ -2,6 +2,33 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
+## Unreleased (2026-11-11): desktop app, visual upgrades
+
+- **Wheels and rims**: a parametric tyre (section width, aspect ratio, rim diameter) and rim (diameter, width, offset,
+  spokes) from the wheel spec's tyre file, tyre block or rims preset, else a labelled default
+  (`server/visuals.py wheel_geometry`); placed on the engine's wheel centre and outboard spin axis, so camber and toe
+  of the drawing equal the engine's (Playwright compares them to 2e-4 deg).
+- **Body transforms**: every exact solve, table row and roll pose carries the rigid transform of each body (upright,
+  wishbones, tie rod or toe link, push/pullrod, rocker, damper, rack), a Kabsch fit of the engine's points.
+- **CAD parts**: project key `cad: {step, frame, origin_offset_mm, deflection_mm, assign}` (new in
+  `suspkin.project/1`, optional) and `/api/cad/*`: tessellation with the `suspkin.cad.pick` loader, cached by SHA-256,
+  a binary mesh, a coarse level of detail (vertex clustering) drawn while the view moves, part-to-body proposals by
+  the nearest hardpoints that the user confirms or changes. Parts follow their body at every pose. New example
+  `generic_fs_car_cad` with a placeholder assembly from `python -m suspkin.cad.demo`.
+- **2D views**: "Front view, instant centres" and "Side view, anti geometry", live with the drag; the solve and the
+  tables carry the sweep's `fvic_*`, `svic_*`, `cp_*`, `wc_*` and `anti_*` columns, shown in the Properties panel too.
+- **Clearance** of nominated pairs now and over the bump sweep (`/api/clearance`, `suspkin.clearance` plus CAD meshes;
+  exact mesh-to-mesh distance for two CAD parts), red and amber against a threshold, linked to checker findings.
+- **Forces**: links coloured by axial force under braking, cornering, bump or combined (`/api/forces`,
+  `suspkin.forces`), editable g values, a colour-blind-safe diverging ramp in both themes, a legend in N and a hover
+  readout; a vehicle value no file gives is asked for.
+- **Measuring tool** (point to point, point to line, angle between links, height above the ground; hardpoints, links and
+  CAD vertices snap; measurements follow the car), **section view** (x, y or z plane, offset slider, cheap caps),
+  **video export** (bump, roll or steer sweep or the live view to WebM) and a **PNG at 2x**.
+- The readout box beside the wheel no longer covers the view toolbar.
+- Tests: `tests/unit/test_server_visuals.py` 16 (pytest 1436 passed, 14 skipped); Playwright 17 (`visuals.spec.ts` 9
+  new). Screenshots: views-2d, clearance, forces, measure, cad-parts (generic examples only).
+
 ## Unreleased (2026-11-11): desktop app, independent-review fixes
 
 The review is in `theory/notes/review_desktop.md`.
