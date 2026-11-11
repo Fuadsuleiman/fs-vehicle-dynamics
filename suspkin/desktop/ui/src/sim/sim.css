@@ -52,7 +52,7 @@
 .replay { flex: 1 1 50%; min-height: 220px; }
 .simvp { background: linear-gradient(var(--viewport-top), var(--viewport-bottom) 70%); }
 .simbottom { flex: 1 1 50%; min-height: 0; display: flex; gap: 3px; }
-.simplots { flex: 1 1 60%; min-width: 0; }
+.simplots { flex: 1 1 55%; min-width: 0; }
 .plotstack { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
 .splot { position: relative; height: 112px; flex: none; border-bottom: 1px solid var(--border-subtle); padding: 1px 6px; display: flex; flex-direction: column; }
 .splot .pt { font-weight: 600; font-size: 12px; }
@@ -61,7 +61,9 @@
 .cmpkey { display: flex; gap: 12px; padding: 3px 8px; border-bottom: 1px solid var(--border-subtle); flex-wrap: wrap; }
 .cmpkey span { display: inline-flex; align-items: center; gap: 5px; }
 .sw { display: inline-block; width: 16px; height: 3px; margin-right: 4px; vertical-align: middle; }
-.deltas { flex: 1 1 40%; min-width: 280px; }
+.deltas { flex: 1 1 45%; min-width: 360px; }
+.deltas .simscroll { overflow: auto; }
+.dtable td:first-child { white-space: normal; min-width: 140px; }
 .dtable { border-collapse: collapse; width: 100%; }
 .dtable th, .dtable td { padding: 3px 8px; border-bottom: 1px solid var(--border-faint); text-align: left; white-space: nowrap; }
 .dtable th { font-weight: 600; background: var(--section); }

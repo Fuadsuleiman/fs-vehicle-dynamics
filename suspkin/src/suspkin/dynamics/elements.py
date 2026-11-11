@@ -186,7 +186,7 @@ class Powertrain:
             over = np.maximum(slip - self.slip_target, 0.0) / 0.04
             target = np.clip(1.0 - over, 0.0, 1.0)
             # fast cut, slower recovery
-            k = np.where(target < self.tc_gain, min(dt / 0.005, 1.0), min(dt / 0.04, 1.0))
+            k = np.where(target < self.tc_gain, min(dt / 0.015, 1.0), min(dt / 0.06, 1.0))
             self.tc_gain += k * (target - self.tc_gain)
             T = T * self.tc_gain
         if self.layout in ("rear_diff", "front_diff"):

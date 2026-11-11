@@ -8,7 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test:e2e": "playwright test",
-    "screenshots": "SUSPKIN_DOCS=1 playwright test docs-screenshots"
+    "screenshots": "SUSPKIN_DOCS=1 playwright test docs-"
   },
   "dependencies": {
     "@fontsource/source-sans-3": "5.1.0",

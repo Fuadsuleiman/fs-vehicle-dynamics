@@ -143,6 +143,7 @@ class SimSession:
         self._lock = threading.RLock()
         self.publish = publish or (lambda ev: None)
         self.raw: dict[str, Any] | None = None
+        self.raw0: dict[str, Any] | None = None
         self.base_dir: Path | None = None
         self.source = ""
         self.jobs: dict[str, Job] = {}
@@ -172,6 +173,7 @@ class SimSession:
         s = load_setup(p)                                   # validates
         with self._lock:
             self.raw = yaml.safe_load(p.read_text())
+            self.raw0 = copy.deepcopy(self.raw)
             self.base_dir = p.parent
             self.source = str(p)
             self._tyre_info = None
@@ -270,7 +272,7 @@ class SimSession:
         track_from_spec(spec)                              # fail fast on a bad track
         s = self.setup()
         raw, base = copy.deepcopy(self.raw), str(self.base_dir)
-        job = Job("run", name or f"{s.name} · {spec.get('kind')}")
+        job = Job("run", name or f"{s.name}{self._changed_label()} · {spec.get('kind')}")
         self.jobs[job.id] = job
 
         def prog(f: float, m: str) -> None:
@@ -316,6 +318,14 @@ class SimSession:
                           "state": job.state, "message": job.error})
         threading.Thread(target=work, daemon=True).start()
         return {"job": job.id, "name": job.name}
+
+    def _changed_label(self) -> str:
+        """The setup keys changed since the file was loaded, for run names ("front ARB 300 vs 0" at a glance)."""
+        from suspkin.dynamics.runs import _flat
+        a, b = _flat(self.raw0 or {}), _flat(self.raw or {})
+        ch = [f"{k.split('.', 1)[-1] if k.count('.') > 1 else k}={b[k]}" for k in sorted(b)
+              if k != "name" and a.get(k) != b[k] and not isinstance(b[k], list)]
+        return (" (" + ", ".join(ch[:3]) + (" …" if len(ch) > 3 else "") + ")") if ch else ""
 
     def cancel(self, job_id: str) -> dict[str, Any]:
         j = self.jobs.get(job_id)

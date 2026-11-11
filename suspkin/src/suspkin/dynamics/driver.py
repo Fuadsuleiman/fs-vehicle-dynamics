@@ -20,7 +20,7 @@ class DriverOptions:
     """Tuning of the closed-loop driver (all assumed defaults; editable)."""
 
     pct_of_limit: float = 0.85          # share of the GG-V envelope the speed target uses
-    lookahead_s: float = 0.45           # preview time (s) of the pure-pursuit target point
+    lookahead_s: float = 0.35           # preview time (s) of the pure-pursuit target point
     lookahead_min_m: float = 3.0
     lookahead_max_m: float = 15.0
     k_lat_i: float = 0.02               # rad of steer per (m s) of lateral error
