@@ -115,11 +115,26 @@ def loc_matrix(loc) -> Arr:  # noqa: ANN001
 
 
 def _name(label) -> str:  # noqa: ANN001
-    from OCP.TDataStd import TDataStd_Name
+    """The ``TDataStd_Name`` of an XCAF label, or "".
 
-    a = TDataStd_Name()
-    if label.FindAttribute(TDataStd_Name.GetID_s(), a):
-        return a.Get().ToExtString()
+    Walks the label's attributes instead of calling ``label.FindAttribute(id, TDataStd_Name())``: with OCP 7.8/8.0
+    that call segfaults on some sub-shape labels of real Creo AP214 exports (found on a 71 MB full-car assembly),
+    which killed the whole Python process."""
+    from OCP.TDataStd import TDataStd_Name
+    from OCP.TDF import TDF_AttributeIterator
+
+    if label.IsNull():
+        return ""
+    it = TDF_AttributeIterator(label)
+    while it.More():
+        a = it.Value()
+        # pybind returns the attribute as its most-derived class; GUID objects do not compare with ==
+        if isinstance(a, TDataStd_Name):
+            try:
+                return a.Get().ToExtString()
+            except Exception:  # noqa: BLE001 - an unreadable name is no name
+                return ""
+        it.Next()
     return ""
 
 
