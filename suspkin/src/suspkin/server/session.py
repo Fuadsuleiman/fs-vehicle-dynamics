@@ -237,13 +237,14 @@ class Session:
             P = model.system.all_points(model.q0)
             prov = (hp.provenance or {}).get("points", {}) if isinstance(hp.provenance, dict) else {}
             points = {}
-            for k, v in P.items():
+            order = list(POINT_NAMES) + [k for k in P if k not in POINT_NAMES]
+            for k, v in sorted(P.items(), key=lambda kv: order.index(kv[0])):
                 pv = prov.get(k, {}) if isinstance(prov.get(k, {}), dict) else {}
                 label = POINT_NAMES.get(k, k)
-                if pv.get("group") and pv.get("point"):
-                    label = f"{pv['group']}, {str(pv['point'])[0].lower()}{str(pv['point'])[1:]}"
+                sheet = f"{pv['group']}, {str(pv['point'])[0].lower()}{str(pv['point'])[1:]}" \
+                    if pv.get("group") and pv.get("point") else ""
                 points[k] = {"xyz": _arr(v), "kind": "inboard" if k in INBOARD else "outboard",
-                             "family": FAMILY.get(k, "upright"), "label": label,
+                             "family": FAMILY.get(k, "upright"), "label": label, "sheet_label": sheet,
                              "sheet_id": pv.get("sheet_id", ""), "source": pv.get("source", ""),
                              "note": pv.get("note", ""), "editable": k in hp.points}
             links = [{"a": a, "b": b, "family": f} for a, b, f in LINKS if a in P and b in P]
@@ -259,7 +260,9 @@ class Session:
                 "max_rack_travel_mm": finite(hf.vehicle_value("max_rack_travel_mm")),
                 "damper_travel_mm": self._damper_travel(hf), "edits": dict(self.edits[ax]),
                 "upright_keys": [k for k in ("LBJ", "UBJ", "TRO") if k in P]}
-        return {"name": self.project.name, "path": str(self.project.path or ""), "axles": axles,
+        from suspkin.diagnostics.thresholds import load_thresholds
+        presets = {k: {"label": v, "travel": load_thresholds(k).travel()} for k, v in PRESETS.items()}
+        return {"name": self.project.name, "path": str(self.project.path or ""), "axles": axles, "presets": presets,
                 "generation": self.generation, "frame": "ISO 8855 body frame: x forward, y left, z up (mm)",
                 "wheelbase_mm": finite(self._vm.wheelbase_mm), "edited": any(self.edits.values())}
 

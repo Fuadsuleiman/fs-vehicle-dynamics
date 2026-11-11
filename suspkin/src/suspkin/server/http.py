@@ -273,13 +273,25 @@ def make_handler(app: App) -> type[BaseHTTPRequestHandler]:
     return Handler
 
 
+class Server(ThreadingHTTPServer):
+    """Threaded server that does not print a traceback when a client goes away (a closed event stream or page)."""
+
+    daemon_threads = True
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)):
+            return
+        super().handle_error(request, client_address)
+
+
 def serve(host: str = "127.0.0.1", port: int = 0, token: str | None = None, ui_dir: str | Path | None = None,
           open_path: str | None = None, ready: Callable[[ThreadingHTTPServer, App], None] | None = None) -> int:
     """Run the server until interrupted (or the parent closes stdin when ``--parent-stdin``)."""
     app = App(token or secrets.token_urlsafe(24), Path(ui_dir) if ui_dir else None)
     if open_path:
         app.session.open(path=open_path)
-    httpd = ThreadingHTTPServer((host, port), make_handler(app))
+    httpd = Server((host, port), make_handler(app))
     httpd.daemon_threads = True
     real_port = httpd.server_address[1]
     print(json.dumps({"event": "listening", "host": host, "port": real_port, "token": app.token,
@@ -298,7 +310,7 @@ def serve(host: str = "127.0.0.1", port: int = 0, token: str | None = None, ui_d
 def start_in_thread(token: str = "test", ui_dir: str | Path | None = None) -> tuple[ThreadingHTTPServer, App, int]:
     """Start a server on a free port in a daemon thread (tests). Returns (server, app, port)."""
     app = App(token, Path(ui_dir) if ui_dir else None)
-    httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(app))
+    httpd = Server(("127.0.0.1", 0), make_handler(app))
     httpd.daemon_threads = True
     threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True).start()
     return httpd, app, httpd.server_address[1]
