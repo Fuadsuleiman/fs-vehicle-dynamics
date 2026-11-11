@@ -1,0 +1,12 @@
+# Example rear anti-roll bar of the generic FS car (made-up geometry, suspkin.arb/1); see arb_front.yaml.
+schema: suspkin.arb/1
+type: u_bar
+attach: rocker
+name: generic FS car rear ARB (example)
+points:
+  rocker_end: [-1550.0, 245.0, 430.0]
+  lever_end: [-1562.0, 209.0, 533.0]
+  junction: [-1762.0, 209.0, 533.0]
+  bearing: [-1762.0, 149.0, 533.0]
+stiffness: {at_bar_Nm_per_deg: 0.0}
+assumptions: [made-up example geometry]

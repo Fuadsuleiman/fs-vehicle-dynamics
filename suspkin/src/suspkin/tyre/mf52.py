@@ -255,6 +255,19 @@ class MF52Tyre:
         mzr = dr * np.cos(np.arctan(br * ar_eq)) * np.cos(a)
         return -t * (fy - svyk) + mzr + s * fx
 
+    # ------------------------------------------------------------------ fast path for the time loop
+    def forces4(self, Fz: Arr, kappa: Arr, alpha: Arr, gamma: Arr, Vx: Arr) -> tuple[Arr, Arr, Arr, Arr, Arr]:
+        """(Fx, Fy, Mz, Mx, My) for a few tyres, the same equations as ``forces`` (combined) evaluated with Python
+        floats: for four tyres this is several times faster than the numpy version (the time loop calls it every
+        step; ``tests/unit/test_tyre.py`` checks the two agree)."""
+        f = self.__dict__.get("_scalar")
+        if f is None:
+            f = self._scalar = _make_scalar(self)
+        out = [f(float(Fz[i]), float(kappa[i]), float(alpha[i]), float(gamma[i]), float(Vx[i]))
+               for i in range(len(Fz))]
+        a = np.array(out)
+        return a[:, 0], a[:, 1], a[:, 2], a[:, 3], a[:, 4]
+
     # ------------------------------------------------------------------ summaries
     def peak_mu(self, Fz: float | None = None, gamma: float = 0.0, direction: str = "y") -> tuple[float, float]:
         """(peak |F|/Fz, slip at the peak) of the pure-slip curve at load Fz (default FNOMIN), found on a fine grid:
@@ -277,6 +290,98 @@ class MF52Tyre:
                 "fnomin_N": self.Fz0, "vertical_stiffness_N_per_m": self.Cz, "use_mode": self.tir.use_mode,
                 "peak_mu_y": muy, "peak_alpha_deg": math.degrees(ay), "peak_mu_x": mux, "peak_kappa": kx,
                 "LMUX": self.LMUX, "LMUY": self.LMUY, "warnings": list(self.tir.warnings)}
+
+
+def _make_scalar(t: "MF52Tyre"):  # noqa: ANN202, C901 - a straight transcription of ``forces``
+    """A float-only closure of the MF 5.2 combined equations (constants bound once)."""
+    atan, sin, cos, tan, sqrt, exp = math.atan, math.sin, math.cos, math.tan, math.sqrt, math.exp
+    c = dict(t.c)
+    c.update(t.lam)
+    R0, Fz0 = t.R0, t.Fz0
+    fz0p = Fz0 * c["LFZO"]
+    LONGVL = t.LONGVL
+    pky2 = c["PKY2"] if c["PKY2"] != 0 else 1.0
+    lmuy = c["LMUY"] if c["LMUY"] != 0 else EPS
+    C = type("C", (), c)
+
+    def sgn(x: float) -> float:
+        return 1.0 if x > 0 else (-1.0 if x < 0 else 0.0)
+
+    def f(Fz: float, k: float, a: float, g: float, vx: float) -> tuple[float, float, float, float, float]:
+        if Fz <= 0.0:
+            return 0.0, 0.0, 0.0, 0.0, 0.0
+        dfz = (Fz - fz0p) / fz0p
+        # pure longitudinal
+        gx = g * C.LGAX
+        kx = k + (C.PHX1 + C.PHX2 * dfz) * C.LHX
+        cx = C.PCX1 * C.LCX
+        mux = (C.PDX1 + C.PDX2 * dfz) * (1.0 - C.PDX3 * gx * gx) * C.LMUX
+        dx = mux * Fz
+        ex = min((C.PEX1 + C.PEX2 * dfz + C.PEX3 * dfz * dfz) * (1.0 - C.PEX4 * sgn(kx)) * C.LEX, 1.0)
+        Kx = Fz * (C.PKX1 + C.PKX2 * dfz) * exp(C.PKX3 * dfz) * C.LKX
+        den = cx * dx
+        bx = Kx / (den + EPS * sgn(den + EPS))
+        svx = Fz * (C.PVX1 + C.PVX2 * dfz) * C.LVX * C.LMUX
+        bk = bx * kx
+        fx0 = dx * sin(cx * atan(bk - ex * (bk - atan(bk)))) + svx
+        # pure lateral
+        gy = g * C.LGAY
+        shy = (C.PHY1 + C.PHY2 * dfz) * C.LHY + C.PHY3 * gy
+        ay = a + shy
+        cy = C.PCY1 * C.LCY
+        muy = (C.PDY1 + C.PDY2 * dfz) * (1.0 - C.PDY3 * gy * gy) * C.LMUY
+        dy = muy * Fz
+        ey = min((C.PEY1 + C.PEY2 * dfz) * (1.0 - (C.PEY3 + C.PEY4 * gy) * sgn(ay)) * C.LEY, 1.0)
+        ky0 = C.PKY1 * Fz0 * sin(2.0 * atan(Fz / (pky2 * fz0p))) * C.LFZO * C.LKY
+        ky = ky0 * (1.0 - C.PKY3 * abs(gy))
+        den = cy * dy
+        by = ky / (den + EPS * sgn(den + EPS))
+        svy = Fz * ((C.PVY1 + C.PVY2 * dfz) * C.LVY + (C.PVY3 + C.PVY4 * dfz) * gy) * C.LMUY
+        ba = by * ay
+        fy0 = dy * sin(cy * atan(ba - ey * (ba - atan(ba)))) + svy
+        # combined
+        shxa = C.RHX1
+        bxa = C.RBX1 * cos(atan(C.RBX2 * k)) * C.LXAL
+        exa = min(C.REX1 + C.REX2 * dfz, 1.0)
+        asl = a + shxa
+        g0 = cos(C.RCX1 * atan(bxa * shxa - exa * (bxa * shxa - atan(bxa * shxa))))
+        fx = cos(C.RCX1 * atan(bxa * asl - exa * (bxa * asl - atan(bxa * asl)))) / g0 * fx0
+        shyk = C.RHY1 + C.RHY2 * dfz
+        byk = C.RBY1 * cos(atan(C.RBY2 * (a - C.RBY3))) * C.LYKA
+        eyk = min(C.REY1 + C.REY2 * dfz, 1.0)
+        dvyk = muy * Fz * (C.RVY1 + C.RVY2 * dfz + C.RVY3 * g) * cos(atan(C.RVY4 * a))
+        svyk = dvyk * sin(C.RVY5 * atan(C.RVY6 * k)) * C.LVYKA
+        ks = k + shyk
+        g0y = cos(C.RCY1 * atan(byk * shyk - eyk * (byk * shyk - atan(byk * shyk))))
+        fy = cos(C.RCY1 * atan(byk * ks - eyk * (byk * ks - atan(byk * ks)))) / g0y * fy0 + svyk
+        # aligning moment
+        gz = g * C.LGAZ
+        sht = C.QHZ1 + C.QHZ2 * dfz + (C.QHZ3 + C.QHZ4 * dfz) * gz
+        kys = EPS if abs(ky) < EPS else ky
+        at = a + sht
+        ar = a + shy + svy / kys
+        bt = (C.QBZ1 + C.QBZ2 * dfz + C.QBZ3 * dfz * dfz) * (1.0 + C.QBZ4 * gz + C.QBZ5 * abs(gz)) * C.LKY / lmuy
+        ct = C.QCZ1
+        dt = Fz * (C.QDZ1 + C.QDZ2 * dfz) * (1.0 + C.QDZ3 * gz + C.QDZ4 * gz * gz) * (R0 / fz0p) * C.LTR
+        et = min((C.QEZ1 + C.QEZ2 * dfz + C.QEZ3 * dfz * dfz) *
+                 (1.0 + (C.QEZ4 + C.QEZ5 * gz) * (2.0 / math.pi) * atan(bt * ct * at)), 1.0)
+        br = C.QBZ9 * C.LKY / lmuy + C.QBZ10 * by * cy
+        dr = Fz * ((C.QDZ6 + C.QDZ7 * dfz) * C.LRES + (C.QDZ8 + C.QDZ9 * dfz) * gz) * R0 * C.LMUY
+        r2 = (Kx / kys) ** 2 * k * k
+        at_eq = atan(sqrt(tan(at) ** 2 + r2)) * sgn(at)
+        ar_eq = atan(sqrt(tan(ar) ** 2 + r2)) * sgn(ar)
+        s = R0 * (C.SSZ1 + C.SSZ2 * (fy / fz0p) + (C.SSZ3 + C.SSZ4 * dfz) * g) * C.LS
+        bat = bt * at_eq
+        ca = cos(a)
+        tt = dt * cos(ct * atan(bat - et * (bat - atan(bat)))) * ca
+        mzr = dr * cos(atan(br * ar_eq)) * ca
+        mz = -tt * (fy - svyk) + mzr + s * fx
+        mx = R0 * Fz * (C.QSX1 * C.LVMX - C.QSX2 * g + C.QSX3 * fy / Fz0) * C.LMX
+        v = vx / LONGVL
+        my = -R0 * Fz * (C.QSY1 + C.QSY2 * fx / Fz0 + C.QSY3 * abs(v) + C.QSY4 * v ** 4) * C.LMY * sgn(vx + EPS)
+        return fx, fy, mz, mx, my
+
+    return f
 
 
 def load_tyre(path: str | Path, scaling: Mapping[str, float] | None = None, allow_mf6: bool = False,
