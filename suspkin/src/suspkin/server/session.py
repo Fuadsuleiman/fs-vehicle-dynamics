@@ -159,7 +159,7 @@ def parse_pose(where: Mapping[str, str], threshold: str = "", title: str = "") -
 def area_of(check_id: str) -> str:
     """Checker area (the Areas list of the checker panel) of a check id."""
     head = check_id.split(".")[0]
-    return {"damper": "Damper and motion ratio", "steering": "Steering", "assembly": "Assembly and travel",
+    return {"damper": "Damper and motion ratio", "motion_ratio": "Damper and motion ratio", "steering": "Steering", "assembly": "Assembly and travel",
             "roll_centre": "Roll centre", "geometry": "Camber and geometry", "clearance": "Clearance",
             "anti": "Anti-dive and anti-squat", "loads": "Loads and linkage angles", "input": "Input plausibility",
             "vehicle": "Vehicle roll"}.get(head, head.replace("_", " ").capitalize())
@@ -342,7 +342,17 @@ class Session:
                                "readouts": {k: finite(t[k][i]) for k in READOUTS if k in t.columns}}
         out["readouts"]["wheel_rate_N_per_mm"] = self._wheel_rate(axle, t["motion_ratio"][i]) \
             if "motion_ratio" in t.columns else None
-        out["message"] = self.limit_message(st.value, t.placards[i], b) if st is not Status.OK else ""
+        if st is not Status.OK:
+            var, at = "bump", b
+            if has_rack and rt != 0.0:
+                # the sweep reaches (bump, rack) along bump first, then rack: name the rack when the bump alone solves
+                t0 = self._sweep(axle, (b, b, 1.0), (0.0, 0.0, 1.0))
+                if all(x is Status.OK for x in t0.status):
+                    var, at = "rack", r
+            out["limit_axis"] = var
+            out["message"] = self.limit_message(st.value, t.placards[i], at, var, reached=False)
+        else:
+            out["message"] = ""
         if q is not None:
             out["points"] = self._points(axle, q)
             self.last_solve = {"residual_inf_mm": out["readouts"].get("residual_inf_mm"),
@@ -351,13 +361,17 @@ class Session:
         return out
 
     @staticmethod
-    def limit_message(status: str, placard: str, at: float, var: str = "bump", unit: str = "mm") -> str:
-        """User-facing sentence naming why a pose is not reachable (s12 status codes)."""
+    def limit_message(status: str, placard: str, at: float, var: str = "bump", unit: str = "mm",
+                      reached: bool = True) -> str:
+        """User-facing sentence naming the axis (bump, rack or roll) and why a pose is not reachable (s12 status
+        codes). ``reached`` False: the requested pose itself did not solve (no table range was known)."""
         why = {"TRAVEL_LIMIT": "the linkage reaches a fold (toggle) and cannot be assembled further",
                "NO_SOLUTION": "the corner cannot be assembled at this pose",
                "BRANCH_JUMP": "the solver would jump to another assembly branch",
                "NOT_CONVERGED": "the solver did not converge",
                "SINGULAR_JACOBIAN": "the linkage is singular here"}.get(status, "the solve failed")
+        if not reached:
+            return f"Cannot reach {var} {at:+.2f} {unit}: {status}, {why}."
         return f"Stopped at {var} {at:+.2f} {unit}: {status}, {why}."
 
     def table(self, kind: str, axle: str, at: float = 0.0, lo: float = -30.0, hi: float = 30.0, step: float = 0.25,
@@ -433,10 +447,9 @@ class Session:
         return {"kind": kind, "axle": axle, "at": at, "x": xs, "columns": cols, "status": status, "placards": plac,
                 "points": pts, "limits": limits, "compute_s": round(secs, 4), "rows": n, "generation": gen}
 
-    def _limits(self, xs: list[float], status: list[str], plac: list[str], kind: str) -> dict[str, Any]:
+    def _limits(self, xs: list[float], status: list[str], plac: list[str], kind: str, unit: str = "mm") -> dict[str, Any]:
         """Reachable range around 0 and why it ends at each side (status code or the end of the swept range)."""
         i0 = int(np.argmin(np.abs(np.asarray(xs))))
-        unit = "mm"
         out: dict[str, Any] = {}
         for side, rng in (("lo", range(i0, -1, -1)), ("hi", range(i0, len(xs)))):
             last = None
@@ -470,6 +483,8 @@ class Session:
         vp = solve_motion(vm, VehicleMotion(roll_deg=float(roll), rack_mm=float(rack)))
         out = self._vehicle_json(vp)
         out["generation"] = gen
+        out["message"] = "" if vp.ok else self.limit_message(
+            vp.status.value, "; ".join(vp.placards), float(roll), "roll", "deg", reached=False)
         return out
 
     def roll_table(self, rack: float = 0.0, lo: float = -3.0, hi: float = 3.0, step: float = 0.1,
@@ -499,9 +514,7 @@ class Session:
             res = {"kind": "roll", "rack": rack, "x": rolls, "poses": poses, "compute_s": round(time.perf_counter() - t0, 4),
                    "generation": gen}
             st = [p["status"] for p in poses]
-            res["limits"] = self._limits(rolls, st, ["; ".join(p["placards"]) for p in poses], "roll")
-            for side in ("lo", "hi"):
-                res["limits"][side]["message"] = res["limits"][side]["message"].replace(" mm", " deg")
+            res["limits"] = self._limits(rolls, st, ["; ".join(p["placards"]) for p in poses], "roll", "deg")
             with self._lock:
                 if gen == self.generation:
                     self._tables[key] = res
@@ -584,10 +597,16 @@ class Session:
                 bad = [i for i in self.models[axle].input_checks(perturbation=False) if i.status in REFUSE]
                 if bad:
                     raise SessionError("; ".join(f"{i.status.value}: {i.message}" for i in bad))
-            except Exception as exc:  # noqa: BLE001 - refuse the edit, keep the car as it was
+            except SessionError as exc:
                 self.edits[axle] = before
                 self._rebuild()
-                raise SessionError(f"the edit was refused: {exc}") from None
+                raise SessionError(f"The edit was refused: {exc}") from None
+            except Exception:  # noqa: BLE001 - refuse the edit, keep the car as it was
+                self.edits[axle] = before
+                self._rebuild()
+                raise SessionError(f"The edit was refused: moving {key} there leaves the {axle} corner without a valid "
+                                   "geometry (points coincide or are in line, so a link or a body has no length or no "
+                                   "plane). Move it somewhere else.") from None
         return self.describe()
 
     # ------------------------------------------------------------------ checker
@@ -613,6 +632,8 @@ class Session:
             fd["pose"] = parse_pose(f.where, f.threshold, f.title)
             fd["area"] = area_of(f.id)
             fd["measured_text"] = f.measured_text()
+        c = rep.counts()
+        d["passed"] = len(rep.evaluated) - c["critical"] - c["warning"]   # every finding is one evaluated check
         d["preset"] = preset
         d["preset_label"] = PRESETS[preset]
         d["areas_passed"] = sorted({area_of(e) for e in rep.evaluated} - {fd["area"] for fd in d["findings"]})

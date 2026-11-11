@@ -148,6 +148,8 @@ def test_rack_limit_names_the_status(server):
     assert "TRAVEL_LIMIT" in lo["message"] and "Stopped at rack" in lo["message"]
     code, ex = call(base, "/api/solve", {"corner": "FL", "bump": 0.0, "rack": -29.5})
     assert code == 200 and not ex["ok"] and ex["status"] == "TRAVEL_LIMIT" and "TRAVEL_LIMIT" in ex["message"]
+    assert ex["limit_axis"] == "rack" and ex["message"].startswith("Cannot reach rack -29.50 mm")
+    assert "points" not in ex                                   # no geometry for a pose that did not solve
     assert call(base, "/api/table", {"kind": "rack", "axle": "rear"})[0] == 400       # the rear has a toe link
 
 
@@ -180,6 +182,11 @@ def test_edit_resolves_and_undo_restores(server):
     assert code == 200 and not m2["edited"]
     assert call(base, "/api/edit", {"axle": "front", "key": "TRI", "xyz": [0, float("nan"), 0]})[0] == 400
     assert call(base, "/api/edit", {"axle": "front", "key": "NOPE", "xyz": [0, 0, 0]})[0] == 400
+    ubj = m0["axles"]["front"]["points"]["UBJ"]["xyz"]
+    code, out = call(base, "/api/edit", {"axle": "front", "key": "LBJ", "xyz": ubj})      # a degenerate upright
+    assert code == 400 and out["error"].startswith("The edit was refused") and "division" not in out["error"]
+    _, m3 = call(base, "/api/model")
+    assert not m3["edited"]
 
 
 def test_checker_matches_the_cli(server):
@@ -192,6 +199,8 @@ def test_checker_matches_the_cli(server):
     got = [(f["id"], f["severity"], f["where"]["corner"], f["where"]["pose"]) for f in rep["findings"]]
     exp = [(f.id, f.severity, f.where["corner"], f.where["pose"]) for f in cli.sorted()]
     assert got == exp and rep["counts"] == cli.counts()
+    c = cli.counts()
+    assert rep["passed"] == len(cli.evaluated) - c["critical"] - c["warning"] == 35      # 44 run, 4 errors, 5 warnings
     damper = next(f for f in rep["findings"] if f["id"] == "damper.stroke" and f["where"]["corner"] == "FL")
     assert damper["pose"]["bump"] == -25.0 and damper["area"] == "Damper and motion ratio"
     assert damper["why"] and damper["remedies"]
@@ -205,6 +214,7 @@ def test_parse_pose_and_area():
     assert parse_pose({"pose": "roll ±1°"})["roll"] == 1.0
     assert parse_pose({"pose": "design"}) == {"bump": 0.0, "rack": 0.0, "roll": 0.0}
     assert area_of("steering.bump_steer") == "Steering"
+    assert area_of("motion_ratio.range") == area_of("damper.stroke") == "Damper and motion ratio"
 
 
 def test_event_stream_reports_progress(server):
@@ -244,8 +254,66 @@ def test_serve_prints_port_and_token():
     try:
         line = json.loads(p.stdout.readline())
         assert line["event"] == "listening" and line["token"] == "t1" and line["port"] > 0
+        assert line["url"].endswith("/#token=t1")
         code, out = call(f"http://127.0.0.1:{line['port']}", "/api/health", token="t1")
         assert code == 200
     finally:
         p.terminate()
         p.wait(10)
+
+
+def raw(port, data: bytes) -> bytes:
+    """Send raw bytes, return the raw response (for malformed requests urllib will not make)."""
+    import socket
+    with socket.create_connection(("127.0.0.1", port), timeout=10) as so:
+        so.sendall(data)
+        so.shutdown(socket.SHUT_WR)
+        out = b""
+        while True:
+            chunk = so.recv(65536)
+            if not chunk:
+                return out
+            out += chunk
+
+
+def test_body_limits_and_content_length(server):
+    from suspkin.server.http import MAX_BODY
+    base, _ = server
+    port = int(base.rsplit(":", 1)[1])
+    host = f"Host: 127.0.0.1:{port}\r\nX-Suspkin-Token: {TOKEN}\r\n".encode()
+    r = raw(port, b"POST /api/solve HTTP/1.1\r\n" + host + f"Content-Length: {MAX_BODY + 1}\r\n\r\n".encode())
+    assert r.startswith(b"HTTP/1.1 413")
+    for bad in (b"-1", b"abc", b"1.5"):
+        r = raw(port, b"POST /api/solve HTTP/1.1\r\n" + host + b"Content-Length: " + bad + b"\r\n\r\n")
+        assert r.startswith(b"HTTP/1.1 400"), bad
+        assert b"Traceback" not in r
+
+
+def test_host_header_is_checked_and_the_page_has_no_token(tmp_path):
+    (tmp_path / "index.html").write_text("<!doctype html><html><head></head><body>app</body></html>")
+    httpd, _, port = start_in_thread("secret-token-123", ui_dir=tmp_path)
+    try:
+        for path in (b"/", b"/api/health"):
+            r = raw(port, b"GET " + path + b" HTTP/1.1\r\nHost: evil.example\r\nX-Suspkin-Token: secret-token-123\r\n\r\n")
+            assert r.startswith(b"HTTP/1.1 421") and b"secret-token-123" not in r
+        r = raw(port, b"POST /api/open HTTP/1.1\r\nHost: evil.example:%d\r\nX-Suspkin-Token: secret-token-123\r\n"
+                b"Content-Length: 2\r\n\r\n{}" % port)
+        assert r.startswith(b"HTTP/1.1 421")
+        for h in (f"127.0.0.1:{port}", f"localhost:{port}"):
+            r = raw(port, b"GET / HTTP/1.1\r\nHost: " + h.encode() + b"\r\n\r\n")
+            assert r.startswith(b"HTTP/1.1 200") and b"app" in r and b"secret-token-123" not in r
+    finally:
+        httpd.shutdown()
+
+
+def test_exit_with_stdin_stops_the_server_when_the_parent_goes():
+    env = dict(os.environ, PYTHONPATH=os.path.join(ROOT, "src") + os.pathsep + os.environ.get("PYTHONPATH", ""))
+    p = subprocess.Popen([sys.executable, "-m", "suspkin", "serve", "--port", "0", "--exit-with-stdin"],
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env, cwd=ROOT)
+    try:
+        assert json.loads(p.stdout.readline())["event"] == "listening"
+        p.stdin.close()                               # the shell went away
+        assert p.wait(10) == 0
+    finally:
+        if p.poll() is None:
+            p.kill()

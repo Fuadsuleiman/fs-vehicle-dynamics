@@ -6,8 +6,12 @@
   Tauri shell reads from the sidecar's stdout.
 * ``GET /api/events`` is a Server-Sent Events stream of progress (``{"type": "progress", "task", "fraction",
   "message"}``) and task completion.
-* ``--ui DIR`` also serves the built front end (``npm run build``) from ``/``, with the token injected into the page,
-  so the app runs in a normal browser.
+* ``--ui DIR`` also serves the built front end (``npm run build``) from ``/`` so the app runs in a normal browser.
+  The page never contains the token: the printed launch URL carries it in the fragment (``/#token=…``), which the
+  browser does not send to any server; the Tauri shell passes it to the window itself.
+* Every request must name this server in its ``Host`` header (``127.0.0.1:<port>``, ``localhost:<port>`` or
+  ``[::1]:<port>``), so a page on another name that resolves to 127.0.0.1 (DNS rebinding) gets nothing; request
+  bodies are limited to ``MAX_BODY`` bytes (413) and a missing, negative or non-numeric ``Content-Length`` is a 400.
 
 Routes (POST bodies and answers are JSON; errors are ``{"error": message}`` with status 400 / 401 / 404 / 500):
 
@@ -43,6 +47,9 @@ from suspkin import __version__
 from suspkin.server.session import Session, SessionError, examples
 
 #: origins of the desktop shell and the Vite dev server (the token still guards every call)
+#: largest accepted request body (bytes)
+MAX_BODY = 16 * 1024 * 1024
+
 ALLOWED_ORIGINS = {"tauri://localhost", "http://tauri.localhost", "https://tauri.localhost",
                    "http://localhost:5173", "http://127.0.0.1:5173"}
 
@@ -103,19 +110,19 @@ class App:
         if method != "POST":
             raise LookupError(path)
         if path == "/api/open":
-            return self._task("open", lambda p: s.open(body.get("path"), body.get("front"), body.get("rear"),
+            return self._task("Opening the car", lambda p: s.open(body.get("path"), body.get("front"), body.get("rear"),
                                                        body.get("example")))
         if path == "/api/solve":
             return s.solve(str(body.get("corner", "")), _num(body, "bump", 0.0), _num(body, "rack", 0.0))
         if path == "/api/table":
             kind, axle = str(body.get("kind", "bump")), str(body.get("axle", "front"))
             at = _num(body, "at", 0.0)
-            task = f"{kind} table {axle} at {at:g}"
+            task = f"Precomputing the {kind} sweep, {axle} axle" + (f" at {at:g} mm" if at else "")
             return self._task(task, lambda p: s.table(kind, axle, at, _num(body, "lo", -30.0),
                                                       _num(body, "hi", 30.0), _num(body, "step", 0.25), p))
         if path == "/api/roll_table":
             rack = _num(body, "rack", 0.0)
-            return self._task(f"roll table at rack {rack:g}", lambda p: s.roll_table(
+            return self._task("Precomputing the roll sweep" + (f" at rack {rack:g} mm" if rack else ""), lambda p: s.roll_table(
                 rack, _num(body, "lo", -3.0), _num(body, "hi", 3.0), _num(body, "step", 0.1), p))
         if path == "/api/vehicle":
             return s.vehicle_pose(_num(body, "roll", 0.0), _num(body, "rack", 0.0))
@@ -124,7 +131,7 @@ class App:
             return s.edit(str(body.get("axle", "")), str(body.get("key", "")), xyz)
         if path == "/api/check":
             preset = str(body.get("preset", "fs"))
-            return self._task(f"checks ({preset})", lambda p: s.check(preset))
+            return self._task(f"Running the setup checks ({preset})", lambda p: s.check(preset))
         raise LookupError(path)
 
     def _task(self, name: str, fn: Callable[[Callable[[float, str], None]], Any]) -> Any:
@@ -179,12 +186,22 @@ def make_handler(app: App) -> type[BaseHTTPRequestHandler]:
             return secrets.compare_digest(tok, app.token)
 
         def do_OPTIONS(self) -> None:  # noqa: N802 - CORS preflight
+            if not self._host_ok():
+                return self._send(421, {"error": "wrong Host header"})
             self.send_response(204)
             self._cors()
             self.send_header("Content-Length", "0")
             self.end_headers()
 
+        def _host_ok(self) -> bool:
+            """The Host header names this server (127.0.0.1, localhost or [::1] with its port)."""
+            port = self.server.server_address[1]
+            host = (self.headers.get("Host") or "").strip().lower()
+            return host in {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
+
         def do_GET(self) -> None:  # noqa: N802
+            if not self._host_ok():
+                return self._send(421, {"error": "wrong Host header: use 127.0.0.1 or localhost with this port"})
             u = urlparse(self.path)
             if not u.path.startswith("/api/"):
                 return self._static(u.path)
@@ -196,10 +213,21 @@ def make_handler(app: App) -> type[BaseHTTPRequestHandler]:
             self._dispatch("GET", u.path, {})
 
         def do_POST(self) -> None:  # noqa: N802
+            if not self._host_ok():
+                self.close_connection = True
+                return self._send(421, {"error": "wrong Host header: use 127.0.0.1 or localhost with this port"})
             u = urlparse(self.path)
             if not self._authorised(parse_qs(u.query)):
+                self.close_connection = True
                 return self._send(401, {"error": "missing or wrong token"})
-            n = int(self.headers.get("Content-Length") or 0)
+            raw = (self.headers.get("Content-Length") or "0").strip()
+            if not raw.isdigit():
+                self.close_connection = True
+                return self._send(400, {"error": "Content-Length must be a non-negative whole number"})
+            n = int(raw)
+            if n > MAX_BODY:
+                self.close_connection = True
+                return self._send(413, {"error": f"request body larger than {MAX_BODY} bytes"})
             try:
                 body = json.loads(self.rfile.read(n) or b"{}") if n else {}
                 if not isinstance(body, dict):
@@ -260,8 +288,6 @@ def make_handler(app: App) -> type[BaseHTTPRequestHandler]:
             data = f.read_bytes()
             ctype = mimetypes.guess_type(f.name)[0] or "application/octet-stream"
             if f.name == "index.html":
-                inject = f'<script>window.SUSPKIN_SERVER={{"base":"","token":"{app.token}"}}</script>'
-                data = data.replace(b"<head>", b"<head>" + inject.encode(), 1)
                 ctype = "text/html; charset=utf-8"
             self.send_response(200)
             self.send_header("Content-Type", ctype)
@@ -285,9 +311,27 @@ class Server(ThreadingHTTPServer):
         super().handle_error(request, client_address)
 
 
+def exit_on_stdin_eof() -> None:
+    """Stop the process when stdin reaches end of file: the desktop shell holds the pipe, so the engine ends with the
+    shell even when the shell is killed and cannot stop it (a PyInstaller one-file child included)."""
+    import os
+
+    def watch() -> None:
+        try:
+            while sys.stdin.buffer.read(4096):
+                pass
+        except (OSError, ValueError):
+            pass
+        os._exit(0)
+    threading.Thread(target=watch, daemon=True, name="stdin-eof").start()
+
+
 def serve(host: str = "127.0.0.1", port: int = 0, token: str | None = None, ui_dir: str | Path | None = None,
-          open_path: str | None = None, ready: Callable[[ThreadingHTTPServer, App], None] | None = None) -> int:
-    """Run the server until interrupted (or the parent closes stdin when ``--parent-stdin``)."""
+          open_path: str | None = None, ready: Callable[[ThreadingHTTPServer, App], None] | None = None,
+          exit_with_stdin: bool = False) -> int:
+    """Run the server until interrupted (or, with ``exit_with_stdin``, until the parent closes stdin)."""
+    if exit_with_stdin:
+        exit_on_stdin_eof()
     app = App(token or secrets.token_urlsafe(24), Path(ui_dir) if ui_dir else None)
     if open_path:
         app.session.open(path=open_path)
@@ -295,7 +339,7 @@ def serve(host: str = "127.0.0.1", port: int = 0, token: str | None = None, ui_d
     httpd.daemon_threads = True
     real_port = httpd.server_address[1]
     print(json.dumps({"event": "listening", "host": host, "port": real_port, "token": app.token,
-                      "url": f"http://{host}:{real_port}/"}), flush=True)
+                      "url": f"http://{host}:{real_port}/#token={app.token}"}), flush=True)
     if ready is not None:
         ready(httpd, app)
     try:
@@ -330,10 +374,12 @@ def add_arguments(ap: Any) -> None:
     ap.add_argument("--token", default=None, help="access token (default: random; printed on start)")
     ap.add_argument("--ui", default=None, help="also serve the built front end from this folder")
     ap.add_argument("--open", dest="open_path", default=None, help="open this project file on start")
+    ap.add_argument("--exit-with-stdin", action="store_true",
+                    help="exit when stdin closes (the desktop shell's sidecar mode)")
 
 
 def run(a: Any) -> int:
     if a.host not in ("127.0.0.1", "localhost", "::1"):
         print("refusing to bind a non-local interface", file=sys.stderr)
         return 1
-    return serve(a.host, a.port, a.token, a.ui, a.open_path)
+    return serve(a.host, a.port, a.token, a.ui, a.open_path, exit_with_stdin=a.exit_with_stdin)
