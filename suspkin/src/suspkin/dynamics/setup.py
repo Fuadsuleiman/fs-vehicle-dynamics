@@ -276,6 +276,8 @@ def validate(s: Setup) -> None:
                 raise SetupError(f"{s.source}: dampers.{ax}.{side} velocities must start at 0 and increase")
     if s.get("powertrain.layout") not in LAYOUTS:
         raise SetupError(f"{s.source}: powertrain.layout must be one of {LAYOUTS}")
+    if s.get("powertrain.torque_split") not in ("axle_load", "load"):
+        raise SetupError(f"{s.source}: powertrain.torque_split must be axle_load or load")
     if s.get("powertrain.diff") not in ("open", "locked"):
         raise SetupError(f"{s.source}: powertrain.diff must be open or locked")
     if s.get("brakes.location") not in ("outboard", "inboard"):

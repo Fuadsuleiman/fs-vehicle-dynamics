@@ -1,0 +1,114 @@
+"""Setup sweeps: run one parameter over a list of values (e.g. front ARB 0, 150, 300 N·m/deg, or spring 30 and 35
+N/mm) on a track, in parallel worker processes, and store every run so the app can compare them."""
+from __future__ import annotations
+
+import os
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from pathlib import Path
+from typing import Any, Callable, Sequence
+
+from suspkin.dynamics.setup import Setup, setup_from_dict
+
+
+def track_from_spec(spec: dict[str, Any]) -> Any:
+    """A track from a JSON-able spec: {"kind": "accel" | "skidpad" | "csv" | "points" | "bump" | "kerb" | "sine" |
+    "straight" | "circle", …parameters}."""
+    from suspkin.dynamics import tracks
+    k = spec.get("kind", "skidpad")
+    if k == "accel":
+        return tracks.acceleration()
+    if k == "skidpad":
+        return tracks.skidpad()
+    if k == "csv":
+        return tracks.from_csv(spec["path"], float(spec.get("width_m", 3.0)), laps=int(spec.get("laps", 1)))
+    if k == "points":
+        return tracks.from_points(spec["xy"], spec.get("width_m", 3.0), spec.get("z"), spec.get("name", "drawn track"),
+                                  laps=int(spec.get("laps", 1)))
+    if k == "bump":
+        return tracks.single_wheel_bump(float(spec.get("height_mm", 30)), float(spec.get("length_m", 0.5)),
+                                        speed=float(spec.get("speed", 15)), side=spec.get("side", "left"))
+    if k == "kerb":
+        return tracks.kerb_strike(float(spec.get("height_mm", 40)), speed=float(spec.get("speed", 12)),
+                                  side=spec.get("side", "left"))
+    if k == "sine":
+        return tracks.sine_road(float(spec.get("amplitude_mm", 10)), float(spec.get("wavelength_m", 5)),
+                                spec.get("phase", "in"), speed=float(spec.get("speed", 15)))
+    if k in ("straight", "step_steer", "ramp_steer"):
+        return tracks.straight(400.0, width_m=400.0, speed=float(spec.get("speed", 15)), name=k)
+    if k == "circle":
+        return tracks.circle(float(spec.get("radius_m", 20)), laps=int(spec.get("laps", 6)),
+                             speed=float(spec.get("speed", 8)))
+    raise ValueError(f"unknown track kind '{k}'")
+
+
+def driver_for(car: Any, spec: dict[str, Any]) -> Any:
+    """Open-loop drivers for the rigs (step / ramp steer at constant speed); None = the closed-loop path driver."""
+    from suspkin.dynamics.driver import OpenLoop
+    k = spec.get("kind")
+    v = float(spec.get("speed", 15.0))
+    if k == "step_steer":
+        r, t0 = float(spec.get("rack_mm", -4.0)), float(spec.get("t0_s", 0.5))
+        return OpenLoop(car, rack=lambda t: r if t >= t0 else 0.0, v_target=v)
+    if k == "ramp_steer":
+        r, T = float(spec.get("rack_mm", -10.0)), float(spec.get("ramp_s", 10.0))
+        return OpenLoop(car, rack=lambda t: r * min(t / T, 1.0), v_target=v)
+    if k in ("bump", "kerb", "sine", "straight"):
+        return OpenLoop(car, rack=lambda t: 0.0, v_target=v)
+    return None
+
+
+def run_one(raw: dict[str, Any], base_dir: str, track_spec: dict[str, Any], driver: dict[str, Any] | None = None,
+            t_max: float = 120.0, store: str | None = None, name: str = "", progress: Callable | None = None,
+            cancel: Callable | None = None) -> dict[str, Any]:
+    """Build the setup, run it on the track and (optionally) store it: {id, name, status, summary, timing}."""
+    from suspkin.dynamics.build import build_car
+    from suspkin.dynamics.driver import DriverOptions
+    from suspkin.dynamics.runs import save_run
+    from suspkin.dynamics.simulate import simulate
+    s = setup_from_dict(raw, base_dir, raw.get("name", "setup"))
+    car = build_car(s)
+    tr = track_from_spec(track_spec)
+    drv = driver_for(car, track_spec)
+    opts = DriverOptions(**(driver or {}))
+    t = float(track_spec.get("t_max", t_max)) if drv is not None else t_max
+    if drv is not None and track_spec.get("kind") in ("step_steer", "ramp_steer", "bump", "kerb", "sine", "straight"):
+        t = float(track_spec.get("duration_s", 4.0 if track_spec.get("kind") != "ramp_steer" else 12.0))
+    run = simulate(car, tr, drv, t_max=t, driver_options=opts, name=name or f"{s.name} · {tr.name}", progress=progress,
+                   cancel=cancel)
+    rid = save_run(run, store, s) if store else None
+    return {"id": rid, "name": run.name, "status": run.status, "summary": run.summary, "timing": run.timing,
+            "perf": run.perf, "events": [e.to_dict() for e in run.events]}
+
+
+def sweep(setup: Setup, key: str, values: Sequence[Any], track_spec: dict[str, Any], store: str | Path,
+          driver: dict[str, Any] | None = None, workers: int | None = None,
+          progress: Callable[[float, str], None] | None = None) -> list[dict[str, Any]]:
+    """Run ``setup`` with the dotted ``key`` set to each value, in parallel, storing every run; results in the order
+    of ``values``."""
+    import copy
+
+    from suspkin.dynamics.setup import set_value
+    jobs = []
+    for v in values:
+        raw = copy.deepcopy(setup.raw)
+        set_value(raw, key, v)
+        raw["name"] = f"{setup.name} {key}={v}"
+        jobs.append(raw)
+    n = workers or max(1, min(len(jobs), (os.cpu_count() or 2)))
+    out: list[dict[str, Any] | None] = [None] * len(jobs)
+    if n == 1:
+        for i, raw in enumerate(jobs):
+            out[i] = run_one(raw, str(setup.base_dir), track_spec, driver, store=str(store))
+            if progress:
+                progress((i + 1) / len(jobs), f"{i + 1} of {len(jobs)} runs")
+        return [o for o in out if o is not None]
+    with ProcessPoolExecutor(max_workers=n) as ex:
+        futs = {ex.submit(run_one, raw, str(setup.base_dir), track_spec, driver, 120.0, str(store)): i
+                for i, raw in enumerate(jobs)}
+        done = 0
+        for f in as_completed(futs):
+            out[futs[f]] = f.result()
+            done += 1
+            if progress:
+                progress(done / len(jobs), f"{done} of {len(jobs)} runs")
+    return [o for o in out if o is not None]

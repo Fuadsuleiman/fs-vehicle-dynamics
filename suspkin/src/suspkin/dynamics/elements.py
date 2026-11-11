@@ -124,6 +124,7 @@ class Powertrain:
     tc_enabled: bool = True
     slip_target: float = 0.10
     tc_gain: Arr = field(default_factory=lambda: np.ones(4))
+    split: str = "axle_load"           # axle_load: axles by load, equal left/right; load: every wheel by its load
 
     @property
     def driven(self) -> Arr:
@@ -158,13 +159,29 @@ class Powertrain:
             self.tc_gain[:] = np.minimum(self.tc_gain + dt / 0.05, 1.0)
             return np.zeros(4)
         d = self.driven
-        share = d * np.maximum(fz, 0.0)
+        fzc = np.maximum(fz, 0.0)
+        if self.split == "load":
+            share = d * fzc
+        else:
+            # front/rear in proportion to the axle loads, equal left and right (no drive yaw moment)
+            ax = np.array([fzc[0] + fzc[1], fzc[0] + fzc[1], fzc[2] + fzc[3], fzc[2] + fzc[3]]) * 0.5
+            share = d * ax
         tot = share.sum()
         share = share / tot if tot > 0 else d / d.sum()
         if self.layout in ("rear_diff", "front_diff"):
             share = d * 0.5
-        T = throttle * float(lim.sum()) * share
-        T = np.minimum(T, lim)
+        # load-proportional split, the excess of a saturated wheel passed on to the others (water-filling)
+        demand = throttle * float(lim.sum())
+        T = np.zeros(4)
+        free = d > 0
+        for _ in range(4):
+            rest = demand - float(T.sum())
+            if rest <= 1e-9 or not free.any():
+                break
+            w = share * free
+            w = w / w.sum() if w.sum() > 0 else free / free.sum()
+            T = np.minimum(T + rest * w, lim)
+            free = free & (T < lim - 1e-9)
         if self.tc_enabled:
             over = np.maximum(slip - self.slip_target, 0.0) / 0.04
             target = np.clip(1.0 - over, 0.0, 1.0)

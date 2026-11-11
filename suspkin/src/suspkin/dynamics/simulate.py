@@ -1,0 +1,466 @@
+"""Run the model on a track or rig: the time loop, timing (gates, laps, the skidpad rule), events (off track, cone
+or track-limit contact, spin, wheel lift, numerical failure, all reported, never hidden), and the logged channels.
+
+``simulate(car, track, driver)`` returns a ``Run``: channels sampled at ``log_hz`` (``CHANNELS`` gives every name's
+unit and description), the timing, the events, the run status, the summary KPIs and the wall-clock performance.
+"""
+from __future__ import annotations
+
+import copy
+import math
+import time
+from dataclasses import dataclass, field
+from typing import Any, Callable
+
+import numpy as np
+from numpy.typing import NDArray
+
+from suspkin.dynamics.driver import DriverOptions, OpenLoop, PathDriver, SteerMap
+from suspkin.dynamics.model import G, Inputs, Model, R_from_euler, Road, State, euler_from_R, initial_state, \
+    static_equilibrium
+
+Arr = NDArray[np.float64]
+CORNER_NAMES = ("FL", "FR", "RL", "RR")
+
+#: channel -> (unit, description). Per-corner channels are listed once with the corner as a suffix.
+CHANNELS: dict[str, tuple[str, str]] = {
+    "time": ("s", "time"), "x": ("m", "CG x (world)"), "y": ("m", "CG y (world)"), "z": ("m", "CG z (world)"),
+    "yaw": ("deg", "heading ψ"), "speed": ("km/h", "speed"), "vx": ("m/s", "forward velocity (body)"),
+    "vy": ("m/s", "lateral velocity (body)"), "ax": ("g", "longitudinal acceleration (body)"),
+    "ay": ("g", "lateral acceleration (body, left +)"), "yaw_rate": ("deg/s", "yaw rate r"),
+    "roll": ("deg", "roll φ (right side down +)"), "pitch": ("deg", "pitch θ (nose down +)"),
+    "heave": ("mm", "CG height change from static"), "beta": ("deg", "body slip angle at the CG"),
+    "rack": ("mm", "rack travel (+ toward +y)"), "steer": ("deg", "mean front road-wheel steer (left +)"),
+    "throttle": ("-", "throttle 0…1"), "brake": ("-", "brake pedal 0…1"), "distance": ("m", "distance along the track"),
+    "lateral_error": ("m", "front axle offset from the centreline (left +)"), "v_target": ("km/h", "driver target speed"),
+    "understeer_angle": ("deg", "δ − L r/V (Gillespie understeer angle)"),
+    "downforce": ("N", "total aero downforce"), "drag": ("N", "aero drag"),
+    "lap": ("-", "timed segment index"),
+    "Fz": ("N", "tyre load"), "Fx": ("N", "tyre longitudinal force"), "Fy": ("N", "tyre lateral force"),
+    "Mz": ("N m", "aligning moment"), "slip_angle": ("deg", "slip angle (ISO-W, relaxed)"),
+    "slip_ratio": ("-", "slip ratio (relaxed)"), "camber_ground": ("deg", "camber to ground, top outboard +"),
+    "damper_travel": ("mm", "damper compression from the design length"),
+    "damper_velocity": ("mm/s", "damper velocity (compression +)"), "spring_force": ("N", "spring force"),
+    "damper_force": ("N", "damper force"), "arb_force": ("N", "ARB force at the wheel (generalised, bump +)"),
+    "bumpstop_force": ("N", "bump-stop force"), "bumpstop_contact": ("-", "1 while on the bump stop"),
+    "wheel_travel": ("mm", "wheel-centre bump"), "wheel_speed": ("rad/s", "wheel spin"),
+    "drive_torque": ("N m", "drive torque at the wheel"), "brake_torque": ("N m", "brake torque at the wheel"),
+    "toe": ("deg", "toe (toe-in +, includes steer)"), "spin_angle": ("rad", "wheel spin angle"),
+}
+PER_CORNER = ("Fz", "Fx", "Fy", "Mz", "slip_angle", "slip_ratio", "camber_ground", "damper_travel", "damper_velocity",
+              "spring_force", "damper_force", "arb_force", "bumpstop_force", "bumpstop_contact", "wheel_travel",
+              "wheel_speed", "drive_torque", "brake_torque", "toe", "spin_angle")
+
+
+class Cancelled(Exception):
+    """The run was cancelled."""
+
+
+@dataclass
+class Event:
+    t: float
+    kind: str
+    message: str
+    severity: str = "warning"
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"t": round(self.t, 4), "kind": self.kind, "message": self.message, "severity": self.severity}
+
+
+@dataclass
+class Run:
+    """A finished run (see the module docstring). ``frames`` holds the replay: time, CG position, attitude
+    quaternion (w, x, y, z), the four bumps (mm), rack (mm), the four spin angles."""
+
+    name: str
+    status: str
+    channels: dict[str, Arr]
+    units: dict[str, str]
+    events: list[Event]
+    timing: dict[str, Any]
+    summary: dict[str, Any]
+    meta: dict[str, Any] = field(default_factory=dict)
+    frames: dict[str, Arr] = field(default_factory=dict)
+    perf: dict[str, float] = field(default_factory=dict)
+
+
+def _quat(R: Arr) -> Arr:
+    t = R[0, 0] + R[1, 1] + R[2, 2]
+    if t > 0:
+        s = math.sqrt(t + 1.0) * 2
+        return np.array([0.25 * s, (R[2, 1] - R[1, 2]) / s, (R[0, 2] - R[2, 0]) / s, (R[1, 0] - R[0, 1]) / s])
+    i = int(np.argmax([R[0, 0], R[1, 1], R[2, 2]]))
+    if i == 0:
+        s = math.sqrt(1.0 + R[0, 0] - R[1, 1] - R[2, 2]) * 2
+        return np.array([(R[2, 1] - R[1, 2]) / s, 0.25 * s, (R[0, 1] + R[1, 0]) / s, (R[0, 2] + R[2, 0]) / s])
+    if i == 1:
+        s = math.sqrt(1.0 + R[1, 1] - R[0, 0] - R[2, 2]) * 2
+        return np.array([(R[0, 2] - R[2, 0]) / s, (R[0, 1] + R[1, 0]) / s, 0.25 * s, (R[1, 2] + R[2, 1]) / s])
+    s = math.sqrt(1.0 + R[2, 2] - R[0, 0] - R[1, 1]) * 2
+    return np.array([(R[1, 0] - R[0, 1]) / s, (R[0, 2] + R[2, 0]) / s, (R[1, 2] + R[2, 1]) / s, 0.25 * s])
+
+
+def place_car(model: Model, track: Any, speed: float | None = None) -> State:
+    """The car at the track's start (front axle at the start arc length, on the centreline heading), in vertical
+    equilibrium at the start speed, wheels rolling freely."""
+    p = model.p
+    st0 = track.start
+    x, y, psi, _ = track.at(float(st0.get("s", 0.0)))
+    nx, ny = -math.sin(psi), math.cos(psi)
+    lat = float(st0.get("lateral", 0.0))
+    x, y = x + nx * lat, y + ny * lat
+    v = float(st0.get("speed", 0.0) if speed is None else speed)
+    st = initial_state(model, v, yaw=psi)
+    # put the front axle centre at (x, y)
+    off = st.R @ (np.array([p.x_axle[0], 0.0, 0.0]) - p.r_cg)
+    st.X[0], st.X[1] = x - off[0], y - off[1]
+    return static_equilibrium(model, st, solve_preload=False)
+
+
+def _road_for(track: Any) -> Road:
+    prof = track.road
+    if track.z is None:
+        return Road(prof)
+    zs, ss = np.asarray(track.z, float), track.s
+    dz = np.gradient(zs, ss)
+    state = {"i": None}
+
+    def f(x: Arr, y: Arr) -> tuple[Arr, Arr, Arr]:
+        # elevation at each wheel: the arc length of the car's centre plus the along-track offset of the wheel
+        cx, cy = float(np.mean(x)), float(np.mean(y))
+        s0, _, state["i"] = track.project(cx, cy, state["i"])
+        _, _, psi, _ = track.at(s0)
+        c, sn = math.cos(psi), math.sin(psi)
+        si = s0 + (x - cx) * c + (y - cy) * sn
+        z = np.interp(si, ss, zs)
+        g = np.interp(si, ss, dz)
+        gx, gy = g * c, g * sn
+        if prof is not None:
+            z2, gx2, gy2 = prof(x, y)
+            return z + z2, gx + gx2, gy + gy2
+        return z, gx, gy
+    return Road(f)
+
+
+class _Timer:
+    """Gate crossings of the front axle's arc length (linear interpolation in time)."""
+
+    def __init__(self, timing: dict[str, Any], length: float, closed: bool) -> None:
+        self.t = timing
+        self.kind = timing.get("kind", "none")
+        self.gates = list(timing.get("gates_m", []))
+        self.length, self.closed = length, closed
+        self.cross: list[float] = []
+        self.sector_cross: list[tuple[int, float]] = []
+        self.prev: tuple[float, float] | None = None
+        self.laps_done = 0
+        self.unwrapped = 0.0
+
+    def update(self, t: float, s: float) -> None:
+        if self.prev is None:
+            self.prev = (t, s)
+            self.unwrapped = s
+            return
+        t0, s0 = self.prev
+        ds = s - s0
+        if self.closed:
+            if ds < -0.5 * self.length:
+                ds += self.length
+            elif ds > 0.5 * self.length:
+                ds -= self.length
+        u0 = self.unwrapped
+        u1 = u0 + ds
+        self.unwrapped = u1
+        if self.kind == "laps":
+            L = self.length
+            k0, k1 = math.floor(u0 / L), math.floor(u1 / L)
+            if k1 > k0:
+                frac = (k1 * L - u0) / (u1 - u0) if u1 != u0 else 0.0
+                self.cross.append(t0 + frac * (t - t0))
+            for j, sm in enumerate(self.t.get("sectors_m", [])):
+                a, b = u0 - k0 * L, u1 - k0 * L
+                if a < sm <= b:
+                    frac = (sm - a) / (b - a) if b != a else 0.0
+                    self.sector_cross.append((j, t0 + frac * (t - t0)))
+        else:
+            while len(self.cross) < len(self.gates) and u0 < self.gates[len(self.cross)] <= u1:
+                g = self.gates[len(self.cross)]
+                frac = (g - u0) / (u1 - u0) if u1 != u0 else 0.0
+                self.cross.append(t0 + frac * (t - t0))
+        self.prev = (t, s)
+
+    def result(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"kind": self.kind, "crossings_s": [round(c, 4) for c in self.cross]}
+        c = self.cross
+        if self.kind == "gates" and len(c) >= 2:
+            out["time_s"] = c[-1] - c[0]
+            out["splits_s"] = [b - a for a, b in zip(c, c[1:])]
+        elif self.kind == "skidpad":
+            laps = [b - a for a, b in zip(c, c[1:])]
+            out["laps_s"] = laps
+            out["labels"] = self.t.get("labels", [])
+            if len(laps) >= 4:
+                out["right_s"], out["left_s"] = laps[1], laps[3]
+                out["time_s"] = 0.5 * (laps[1] + laps[3])
+        elif self.kind == "laps":
+            laps = [b - a for a, b in zip(c, c[1:])]
+            out["laps_s"] = laps
+            if laps:
+                out["time_s"] = min(laps)
+            secs: list[list[float]] = []
+            for i in range(len(c) - 1):
+                inside = [tt for j, tt in self.sector_cross if c[i] < tt < c[i + 1]]
+                pts = [c[i]] + inside + [c[i + 1]]
+                secs.append([b - a for a, b in zip(pts, pts[1:])])
+            out["sectors_s"] = secs
+        return out
+
+    def done(self) -> bool:
+        if self.kind == "laps":
+            return len(self.cross) >= int(self.t.get("laps", 1)) + 1
+        if self.kind in ("gates", "skidpad"):
+            return len(self.cross) >= len(self.gates)
+        return False
+
+
+def simulate(car: Any, track: Any, driver: Any = None, t_max: float = 120.0, dt: float = 1e-3, log_hz: float = 100.0,
+             progress: Callable[[float, str], None] | None = None, cancel: Callable[[], bool] | None = None,
+             stop_on: tuple[str, ...] = ("off_track", "spin", "numerical_failure"), name: str = "",
+             driver_options: DriverOptions | None = None, after_finish_s: float = 1.5) -> Run:
+    """Run ``car`` on ``track`` (see the module docstring). ``driver`` None: the closed-loop path driver at the QSS
+    speed profile (``driver_options.pct_of_limit`` of the GG-V envelope); else a callable ``driver(state, ev, dt) ->
+    Inputs`` (``PathDriver``, ``OpenLoop``)."""
+    from suspkin.dynamics.qss import ggv_for, speed_profile
+    p = copy.copy(car.params)
+    p.powertrain = copy.deepcopy(car.params.powertrain)
+    car_run = copy.copy(car)
+    car_run.params = p
+    model = Model(p, _road_for(track))
+    t_wall = time.perf_counter()
+    profile = None
+    if driver is None:
+        opts = driver_options or DriverOptions()
+        if opts.v_target is None:
+            if progress:
+                progress(0.0, "GG-V envelope (quasi-static full model)")
+            g = ggv_for(car, None)
+            v0 = float(track.start.get("speed", 0.0))
+            profile = speed_profile(track, g, opts.pct_of_limit, v_start=v0 if v0 > 0 else 0.0)
+        driver = PathDriver(car_run, track, profile, opts)
+    t_setup = time.perf_counter() - t_wall
+    st = place_car(model, track)
+    st.rack = 0.0
+    steer = SteerMap(car.maps, p.max_rack)
+    log_every = max(int(round(1.0 / (log_hz * dt))), 1)
+    timer = _Timer(track.timing, track.length, track.closed)
+    events: list[Event] = []
+    logged: dict[str, list[Any]] = {k: [] for k in CHANNELS if k not in PER_CORNER}
+    corner_log: dict[str, list[Arr]] = {k: [] for k in PER_CORNER}
+    frames: dict[str, list[Any]] = {"t": [], "X": [], "q": [], "s": [], "rack": [], "spin": []}
+    z_static = float(st.X[2])
+    status = "time_limit"
+    ev: dict[str, Any] | None = None
+    t_finish: float | None = None
+    flags = {"edge": False, "lift": [False] * 4, "stop": [False] * 4}
+    idx_proj: int | None = None
+    L = float(p.x_axle[0] - p.x_axle[1])
+    n_steps = int(math.ceil(t_max / dt))
+    t_loop = time.perf_counter()
+    for k in range(n_steps):
+        if cancel is not None and k % 200 == 0 and cancel():
+            status = "cancelled"
+            break
+        inp = driver(st, ev, dt)
+        try:
+            st_new, ev = model.step(st, inp, dt)
+        except np.linalg.LinAlgError:
+            events.append(Event(st.t, "numerical_failure", "singular mass matrix", "error"))
+            status = "numerical_failure"
+            break
+        if not (np.all(np.isfinite(st_new.u)) and np.all(np.isfinite(st_new.X))) or abs(st_new.V[0]) > 200:
+            events.append(Event(st.t, "numerical_failure", "the state became non-finite or unbounded: the step is too "
+                                                         "large for this setup, or an input is unphysical", "error"))
+            status = "numerical_failure"
+            break
+        st_prev, st = st, st_new
+        if k % log_every:
+            continue
+        # ---- once per log sample: track position, timing, events, channels
+        R = st.R
+        front = st.X + R @ (np.array([p.x_axle[0], 0.0, 0.0]) - p.r_cg)
+        s_f, lat, idx_proj = track.project(float(front[0]), float(front[1]), idx_proj)
+        timer.update(st.t, s_f)
+        phi, th, psi = euler_from_R(R)
+        V = float(st.V[0])
+        beta = math.degrees(math.atan2(float(st.V[1]), max(abs(V), 0.1)))
+        ud = ev["ud"]
+        acc = ud[0:3]                                   # V̇ + ω × V (see Model.accelerations)
+        # events
+        sp = float(np.hypot(st.V[0], st.V[1]))
+        _, _, psi_t, _ = track.at(s_f)
+        head_err = (psi - psi_t + math.pi) % (2 * math.pi) - math.pi
+        follows_path = track.kind != "rig"
+        if sp > 3.0 and (abs(beta) > 25.0 or (follows_path and abs(math.degrees(head_err)) > 70.0)):
+            events.append(Event(st.t, "spin", f"the car spun: body slip {beta:.0f}°, heading error "
+                                              f"{math.degrees(head_err):.0f}° at {s_f:.1f} m", "error"))
+            if "spin" in stop_on:
+                status = "spun"
+                break
+        hw_l = float(np.interp(s_f % track.length if track.closed else s_f, track.s, track.hw_left))
+        hw_r = float(np.interp(s_f % track.length if track.closed else s_f, track.s, track.hw_right))
+        Pw = ev["Pw"]
+        offs = []
+        for i in range(4):
+            _, li, _ = track.project(float(Pw[i, 0]), float(Pw[i, 1]), idx_proj, window=20)
+            offs.append(li)
+        out = [(o > hw_l) or (o < -hw_r) for o in offs]
+        if all(out) and follows_path:
+            events.append(Event(st.t, "off_track", f"all four wheels left the track at {s_f:.1f} m "
+                                                   f"(offset {lat:+.2f} m)", "error"))
+            if "off_track" in stop_on:
+                status = "off_track"
+                break
+        if any(out) and not flags["edge"] and follows_path:
+            events.append(Event(st.t, "track_limit", f"wheel {', '.join(n for n, o in zip(CORNER_NAMES, out) if o)} "
+                                                     f"over the track edge (cone) at {s_f:.1f} m"))
+        flags["edge"] = any(out)
+        for i in range(4):
+            lift = ev["Fz"][i] <= 0.0
+            if lift and not flags["lift"][i]:
+                events.append(Event(st.t, "wheel_lift", f"{CORNER_NAMES[i]} wheel lifted", "info"))
+            flags["lift"][i] = lift
+            stop = ev["F_bs"][i] > 0.0
+            if stop and not flags["stop"][i]:
+                events.append(Event(st.t, "bump_stop", f"{CORNER_NAMES[i]} on the bump stop", "info"))
+            flags["stop"][i] = stop
+        steer_deg = math.degrees(steer.delta_for(st.rack))
+        r = float(st.w[2])
+        thr, brk = getattr(driver, "last_pedals", (0.0, 0.0))
+        dl = getattr(driver, "last", {})
+        logged["time"].append(st.t)
+        logged["x"].append(float(st.X[0]))
+        logged["y"].append(float(st.X[1]))
+        logged["z"].append(float(st.X[2]))
+        logged["yaw"].append(math.degrees(psi))
+        logged["speed"].append(sp * 3.6)
+        logged["vx"].append(V)
+        logged["vy"].append(float(st.V[1]))
+        logged["ax"].append(float(acc[0]) / G)
+        logged["ay"].append(float(acc[1]) / G)
+        logged["yaw_rate"].append(math.degrees(r))
+        logged["roll"].append(math.degrees(phi))
+        logged["pitch"].append(math.degrees(th))
+        logged["heave"].append((float(st.X[2]) - z_static) * 1e3)
+        logged["beta"].append(beta)
+        logged["rack"].append(st.rack)
+        logged["steer"].append(steer_deg)
+        logged["throttle"].append(thr)
+        logged["brake"].append(brk)
+        logged["distance"].append(timer.unwrapped)
+        logged["lateral_error"].append(lat)
+        logged["v_target"].append(dl.get("v_target", 0.0) * 3.6)
+        logged["understeer_angle"].append(steer_deg - math.degrees(L * r / V) if abs(V) > 1.0 else 0.0)
+        Df, Dr, Dd = ev["aero"]
+        logged["downforce"].append(Df + Dr)
+        logged["drag"].append(Dd)
+        logged["lap"].append(float(len(timer.cross)))
+        side = np.array([1.0, -1.0, 1.0, -1.0])
+        e = ev["e"]
+        cl = corner_log
+        cl["Fz"].append(ev["Fz"].copy())
+        cl["Fx"].append(np.asarray(ev["Fx"], float).copy())
+        cl["Fy"].append(np.asarray(ev["Fy"], float).copy())
+        cl["Mz"].append(np.asarray(ev["Mz"], float).copy())
+        cl["slip_angle"].append(np.degrees(ev["alpha"]))
+        cl["slip_ratio"].append(ev["kappa"].copy())
+        cl["camber_ground"].append(np.degrees(-side * ev["gamma"]))
+        cl["damper_travel"].append(ev["comp"] * 1e3)
+        cl["damper_velocity"].append(-ev["Ls"] * st.sd * 1e3)
+        cl["spring_force"].append(ev["F_sp"].copy())
+        cl["damper_force"].append(ev["F_dm"].copy())
+        cl["arb_force"].append(ev["Q_arb"].copy())
+        cl["bumpstop_force"].append(ev["F_bs"].copy())
+        cl["bumpstop_contact"].append((ev["F_bs"] > 0).astype(float))
+        cl["wheel_travel"].append(st.s * 1e3)
+        cl["wheel_speed"].append(st.Om.copy())
+        cl["drive_torque"].append(np.asarray(inp.drive, float).copy())
+        cl["brake_torque"].append(np.asarray(inp.brake, float).copy())
+        cl["toe"].append(np.degrees(e["toe"]))
+        cl["spin_angle"].append(st.spin_angle.copy())
+        frames["t"].append(st.t)
+        frames["X"].append(st.X.copy())
+        frames["q"].append(_quat(R))
+        frames["s"].append(st.s * 1e3)
+        frames["rack"].append(st.rack)
+        frames["spin"].append(st.spin_angle.copy())
+        if progress is not None and len(logged["time"]) % 50 == 0:
+            frac = min(st.t / t_max, 0.99)
+            if timer.gates and track.timing.get("kind") in ("gates", "skidpad"):
+                frac = max(frac, min(timer.unwrapped / max(timer.gates[-1], 1.0), 0.99))
+            progress(frac, f"t = {st.t:.1f} s, {sp * 3.6:.0f} km/h, {s_f:.0f} m")
+        if timer.done():
+            if t_finish is None:
+                t_finish = st.t
+            if st.t - t_finish >= after_finish_s or track.kind == "accel" and st.t - t_finish >= 0.2:
+                status = "completed"
+                break
+        if not track.closed and s_f > track.length - 1.0:
+            status = "completed" if timer.done() or track.timing.get("kind") == "none" else "end_of_track"
+            break
+    else:
+        status = "completed" if (timer.done() or track.timing.get("kind") == "none") else "time_limit"
+    wall = time.perf_counter() - t_loop
+    ch = {k: np.asarray(v, float) for k, v in logged.items()}
+    for k, v in corner_log.items():
+        a = np.asarray(v, float).reshape(-1, 4)
+        for i, nme in enumerate(CORNER_NAMES):
+            ch[f"{k}_{nme}"] = a[:, i]
+    units = {k: CHANNELS[k][0] for k in logged}
+    for k in corner_log:
+        for nme in CORNER_NAMES:
+            units[f"{k}_{nme}"] = CHANNELS[k][0]
+    fr = {k: np.asarray(v, float) for k, v in frames.items()}
+    timing = timer.result()
+    sim_t = float(st.t)
+    perf = {"wall_s": wall, "setup_s": t_setup, "sim_s": sim_t, "realtime_factor": sim_t / wall if wall > 0 else 0.0,
+            "steps": int(round(sim_t / dt)), "dt_s": dt, "us_per_step": wall / max(sim_t / dt, 1) * 1e6}
+    run = Run(name or f"{car.setup.name} on {track.name}", status, ch, units, events, timing, {}, frames=fr,
+              perf=perf, meta={"setup": car.setup.name, "track": track.name, "track_kind": track.kind,
+                               "dt_s": dt, "log_hz": log_hz, "assumed": car.info.get("assumed", []),
+                               "tyre": car.info.get("tyre", {}), "pct_of_limit": getattr(getattr(driver, "o", None),
+                                                                                         "pct_of_limit", None)})
+    run.summary = summarise(run, car)
+    return run
+
+
+def summarise(run: Run, car: Any) -> dict[str, Any]:
+    """Run KPIs: time, max speed, peak and mean |a_y|, peak a_x, max roll and pitch, min tyre load, the roll gradient
+    and understeer gradient fitted in the linear range when the run has lateral acceleration."""
+    c = run.channels
+    out: dict[str, Any] = {"status": run.status, "time_s": run.timing.get("time_s")}
+    if len(c.get("time", [])) == 0:
+        return out
+    ay, roll = c["ay"], c["roll"]
+    out.update({"v_max_kmh": float(c["speed"].max()), "ay_peak_g": float(np.abs(ay).max()),
+                "ax_peak_g": float(c["ax"].max()), "ax_min_g": float(c["ax"].min()),
+                "roll_max_deg": float(np.abs(roll).max()), "pitch_max_deg": float(np.abs(c["pitch"]).max()),
+                "Fz_min_N": float(min(c[f"Fz_{n}"].min() for n in CORNER_NAMES)),
+                "bump_stop_time_s": float(sum((c[f"bumpstop_contact_{n}"] > 0).sum() for n in CORNER_NAMES)
+                                          / run.meta.get("log_hz", 100.0) / 4.0)})
+    m = (np.abs(ay) > 0.1) & (np.abs(ay) < 0.6) & (c["vx"] > 3.0)
+    if m.sum() > 20:
+        A = np.vstack((ay[m], np.ones(m.sum()))).T
+        out["roll_gradient_deg_per_g"] = float(np.linalg.lstsq(A, roll[m], rcond=None)[0][0])
+        out["understeer_gradient_deg_per_g"] = float(np.linalg.lstsq(A, c["understeer_angle"][m], rcond=None)[0][0])
+        fz = {n: c[f"Fz_{n}"][m] for n in CORNER_NAMES}
+        dfz_f = (fz["FL"] - fz["FR"]) / 2
+        dfz_r = (fz["RL"] - fz["RR"]) / 2
+        tot = dfz_f + dfz_r
+        ok = np.abs(tot) > 20
+        if ok.sum() > 10:
+            out["lltd_front"] = float(np.sum(dfz_f[ok] * tot[ok]) / np.sum(tot[ok] ** 2))
+    if run.timing.get("laps_s"):
+        out["laps_s"] = run.timing["laps_s"]
+    out["events"] = len(run.events)
+    out["realtime_factor"] = run.perf.get("realtime_factor")
+    return out

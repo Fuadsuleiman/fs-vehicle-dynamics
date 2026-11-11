@@ -6,7 +6,9 @@ Bodies and generalised speeds u (14):
   z up, s01); attitude R (body → world) and CG position X in the world (z up, flat ground or a road profile);
 * four unsprung masses, one DOF each: the wheel-centre bump s_i (m, + up relative to the body) along the corner's
   kinematic path W_i(s, rack) from the engine's maps (``dynamics.maps``); each is a point mass at the wheel centre;
-* four wheel spins Ω_i (rad/s, about the left-pointing spin axis a_i, relative to the body) with spin inertia J_w;
+* four wheel spins Ω_i (rad/s, about the left-pointing spin axis a_i, relative to the body): the wheel (spin inertia
+  J_w) and, for hub motors, the motor rotor (J_r, coaxial, spinning at G Ω through the reduction G), so the spin
+  equation sees J_w + G² J_r while the gyroscopic angular momentum is (J_w + J_r)(a·ω) + (J_w + G J_r) Ω;
 * steering is kinematic: the rack travel (mm) is an input (driver or rig), the corner maps carry its effect.
 
 The absolute velocity of unsprung mass i is v_i = V + ω × ρ_i + W_s,i ṡ_i (ρ_i = W_i − r_cg); its acceleration adds
@@ -144,6 +146,8 @@ class Params:
     I_s: Arr
     r_cg: Arr
     J_w: Arr
+    J_r: Arr                       # motor rotor inertia on the upright (hub motors), at the rotor
+    G_r: Arr                       # rotor speed / wheel speed
     k_spring: Arr
     F_preload: Arr
     L0: Arr
@@ -228,7 +232,11 @@ class Model:
         self._M = np.zeros((14, 14))
 
     # ------------------------------------------------------------------ kinematics and forces
-    def evaluate(self, st: State, inp: Inputs, dt: float = 1e-3, horizontal: bool | None = None) -> dict[str, Any]:
+    def evaluate(self, st: State, inp: Inputs, dt: float = 1e-3, horizontal: bool | None = None,
+                 force_override: tuple[Arr, Arr] | None = None, inertial: Arr | None = None) -> dict[str, Any]:
+        """Mass matrix, generalised forces and every intermediate at a state. ``horizontal`` False drops the tyre's
+        horizontal forces (static solves); ``force_override`` = (Fx, Fy) prescribes them (the quasi-static GG-V);
+        ``inertial`` = a body-frame acceleration (m/s²) of the whole car applied as d'Alembert loads."""
         p = self.p
         hz = p.tyre_horizontal if horizontal is None else horizontal
         R = st.R
@@ -271,14 +279,17 @@ class Model:
         kappa_e = kappa - wlow * p.tau_low[0] * Vsx / sk
         alpha_e = alpha + wlow * p.tau_low[1] * Vcy / sa
         m = p.tyre_mirror
-        if hz:
+        if force_override is not None:
+            Fx, Fy = (np.asarray(v, float) for v in force_override)
+            Mz = Mx = My = np.zeros(4)
+        elif hz:
             Fx, Fy, Mz, Mx, My = p.tyre.forces4(Fz, kappa_e, m * alpha_e, m * gamma, Vcx)
             Fy, Mz, Mx = m * Fy, m * Mz, m * Mx
             if p.c_rr is not None:
                 My = -p.c_rr * Fz * dist * np.tanh(om_rel / 0.5)
         else:
             Fx = Fy = Mz = Mx = My = np.zeros(4)
-        if p.c_rr is None and hz:
+        if p.c_rr is None and hz and force_override is None:
             My = My * np.tanh(np.abs(om_rel) / 0.5)
         F_w = Fx[:, None] * x_w + Fy[:, None] * y_w + Fz[:, None] * n
         Mt_w = Mz[:, None] * n + Mx[:, None] * x_w + My[:, None] * a_w
@@ -302,8 +313,8 @@ class Model:
         # wheel torques
         T_drive = inp.drive
         T_brake = -inp.brake * np.tanh(om_rel / 0.3)
-        omega_abs = a_b @ st.w + st.Om
-        T_cpl = p.powertrain.coupling(om_rel, p.J_w, dt)
+        Jsum, Jg, Jg2 = p.J_w + p.J_r, p.J_w + p.J_r * p.G_r, p.J_w + p.J_r * p.G_r ** 2
+        T_cpl = p.powertrain.coupling(om_rel, Jg2, dt)
         T_wheel = T_drive + T_brake + T_cpl
         T_out = (T_drive if p.powertrain.layout in ("hub4", "rear_hub2") else 0.0) + \
             (T_brake if p.brakes.outboard else 0.0)
@@ -330,6 +341,11 @@ class Model:
         Q[6:10] = (_dot(P_mat_s, F_b) + _dot(Om_perp, Mt_b) + m_u * (Ws @ g_b) + F_susp * Ls + Q_arb
                    - T_out * Om_par)
         Q[10:14] = -dist * Fx + _dot(a_b, Mt_b) + T_wheel
+        if inertial is not None:
+            ain = np.asarray(inertial, float)
+            Q[0:3] -= p.M_total * ain
+            Q[3:6] -= _c3(mr_g, ain)
+            Q[6:10] -= m_u * (Ws @ ain)
         # ---------------- mass matrix and velocity terms
         w = st.w
         M = self._M
@@ -340,27 +356,28 @@ class Model:
         M[0:3, 3:6] = -_skew(mr)
         rr = _dot(rhoW, rhoW)
         Irot = p.I_s + np.eye(3) * float((m_u * rr).sum()) - np.einsum("i,ij,ik->jk", m_u, rhoW, rhoW) + \
-            np.einsum("i,ij,ik->jk", p.J_w, a_b, a_b)
+            np.einsum("i,ij,ik->jk", Jsum, a_b, a_b)
         M[3:6, 3:6] = Irot
         M[0:3, 6:10] = (m_u[:, None] * Ws).T
         M[3:6, 6:10] = (m_u[:, None] * _cross(rhoW, Ws)).T
         M[_D6, _D6] = m_u * _dot(Ws, Ws)
-        M[3:6, 10:14] = (p.J_w[:, None] * a_b).T
-        M[_D10, _D10] = p.J_w
+        M[3:6, 10:14] = (Jg[:, None] * a_b).T
+        M[_D10, _D10] = Jg2
         M[_IL] = M[_IU]
-        wxV = _c3(w, st.V)
-        b = wxV[None, :] + _cross(w, _cross(w, rhoW)) + 2.0 * _cross(w, Ws) * st.sd[:, None] \
-            + Wss * (st.sd ** 2)[:, None]
+        # velocity terms without the transport term ω × V of the body-frame velocity: M⁻¹ of its generalised force
+        # is exactly (ω × V, 0, …), so ``step`` applies it as a rotation of V (energy-exact), not as a force
+        b = _cross(w, _cross(w, rhoW)) + 2.0 * _cross(w, Ws) * st.sd[:, None] + Wss * (st.sd ** 2)[:, None]
         mb = m_u[:, None] * b
         C = np.zeros(14)
-        C[0:3] = p.M_s * wxV + mb.sum(0)
-        Hw = (p.J_w * omega_abs)[:, None] * a_b
+        C[0:3] = mb.sum(0)
+        h_tot = Jsum * (a_b @ w) + Jg * st.Om
+        Hw = h_tot[:, None] * a_b
         a_s = e["a_s"]
         C[3:6] = (_c3(w, p.I_s @ w) + _cross(rhoW, mb).sum(0)
-                  + ((p.J_w * (a_s @ w) * st.sd)[:, None] * a_b).sum(0)
-                  + ((p.J_w * omega_abs * st.sd)[:, None] * a_s).sum(0) + _c3(w, Hw.sum(0)))
-        C[6:10] = _dot(Ws, mb) + p.J_w * omega_abs * _dot(Om_perp, _cross(w, a_b))
-        C[10:14] = p.J_w * (a_s @ w) * st.sd
+                  + ((Jsum * (a_s @ w) * st.sd)[:, None] * a_b).sum(0)
+                  + ((h_tot * st.sd)[:, None] * a_s).sum(0) + _c3(w, Hw.sum(0)))
+        C[6:10] = _dot(Ws, mb) + h_tot * _dot(Om_perp, _cross(w, a_b))
+        C[10:14] = Jg * (a_s @ w) * st.sd
         return {"M": M, "Q": Q, "C": C, "e": e, "Fz": Fz, "Fx": Fx, "Fy": Fy, "Mz": Mz, "Mx": Mx, "My": My,
                 "kappa": kappa_e, "alpha": alpha_e, "gamma": gamma, "Vcx": Vcx, "Vcy": Vcy, "Vsx": Vsx, "sk": sk,
                 "sa": sa, "Re": Re, "dist": dist, "pen": pen, "Pw": Pw, "Ww": Ww, "rhoP": rhoP, "P_lock_s": P_lock_s,
@@ -370,6 +387,8 @@ class Model:
 
     # ------------------------------------------------------------------ stepping
     def accelerations(self, st: State, inp: Inputs, dt: float = 1e-3) -> tuple[Arr, dict[str, Any]]:
+        """(u̇′, evaluation): u̇′ is u̇ with the transport term, so u̇′[0:3] is the CG's acceleration in body axes
+        (V̇ + ω × V) and the rest are the true rates."""
         ev = self.evaluate(st, inp, dt)
         ud = np.linalg.solve(ev["M"], ev["Q"] - ev["C"])
         return ud, ev
@@ -379,8 +398,9 @@ class Model:
         p = self.p
         ud, ev = self.accelerations(st, inp, dt)
         n = st.copy()
-        n.V = st.V + dt * ud[0:3]
         n.w = st.w + dt * ud[3:6]
+        # body-frame velocity: the applied acceleration, then the frame's rotation over the step (V̇ = a − ω × V)
+        n.V = rot_exp(-n.w * dt) @ (st.V + dt * ud[0:3])
         n.sd = st.sd + dt * ud[6:10]
         n.Om = st.Om + dt * ud[10:14]
         n.X = st.X + dt * (st.R @ n.V)
@@ -421,7 +441,9 @@ class Model:
         Vg = p.gravity * (p.M_s * float(st.X[2]) + float((p.m_u * Ww[:, 2]).sum()))
         comp = ev["comp"]
         Fpre, k = p.F_preload, p.k_spring
-        Vs = float(np.sum(Fpre * comp + 0.5 * k * comp ** 2))
+        c_unseat = -Fpre / k                          # the coil spring leaves its seat below this compression
+        cc = np.maximum(comp, c_unseat)
+        Vs = float(np.sum(Fpre * cc + 0.5 * k * cc ** 2))
         Vst = float(np.sum(p.stops.energy(comp)))
         Varb = float(0.5 * np.sum(p.K_arb * ev["tw"] ** 2))
         pen = np.maximum(ev["pen"], 0.0)
@@ -450,7 +472,9 @@ def initial_state(model: Model, speed: float = 0.0, rack: float = 0.0, yaw: floa
                  np.full(4, speed / Re), np.zeros(4), np.zeros(4), rack)
 
 
-def static_equilibrium(model: Model, st: State, solve_preload: bool | None = None, tol: float = 1e-9) -> State:
+def static_equilibrium(model: Model, st: State, solve_preload: bool | None = None, tol: float = 1e-9,
+                       force_override: tuple[Arr, Arr] | None = None, inertial: Arr | None = None,
+                       x_start: Arr | None = None, return_x: bool = False) -> Any:
     """Vertical static equilibrium at the state's speed (aero included, no horizontal tyre forces): body height, roll,
     pitch and the four bumps (or, in ride-height mode, the four spring preloads with the bumps held at the design
     s = 0). Updates ``model.p.F_preload`` in ride-height mode."""
@@ -483,17 +507,21 @@ def static_equilibrium(model: Model, st: State, solve_preload: bool | None = Non
     def resid(x: Arr) -> Arr:
         s, F = unpack(x)
         p.F_preload = F
-        ev = model.evaluate(s, Inputs(rack=s.rack), horizontal=False)
-        ud = np.linalg.solve(ev["M"], ev["Q"] - ev["C"])
-        return np.concatenate(([ud[2]], ud[3:5], ud[6:10]))
+        ev = model.evaluate(s, Inputs(rack=s.rack), horizontal=False, force_override=force_override,
+                            inertial=inertial)
+        r = ev["Q"] - ev["C"]
+        return np.concatenate(([r[2] / scale], r[3:5] / scale, r[6:10] / scale))
 
+    scale = p.M_total * G
     x0 = np.concatenate(([base.X[2], phi0, th0], [Fp0[i] * 1e-3 if rh[i] else base.s[i] for i in range(4)]))
     if np.any(rh) and np.all(Fp0[rh] == 0):
         x0[3:][rh] = p.M_total * p.gravity / 4e3
+    if x_start is not None:
+        x0 = np.asarray(x_start, float).copy()
     sol = root(resid, x0, method="hybr", tol=tol)
     s, F = unpack(sol.x)
     p.F_preload = F
-    if not sol.success or np.max(np.abs(resid(sol.x))) > 1e-4:
+    if not sol.success or np.max(np.abs(resid(sol.x))) > 1e-6:
         raise RuntimeError(f"static equilibrium not found: {sol.message}")
     # wheel spin to roll freely, tyre states relaxed
     ev = model.evaluate(s, Inputs(rack=s.rack), horizontal=False)
@@ -501,4 +529,6 @@ def static_equilibrium(model: Model, st: State, solve_preload: bool | None = Non
     s.Om = ev["Vcx"] / np.maximum(Re, 1e-3)
     s.ux = np.zeros(4)
     s.vy = np.zeros(4)
+    if return_x:
+        return s, sol.x, ev
     return s

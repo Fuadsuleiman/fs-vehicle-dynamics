@@ -11,7 +11,7 @@ tyre:
   LMUY: 1.0
 mass:
   inertia: {}                                       # empty: scaled estimate from the wheelbase and track (assumed)
-  wheel_inertia_kgm2: [0.30, 0.30]                  # assumed: wheel + reflected hub-motor rotor
+  wheel_inertia_kgm2: [0.15, 0.15]                  # assumed: tyre, rim and hub (motor rotor below)
 dampers:                                            # assumed: digressive, at the damper (m/s, N)
   front:
     bump: [[0.0, 0.0], [0.05, 150.0], [0.30, 350.0], [1.0, 900.0]]
@@ -25,7 +25,8 @@ arb:
 aero: {ClA_m2: 3.0, CdA_m2: 1.2, front_split: 0.45}  # assumed typical FS aero package
 powertrain:                                         # assumed: four hub motors (AMK-class), 13:1 reduction
   layout: hub4
-  motor: {peak_torque_Nm: 21.0, reduction: 13.0, max_power_kW: 35.0, max_speed_rpm: 20000.0, efficiency: 0.92}
+  motor: {peak_torque_Nm: 21.0, reduction: 13.0, max_power_kW: 35.0, max_speed_rpm: 20000.0, efficiency: 0.92,
+          rotor_inertia_kgm2: 0.00027}
   total_power_limit_kW: 80.0
   traction_control: {enabled: true, slip_target: 0.10}
 brakes: {max_total_torque_Nm: 2400.0, bias_front: 0.65, location: outboard}   # assumed

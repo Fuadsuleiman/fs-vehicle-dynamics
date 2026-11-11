@@ -13,7 +13,7 @@ mass:
   gyration_roll_of_track: 0.25
   gyration_pitch_of_wheelbase: 0.37
   gyration_yaw_of_wheelbase: 0.40
-  wheel_inertia_kgm2: [0.30, 0.30]   # spin inertia per wheel incl. the reflected motor rotor (J_rotor × ratio²)
+  wheel_inertia_kgm2: [0.15, 0.15]   # spin inertia per wheel: tyre, rim, hub (the motor rotor is separate)
 springs:
   front: {rate_N_per_mm: 45.0, preload_N: null}   # preload null = ride-height mode (design pose is static)
   rear: {rate_N_per_mm: 45.0, preload_N: null}
@@ -44,9 +44,11 @@ aero:
   ride_height_map: null          # optional: {front_mm: [...], ClA_scale_front: [...], rear_mm: [...], ClA_scale_rear: [...]}
 powertrain:
   layout: hub4                   # hub4 | rear_diff | front_diff | rear_hub2
-  motor: {peak_torque_Nm: 21.0, reduction: 13.0, max_power_kW: 35.0, max_speed_rpm: 20000.0, efficiency: 0.92}
+  motor: {peak_torque_Nm: 21.0, reduction: 13.0, max_power_kW: 35.0, max_speed_rpm: 20000.0, efficiency: 0.92,
+          rotor_inertia_kgm2: 0.00027}   # rotor inertia at the motor (reflected to the wheel × reduction²)
   total_power_limit_kW: 80.0     # the FS rules limit
   diff: open                     # open | locked (diff layouts only)
+  torque_split: axle_load        # hub motors: axle_load (axles by load, equal left/right) | load (each wheel by load)
   traction_control: {enabled: true, slip_target: 0.10}
 brakes:
   max_total_torque_Nm: 2400.0    # at the wheels, all four

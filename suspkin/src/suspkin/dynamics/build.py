@@ -87,6 +87,7 @@ def build_car(s: Setup, progress: Callable[[float, str], None] | None = None, us
             m.D[:, :, i0] = ra
             m.D[:, :, i0 + 1] = 0.0
     maps = CarMaps(fmap, rmap)
+    custom_tyre = tyre is not None
     if tyre is None:
         tpath = s.resolve_path(s.get("tyre.file"))
         assert tpath is not None
@@ -117,6 +118,17 @@ def build_car(s: Setup, progress: Callable[[float, str], None] | None = None, us
     I_s = np.diag([inert["Ixx"], inert["Iyy"], inert["Izz"]])
     jf, jr = (float(x) for x in s.get("mass.wheel_inertia_kgm2"))
     J_w = np.array([jf, jf, jr, jr])
+    jrot = float(s.get("powertrain.motor.rotor_inertia_kgm2") or 0.0)
+    layout = str(s.get("powertrain.layout"))
+    G_ratio = float(s.get("powertrain.motor.reduction"))
+    hub = {"hub4": [1, 1, 1, 1], "rear_hub2": [0, 0, 1, 1]}.get(layout, [0, 0, 0, 0])
+    J_r = jrot * np.array(hub, float)
+    if layout in ("rear_diff", "front_diff"):
+        # one motor on the body through the diff: its reflected inertia adds to the driven wheels' spin (no rotor
+        # on the upright, so no rotor gyroscopics there)
+        d = [1, 1, 0, 0] if layout == "front_diff" else [0, 0, 1, 1]
+        J_w = J_w + 0.5 * jrot * G_ratio ** 2 * np.array(d, float)
+    G_r = np.full(4, G_ratio)
     # ------------------------------------------------ elements
     k = np.array([float(s.get(f"springs.{a}.rate_N_per_mm")) * 1e3 for a in ("front", "front", "rear", "rear")])
     pre = [s.get(f"springs.{a}.preload_N") for a in ("front", "front", "rear", "rear")]
@@ -126,7 +138,7 @@ def build_car(s: Setup, progress: Callable[[float, str], None] | None = None, us
                     for a in ("front", "rear"))
     K_arb = np.array([float(s.get(f"arb.{a}.at_bar_Nm_per_deg")) * NMDEG_TO_NMRAD for a in ("front", "rear")])
     for a, i in (("front", 0), ("rear", 2)):
-        if K_arb[i // 2] > 0 and not np.any(maps.V[i // 2, :, :, CH["th_s"][0]]):
+        if K_arb[i // 2] > 0 and not np.any(maps.V[i, :, :, CH["th_s"][0]]):
             raise SetupError(f"arb.{a}: a bar stiffness needs the ARB geometry (arb.{a}.geometry, a suspkin.arb/1 "
                              f"file) or an ARB motion ratio (arb.{a}.rate_deg_per_mm)")
 
@@ -146,7 +158,8 @@ def build_car(s: Setup, progress: Callable[[float, str], None] | None = None, us
                     float(mot["max_power_kW"]) * 1e3, float(mot["max_speed_rpm"]), float(mot["efficiency"]),
                     float(s.get("powertrain.total_power_limit_kW") or 0.0) * 1e3, str(s.get("powertrain.diff")),
                     bool(s.get("powertrain.traction_control.enabled")),
-                    float(s.get("powertrain.traction_control.slip_target")))
+                    float(s.get("powertrain.traction_control.slip_target")),
+                    split=str(s.get("powertrain.torque_split")))
     br = Brakes(float(s.get("brakes.max_total_torque_Nm")), float(s.get("brakes.bias_front")),
                 s.get("brakes.location") == "outboard")
     crr = s.get("tyre.rolling_resistance")
@@ -155,14 +168,16 @@ def build_car(s: Setup, progress: Callable[[float, str], None] | None = None, us
     else:
         crr = float(crr)
     tau = np.asarray(s.get("tyre.low_speed_damping_s"), float)
-    params = Params(maps, tyre, mirror, m_u, Ms, I_s, r_cg, J_w, k, F_pre, e0["L"].copy(), dampers, K_arb, stops, aero,
+    params = Params(maps, tyre, mirror, m_u, Ms, I_s, r_cg, J_w, J_r, G_r, k, F_pre, e0["L"].copy(), dampers, K_arb, stops, aero,
                     np.array([x_f, x_r]), pt, br, crr, tau, max_rack, float(s.get("steering.rack_rate_mm_per_s")),
                     rh_mode)
     model = Model(params)
     st = static_equilibrium(model, initial_state(model, 0.0))
     params.ride_height_mode = np.zeros(4, bool)
     info = car_info(s, params, maps, st, inert, track, L, r_tot)
-    return Car(s, params, maps, st, info)
+    car = Car(s, params, maps, st, info)
+    car.custom_tyre = custom_tyre
+    return car
 
 
 def car_info(s: Setup, p: Params, maps: CarMaps, st: Any, inert: dict[str, float], track: float, L: float,
