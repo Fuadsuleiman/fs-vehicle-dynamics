@@ -2,6 +2,30 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
+## Unreleased (2026-11-11): desktop visuals, independent-review fixes
+
+The review is in `theory/notes/review_visuals.md`.
+
+- **Robustness**: every JSON number must be finite (NaN and Infinity are refused at parsing and in `_num`);
+  `deflection_mm` is 0.01 to 50 mm; tessellation runs in a spawned worker process killed after
+  `SUSPKIN_CAD_TIMEOUT_S`, so OpenCascade can no longer freeze the engine; the CAD cache is written atomically,
+  user-only (0700 / 0600), and a broken file is deleted and rebuilt; the clearance sweep step is 0.5 to 25 mm and at most
+  2000 poses; a relative STEP path resolves against the project folder; assignment rules are checked.
+- **Measuring with CAD**: a hardpoint within 10 px of the cursor wins over the CAD part drawn in front of it.
+- **Overlays** dispose their geometries and materials (GPU memory stays flat while dragging with measurements and
+  clearance shown).
+- **2D views in roll**: vehicle poses carry the front and side view outputs (instant centres from the contact-point
+  twist, anti, the rolled car's roll centre); with one wheel moved there is no roll centre and the view says why. An
+  instant centre at infinity is drawn as parallel construction lines labelled "IC at infinity".
+- **Force ramp**: every stop at least 3:1 against the viewport in both themes, protan / deutan / tritan separation
+  checked; the scale ends at the largest force rounded to a 1-2-5 step of a tenth of it.
+- **Video**: sweeps are encoded with WebCodecs at a fixed 30 fps into WebM (own muxer), so the duration does not
+  depend on the render speed.
+- **Performance**: frame times count drawn frames only and are stated as software-rendered; CAD falls back to merged
+  meshes per body without WEBGL_multi_draw; wheels share geometry, use a single-sided tyre and an opaque merged rim,
+  and drop to 18 segments beyond 3.5 m.
+- Tests: `test_server_visuals.py` 21; Playwright 19 (visuals 11).
+
 ## Unreleased (2026-11-11): desktop app, visual upgrades
 
 - **Wheels and rims**: a parametric tyre (section width, aspect ratio, rim diameter) and rim (diameter, width, offset,

@@ -84,7 +84,10 @@ rebinding); request bodies are limited to 16 MB (413), and a bad `Content-Length
   axis on the engine's outboard spin axis, so camber and toe at every pose are the engine's (a test compares them).
 - **CAD parts**: a project's `cad: {step: car.step, frame?, origin_offset_mm?, deflection_mm?, assign?}` (or Model >
   CAD parts > a STEP path) is tessellated on the server (`suspkin.cad.pick` loader; about 1/4000 of the model size,
-  cached by the file's SHA-256 in `~/.cache/suspkin/cad` or `SUSPKIN_CACHE`) and drawn as one batched mesh. Each part is
+  cached by the file's SHA-256 in `~/.cache/suspkin/cad` or `SUSPKIN_CACHE`, user-only, written atomically and rebuilt
+  when broken) and drawn as one batched mesh. OpenCascade runs in a worker process that is stopped after
+  `SUSPKIN_CAD_TIMEOUT_S` (default 1800 s), so a bad file never blocks the engine; `deflection_mm` is 0.01 to 50 and a
+  relative STEP path is relative to the project file. Each part is
   proposed for the body whose solved design points it touches (wishbones, upright and wheel, tie rod or toe link,
   push/pullrod, rocker, damper, rack; anything else stays on the chassis); `assign` rules (`pattern: FL:upright`) come
   first. The model tree lists the parts by body with a visibility eye; a selected part's Properties give the body it
@@ -111,12 +114,13 @@ rebinding); request bodies are limited to 16 MB (413), and a bad `Content-Length
   purple-to-orange tension / compression ramp, a legend in N and a hover readout. Vehicle values come from the project
   and hardpoint files; one that no file gives is asked for, never assumed.
 - **Measure** (Analysis > Measure or the bottom tab): point to point, point to line, angle between links and distance to
-  the ground plane. Hardpoints, links (their ends) and CAD vertices snap; picks see through the tyres. A measurement
+  the ground plane. Hardpoints, links (their ends) and CAD vertices snap; a hardpoint within 10 px of the cursor wins
+  over a CAD part in front of it, and picks see through the tyres. A measurement
   holds its references, so it follows the car as it moves.
 - **Section** (Analysis or View > Section): a clipping plane normal to x, y or z with a draggable offset; cut parts show
   a flat cap colour (back faces), which is exact for closed parts.
-- **Export** (View > Export): a bump, roll or steer sweep, or whatever moves until Stop recording, to WebM
-  (MediaRecorder on the 3D canvas), and a PNG of the 3D view at twice its size.
+- **Export** (View > Export): a bump, roll or steer sweep at a fixed 30 fps (WebCodecs, each frame time-stamped), or
+  whatever moves until Stop recording (MediaRecorder), to WebM, and a PNG of the 3D view at twice its size.
 - **Theme**: View > Light, Dark or Follow system.
 - **Status bar**: residual and scaled condition number of the last exact solve, frame, units, limits preset.
 
@@ -155,11 +159,12 @@ end-to-end test, headless Chromium with software WebGL):
 | Exact corner solve (release) | 38 ms median in the engine; about 100 ms round trip from the page |
 | Largest interpolation error of the 0.25 mm table | motion ratio 5e-6, camber 4e-6 deg, toe 4e-6 deg, damper 5e-5 mm, wheel rate 6e-4 N/mm, UBJ position 3.5e-5 mm |
 | Readout latency during a drag (interpolate + update) | 0.1 ms median, 0.5 ms max |
-| Frame time during a drag | 16.7 ms median and p95 (display-locked 60 fps), 33 ms max; render 2-6 ms |
-| Frame time during a drag with the synthetic CAD parts (33 parts, 10.6 k triangles) | 16.7 ms median (display-locked); render 3.7 ms |
-| Large STEP, manual check (1457 parts, 71 MB): first tessellation at 0.89 mm | 86 s, 1.86 M triangles; cached reload 1.5 s in the engine, 0.4 s to build the batch |
+| Frame time during a drag (v1 measurement, which also counted idle animation frames) | 16.7 ms median and p95; render 2-6 ms (command submission only) |
+| Frame time during a drag with the synthetic CAD parts (33 parts, 10.6 k triangles), drawn frames only | 33 ms median, 0.83 s p95 (software WebGL on 2 loaded CPU cores) |
+| One full draw of the generic car, synchronous (render + readPixels), software WebGL | 89 ms with the wheels, 52 ms without (19 k triangles in all; wheels share geometry and drop to 18 segments beyond 3.5 m) |
+| Large STEP, manual check (1457 parts, 71 MB): first tessellation at 0.89 mm | 86 s in a worker process, 1.86 M triangles; cached reload 1.5 s in the engine, 0.4 s to build the batch |
 | Same, coarse level of detail (10 mm vertex clustering, drawn while the view moves) | 222 k triangles, 1.7 s to make |
-| Same, frame time in software WebGL (SwiftShader, 2 CPU cores, no GPU) | full detail 1.85 s per frame, coarse 0.26 s; orbit and drag median 0.17-0.27 s |
+| Same, one synchronous draw in software WebGL | full detail 1.85 s, coarse 0.26 s |
 
 ## Build installers
 
@@ -197,11 +202,17 @@ change files outside it).
 - Loads, compliance, design, clearance and the Table / Output tabs of the mockup are not in v1. Saving an edited car
   back to YAML is not in v1 (edits live in the session).
 - Combined bump and roll: a wheel drag while the car is rolled resets the roll to 0 first.
-- Frame times were measured with software WebGL (SwiftShader) in headless Chromium; a GPU will be faster. With the
-  large STEP loaded, about 60 fps on a mid laptop is not verified here (no GPU in the container); the coarse level of
-  detail cuts the triangles drawn while moving by 88 %.
+- **Every frame time here is software-rendered** (SwiftShader in headless Chromium, no GPU in the container), and
+  `vp.perf.frameTimes` now holds intervals between frames that were drawn (an animation frame with nothing to draw
+  is not counted). About 60 fps on a mid laptop with the large STEP is **not verified**. The CAD parts are one
+  BatchedMesh (one draw call) when the browser has WEBGL_multi_draw; without it (checked at start: some desktop
+  webviews) each body's parts are merged into one mesh, rebuilt when a part is shown, hidden or made transparent. The
+  coarse level of detail cuts the triangles drawn while moving by 88 %.
 - CAD parts: the part-to-body proposals are only as good as the STEP frame and origin in the project's `cad` block;
   a rim spins with nothing (it follows the upright). Mesh-to-mesh clearance treats intersecting parts as touching.
   Clearance with CAD parts is per corner (parts of that corner's bodies and chassis parts within 700 mm).
-- Video export records the 3D canvas only (no labels or panels); the PNG is the 3D view at twice its size.
-- The 2D views show instant centres at infinity as values only (no direction line) and nothing in roll.
+- Video export records the 3D canvas only (no labels or panels); the PNG is the 3D view at twice its size. Sweep
+  videos are encoded frame by frame with WebCodecs at a fixed 30 fps (a slow machine still writes the right
+  duration); where WebCodecs is missing, and for "Record view", MediaRecorder follows the wall clock.
+- In roll the 2D views show the rolled car (vehicle pose: instant centres from the contact-point twist, the roll
+  centre in the body frame); with one wheel moved alone there is no roll centre, and the view says so.
