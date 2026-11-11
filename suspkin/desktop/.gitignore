@@ -5,3 +5,4 @@ ui/playwright-report/
 src-tauri/target/
 src-tauri/binaries/
 src-tauri/gen/
+ui/.cad-cache/

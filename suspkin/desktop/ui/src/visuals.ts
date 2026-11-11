@@ -521,3 +521,5 @@ export const visuals = new Visuals();
 (window as any).__visuals = visuals;
 export { Visuals };
 export type { Vec3 };
+(window as any).__THREE = THREE;
+(window as any).__forceColor = forceColor;

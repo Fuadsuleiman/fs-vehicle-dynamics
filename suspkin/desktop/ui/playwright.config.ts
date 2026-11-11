@@ -24,7 +24,8 @@ export default defineConfig({
   webServer: {
     command: `python -m suspkin serve --port 8777 --token e2e --ui ${path.join(SUSPKIN, 'desktop/ui/dist')}`,
     cwd: SUSPKIN,
-    env: { PYTHONPATH: path.join(SUSPKIN, 'src') },
+    // CAD tessellations go to an ignored cache inside the UI folder (cold on a fresh checkout)
+    env: { PYTHONPATH: path.join(SUSPKIN, 'src'), SUSPKIN_CACHE: path.join(__dirname, '.cad-cache') },
     url: 'http://127.0.0.1:8777/',
     reuseExistingServer: false,
     timeout: 60_000,

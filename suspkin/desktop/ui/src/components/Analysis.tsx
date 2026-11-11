@@ -131,7 +131,7 @@ export function ForceLegend() {
 export function MeasurePanel() {
   const ms = useStore((s) => s.measurements);
   const mode = useStore((s) => s.measureMode);
-  useStore((s) => s.bump); useStore((s) => s.roll); useStore((s) => s.rack);
+  useStore((s) => s.bump); useStore((s) => s.roll); useStore((s) => s.rack); useStore((s) => s.readouts);
   return <div class="apanel" data-testid="measure-panel">
     <div class="atools">
       <div class="seg" role="group" aria-label="Measure">

@@ -445,7 +445,7 @@ export class Viewport {
     return new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
   }
 
-  pick(e: { clientX: number; clientY: number }, withCad = false): PickHit | null {
+  pick(e: { clientX: number; clientY: number }, withCad = false, throughWheels = false): PickHit | null {
     this.ray.setFromCamera(this.ndc(e), this.camera);
     const objs: THREE.Object3D[] = [];
     for (const v of Object.values(this.corners)) objs.push(v!.group);
@@ -454,6 +454,10 @@ export class Viewport {
     if (this.section.on) {
       const pl = sectionPlane(this.section.axis, this.section.offset, this.car);
       hits = hits.filter((h) => pl.distanceToPoint(h.point) >= 0);
+    }
+    // measuring and hover: see the links and points through the (transparent) tyre and rim
+    if (throughWheels && hits.some((h) => h.object.userData.kind === 'point' || h.object.userData.kind === 'link')) {
+      hits = hits.filter((h) => h.object.userData.kind !== 'wheel');
     }
     if (withCad && hits[0]?.object.userData.kind === 'cad') {
       const ci = this.cad.hitInfo(hits[0]);
@@ -495,14 +499,14 @@ export class Viewport {
         return;
       }
       if (e.button === 0 && this.onPick) {
-        if (this.onPick(this.pick(e, this.pickCad), e)) el.setPointerCapture(e.pointerId);
+        if (this.onPick(this.pick(e, this.pickCad, this.pickCad), e)) el.setPointerCapture(e.pointerId);
       }
     });
     let hoverQueued = false;
     el.addEventListener('pointermove', (e) => {
       if (!this.drag && e.buttons === 0 && this.onHover && !hoverQueued) {
         hoverQueued = true;
-        requestAnimationFrame(() => { hoverQueued = false; this.onHover?.(this.pick(e), e); });
+        requestAnimationFrame(() => { hoverQueued = false; this.onHover?.(this.pick(e, false, true), e); });
       }
       if (!this.drag) return;
       const act = navAction(this.nav, e.buttons, e.shiftKey, e.ctrlKey);
