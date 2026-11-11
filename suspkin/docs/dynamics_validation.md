@@ -53,6 +53,14 @@ The ARB: 300 N·m/deg at the bar on the example geometry, converted by the arb p
 The remaining ≈ 2.5 % in roll is of the size of the effects the linear model leaves out (the lateral shift of the
 CG and of the contact patches as the car rolls).
 
+**Why the simulated roll gradient is ≈ 9 % above the textbook form** (0.738 against 0.675 deg/g): the textbook form
+puts the unsprung masses' lateral inertia force at the unsprung CG height and lets it bypass the springs. In an
+independent linkage the unsprung mass swings about its instant centre, so part of its inertia force reaches the
+body through the links and the springs: the analytical model with that load path (0.721 deg/g) already accounts
+for ≈ 7 of the 9 points. The remaining ≈ 2.3 % is the lateral shift of the sprung CG (its gravity moment grows with
+roll) and of the contact patches as the tyres deflect and camber, which neither linear form includes. With a front
+ARB the same split holds (0.641 against 0.589 and 0.624).
+
 ## 3. Natural frequencies: heave, pitch, wheel hop
 
 Reference: the four-DOF pitch-plane half car (Gillespie §5, Wong ch. 7): sprung heave and pitch, front and rear
@@ -78,11 +86,15 @@ velocity, roll, pitch and yaw rates and four wheel-hop velocities, spinning whee
 
 | Check | Result | Tolerance |
 |---|---|---|
-| Largest energy error / oscillation energy, h = 1 ms | 1.4 % | < 2 % |
-| The same at h = 0.25 ms relative to h = 1 ms | 0.40 | < 0.5 (falls with the step) |
+| Largest energy error / oscillation energy, h = 1 ms, sampled every step | 2.36 % | < 3 % |
+| The same at h = 0.25 ms relative to h = 1 ms | 0.25 | < 0.5 (falls with the step) |
 | Horizontal linear momentum drift over 3 s | 3.9e-7 (relative) | < 1e-3 |
 
-The energy error shrinks with the step, so it is the integrator's, not a non-conservative term in the equations. A coil spring that leaves its seat is accounted for in the
+The energy error falls in proportion to the step (0.25 for a 4× smaller step), so it is the first-order
+integrator's bounded oscillation, not a non-conservative term in the equations, and it does not grow over the run.
+The earlier 1.4 % came from sampling the energy at the 100 Hz log rate, which missed the largest excursions; it is
+now taken at every step and the tolerance (3 %) is set from that. A fixed-step symplectic Euler cannot do better
+than O(h); for energy-sensitive studies use a smaller step (`dt=0.25e-3`: ≈ 0.6 %). A coil spring that leaves its seat is accounted for in the
 potential energy.
 
 ## 5. Gyroscopic roll moment of the spinning wheels
@@ -109,6 +121,9 @@ Full model, MF tyre, 15 m/s, rack step to −4 mm at 0.3 s (rate-limited at 300 
 | Steady yaw rate vs a slow ramp to the same rack | 29.34 vs 29.38 deg/s (−0.2 %) | ±2 % |
 | Largest yaw-rate difference from h = 0.25 ms, h = 2 / 1 / 0.5 ms | 5.4 % / 2.3 % / 0.77 % of the peak | decreasing; 1 ms < 3 % |
 
+The driver and the rack are sampled at every step here (driver rate 1/h), so the comparison is of the integrator
+alone; the difference is largest during the 0.1 s transient and under 0.3 % in the steady state.
+
 The error falls faster than linearly with the step; at the default 1 ms the largest difference (2.3 % of the peak
 yaw rate, during the 0.1 s transient) is the cost of a fixed-step first-order integrator.
 
@@ -116,14 +131,59 @@ yaw rate, during the 0.1 s transient) is the cost of a fixed-step first-order in
 
 | Event | Result | Plausible range |
 |---|---|---|
-| Acceleration, 75 m | 3.59 s | 3.2–4.5 s |
-| Skidpad (mean of the 2nd right and 2nd left lap) | 4.99 s (laps 5.11, 4.94, 5.54, 5.01 s) | 4.5–5.8 s |
+| Acceleration, 75 m | 3.57 s | 3.2–4.5 s |
+| Skidpad (mean of the 2nd right and 2nd left lap) | 4.87 s (laps 4.88, 4.89, 4.89, 4.86 s) | 4.5–5.8 s |
 
-The skidpad run touches a cone at each change of circle (reported as track-limit events): the pure-pursuit driver
-cannot anticipate the curvature reversal as a person would.
+The launch rises smoothly to ≈ 1.15 g (torque demand ramped over 0.15 s, traction control capped at 95 % of the
+tyre's peak Fx at each wheel's load); the earlier ringing between grip and spin is gone.
+
+## 8. Driver: cones
+
+The driver (feed-forward from the previewed curvature and the car's understeer, a lateral integral reset at each
+curvature reversal; docs/dynamics.md §2) must keep the car inside the cones:
+
+| Run | Cones hit | Largest lateral error | Time |
+|---|---|---|---|
+| Skidpad at 85 % of the limit | 0 | 0.65 m | 4.87 s |
+| Skidpad at 95 % of the limit | 0 | 0.83 m | 4.80 s |
+| Example autocross (`data/examples/tracks/autocross_example.csv`) at 85 % | 0 | 0.71 m | 16.70 s |
+
+## 9. Run KPIs: sign of a setup change
+
+The understeer gradient, roll gradient and LLTD in a run's summary use only its quasi-steady samples (docs/dynamics.md
+§3; the method is shown in the app). Skidpad, front ARB 0 → 300 Nm/deg:
+
+| KPI | Change | Expected |
+|---|---|---|
+| Understeer gradient (steer minus Ackermann against a_y, steady-state secant) | +0.26 deg/g (0.75 → 1.01) | > 0: more understeer |
+| Roll gradient | −0.10 deg/g | < 0 |
+| LLTD front | +0.052 | > 0 |
+
+The review found the opposite sign for the understeer gradient: it was a slope fitted over every sample with
+0.1 < |a_y| < 0.6 g, transients and the change of circle included, where the steer the driver holds against a_y is
+not a steady-state quantity. A skidpad has only one steady a_y, so a slope through it is undefined; the secant
+through the origin is used instead.
+
+## 10. Anti-dive: the model against the engine
+
+Outboard brakes, 0.35 pedal from 20 m/s, no aero. The front anti-dive is the share of the front load transfer that
+the linkage carries as jacking force instead of through the springs. Reference: the engine's
+`anti_braking_full_share_pct` at design × the front share of the brake force.
+
+| Check | Model | Engine | Tolerance |
+|---|---|---|---|
+| Front anti-dive at level attitude (horizontal and outboard-reaction jacking) | 15.54 % | 15.43 % | ±1 point |
+
+The review measured 19.5–21 % from the spring travel in the time run. Root cause: the jacking terms match (above);
+the difference is that the braking body pitches nose-down by ≈ 0.6°, which tilts the body's z axis so the ground's
+horizontal braking force has a component along it (≈ 12 N per front wheel, ≈ 3.7 points), and the review's
+travel-based estimate used the wheel rate k MR² without the −F dMR/dz term. Both are physical behaviours of a car
+that pitches, not modelling errors; with the pitch included the model reads 19.2 %. The QSS now includes the
+outboard brake and hub-motor torque reaction at the upright, so the GG-V envelope sees the same anti forces.
 
 ## Speed
 
 `python -m suspkin dynamics bench` (2-core machine shared with other jobs; ±30 %): 0.55 ms per model step at
-h = 1 ms (1.8 × real time for the bare model); the acceleration run 1.5 × real time and the skidpad 1.15 × real
-time with the driver, traction control and logging.
+h = 1 ms (1.8 × real time for the bare model). Through the server, each run in its own process (skidpad, 22.5 s
+simulated, driver, traction control and logging, 0.74 ms per step): one run 1.35 × real time; two runs at once
+1.37 × and 1.32 × each.

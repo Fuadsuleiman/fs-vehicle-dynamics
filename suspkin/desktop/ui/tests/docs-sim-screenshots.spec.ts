@@ -26,6 +26,8 @@ test('simulation docs screenshots', async ({ page }) => {
   await page.getByTestId('sim-rb-skidpad').click();
   await page.waitForFunction(() => (window as any).__sim.get().trackGeo?.kind === 'skidpad');
   await runAndWait(page);
+  await expect(page.getByTestId('sim-cones')).toHaveText('No cones hit');
+  await expect(page.getByTestId('sim-gradient-method')).toBeVisible();
   await page.evaluate(() => { const r = (window as any).__sim.get().replay; (window as any).__replay.setT(r.t[Math.floor(r.t.length * 0.3)]); });
   await page.waitForTimeout(1500);
   await page.screenshot({ path: path.join(DOCS, 'sim-replay.png') });
@@ -35,10 +37,11 @@ test('simulation docs screenshots', async ({ page }) => {
   await arb.press('Enter');
   await page.waitForFunction(() => (window as any).__sim.get().setup.fields.find((f: any) => f.key === 'arb.front.at_bar_Nm_per_deg').value === 300);
   await runAndWait(page);
+  await expect(page.getByTestId('sim-cones')).toHaveText('No cones hit');
   const checks = page.getByTestId('sim-compare-check');
   await checks.nth(0).check();
   await checks.nth(1).check();
-  await expect(page.getByTestId('sim-deltas')).toContainText('arb.front.at_bar_Nm_per_deg', { timeout: 60_000 });
+  await expect(page.getByTestId('sim-deltas')).toContainText('Front ARB', { timeout: 60_000 });
   await page.evaluate(() => { const r = (window as any).__sim.get().replay; (window as any).__replay.setT(r.t[Math.floor(r.t.length * 0.3)]); });
   await page.waitForTimeout(1500);
   await page.screenshot({ path: path.join(DOCS, 'sim-compare.png') });

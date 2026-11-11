@@ -119,8 +119,8 @@ model. Units: meter or mm, newton, radians, second.
 | Bump stop | elastomer k x (1 + (x/x_p)²) beyond a damper-travel gap; droop stop linear beyond the droop gap |
 | ARB | per axle, optional: K at the bar through the arb package's lever kinematics (above) |
 | Aero | ClA, CdA, front split, air density, drag height, optional ClA scale tables against front and rear ride height |
-| Powertrain | `hub4` (four hub motors), `rear_hub2`, `rear_diff` / `front_diff` (one motor, open diff or a locked one as a stiff viscous coupling); per-motor torque, power and speed limits, efficiency, the total power limit (FS 80 kW); traction control holding the driven wheels near a slip target; torque split by axle load, equal left/right (or every wheel by its load) |
-| Brakes | total torque capacity, front bias, outboard or inboard |
+| Powertrain | `hub4` (four hub motors), `rear_hub2`, `rear_diff` / `front_diff` (one motor, open diff or a locked one as a stiff viscous coupling); per-motor torque, power and speed limits, efficiency, the total power limit (FS 80 kW); traction control holding the driven wheels near a slip target, with a feed-forward cap at 95 % of the tyre's peak Fx at the wheel's current load times the wheel radius (so a launch does not ring between grip and spin); the driver ramps the torque demand from zero to full over at least 0.15 s; torque split by axle load, equal left/right (or every wheel by its load) |
+| Brakes | total torque capacity, front bias, outboard or inboard; stick-slip: a wheel turning slower than 0.5 rad/s relative to its carrier is held by the torque that stops it (solved through the mass matrix with the other inputs), up to the capacity, so a braked car holds on a grade and does not creep; faster, the torque is Coulomb at the pedal's capacity. Regenerative braking is not modelled: the motors only drive, and every braking torque goes through the friction brakes |
 | Rolling resistance | the `.tir` QSY1… My, or a coefficient |
 
 ### Integrator
@@ -131,9 +131,15 @@ logged at 100 Hz. Stability margin at 1 ms: wheel hop ωh ≈ 0.11, the relaxati
 integrated exactly; convergence and energy behaviour are in the validation page.
 
 Speed (generic FS car, synthetic tyre, measured with `python -m suspkin dynamics bench`; this machine had 2 cores
-shared with other jobs, so the numbers vary by about ±30 %): 0.55 ms per step for the bare model, 0.66 ms (acceleration)
-and 0.87 ms (skidpad) with the driver and logging, so the 75 m acceleration run (4 s simulated) and the skidpad
-(≈ 24 s simulated) run faster than real time (1.5× and 1.15×). The first run of a new geometry builds the corner maps (≈ 7 s, then cached) and the
+shared with other jobs, so the numbers vary by about ±30 %): 0.55 ms per step for the bare model. In the app every run
+is a separate child process (multiprocessing spawn), so it does not share the server's interpreter lock and two runs
+use two cores. Measured through the server (`SimSession`, cached maps and GG-V, the 22.5 s skidpad run, 0.74 ms
+per step with the driver, traction control and logging): one run 1.35× real time (16.6 s wall); two runs at once
+1.37× and 1.32× each (17.9 s wall for both), so a second run costs the first nothing on a 2-core machine. The first run of a new geometry builds the corner maps (≈ 7 s, then cached) and the
+GG-V envelope (≈ 8 s, cached per setup).
+
+A run's simulated time is bounded: `t_max` must be between 0 and 600 s (the server refuses anything else). A body
+roll or pitch beyond 60° stops the run with the status `rollover`. The first run of a new geometry builds the corner maps (≈ 7 s, then cached) and the
 GG-V envelope (≈ 8 s, cached per setup).
 
 ### Static equilibrium
@@ -151,9 +157,15 @@ the design pose is static.
   the driver's share of the limit (default 85 %) is the speed target. The QSS envelope assumes every tyre can reach
   its own peak at once; the full model cannot quite (Ackermann, relaxation, the yaw balance), which is why the
   default share is below 100 %.
-* **Path following**: pure pursuit from the rear axle with a speed-dependent look-ahead (0.35 s, 3–15 m) and a
-  small integral on the lateral error; the road-wheel angle goes to the rack through the engine's steer-vs-rack
-  table. **Speed**: feed-forward from the profile plus PI on the error; the demand becomes throttle (through the
+* **Path following**: steady-state feed-forward plus feedback at the front axle,
+  δ = L κ̄ + K V² κ̄ − k_ψ e_ψ − atan(k_e e / V) − k_i ∫e, where κ̄ is the path curvature averaged over the next
+  0.05–0.35 s of travel (preview), K the car's linear understeer gradient from the tyre's cornering stiffness at the
+  static loads (bicycle model, so K V² κ̄ = K a_y), e_ψ the course of the front-axle velocity against the path
+  heading and e the lateral error. The integral resets when the previewed curvature changes sign (the skidpad
+  change of circle, a slalom), bleeds with a 2 s time constant, is clamped to ±1 m s and is frozen while the rack is
+  at its stop (anti-windup). The road-wheel angle goes to the rack through the engine's steer-vs-rack table. The
+  track projection keeps no state between runs: each call searches near the driver's last index and falls back to
+  a global search, so a track object reused for a second run starts at its start. **Speed**: feed-forward from the profile plus PI on the error; the demand becomes throttle (through the
   powertrain limits) or brake. Running wide at the limit lowers the target, as a driver lifts.
 * **Rigs**: open-loop rack input (step steer, ramp steer) with a speed hold, single-wheel bump, kerb strike, sine
   road (in or anti phase), constant radius, and an ISO 8608 random road on any straight.
@@ -162,7 +174,10 @@ the design pose is static.
   and the second left lap); any centreline from a CSV (x, y, optional width and elevation) or drawn in the app.
 * **Events, never hidden**: a wheel over the track edge (a cone), all four wheels off (off track: the run stops), a
   spin (body slip > 25° or heading 70° off the path), a wheel lifting, a bump stop touched, a non-finite state.
-  Every run has a status: completed, off_track, spun, time_limit, cancelled or numerical_failure.
+  Every run has a status: completed, off_track, spun, rollover, time_limit, cancelled or numerical_failure. The
+  app's result panel says "No cones hit" or the count. With the driver as above the generic car hits no cones on
+  the skidpad at 85 % and 95 % of the limit and on the example autocross (`data/examples/tracks/autocross_example.csv`,
+  an invented 244 m course: straight, slalom, hairpin, sweeper) at 85 % (tests/validation).
 
 ## 3. Results
 
@@ -170,7 +185,12 @@ Channels (100 Hz): speed, a_x, a_y, yaw rate, roll, pitch, heave, body slip, rac
 brake, distance, lateral error, the understeer angle δ − L r/V, downforce, drag; per corner Fz, Fx, Fy, Mz, slip
 angle and ratio, camber to ground, damper travel and velocity, spring, damper, ARB and bump-stop force, bump-stop
 contact, wheel travel and speed, drive and brake torque, toe. Summaries: time and laps (or the skidpad rule), peak
-accelerations, roll and understeer gradients and LLTD fitted in the linear range. Runs are stored with the full
+accelerations, and the roll and understeer gradients and LLTD from the quasi-steady samples only (|da_y/dt| and
+|dr/dt| small, the car on a constant-curvature part of the path, |a_y| ≥ 0.1 g): the understeer gradient is the
+slope of δ − L r/V (road-wheel steer minus Ackermann) against a_y when the quasi-steady samples span 0.2–0.6 g, and
+otherwise the secant through the origin at the steady a_y (a skidpad, one load level). The method is stored with the
+run and shown under the gradients; a run with no quasi-steady part (acceleration, a slalom) shows "not available".
+For a gradient over the whole linear range use the ramp-steer or constant-radius rig. Runs are stored with the full
 resolved setup (`dynamics.runs`), so a comparison lists the setup keys that differ and the KPI deltas, and overlays
 the channels against distance. `dynamics.sweep` runs a parameter list in parallel processes.
 
@@ -196,12 +216,27 @@ What the model does not do, all of which MSC Adams Car can:
   transient aero.
 * **Integrator**: fixed-step first order (Adams uses variable-step stiff integrators); the 1 ms step is verified by
   convergence tests, not adaptive error control.
-* **Driver**: pure pursuit and PI; a real driver anticipates transitions (the skidpad change of circle) better; the
-  QSS speed target is a quasi-static envelope.
+* **Driver**: curvature feed-forward with preview and a PI speed controller; no driver model of perception delay
+  or limit-seeking; the QSS speed target is a quasi-static envelope.
+* **Regenerative braking**: not modelled (the motors only drive).
+* **Tyre stiffness**: the vertical stiffness given in a corner file (front.yaml 95 N/mm in the example) and the one
+  in the `.tir` (the synthetic file's) can differ; the dynamics use the setup's `tyre.vertical_stiffness_N_per_mm`
+  when it is set and the `.tir` value when it is empty, and the engine's static wheel rate uses the corner file.
+* **Relaxation**: a `.tir` without a longitudinal relaxation fit (no PTX1, PTX2) gets the lateral relaxation length
+  for the longitudinal one too; the app and the CLI print a warning when that happens.
+* **Track CSV**: columns x, y (m), optional width and z (or elevation), in that order when there is no header row;
+  lines starting with # are comments. The centreline is resampled to a spline at 0.5 m and treated as a closed
+  circuit when its ends are within 3 m (or 1.5 point spacings); otherwise it is timed between gates 2 m after the
+  start and 1 m before the end.
 
 Car-specific data live only in data files (`data/examples/...`, the user's setup and `.tir`); defaults are generic
 FS values in `src/suspkin/library/dynamics_defaults.yaml`, and every value taken from there is listed as assumed in
-the run and marked in the app.
+the run and marked in the app. A setup file can also mark its own values as assumed (a top-level `assumed:` list of
+keys or key prefixes; the example car marks its wheel inertias, dampers, aero, powertrain and brakes this way), and
+values the model computes when the file leaves them empty (spring preloads in ride-height mode, the tyre vertical
+stiffness and rolling resistance from the `.tir`) are tagged "derived". Editing a value in the app clears its
+assumed tag. The app names every value ("Front ARB 300 Nm/deg", "Rear spring 35 N/mm"), never a dotted key, and runs
+are named after the event and the setup changes ("Skidpad, front ARB 300 Nm/deg").
 
 ## 5. Tyre data policy
 

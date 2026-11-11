@@ -2,6 +2,31 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
+## Unreleased (2026-11-11): dynamics, independent-review fixes
+
+The review is in `theory/notes/review_dynamics.md`.
+
+- **Run store**: run ids must match `[A-Za-z0-9_-]{1,64}` and resolve directly inside the store (symlinks followed);
+  `../`, absolute paths and symlinks out of the store are refused (load, delete, compare, the `/api/sim` routes).
+- **Understeer gradient** **[output definition]**: computed from quasi-steady samples only, as road-wheel steer
+  minus Ackermann (δ − L r/V) against a_y: the slope over 0.2–0.6 g, or the secant at the steady a_y; the method is
+  stored and shown, and runs with no steady part show "not available". A stiffer front ARB now reads as more
+  understeer (skidpad, ARB 0 → 300 Nm/deg: 0.75 → 1.01 deg/g), with a regression test.
+- **Driver**: curvature feed-forward δ = L κ + K a_y with 0.05–0.35 s preview, front-axle course and Stanley
+  feedback, a lateral integral that resets on a curvature sign change, bleeds, is clamped and frozen at the rack
+  stop. No cones on the skidpad at 85 % and 95 % or on the new example autocross (tests).
+- **Brakes**: stick-slip holding torque solved through the mass matrix; the car holds on a 10 % grade at full
+  pedal without creep (test). Regen is not modelled (documented).
+- Track projection is stateless (a reused track starts at its start); roll or pitch beyond 60° stops a run as
+  `rollover`; `t_max` is bounded to 600 s.
+- Runs and sweeps run in child processes; cancelling a sweep stops every worker (test).
+- The QSS includes the outboard brake / hub-motor torque reaction; the sim's effective anti-dive matches the engine
+  within 1 point (new validation case; the earlier 21 % was body pitch projecting the braking force).
+- `.tir` errors give the line number or key, never file contents; a missing longitudinal relaxation fit is warned.
+- Assumed values are tagged throughout (setup files may list their own), computed ones are "derived"; the app shows
+  names ("Front ARB 300 Nm/deg") and auto-names runs; a damper table editor with a force-velocity preview.
+- Launch: torque demand ramp and a traction-control feed-forward cap at the tyre's peak Fx; no limit cycle.
+
 ## Unreleased (2026-11-11): full-vehicle dynamics and the Simulation tab
 
 - **`suspkin.tyre`**: MF 5.2 / PAC2002 `.tir` reader (MF 6.x refused unless asked for, PAC89 / PAC94 / Fiala / FTire

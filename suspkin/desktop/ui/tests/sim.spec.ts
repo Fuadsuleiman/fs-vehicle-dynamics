@@ -34,7 +34,7 @@ test('setup editor shows sources, assumed values and the synthetic tyre', async 
   await expect(setup).toContainText('synthetic generic tyre');
   await expect(setup).toContainText('LMUX and LMUY scale');
   await page.getByTestId('sim-assumed-toggle').click();
-  await expect(page.getByTestId('sim-assumed-list')).toContainText('aero.air_density_kg_m3');
+  await expect(page.getByTestId('sim-assumed-list')).toContainText('Air density');
   // edit the front ARB: the engine validates and keeps it
   const arb = page.getByTestId('sim-field-arb.front.at_bar_Nm_per_deg');
   await arb.fill('150');
@@ -48,6 +48,27 @@ test('setup editor shows sources, assumed values and the synthetic tyre', async 
   await arb.fill('0');
   await arb.press('Enter');
   await page.waitForFunction(() => (window as any).__sim.get().setup.fields.find((f: any) => f.key === 'arb.front.at_bar_Nm_per_deg').value === 0);
+  // the setup shows names, not dotted keys
+  await expect(setup).toContainText('Front ARB');
+  await expect(page.getByTestId('sim-assumed-list')).not.toContainText('aero.');
+});
+
+test('damper editor edits a force row and the plot follows', async ({ page }) => {
+  await openSim(page);
+  const ed = page.getByTestId('sim-damper-front');
+  await expect(ed).toBeVisible();
+  const key = 'dampers.front.bump';
+  const f0 = await page.evaluate((k) => (window as any).__sim.get().setup.fields.find((f: any) => f.key === k).value, key);
+  const pts0 = await ed.locator('polyline').getAttribute('points');
+  const cell = page.getByTestId('sim-damper-front-bump-1-1');
+  const nv = Math.round(f0[1][1] * 1.5);
+  await cell.fill(String(nv));
+  await cell.press('Tab');
+  await page.waitForFunction(([k, v]) => (window as any).__sim.get().setup.fields.find((f: any) => f.key === k).value[1][1] === v, [key, nv] as const);
+  await expect(ed.locator('polyline')).not.toHaveAttribute('points', pts0!);
+  await cell.fill(String(f0[1][1]));
+  await cell.press('Tab');
+  await page.waitForFunction(([k, v]) => (window as any).__sim.get().setup.fields.find((f: any) => f.key === k).value[1][1] === v, [key, f0[1][1]] as const);
 });
 
 test('a rig run replays with the suspension moving, plots follow the cursor, two runs compare', async ({ page }) => {
@@ -86,7 +107,7 @@ test('a rig run replays with the suspension moving, plots follow the cursor, two
   await checks.nth(0).check();
   await checks.nth(1).check();
   await expect(page.getByTestId('sim-deltas')).toBeVisible({ timeout: 60_000 });
-  await expect(page.getByTestId('sim-deltas')).toContainText('springs.front.rate_N_per_mm');
+  await expect(page.getByTestId('sim-deltas')).toContainText('Front spring');
   await page.screenshot({ path: path.join(SHOTS, 'sim-compare.png') });
 });
 
