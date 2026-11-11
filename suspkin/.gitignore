@@ -1,7 +1,7 @@
-__pycache__/
-*.pyc
-.pytest_cache/
-*.egg-info/
-build/
-dist/
-results/
+# Tyre property files are often proprietary (e.g. a manufacturer's MF-Tyre fit): never commit one.
+# The only .tir in the repo is the invented synthetic tyre used by the tests, examples and screenshots.
+*.tir
+*.TIR
+!data/tyres/synthetic_generic_fs.tir
+# simulation run stores written by the examples and tests
+sim_runs/
