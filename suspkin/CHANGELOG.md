@@ -2,6 +2,31 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
+## Unreleased (2026-11-11): full-vehicle dynamics and the Simulation tab
+
+- **`suspkin.tyre`**: MF 5.2 / PAC2002 `.tir` reader (MF 6.x refused unless asked for, PAC89 / PAC94 / Fiala / FTire
+  refused with the model named) and the Magic Formula 5.2: Fx, Fy, Mz, Mx, My with combined slip, camber, load,
+  scaling factors (LMUX / LMUY exposed as track grip scaling) and the relaxation lengths; a fast float path for the
+  time loop. Only an invented synthetic tyre ships (`data/tyres/synthetic_generic_fs.tir`); `*.tir` is ignored.
+- **`suspkin.dynamics`**: a 14-DOF time-domain car (sprung 6, four bumps along the engine's exact kinematic paths,
+  four wheel spins, rack input) assembled by Kane's method on corner maps precomputed from the engine (camber, toe,
+  track and wheelbase change, motion ratio, ARB lever angle, instant-centre rotation); springs with ride-height
+  preload, damper tables, ARBs in N·m/deg at the bar through the arb package, bump and droop stops, aero with an
+  optional ride-height map, hub-motor or differential powertrains with traction control and the 80 kW limit, brakes
+  with bias, rolling resistance; semi-implicit 1 ms integrator.
+- Tracks and driver: FS acceleration, the rules skidpad, centreline CSV or drawn tracks, rigs (single-wheel bump,
+  kerb, sine road, step and ramp steer, constant radius, ISO 8608 roughness); a quasi-static GG-V envelope from the
+  full model for the speed target; pure-pursuit path following with a PI speed controller. Off track, cones, spins,
+  wheel lift and bump-stop contact are reported.
+- Runs: data-logger channels, laps and the skidpad timing rule, a run store, comparisons as setup and KPI deltas,
+  parallel sweeps; `python -m suspkin dynamics run | sweep | validate | bench | tyre`.
+- Server `/api/sim/*` routes and the desktop **Simulation** tab (setup editor with assumed values marked, tyre
+  loading, track picker and drawing, run with progress and cancel, 3D replay with the suspension moving, channel
+  plots synced to the replay, comparison overlays and delta table).
+- Verification against analytical references (docs/dynamics_validation.md): understeer gradient, roll gradient,
+  LLTD and the front-ARB shift, heave / pitch / wheel-hop frequencies, energy and momentum, gyroscopic moment, step
+  steer and timestep convergence, FS event times. Docs: docs/dynamics.md.
+
 ## Unreleased (2026-11-11): desktop app, independent-review fixes
 
 The review is in `theory/notes/review_desktop.md`.

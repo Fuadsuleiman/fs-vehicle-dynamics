@@ -131,9 +131,9 @@ logged at 100 Hz. Stability margin at 1 ms: wheel hop ωh ≈ 0.11, the relaxati
 integrated exactly; convergence and energy behaviour are in the validation page.
 
 Speed (generic FS car, synthetic tyre, measured with `python -m suspkin dynamics bench`; this machine had 2 cores
-shared with other jobs, so the numbers vary by about ±30 %): about 0.6 ms per step for the bare model, 0.7–0.9 ms
-with the driver and logging, so the 75 m acceleration run (4 s simulated) and the skidpad (≈ 25 s simulated) run
-faster than real time (1.2–1.7×). The first run of a new geometry builds the corner maps (≈ 7 s, then cached) and the
+shared with other jobs, so the numbers vary by about ±30 %): 0.55 ms per step for the bare model, 0.66 ms (acceleration)
+and 0.87 ms (skidpad) with the driver and logging, so the 75 m acceleration run (4 s simulated) and the skidpad
+(≈ 24 s simulated) run faster than real time (1.5× and 1.15×). The first run of a new geometry builds the corner maps (≈ 7 s, then cached) and the
 GG-V envelope (≈ 8 s, cached per setup).
 
 ### Static equilibrium

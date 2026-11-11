@@ -48,6 +48,14 @@ It is made for the user who brings a car, picks options, and wants to be told wh
   (`python -m suspkin convert`, `suspkin.io.convert`). The ULM019 workbook importer is one example adapter; ULM019 is
   the test car, not a dependency.
 
+### Full-vehicle dynamics
+
+`suspkin.dynamics` drives the car around FS events, drawn tracks and test rigs on the engine's exact corner
+kinematics with an MF 5.2 tyre, and compares setups run against run (desktop Simulation tab, or
+`python -m suspkin dynamics run data/examples/generic_fs_car/dynamics/baseline.yaml --track skidpad`). Equations,
+assumptions and limits: [docs/dynamics.md](docs/dynamics.md); verification: [docs/dynamics_validation.md](docs/dynamics_validation.md).
+Tyre files are never committed: load your own `.tir`; the repository ships only an invented synthetic tyre.
+
 ### Any car in five steps
 
 ```bash
