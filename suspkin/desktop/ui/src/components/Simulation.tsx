@@ -459,8 +459,9 @@ function DeltaTable() {
   return <section class="panel deltas" aria-label="Run comparison" data-testid="sim-deltas">
     <div class="phead">Comparison<span class="muted small" style={{ fontWeight: 400 }}>delta from the first run</span></div>
     <div class="simscroll">
+      <div class="cmpkey small">{c.names.map((n, i) => <span><span class="sw" style={{ background: `var(${RUN_COLORS[i % RUN_COLORS.length]})` }} />Run {i + 1}: {n}</span>)}</div>
       <table class="dtable">
-        <thead><tr><th /> {c.names.map((n, i) => <th><span class="sw" style={{ background: `var(${RUN_COLORS[i % RUN_COLORS.length]})` }} />{n}</th>)}</tr></thead>
+        <thead><tr><th /> {c.names.map((n, i) => <th title={n}><span class="sw" style={{ background: `var(${RUN_COLORS[i % RUN_COLORS.length]})` }} />Run {i + 1}</th>)}</tr></thead>
         <tbody>
           <tr class="sec"><td colSpan={c.names.length + 1}>Setup differences</td></tr>
           {c.setup_deltas.length === 0 && <tr><td colSpan={c.names.length + 1} class="muted">The setups are identical.</td></tr>}
