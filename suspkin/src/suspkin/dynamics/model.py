@@ -328,7 +328,7 @@ class Model:
         Jsum, Jg, Jg2 = p.J_w + p.J_r, p.J_w + p.J_r * p.G_r, p.J_w + p.J_r * p.G_r ** 2
         T_cpl = p.powertrain.coupling(om_rel, Jg2, dt)
         T_wheel = T_drive + T_brake + T_cpl
-        T_out = (T_drive if p.powertrain.layout in ("hub4", "rear_hub2") else 0.0) + \
+        T_out = (T_drive if p.powertrain.outboard else 0.0) + \
             (T_brake if p.brakes.outboard else 0.0)
         # gravity and aero
         g_b = R[2, :] * (-p.gravity)                      # R^T (0, 0, -g)
@@ -354,7 +354,7 @@ class Model:
             # prescribed tyre forces (quasi-static): the wheel torque that sustains each Fx is dist·Fx, reacted on
             # the upright when it comes from an outboard brake or a hub motor (the outboard anti path)
             T_eq = dist * Fx
-            hub = p.powertrain.layout in ("hub4", "rear_hub2")
+            hub = p.powertrain.outboard
             T_out = np.where(Fx < 0, T_eq if p.brakes.outboard else 0.0, T_eq if hub else 0.0)
         Q[6:10] = (_dot(P_mat_s, F_b) + _dot(Om_perp, Mt_b) + m_u * (Ws @ g_b) + F_susp * Ls + Q_arb
                    - T_out * Om_par)

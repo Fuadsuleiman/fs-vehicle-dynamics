@@ -10,7 +10,7 @@ from typing import Any, Callable
 import numpy as np
 import yaml
 
-from suspkin.dynamics.elements import Aero, Brakes, DamperTable, Powertrain, Stops
+from suspkin.dynamics.elements import Aero, Brakes, DamperTable, Stops
 from suspkin.dynamics.maps import CH, CarMaps, cached_axle_map
 from suspkin.dynamics.model import G, Model, Params, Road, initial_state, static_equilibrium
 from suspkin.dynamics.setup import Setup, SetupError, inertia_estimate
@@ -133,6 +133,10 @@ def build_car(s: Setup, progress: Callable[[float, str], None] | None = None, us
     G_ratio = float(s.get("powertrain.motor.reduction"))
     hub = {"hub4": [1, 1, 1, 1], "rear_hub2": [0, 0, 1, 1]}.get(layout, [0, 0, 0, 0])
     J_r = jrot * np.array(hub, float)
+    if s.get("powertrain.motor_location") == "inboard":
+        # motors on the body driving through shafts: the rotor's reflected inertia adds to the wheel spin, no rotor
+        # gyroscopics on the upright (dynamics.powertrain)
+        J_w, J_r = J_w + J_r * G_ratio ** 2, np.zeros(4)
     if layout in ("rear_diff", "front_diff"):
         # one motor on the body through the diff: its reflected inertia adds to the driven wheels' spin (no rotor
         # on the upright, so no rotor gyroscopics there)
@@ -163,19 +167,10 @@ def build_car(s: Setup, progress: Callable[[float, str], None] | None = None, us
                 float(s.get("aero.air_density_kg_m3")), float(s.get("aero.drag_height_mm")) * 1e-3,
                 *(None if not rhm.get(k_) else np.asarray(rhm[k_], float) * (1e-3 if k_.endswith("_mm") else 1.0)
                   for k_ in ("front_mm", "ClA_scale_front", "rear_mm", "ClA_scale_rear")))
-    mot = s.get("powertrain.motor")
-    pt = Powertrain(str(s.get("powertrain.layout")), float(mot["peak_torque_Nm"]), float(mot["reduction"]),
-                    float(mot["max_power_kW"]) * 1e3, float(mot["max_speed_rpm"]), float(mot["efficiency"]),
-                    float(s.get("powertrain.total_power_limit_kW") or 0.0) * 1e3, str(s.get("powertrain.diff")),
-                    bool(s.get("powertrain.traction_control.enabled")),
-                    float(s.get("powertrain.traction_control.slip_target")),
-                    split=str(s.get("powertrain.torque_split")))
-    if hasattr(tyre, "fx0"):
-        fzg = np.linspace(0.0, 4.0 * float(getattr(tyre, "Fz0", 1000.0)), 41)
-        kk = np.linspace(0.0, 0.5, 101)
-        pk = [float(np.max(np.abs(tyre.fx0(np.full(101, f), kk, np.zeros(101))[0]))) if f > 0 else 0.0 for f in fzg]
-        pt.fx_peak_table = (fzg, np.asarray(pk))
-        pt.wheel_radius = float(tyre.R0)
+    # the electric powertrain: motors, battery, regen, traction control, torque vectoring (dynamics.powertrain)
+    from suspkin.dynamics.powertrain import build_powertrain
+    pt = build_powertrain(s, tyre, maps, np.array([x_f, x_r]),
+                          (float(W0[0, 1] - W0[1, 1]), float(W0[2, 1] - W0[3, 1])))
     br = Brakes(float(s.get("brakes.max_total_torque_Nm")), float(s.get("brakes.bias_front")),
                 s.get("brakes.location") == "outboard")
     crr = s.get("tyre.rolling_resistance")

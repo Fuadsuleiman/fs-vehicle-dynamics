@@ -137,6 +137,11 @@ class Powertrain:
                 "rear_diff": np.array([0.0, 0, 1, 1]), "front_diff": np.array([1.0, 1, 0, 0])}[self.layout]
 
     @property
+    def outboard(self) -> bool:
+        """The motors sit on the uprights (hub motors): their torque reacts on the upright, not the body."""
+        return self.layout in ("hub4", "rear_hub2") and getattr(self, "location", "hub") == "hub"
+
+    @property
     def n_motors(self) -> int:
         return {"hub4": 4, "rear_hub2": 2, "rear_diff": 1, "front_diff": 1}[self.layout]
 

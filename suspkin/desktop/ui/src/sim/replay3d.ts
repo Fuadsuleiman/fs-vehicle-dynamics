@@ -179,7 +179,8 @@ export class ReplayView {
     this.trackG.add(new THREE.Mesh(sg, sm));
     poly(t.left, '--ground-line');
     poly(t.right, '--ground-line');
-    poly(t.x.map((x, i) => [x, t.y[i]]), '--ground-hatch', true);
+    // the centreline, dashed (an optimised track's x, y are its racing line, drawn by setLine)
+    poly(t.centreline ?? t.x.map((x, i) => [x, t.y[i]]), '--ground-hatch', true);
     // ground grid
     let xmin = Infinity, xmax = -Infinity, ymin = Infinity, ymax = -Infinity;
     t.x.forEach((x, i) => { xmin = Math.min(xmin, x); xmax = Math.max(xmax, x); ymin = Math.min(ymin, t.y[i]); ymax = Math.max(ymax, t.y[i]); });
@@ -219,6 +220,40 @@ export class ReplayView {
       const i = this.nearestS(t, g);
       if (i < 0) continue;
       poly([t.left[i], t.right[i]], '--accent');
+    }
+    this.dirty = true;
+  }
+
+  lineG = new THREE.Group();
+  /** Points of the drawn racing line (0 when none). */
+  lineN = 0;
+
+  /** The optimised driving line on the track: a 0.32 m ribbon in the accent colour (null: none). */
+  setLine(pts: number[][] | null) {
+    this.lineG.clear();
+    if (!this.lineG.parent) this.world.add(this.lineG);
+    this.lineN = 0;
+    if (pts && pts.length >= 2) {
+      const pos: number[] = [];
+      const w = 0.16;
+      const side = (i: number) => {
+        const a = pts[Math.max(i - 1, 0)], b = pts[Math.min(i + 1, pts.length - 1)];
+        const dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1;
+        return [-dy / l * w, dx / l * w];
+      };
+      for (let i = 0; i + 1 < pts.length; i++) {
+        const [nx, ny] = side(i), [mx, my] = side(i + 1), p = pts[i], q = pts[i + 1];
+        pos.push(p[0] + nx, p[1] + ny, 0.006, p[0] - nx, p[1] - ny, 0.006, q[0] + mx, q[1] + my, 0.006,
+          p[0] - nx, p[1] - ny, 0.006, q[0] - mx, q[1] - my, 0.006, q[0] + mx, q[1] + my, 0.006);
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      const m = new THREE.MeshBasicMaterial({ color: css('--accent'), side: THREE.DoubleSide });
+      (m as any).userData.v = '--accent';
+      const mesh = new THREE.Mesh(g, m);
+      mesh.name = 'racing-line';
+      this.lineG.add(mesh);
+      this.lineN = pts.length;
     }
     this.dirty = true;
   }

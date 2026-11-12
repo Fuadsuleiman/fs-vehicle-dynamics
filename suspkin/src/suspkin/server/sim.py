@@ -13,7 +13,8 @@ POST /api/sim/run            ``{track: spec, driver?, name?, t_max?}`` -> ``{job
 POST /api/sim/cancel         ``{job}``
 GET  /api/sim/jobs           running and finished jobs
 GET  /api/sim/runs           stored runs
-POST /api/sim/channels       ``{id, channels?, step?}`` -> channel arrays, units, summary, timing, events
+POST /api/sim/channels       ``{id, channels?, optional?, step?}`` -> channel arrays (``optional``: when present), units,
+                             summary, timing, events
 POST /api/sim/replay         ``{id, fps?}`` -> frames (CG, attitude, bumps, rack, spin) and the corner point tables
 POST /api/sim/compare        ``{ids, channels?, x?}`` -> overlays, KPI and setup deltas
 POST /api/sim/sweep          ``{key, values, track}`` -> ``{job}`` (parallel runs, each stored)
@@ -34,6 +35,7 @@ from typing import Any, Callable
 import numpy as np
 
 from suspkin.dynamics.labels import label as field_label, run_label, value_text
+from suspkin.server import sim_powertrain as _pt
 from suspkin.server.session import FAMILY, LINKS, SessionError, data_dir, finite
 
 #: editor fields: (group, dotted key, label, unit, kind, options)
@@ -75,19 +77,14 @@ FIELDS: list[tuple[str, str, str, str, str, Any]] = [
     ("Tyre", "tyre.thermal.cooling_W_per_K_per_mps", "Cooling per m/s", "W/K", "number", None),
     ("Tyre", "tyre.thermal.ambient_C", "Ambient temperature", "°C", "number", None),
     ("Tyre", "tyre.thermal.initial_C", "Tyre start temperature", "°C", "number", None),
-    ("Powertrain", "powertrain.layout", "Layout", "", "select", ["hub4", "rear_hub2", "rear_diff", "front_diff"]),
-    ("Powertrain", "powertrain.motor.peak_torque_Nm", "Motor peak torque", "Nm", "number", None),
-    ("Powertrain", "powertrain.motor.reduction", "Reduction", "-", "number", None),
-    ("Powertrain", "powertrain.motor.max_power_kW", "Motor power", "kW", "number", None),
-    ("Powertrain", "powertrain.total_power_limit_kW", "Power limit", "kW", "number", None),
-    ("Powertrain", "powertrain.diff", "Differential", "", "select", ["open", "locked"]),
-    ("Powertrain", "powertrain.traction_control.enabled", "Traction control", "", "bool", None),
+    *_pt.FIELDS,                                   # motors, battery, regen, traction control, torque vectoring
     ("Brakes", "brakes.max_total_torque_Nm", "Brake torque, all wheels", "Nm", "number", None),
     ("Brakes", "brakes.bias_front", "Brake bias front", "-", "number", None),
 ]
 
 TRACKS = [{"kind": "accel", "label": "FS acceleration (75 m)"}, {"kind": "skidpad", "label": "FS skidpad"},
           {"kind": "points", "label": "Autocross (drawn or CSV)"}, {"kind": "csv", "label": "Centreline CSV file"},
+          {"kind": "endurance", "label": "Endurance (closed course, laps)"},
           {"kind": "step_steer", "label": "Step steer"}, {"kind": "ramp_steer", "label": "Ramp steer"},
           {"kind": "circle", "label": "Constant radius"}, {"kind": "bump", "label": "Single-wheel bump"},
           {"kind": "kerb", "label": "Kerb strike"}, {"kind": "sine", "label": "Sine road"}]
@@ -398,9 +395,14 @@ class SimSession:
                        "assumed_labels": [f"{field_label(k)} ({value_text(k, s.get(k))})" for k in s.assumed],
                        "car": {"front": str(s.front_file), "rear": str(s.rear_file), "name": self._car_name(s),
                                **self.car_status}, "tyre": tyre,
-                       "examples": example_setups(), "tracks": TRACKS,
+                       "examples": example_setups(), "tracks": TRACKS, "powertrain": self._powertrain(s),
                        "grip_note": "Rig (belt) grip is usually higher than a track surface's: LMUX and LMUY scale "
                                     "the tyre's peak friction to the track (1.0 = as measured)."})
+
+    def _powertrain(self, s: Any) -> dict[str, Any]:
+        """The powertrain at a glance (envelope, pack) for the setup panel (sim_powertrain)."""
+        from suspkin.server.sim_powertrain import powertrain_view
+        return powertrain_view(s)
 
     def _car_name(self, s: Any) -> str:
         """The name of the car the setup simulates (its project's name, or its hardpoint files')."""
@@ -446,13 +448,8 @@ class SimSession:
 
     # ------------------------------------------------------------------ tracks
     def track(self, spec: dict[str, Any]) -> dict[str, Any]:
-        from suspkin.dynamics.sweep import track_from_spec
-        try:
-            t = track_from_spec(spec)
-        except (KeyError, ValueError, OSError) as exc:
-            raise SessionError(f"track: {exc}") from exc
-        step = max(1, len(t.x) // 1500)
-        return _clean(t.to_dict(step), 4)
+        from suspkin.server.sim_powertrain import track_view
+        return track_view(self, spec)
 
     # ------------------------------------------------------------------ runs (each in its own process)
     def _spawn(self, job: Job, raw: dict[str, Any], base: str, spec: dict[str, Any], driver: Any, t_max: float,
@@ -598,13 +595,15 @@ class SimSession:
         from suspkin.dynamics.runs import list_runs
         return _clean(list_runs(store_dir()))
 
-    def channels(self, run_id: str, names: list[str] | None = None, step: int = 1) -> dict[str, Any]:
+    def channels(self, run_id: str, names: list[str] | None = None, step: int = 1,
+                 optional: list[str] | None = None) -> dict[str, Any]:
         from suspkin.dynamics.runs import load_run
         try:
             run, doc = load_run(store_dir(), run_id)
         except KeyError as exc:
             raise SessionError(str(exc)) from exc
         keys = names or list(run.channels)
+        keys = list(keys) + [k for k in (optional or []) if k in run.channels and k not in keys]
         bad = [k for k in keys if k not in run.channels]
         if bad:
             raise SessionError(f"unknown channels {bad}")
@@ -734,7 +733,8 @@ def _route(sim: SimSession, method: str, path: str, body: dict[str, Any]) -> Any
     if path == "/api/sim/cancel":
         return sim.cancel(str(body.get("job", "")))
     if path == "/api/sim/channels":
-        return sim.channels(str(body.get("id", "")), body.get("channels"), int(body.get("step", 1)))
+        return sim.channels(str(body.get("id", "")), body.get("channels"), int(body.get("step", 1)),
+                            body.get("optional"))
     if path == "/api/sim/replay":
         return sim.replay(str(body.get("id", "")), float(body.get("fps", 50.0)))
     if path == "/api/sim/compare":

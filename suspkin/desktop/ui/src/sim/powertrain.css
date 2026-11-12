@@ -1,0 +1,8 @@
+/* Simulation: the powertrain box of the setup panel (components/SimPowertrain.tsx) */
+.ptbox { grid-column: 1 / -1; padding: 4px 8px 6px; display: flex; flex-direction: column; gap: 4px; border-bottom: 1px solid var(--border-faint); }
+.ptbox svg { background: var(--ribbon); border: 1px solid var(--border); }
+.ptline { fill: none; stroke-width: 1.4; }
+.ptline.cont { stroke: var(--text-muted); stroke-dasharray: 4 3; }
+.ptline.pow { stroke: var(--link-tierod); }
+.ptkey { display: flex; gap: 10px; flex-wrap: wrap; color: var(--text-2); }
+.ptkey span { display: inline-flex; align-items: center; }

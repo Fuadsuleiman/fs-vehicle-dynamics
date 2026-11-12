@@ -399,6 +399,8 @@ def validate(s: Setup) -> None:
             TyreThermal.from_setup(s.get("tyre.thermal"))
         except (TypeError, ValueError, KeyError) as exc:
             raise SetupError(f"{s.source}: {exc}") from exc
+    from suspkin.dynamics import powertrain as _ev        # electric powertrain keys (dynamics.powertrain)
+    _ev.validate(s)
 
 
 def inertia_estimate(s: Setup, sprung_kg: float, wheelbase_m: float, track_m: float) -> dict[str, float]:

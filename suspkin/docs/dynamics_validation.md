@@ -131,7 +131,7 @@ yaw rate, during the 0.1 s transient) is the cost of a fixed-step first-order in
 
 | Event | Result | Plausible range |
 |---|---|---|
-| Acceleration, 75 m | 3.57 s | 3.2–4.5 s |
+| Acceleration, 75 m | 3.55 s | 3.2–4.5 s |
 | Skidpad (mean of the 2nd right and 2nd left lap) | 4.87 s (laps 4.88, 4.89, 4.89, 4.86 s) | 4.5–5.8 s |
 
 The launch rises smoothly to ≈ 1.15 g (torque demand ramped over 0.15 s, traction control capped at 95 % of the
@@ -145,8 +145,8 @@ curvature reversal; docs/dynamics.md §2) must keep the car inside the cones:
 | Run | Cones hit | Largest lateral error | Time |
 |---|---|---|---|
 | Skidpad at 85 % of the limit | 0 | 0.65 m | 4.87 s |
-| Skidpad at 95 % of the limit | 0 | 0.83 m | 4.80 s |
-| Example autocross (`data/examples/tracks/autocross_example.csv`) at 85 % | 0 | 0.71 m | 16.70 s |
+| Skidpad at 95 % of the limit | 0 | 0.81 m | 4.79 s |
+| Example autocross (`data/examples/tracks/autocross_example.csv`) at 85 % | 0 | 0.71 m | 16.65 s |
 
 ## 9. Run KPIs: sign of a setup change
 
@@ -252,6 +252,95 @@ as the invented coefficients intend.
 `rainflow_case`: the worked example of ASTM E1049-85 (Fig. 6, history −2, 1, −3, 5, −1, 3, −4, 4, −2) gives the
 standard's counts exactly: range 3: 0.5, range 4: 1.5, range 6: 0.5, range 8: 1.0, range 9: 0.5 cycles, and no other
 range.
+## 16. Electric powertrain: straight-line acceleration against the envelope
+
+The generic car (four hub motors, 21 N·m peak at 13:1, the 80 kW limit) on a linear tyre stiff vertically
+(C_z = 1000 N/mm, so the rolling radius stays R0) with a constant slip stiffness (C_κ = 200 000 N), traction control
+off, full throttle from rest on the FS acceleration track, aero on. Reference (`validation_pt.envelope_accel`): an
+independent RK4 integration of (M + Σ J_eff / R²) dv/dt = F(v) − ½ ρ CdA v², F the peak-torque envelope until the
+terminal power reaches the limit (0.4 % below 80 kW), then the force at that power (every motor at the same torque,
+the motor map, gear and inverter efficiencies at the operating point, the voltage-scaled motor power), the wheels
+turning faster than v / R by the slip F / (4 C_κ).
+
+| Check | Simulated | Integration | Error | Tolerance |
+|---|---|---|---|---|
+| 75 m time | 3.328 s | 3.330 s | −0.05 % | ±0.5 % |
+| Speed at 75 m | 34.70 m/s | 34.67 m/s | +0.08 % | ±0.5 % |
+| Largest power at the accumulator output | 79.82 kW | 80 kW (rule) | −0.2 % | ±0.5 % |
+
+## 17. Energy balance
+
+The generic car (MF tyre, traction control on) accelerates at full throttle from rest for 3 s and brakes at 35 % pedal
+for 1.5 s (to 10 m/s, no wheel sticks), regen on. Every term is integrated independently: the battery's chemical
+energy ∫ OCV I dt and its I²R, inverter, motor and gear losses from the powertrain's own account; the model's
+mechanical energy (kinetic, gravity, springs, stops, ARB, tyre) from `Model.energy` at the start and the end; every
+dissipation from the power of its own generalised force (the full Q minus Q with that force switched off, times the
+step's midpoint speeds): tyre forces and moments, aero, dampers, tyre damping, friction brakes.
+
+| Term | kJ |
+|---|---|
+| Battery, chemical | 163.66 |
+| Electrical and gear losses (battery, inverter, motor, gear) | 31.62 |
+| Mechanical energy change | 14.72 |
+| Dissipated (tyres 9.9, aero 29.4, friction brakes 77.9, dampers and tyre damping 0.02) | 117.31 |
+| **Losses + mechanical change + dissipated** | **163.66 (−2e-6 relative; tolerance ±0.5 %)** |
+| Regen at the terminals (during the stop) | 22.62 |
+| Wheel work: the powertrain's account / the model's drive-torque power | 132.04 / 132.04 (< 1e-9) |
+
+The regen is small against the friction brakes because the pack starts at 95 % SOC: the maximum cell voltage limits
+the charge current to 28 A.
+
+## 18. Torque vectoring: yaw moment and understeer gradient
+
+The understeering linear verification car (front C_α × 0.7, case 1) with four hub motors, steady turn at 15 m/s with
+a fixed rack, reference understeer K_ref = 0. Reference: the bicycle model with the controller's yaw moment
+M = K_tv (r_ref − r), r_ref = V δ / L: the understeer angle u satisfies u = K_0 a_y − M (C_f + C_r) / (L C_f C_r)
+and r_ref − r = V u / L, so K = K_0 / (1 + K_tv V (C_f + C_r) / (L² C_f C_r)), K_0 from case 1.
+
+| Gain (N·m s/rad) | K simulated (deg/g) | K predicted | Error | Yaw moment from the tyres' Fx / commanded (N·m) |
+|---|---|---|---|---|
+| 0 (off) | 0.5561 | 0.5560 | +0.03 % | 0 / 0 |
+| 1000 | 0.4033 | 0.4032 | +0.03 % | 37.6 / 37.5 |
+| 3000 | 0.2602 | 0.2601 | +0.03 % | 75.2 / 75.1 |
+
+The yaw moment has the sign of r_ref − r (it adds yaw to an understeering car) and the gradient falls toward the
+reference with the gain. Tolerance ±2 % on K and on the moment.
+
+## 19. Racing line on a ring
+
+A closed ring of centreline radius 15 m, 4 m wide; car half width 0.695 m, margin 0.3 m. Minimum ∫κ² ds puts the line
+on the outer limit, R + w/2 − 0.995 = 16.005 m.
+
+| Check | Result | Reference | Tolerance |
+|---|---|---|---|
+| Line radius (mean) | 16.0050 m | 16.005 m | ±0.2 % |
+| Radius spread (max − min) | 0.13 mm | 0 (a circle) | < 20 mm |
+| QSS speed on the line | 17.782 m/s | sqrt(a_y,max(v) R) = 17.778 m/s (a_y,max 2.01 g) | ±1 % |
+
+## 20. Racing line through a 90° corner
+
+Straight 40 m, a 90° left corner of 10 m centreline radius, straight 40 m, 8 m wide, QSS at the full limit:
+
+| Check | Optimised line | Centreline |
+|---|---|---|
+| QSS time between the gates | 4.61 s | 5.21 s (−11.5 %) |
+| Tightest radius | 14.5 m | 9.9 m |
+
+## 21. Simulated lap against the QSS prediction
+
+The endurance example (`data/examples/tracks/endurance_example.csv`, invented, 360 m, 4 m wide), two laps from a
+flying start, the driver at 85 % of the limit; the second (flying) lap against the QSS time of the periodic profile
+the driver targets.
+
+| Line | Simulated lap 2 | QSS prediction (85 %) | Difference | QSS at the full limit | Cones |
+|---|---|---|---|---|---|
+| Centreline | 20.22 s | 19.79 s | +2.2 % | 18.07 s | 0 |
+| Optimised | 18.86 s | 18.23 s | +3.5 % | 16.62 s | 0 |
+
+Tolerance ±5 %. The simulated lap is slower than the profile because the driver's speed controller lags the target out
+of the corners (it trails by about 2 km/h while accelerating) and the transient tyre forces do not reach the
+quasi-static peak at once. The optimised line is 1.36 s (6.7 %) faster than the centreline in the simulation and 1.56
+s in QSS.
 
 ## Speed
 
@@ -264,3 +353,6 @@ With the link-load recorder and the MF 6.1 / thermal hooks (2026-11-12, measured
 commit on the same machine while other jobs shared its 2 cores): skidpad 1.31 × and 1.33 × real time against 1.23 ×
 and 1.40 × before, the same within the noise. The link loads are computed after the run (≈ 1.5 s for the 22 s
 skidpad, cached structure grid).
+With the electric powertrain (§16-21): skidpad 1.31× and one endurance lap on the optimised line 1.29× real time on
+the process's CPU time (`perf.realtime_factor_cpu`, best of three, on a shared 2-core machine); the code before the
+powertrain measured the same way: 1.30×.

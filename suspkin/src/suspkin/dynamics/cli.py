@@ -7,6 +7,8 @@ the integrator, and summarise a tyre file (qualitatively: model, side, peak μ; 
     python -m suspkin dynamics bench [SETUP.yaml]
     python -m suspkin dynamics tyre FILE.tir [--LMUY 0.6] [--pressure-kPa 90]
     python -m suspkin dynamics loads RUN_ID [--store DIR] [--fea OUT.csv] [--rainflow OUT.csv]
+    python -m suspkin dynamics run SETUP.yaml --track endurance --laps 3 --line optimised
+    python -m suspkin dynamics line csv:PATH [--out line.csv]     # the minimum-curvature line and its QSS lap
 """
 from __future__ import annotations
 
@@ -23,8 +25,12 @@ def add_parser(sub: Any) -> None:
     ds = dy.add_subparsers(dest="dcmd", required=True)
     r = ds.add_parser("run", help="run a setup on a track and store the run")
     r.add_argument("setup")
-    r.add_argument("--track", default="skidpad", help="accel | skidpad | csv:PATH | step_steer | ramp_steer | bump | "
-                                                       "kerb | sine | circle")
+    r.add_argument("--track", default="skidpad", help="accel | skidpad | csv:PATH | endurance | endurance:PATH | "
+                                                       "step_steer | ramp_steer | bump | kerb | sine | circle")
+    r.add_argument("--laps", type=int, help="laps of a closed course (endurance default 3)")
+    r.add_argument("--line", choices=("centreline", "optimised"), default="centreline",
+                   help="drive the centreline or the minimum-curvature racing line (csv, endurance)")
+    r.add_argument("--margin", type=float, default=0.3, help="racing line: clearance to the cones beyond the car (m)")
     r.add_argument("--pct", type=float, default=0.85, help="driver's share of the GG-V limit (default 0.85)")
     r.add_argument("--store", default="sim_runs", help="run store folder (default ./sim_runs)")
     r.add_argument("--set", nargs="*", default=[], metavar="KEY=VALUE", help="setup changes (YAML values)")
@@ -40,6 +46,11 @@ def add_parser(sub: Any) -> None:
     va.add_argument("--json")
     be = ds.add_parser("bench", help="integrator speed: µs per step and the real-time factor of the FS events")
     be.add_argument("setup", nargs="?")
+    li = ds.add_parser("line", help="the minimum-curvature racing line of a track and its QSS lap time")
+    li.add_argument("track", nargs="?", default="endurance", help="csv:PATH | endurance | endurance:PATH")
+    li.add_argument("--setup", help="setup for the car width and the GG-V envelope (default: the generic car)")
+    li.add_argument("--margin", type=float, default=0.3)
+    li.add_argument("--out", help="write the line as a centreline CSV (x, y, width)")
     ty = ds.add_parser("tyre", help="summarise a .tir file (model, side, peak friction); no coefficients printed")
     ty.add_argument("file")
     ty.add_argument("--LMUX", type=float)
@@ -52,35 +63,25 @@ def add_parser(sub: Any) -> None:
     lo.add_argument("--rainflow", metavar="OUT.csv", help="write the rainflow cycle histograms per member")
 
 
-def _spec(t: str) -> dict[str, Any]:
+def _spec(t: str, a: Any = None) -> dict[str, Any]:
     if t.startswith("csv:"):
-        return {"kind": "csv", "path": t[4:]}
-    return {"kind": t}
+        out: dict[str, Any] = {"kind": "csv", "path": t[4:]}
+    elif t.startswith("endurance"):
+        out = {"kind": "endurance", **({"path": t.split(":", 1)[1]} if ":" in t else {})}
+    else:
+        out = {"kind": t}
+    if a is not None:
+        if getattr(a, "laps", None):
+            out["laps"] = int(a.laps)
+        if getattr(a, "line", "centreline") != "centreline":
+            out["line"], out["margin_m"] = a.line, float(a.margin)
+    return out
 
 
 def run(a: Any) -> int:
     from suspkin.dynamics.setup import load_setup
     if a.dcmd == "run":
-        from suspkin.dynamics.sweep import run_one
-        s = load_setup(a.setup)
-        if a.set:
-            s = s.with_values({k: yaml.safe_load(v) for k, v in (x.split("=", 1) for x in a.set)})
-        out = run_one(s.raw, str(s.base_dir), _spec(a.track), {"pct_of_limit": a.pct}, store=a.store)
-        t = out["timing"].get("time_s")
-        print(f"{out['name']}: {out['status']}" + (f", time {t:.3f} s" if t is not None else ""))
-        for k, v in out["summary"].items():
-            if isinstance(v, float):
-                print(f"  {k}: {v:.4g}")
-        for e in out["events"]:
-            print(f"  [{e['severity']}] {e['t']:.2f} s {e['message']}")
-        print(f"  real-time factor {out['perf']['realtime_factor']:.2f}; stored as {out['id']} in {a.store}")
-        ld = out.get("loads") or {}
-        if ld.get("status") == "ok":
-            print(f"  link loads stored ({ld['wall_s']:.1f} s): python -m suspkin dynamics loads {out['id']} "
-                  f"--store {a.store}")
-        elif ld:
-            print(f"  link loads: {ld.get('status')}: {ld.get('message', '')}")
-        return 0 if out["status"] == "completed" else 2
+        return _run(a)
     if a.dcmd == "sweep":
         from suspkin.dynamics.sweep import sweep
         s = load_setup(a.setup)
@@ -108,6 +109,8 @@ def run(a: Any) -> int:
         return _loads(a)
     if a.dcmd == "bench":
         return _bench(a.setup)
+    if a.dcmd == "line":
+        return _line(a)
     if a.dcmd == "tyre":
         from suspkin.tyre import load_tyre
         sc = {k: v for k, v in (("LMUX", a.LMUX), ("LMUY", a.LMUY)) if v is not None}
@@ -155,6 +158,59 @@ def _loads(a: Any) -> int:
     return 0
 
 
+def _run(a: Any) -> int:
+    from suspkin.dynamics.setup import load_setup
+    from suspkin.dynamics.sweep import run_one
+    s = load_setup(a.setup)
+    if a.set:
+        s = s.with_values({k: yaml.safe_load(v) for k, v in (x.split("=", 1) for x in a.set)})
+    out = run_one(s.raw, str(s.base_dir), _spec(a.track, a), {"pct_of_limit": a.pct}, store=a.store)
+    t = out["timing"].get("time_s")
+    print(f"{out['name']}: {out['status']}" + (f", time {t:.3f} s" if t is not None else ""))
+    for k, v in out["summary"].items():
+        if isinstance(v, float):
+            print(f"  {k}: {v:.4g}")
+        elif isinstance(v, list) and v and all(isinstance(x, float) for x in v):
+            print(f"  {k}: " + ", ".join(f"{x:.4g}" for x in v))
+    for e in out["events"]:
+        print(f"  [{e['severity']}] {e['t']:.2f} s {e['message']}")
+    print(f"  real-time factor {out['perf']['realtime_factor']:.2f}; stored as {out['id']} in {a.store}")
+    ld = out.get("loads") or {}
+    if ld.get("status") == "ok":
+        print(f"  link loads stored ({ld['wall_s']:.1f} s): python -m suspkin dynamics loads {out['id']} "
+              f"--store {a.store}")
+    elif ld:
+        print(f"  link loads: {ld.get('status')}: {ld.get('message', '')}")
+    return 0 if out["status"] == "completed" else 2
+
+
+def _line(a: Any) -> int:
+    import numpy as np
+
+    from suspkin.dynamics.build import load_car
+    from suspkin.dynamics.qss import ggv_for, speed_profile
+    from suspkin.dynamics.racing_line import car_half_width, line_track, periodic_profile, qss_time
+    from suspkin.dynamics.sweep import track_from_spec
+    from suspkin.dynamics.validation import BASELINE
+    car = load_car(a.setup or BASELINE)
+    c = track_from_spec(_spec(a.track))
+    t = line_track(c, car_half_width(car), a.margin)
+    g = ggv_for(car)
+
+    def lap(tr: Any) -> float | None:
+        v = periodic_profile(tr, g, 1.0) if tr.closed else speed_profile(tr, g, 1.0)
+        return qss_time(tr, v)
+    i = t.info
+    print(f"{c.name}: centreline {c.length:.1f} m, line {t.length:.1f} m; ∫κ² ds {i['bending_energy_centreline']:.4f} "
+          f"-> {i['bending_energy_line']:.4f} 1/m (car half width {i['half_width_m']:.2f} m + margin {a.margin:g} m)")
+    print(f"QSS time at the full limit: centreline {lap(c):.3f} s, optimised line {lap(t):.3f} s")
+    if a.out:
+        w = t.hw_left + t.hw_right
+        np.savetxt(a.out, np.column_stack((t.x, t.y, w)), delimiter=",", header="x,y,width", comments="", fmt="%.4f")
+        print(f"wrote {a.out}")
+    return 0
+
+
 def _bench(path: str | None) -> int:
     import numpy as np
 
@@ -174,9 +230,12 @@ def _bench(path: str | None) -> int:
     us = (time.perf_counter() - t0) / n * 1e6
     print(f"model step: {us:.0f} µs (h = 1 ms: {1e3 / us:.2f} × real time for the bare model)")
     ggv_for(car)
-    for name, tr in (("acceleration", tracks.acceleration()), ("skidpad", tracks.skidpad())):
+    from suspkin.dynamics.sweep import track_from_spec
+    for name, tr in (("acceleration", tracks.acceleration()), ("skidpad", tracks.skidpad()),
+                     ("endurance, 1 lap", track_from_spec({"kind": "endurance", "laps": 1}))):
         r = simulate(car, tr)
         print(f"{name}: simulated {r.perf['sim_s']:.2f} s in {r.perf['wall_s']:.2f} s wall, "
-              f"{r.perf['realtime_factor']:.2f} × real time ({r.perf['us_per_step']:.0f} µs per step with driver and "
-              f"logging); result {r.timing.get('time_s')}")
+              f"{r.perf['realtime_factor']:.2f} × real time ({r.perf['us_per_step']:.0f} µs per step with driver, "
+              f"powertrain and logging; on the CPU time {r.perf['realtime_factor_cpu']:.2f} × real time); result "
+              f"{r.timing.get('time_s')}")
     return 0

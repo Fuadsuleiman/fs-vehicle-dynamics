@@ -13,6 +13,23 @@ Dated, newest first. Changes to an output definition are flagged **[output defin
   FITTYP 61; setup `tyre.pressure_kPa`; synthetic file `data/tyres/synthetic_generic_fs_mf61.tir`.
 - Tyre thermal model (`tyre.thermal`, off by default): lumped temperature per tyre, grip scaling against temperature.
 - Validation: docs/dynamics_validation.md §11 to §15.
+## Unreleased (2026-11-12): electric powertrain and the fastest-line driver
+
+- Electric powertrain (`dynamics.powertrain`): 1, 2 or 4 motors, hub or inboard, through a reduction; peak and
+  continuous torque-speed envelopes with thermal derating, an efficiency map (or the generic loss model), the
+  battery as OCV(SOC) plus a resistance with voltage sag, the FS 80 kW limit at the accumulator output, regen with a
+  front share and the charge limits, PI traction control, torque vectoring (yaw-rate reference, gain, on/off),
+  energy and lumped motor and inverter thermal. Channels for every motor and the battery; energy and SOC KPIs.
+  Generic assumed defaults only. **[output definition]** the drive torque now follows this model (the generic car's
+  accel and skidpad results move by under 1 %).
+- Endurance: N laps of a closed course (`--track endurance`, an invented 360 m example), energy and SOC per lap.
+- Racing line (`dynamics.racing_line`): minimum-curvature line inside the cones less half the car width and a margin,
+  the QSS profile on it (periodic on a circuit), the QSS prediction against the simulated time in every run; the
+  replay draws the line. `python -m suspkin dynamics line`.
+- The app: a powertrain section in the setup panel (wheel-force envelope, pack), a driving-line choice, energy and
+  QSS rows in the result, powertrain plots; TV on against off through the existing run comparison.
+- Validation (docs/dynamics_validation.md §16-21): acceleration against the envelope integration, the energy balance,
+  torque vectoring against the bicycle model with the controller, the ring, the 90° corner and the lap against QSS.
 
 ## Unreleased (2026-11-12): saving, compare and report, independent-review fixes
 
