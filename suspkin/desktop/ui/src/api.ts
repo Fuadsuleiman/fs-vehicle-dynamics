@@ -62,6 +62,10 @@ const postListeners = new Set<(path: string) => void>();
 export function onApiPost(l: (path: string) => void) { postListeners.add(l); }
 
 export async function api<T = any>(path: string, body?: unknown): Promise<T> {
+  // in the desktop shell the engine's address is only known once the sidecar has started: a call made before that
+  // (module start-up) went to the page's own origin, got index.html with HTTP 200 and returned an object without
+  // the expected fields, which broke the File menu on Windows. Every call waits for the address.
+  if (inTauri() && !window.SUSPKIN_SERVER) await waitForEngine();
   const c = conf();
   let r: Response;
   try {
@@ -74,7 +78,9 @@ export async function api<T = any>(path: string, body?: unknown): Promise<T> {
     downListeners.forEach((l) => l());
     throw new EngineDown('Engine stopped');
   }
-  const j = await r.json().catch(() => ({ error: `The engine answered HTTP ${r.status}` }));
+  const raw = await r.json().catch(() => undefined);
+  if (raw === undefined) throw new ApiError(`The engine answered HTTP ${r.status} without JSON (${path})`);
+  const j = raw;
   if (!r.ok) throw new ApiError(j.error ?? `The engine answered HTTP ${r.status}`);
   if (body !== undefined) postListeners.forEach((l) => { try { l(path); } catch { /* */ } });
   return j as T;

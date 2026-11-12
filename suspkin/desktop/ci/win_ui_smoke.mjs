@@ -6,6 +6,7 @@ import { chromium } from 'playwright-core';
 const esc = (s) => String(s).replace(/%/g, '%25').replace(/\r/g, '').replace(/\n/g, '%0A');
 const note = (lvl, title, msg) => console.log(`::${lvl} title=${title}::${esc(msg).slice(0, 60000)}`);
 const log = [];
+const failures = [];
 let shots = 0;
 
 async function shot(page, name) {               // annotations hold 4 KB: a text snapshot instead of an image
@@ -59,14 +60,22 @@ if (await tryClick('example generic FS car', '[data-testid="example-generic_fs_c
 }
 if (await tryClick('File', '[data-testid="file-menu"]')) {
   await shot(page, 'file menu');
-  log.push('file menu text: ' + (await page.evaluate(() => document.querySelector('.filemenu')?.innerText ?? 'no .filemenu')).slice(0, 600));
+  const fm = await page.evaluate(() => document.querySelector('.filemenu')?.innerText ?? null);
+  log.push('file menu text: ' + String(fm).slice(0, 600));
+  if (!fm) failures.push('the File menu did not open');
   await page.keyboard.press('Escape');
 }
 const tabs = await page.evaluate(() => [...document.querySelectorAll('[role="tab"]')].map((t) => t.textContent.trim()).filter(Boolean));
 log.push('tabs: ' + JSON.stringify(tabs));
 for (const t of tabs.slice(0, 8)) {
   if (t === 'File') continue;
-  if (await tryClick(`tab ${t}`, `[role="tab"]:has-text("${t}")`)) await shot(page, `tab ${t}`);
+  if (await tryClick(`tab ${t}`, `[role="tab"]:has-text("${t}")`)) {
+    await shot(page, `tab ${t}`);
+    if (['Kinematics', 'Checks', 'Simulation'].includes(t)) {
+      const active = await page.evaluate(() => document.querySelector('.tabs [role="tab"][aria-selected="true"], [role="tab"][aria-selected="true"]')?.textContent?.trim());
+      if (active !== t) failures.push(`clicking the ${t} tab left ${active} selected`);
+    }
+  } else failures.push(`could not click ${t}`);
 }
 // the minified source around each page error's top frames (annotations cannot carry a source map)
 for (const st of stacks.slice(0, 3)) {
@@ -83,4 +92,7 @@ for (const st of stacks.slice(0, 3)) {
 }
 note(errors.length ? 'error' : 'notice', 'UI smoke errors', errors.length ? errors.slice(0, 80).join('\n') : 'none');
 for (let k = 0; k < log.length; k += 12) note('notice', `UI smoke log ${k / 12 + 1}`, log.slice(k, k + 12).join('\n'));
+if (errors.some((e) => e.startsWith('pageerror'))) failures.push('page errors: ' + errors.filter((e) => e.startsWith('pageerror')).join('; '));
+if (failures.length) note('error', 'UI smoke FAILED', failures.join('\n'));
 await browser.close().catch(() => {});
+process.exit(failures.length ? 1 : 0);

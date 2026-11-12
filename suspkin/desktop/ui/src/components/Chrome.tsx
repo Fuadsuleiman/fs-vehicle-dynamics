@@ -193,7 +193,7 @@ export function OpenDialog() {
 /** The File menu: open, save, save as, compare, report, recent files. */
 export function FileMenu() {
   const open = useFiles((f) => f.menu);
-  const recent = useFiles((f) => f.recent);
+  const recent = useFiles((f) => f.recent) ?? [];
   const has = useStore((s) => !!s.model);
   if (!open) return null;
   const close = () => files.set({ menu: false });

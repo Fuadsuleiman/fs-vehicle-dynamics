@@ -47,7 +47,7 @@ onApiPost((path) => {
 });
 
 export async function refreshRecent() {
-  try { files.set({ recent: (await api<{ recent: Recent[] }>('/api/recent')).recent }); } catch { /* */ }
+  try { const r = (await api<{ recent?: Recent[] }>('/api/recent')).recent; files.set({ recent: Array.isArray(r) ? r : [] }); } catch { /* */ }
 }
 
 /** A path from the user: the native dialog in Tauri, a path field in a browser. */
