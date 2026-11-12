@@ -120,6 +120,15 @@ class Kin {
     this.precompute();
   }
 
+  /** Re-read the open car from the engine (after a save the session works on the saved files). */
+  async reload() {
+    const model = await api<Model>('/api/model');
+    this.reset(model);
+    store.set({ undo: [], redo: [] });
+    await this.exactAll();
+    this.precompute();
+  }
+
   private reset(model: Model) {
     this.tables.clear(); this.pending.clear(); this.rollTables.clear(); this.rollPending.clear();
     this.gen = model.generation;

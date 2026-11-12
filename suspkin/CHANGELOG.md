@@ -2,6 +2,47 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
+## Unreleased (2026-11-11): saving, compare designs, design report
+
+- **Saving** (`suspkin.app.saving`; File menu, Ctrl+S, Ctrl+Shift+S): hardpoint edits written back into the hardpoint
+  YAML as text (only the moved points' lines change; comments, order, number style and the file's own frame, units and
+  origin kept; flow and block lists), the CAD part-to-body assignment as per-part `cad.assign` rules in the project,
+  the simulation setup with its car and tyre references rebased. Save as writes a project, its two hardpoint files and
+  `<name>.dynsetup.yaml`; reopening the project brings its setup back. Atomic writes; the bundled examples are never
+  overwritten. Unsaved-changes marker in the title ("ULM019* - suspkin"), a prompt on open and on close (native
+  dialogs in the desktop app via tauri-plugin-dialog, a path field in a browser), recent files. Tests: a round trip of
+  every example hardpoint file, an edit, Save as and reopen of ULM019 (CAD frame) giving identical solver outputs, the
+  CAD assignment, the setup, the whole design.
+- **Compare designs** (`suspkin.app.compare`; File, Compare with…): a second car or a saved version as B; a dashed
+  ghost in 3D and in the 2D front and side views, B's curves overlaid on the plots, hardpoint differences (dx, dy, dz,
+  changed only), results at design and over the travel with deltas, checker findings as fixed, new and unchanged.
+  Tests check the deltas against direct engine sweeps and the checker.
+- **Design report** (`suspkin.app.report`; File, Export report): PDF (reportlab, Source Sans 3 bundled under SIL OFL
+  1.1, vector charts, page numbers) and Excel (openpyxl, one sheet per section, numbers with units): car and
+  topology, hardpoints, static values, curves over bump, roll and steer, checker findings with reasons and remedies,
+  optional comparison and simulation sections, assumed values, engine version and inputs SHA-256. New optional extra
+  `report = ["reportlab>=4.0,<6", "openpyxl>=3.1,<4"]`; a clear message without them. Tests: both example cars, the
+  workbook's numbers against direct engine runs, page 1 rendered.
+- The Simulation's dirty state follows the opened car before it is reported.
+- Screenshots: `compare-designs.png`, `report-page1.png` (`scripts/report_page_png.py`).
+
+## Unreleased (2026-11-11): Simulation follows the opened car, readable replay
+
+- **Bug**: with ULM019 open, the Simulation silently used the generic example car. It now simulates the opened car:
+  its bundled setup if it has one, otherwise a setup built from its own hardpoint, mass, spring and travel data with
+  everything else assumed and tagged. The Setup panel shows "Car: ULM019" and "Use generic example car"; a topology
+  the simulator cannot drive falls back with the reason shown. Corner weights give the weight split; a single
+  unsprung mass applies to both axles.
+- Corner maps drop rack lines that never solve (ULM019's front locks before its stated 30 mm) and the rack limit
+  follows (27.5 mm).
+- **Replay**: "the car just moves straight" was the chase camera locked to the car's heading over a bare road. The
+  default view now frames the whole track with a fading path ribbon, a car marker, a ground grid and the FS skidpad
+  cones from the rules layout (cones along the edges on other tracks). Camera modes: Track, Follow (north up),
+  Chase (lagged yaw, higher and further back). Drawn wheel steer is checked against the engine's toe channel
+  within 0.1°.
+- Tests: car selection (opened car, bundled setup, unsupported topology, explicit setup), the ULM019 build with the
+  trimmed rack, and a Playwright run of the ULM019 skidpad checking that the car circles on screen and the wheels steer.
+
 ## Unreleased (2026-11-11): dynamics, independent-review fixes
 
 The review is in `theory/notes/review_dynamics.md`.

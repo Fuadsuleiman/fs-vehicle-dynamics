@@ -1,0 +1,144 @@
+// File actions: Save (Ctrl+S), Save as (Ctrl+Shift+S), unsaved-changes tracking, recent files, and the prompts on
+// open and close. The engine writes the files (suspkin/app/saving.py); in Tauri the paths come from the native
+// dialogs, in a browser from a path field.
+import { useEffect, useState } from 'preact/hooks';
+import { api, inTauri, onApiPost } from './api';
+import { store } from './store';
+
+export type Dirty = { kinematics: boolean; simulation: boolean; any: boolean; name: string };
+export type Recent = { path: string; kind: string; name: string; time: string };
+export type FileState = {
+  dirty: Dirty;
+  recent: Recent[];
+  menu: boolean;
+  pathDialog: null | { title: string; label: string; value: string; action: string; resolve: (p: string | null) => void };
+  lastSaved: string[];
+};
+
+type L = () => void;
+class FileStore {
+  s: FileState = { dirty: { kinematics: false, simulation: false, any: false, name: '' }, recent: [], menu: false, pathDialog: null, lastSaved: [] };
+  private ls = new Set<L>();
+  get() { return this.s; }
+  set(p: Partial<FileState>) { this.s = { ...this.s, ...p }; this.ls.forEach((l) => l()); }
+  sub(l: L) { this.ls.add(l); return () => { this.ls.delete(l); }; }
+}
+export const files = new FileStore();
+(window as any).__files = files;
+
+export function useFiles<T>(sel: (s: FileState) => T): T {
+  const [v, setV] = useState(() => sel(files.get()));
+  useEffect(() => files.sub(() => { const n = sel(files.get()); setV((o) => (Object.is(o, n) ? o : n)); }), []);
+  return v;
+}
+
+const MUTATING = /^\/api\/(edit|open|save|cad\/assign|cad\/load|sim\/setup|sim\/car|sim\/tyre|sim\/save)$/;
+let timer: any = 0;
+export async function refreshDirty() {
+  try { files.set({ dirty: await api<Dirty>('/api/dirty') }); } catch { /* engine down: keep the last state */ }
+}
+onApiPost((path) => { if (MUTATING.test(path)) { clearTimeout(timer); timer = setTimeout(() => void refreshDirty(), 150); } });
+
+export async function refreshRecent() {
+  try { files.set({ recent: (await api<{ recent: Recent[] }>('/api/recent')).recent }); } catch { /* */ }
+}
+
+/** A path from the user: the native dialog in Tauri, a path field in a browser. */
+export async function askPath(title: string, label: string, value: string, kind: 'save' | 'open', filters = [{ name: 'suspkin YAML', extensions: ['yaml', 'yml'] }]): Promise<string | null> {
+  if (inTauri()) {
+    try {
+      const r = await window.__TAURI_INTERNALS__!.invoke(`plugin:dialog|${kind}`, { options: { title, defaultPath: value || undefined, filters } });
+      return typeof r === 'string' ? r : r?.path ?? null;
+    } catch { /* the dialog plugin is missing: fall back to the path field */ }
+  }
+  return new Promise((resolve) => files.set({ pathDialog: { title, label, value, action: kind === 'save' ? 'Save' : 'Open', resolve } }));
+}
+
+/** Ask before discarding unsaved changes; true when it is fine to go on. */
+export async function confirmDiscard(what: string): Promise<boolean> {
+  await refreshDirty();
+  const d = files.get().dirty;
+  if (!d.any) return true;
+  const parts = [d.kinematics ? 'hardpoint or CAD changes' : '', d.simulation ? 'simulation setup changes' : ''].filter(Boolean).join(' and ');
+  const msg = `${d.name || 'The design'} has unsaved ${parts}. ${what} anyway and lose them?`;
+  if (inTauri()) {
+    try { return !!(await window.__TAURI_INTERNALS__!.invoke('plugin:dialog|ask', { message: msg, title: 'Unsaved changes', kind: 'warning' })); } catch { /* */ }
+  }
+  return window.confirm(msg);
+}
+
+function savedMessage(out: any) {
+  const n = (out.saved ?? []).length;
+  const names = (out.saved ?? []).map((p: string) => p.split(/[\\/]/).pop()).join(', ');
+  store.set({ message: n ? `Saved ${names}` : 'Nothing to save', error: null });
+  files.set({ lastSaved: out.saved ?? [] });
+  for (const note of out.notes ?? []) store.set({ message: note });
+}
+
+async function reloadAfterSave() {
+  // the kinematics model and the simulation setup now describe the saved files
+  const { kin } = await import('./kin');
+  await kin.reload?.();
+  const { simApi } = await import('./sim/simapi');
+  await simApi.loadSetup();
+}
+
+export async function save(): Promise<void> {
+  try {
+    const out = await api<any>('/api/save', {});
+    savedMessage(out);
+    await reloadAfterSave();
+  } catch (e: any) {
+    // a bundled example or a car without a file of its own: Save as instead
+    if (/Save as/.test(e.message)) { store.set({ message: e.message }); await saveAs(); return; }
+    store.set({ error: e.message });
+  }
+  void refreshDirty(); void refreshRecent();
+}
+
+export async function saveAs(): Promise<void> {
+  const m = store.get().model;
+  const base = (m?.name ?? 'car').replace(/[^\w.-]+/g, '_');
+  const p = await askPath('Save as', 'Project file (the hardpoint files and the simulation setup are written beside it)', `${base}.yaml`, 'save');
+  if (!p) return;
+  try {
+    const out = await api<any>('/api/save', { path: p });
+    savedMessage(out);
+    await reloadAfterSave();
+  } catch (e: any) { store.set({ error: e.message }); }
+  void refreshDirty(); void refreshRecent();
+}
+
+export async function openPath(path: string) {
+  if (!(await confirmDiscard('Open another car'))) return;
+  const { kin } = await import('./kin');
+  files.set({ menu: false });
+  await kin.open({ path });
+  void refreshRecent();
+}
+
+/** Ctrl+S, Ctrl+Shift+S; the prompt when the window closes with unsaved changes. */
+export function installFileKeys() {
+  window.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) {
+      e.preventDefault();
+      if (e.shiftKey) void saveAs(); else void save();
+    }
+  });
+  window.addEventListener('beforeunload', (e) => {
+    if (files.get().dirty.any) { e.preventDefault(); e.returnValue = ''; }
+  });
+  if (inTauri()) {
+    // the shell asks before closing (src-tauri/src/main.rs emits close-requested and waits for confirm_close)
+    const T = window.__TAURI_INTERNALS__ as any;
+    try {
+      const id = T.transformCallback(async () => {
+        if (await confirmDiscard('Close suspkin')) await T.invoke('confirm_close');
+      });
+      void T.invoke('plugin:event|listen', { event: 'suspkin://close-requested', target: { kind: 'Any' }, handler: id })
+        .then(() => T.invoke('close_guard', { on: true })).catch(() => null);
+    } catch { /* an older shell closes without asking */ }
+  }
+  void refreshDirty();
+  void refreshRecent();
+}

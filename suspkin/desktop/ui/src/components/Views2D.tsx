@@ -3,6 +3,7 @@
 // outputs (geometry2d.ts, the same numbers as the Properties panel); they follow every drag frame.
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { cornerIC, icRows, type CornerIC } from '../geometry2d';
+import { ghostPoints, useCmp } from '../compare';
 import { kin } from '../kin';
 import { AXLE_OF, CORNER_NAME, fmt, useStore, type Corner, type Model, type Points } from '../store';
 
@@ -50,6 +51,20 @@ function across(p: P2, d: P2, box: [number, number, number, number]): [P2, P2] {
   return [toward(p, [p[0] - e[0], p[1] - e[1]], box), toward(p, [p[0] + e[0], p[1] + e[1]], box)];
 }
 const inside = (p: P2, box: [number, number, number, number]) => p[0] >= box[0] && p[0] <= box[1] && p[1] >= box[2] && p[1] <= box[3];
+
+/** The compared design (B) at its design pose: dashed, in the compare colour. */
+function GhostLinks(p: { model: Model; c: Corner; m: Map2; proj: (q: number[]) => P2 }) {
+  const ax = p.model.axles[AXLE_OF[p.c]];
+  const pts = ghostPoints(p.model, p.c);
+  const out: any[] = [];
+  for (const l of ax.links) {
+    const a = pts[l.a], b = pts[l.b];
+    if (!a || !b) continue;
+    const A = p.proj(a), B = p.proj(b);
+    out.push(<line x1={p.m.x(A[0])} y1={p.m.y(A[1])} x2={p.m.x(B[0])} y2={p.m.y(B[1])} stroke="var(--compare)" stroke-width="1.3" stroke-dasharray="5 3" />);
+  }
+  return <g data-testid={`v2d-ghost-${p.c}`}>{out}</g>;
+}
 
 function Links(p: { model: Model; c: Corner; pts: Points; m: Map2; proj: (q: number[]) => P2 }) {
   const ax = p.model.axles[AXLE_OF[p.c]];
@@ -112,6 +127,7 @@ export function FrontView() {
   const rack = useStore((s) => s.rack);
   const roll = useStore((s) => s.roll);
   useStore((s) => s.theme);
+  const cmpModel = useCmp((s) => s.model);
   const [ref, size] = useSize();
   if (!model) return null;
   const axle = AXLE_OF[active];
@@ -169,6 +185,7 @@ export function FrontView() {
         <text x={X(ip) + 7} y={Y(ip) - 6} class="v2d-t">IC {c}</text></g>);
     }
     body.push(<Links model={model} c={c} pts={pts} m={m} proj={proj} />);
+    if (cmpModel) body.push(<GhostLinks model={cmpModel} c={c} m={m} proj={proj} />);
   });
   if (rc) body.push(<g data-testid="v2d-rc"><Marker x={m.x(rc.y)} y={m.y(rc.z)} kind="rc" /><text x={m.x(rc.y) + 9} y={m.y(rc.z) + 14} class="v2d-t">RC</text></g>);
   const rows = icRows(ic0);
@@ -192,6 +209,7 @@ export function SideView() {
   useStore((s) => s.bump);
   useStore((s) => s.roll);
   useStore((s) => s.theme);
+  const cmpModel = useCmp((s) => s.model);
   const [ref, size] = useSize();
   if (!model) return null;
   const c = active;
@@ -250,6 +268,7 @@ export function SideView() {
     }
   }
   if (pts) body.push(<Links model={model} c={c} pts={pts} m={m} proj={proj} />);
+  if (cmpModel) body.push(<GhostLinks model={cmpModel} c={c} m={m} proj={proj} />);
   const rows = icRows(ic);
   return <section class="v2d" aria-label="Side view, anti geometry" data-testid="view-side">
     <div class="phead">Side view, anti geometry<span class="muted" style={{ fontWeight: 400 }}>{CORNER_NAME[c]}, from the left</span></div>

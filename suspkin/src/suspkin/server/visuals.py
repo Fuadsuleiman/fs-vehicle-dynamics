@@ -810,6 +810,8 @@ def cad_assign(s: Any, changes: Mapping[Any, str], confirm: bool = False) -> dic
     if s.cad is None:
         raise ValueError("no CAD parts are loaded")
     s.cad.assign(changes, valid_bodies(s), confirm)
+    if changes:
+        s.cad_dirty = True
     out = s.cad.describe()
     out["bodies"] = sorted(valid_bodies(s))
     return out

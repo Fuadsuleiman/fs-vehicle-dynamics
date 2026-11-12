@@ -6,6 +6,7 @@ import { NAV_HELP, NAV_LABELS, type NavPreset } from '../viewport/nav';
 import { viewApi } from './ViewportPanel';
 import { SimRibbon } from './SimRibbon';
 import { visuals } from '../visuals';
+import { confirmDiscard, files, openPath, save, saveAs, useFiles } from '../files';
 
 function RB(p: { icon: string; label: string; onClick?: () => void; pressed?: boolean; disabled?: boolean; cls?: string; title?: string; testid?: string }) {
   return <button class="rb" aria-pressed={p.pressed} onClick={p.onClick} disabled={p.disabled}
@@ -23,14 +24,16 @@ export function TitleBar() {
   const model = useStore((s) => s.model);
   const undo = useStore((s) => s.undo.length);
   const redo = useStore((s) => s.redo.length);
+  const dirty = useFiles((f) => f.dirty.any);
   return <div class="titlebar">
     <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="1" y="1" width="14" height="14" rx="2" fill="var(--icon)" /><path d="M4 11.5L8 4.5L12 11.5" fill="none" stroke="var(--surface)" stroke-width="1.5" /><circle cx="8" cy="4.5" r="1.6" fill="#E07B00" /></svg>
     <div class="qa">
       <button class="iconbtn" aria-label="Open a car" title="Open a car" onClick={() => store.set({ openDialog: true })}><Icon name="folder-open" size={15} /></button>
+      <button class="iconbtn" aria-label="Save (Ctrl+S)" title="Save (Ctrl+S)" disabled={!model} onClick={() => void save()} data-testid="qa-save"><Icon name="device-floppy" size={15} /></button>
       <button class="iconbtn" aria-label="Undo (Ctrl+Z)" title="Undo (Ctrl+Z)" disabled={!undo} onClick={() => kin.undo()} data-testid="undo"><Icon name="arrow-back-up" size={15} /></button>
       <button class="iconbtn" aria-label="Redo (Ctrl+Y)" title="Redo (Ctrl+Y)" disabled={!redo} onClick={() => kin.redo()} data-testid="redo"><Icon name="arrow-forward-up" size={15} /></button>
     </div>
-    <span class="title">{model ? `${model.name}${model.edited ? ' (edited)' : ''} - suspkin` : 'suspkin'}</span>
+    <span class="title" data-testid="window-title" title={dirty ? 'Unsaved changes' : ''}>{model ? `${model.name}${dirty ? '*' : ''} - suspkin` : 'suspkin'}</span>
     <span class="right" />
   </div>;
 }
@@ -45,7 +48,7 @@ export function Ribbon() {
   const setTheme = (t: State['theme']) => { store.set({ theme: t }); persist('theme', t); };
   return <>
     <div class="tabs" role="tablist" aria-label="Ribbon">
-      <button role="tab" class="file" aria-selected={false} onClick={() => store.set({ openDialog: true })}>File</button>
+      <button role="tab" class="file" aria-selected={false} aria-haspopup="menu" data-testid="file-menu" onClick={() => files.set({ menu: !files.get().menu })}>File</button>
       {TABS.map((t) => <button role="tab" aria-selected={(s.tab === t.id)} onClick={() => store.set({ tab: t.id })} data-testid={`tab-${t.id}`}>{t.label}</button>)}
     </div>
     <div class="ribbon">
@@ -158,6 +161,7 @@ export function OpenDialog() {
   const [busy, setBusy] = useState(false);
   if (!open) return null;
   const go = async (req: any) => {
+    if (has && !(await confirmDiscard('Open another car'))) return;
     setBusy(true); setErr('');
     try { await kin.open(req); } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
   };
@@ -182,6 +186,56 @@ export function OpenDialog() {
         {busy && <div class="muted">Opening and solving the design pose…</div>}
         {err && <div class="err">{err}</div>}
       </div>
+    </div>
+  </div>;
+}
+
+/** The File menu: open, save, save as, compare, report, recent files. */
+export function FileMenu() {
+  const open = useFiles((f) => f.menu);
+  const recent = useFiles((f) => f.recent);
+  const has = useStore((s) => !!s.model);
+  if (!open) return null;
+  const close = () => files.set({ menu: false });
+  const item = (icon: string, label: string, keys: string, fn: () => void, testid: string, disabled = false) =>
+    <button role="menuitem" class="mitem" disabled={disabled} data-testid={testid} onClick={() => { close(); fn(); }}>
+      <Icon name={icon} size={16} /><span>{label}</span><span class="keys">{keys}</span></button>;
+  return <div class="menuback" onClick={(e) => { if (e.target === e.currentTarget) close(); }}>
+    <div class="filemenu" role="menu" aria-label="File">
+      {item('folder-open', 'Open car…', '', () => store.set({ openDialog: true }), 'fm-open')}
+      {item('device-floppy', 'Save', 'Ctrl+S', () => void save(), 'fm-save', !has)}
+      {item('device-floppy', 'Save as…', 'Ctrl+Shift+S', () => void saveAs(), 'fm-saveas', !has)}
+      <div class="msep" />
+      {item('git-compare', 'Compare with…', '', () => store.set({ compareDialog: true }), 'fm-compare', !has)}
+      {item('report-analytics', 'Export report…', '', () => store.set({ reportDialog: true }), 'fm-report', !has)}
+      <div class="msep" />
+      <div class="mhead"><Icon name="history" size={14} />Recent files</div>
+      {recent.length ? recent.map((r) => <button role="menuitem" class="mitem recent" title={r.path} data-testid="fm-recent"
+        onClick={() => { close(); if (r.kind === 'setup') void import('./../sim/simapi').then((m) => m.simApi.loadSetup({ path: r.path })); else void openPath(r.path); }}>
+        <span class="rname">{r.name}</span><span class="rpath">{r.path}</span></button>)
+        : <div class="muted mempty">Nothing yet: files you open or save are listed here.</div>}
+    </div>
+  </div>;
+}
+
+/** The path field the browser uses where the desktop app shows its native file dialog. */
+export function PathDialog() {
+  const d = useFiles((f) => f.pathDialog);
+  const [v, setV] = useState('');
+  const [shown, setShown] = useState<any>(null);
+  if (!d) return null;
+  if (shown !== d) { setShown(d); setV(d.value); }
+  const done = (p: string | null) => { files.set({ pathDialog: null }); d.resolve(p); };
+  return <div class="backdrop" onClick={(e) => { if (e.target === e.currentTarget) done(null); }}>
+    <div class="dialog" role="dialog" aria-label={d.title}>
+      <div class="phead">{d.title}<button class="iconbtn" aria-label="Close" onClick={() => done(null)}><Icon name="x" size={14} /></button></div>
+      <div class="body">
+        <label>{d.label}<input class="field" value={v} data-testid="path-field" autoFocus
+          onInput={(e) => setV((e.target as HTMLInputElement).value)} onKeyDown={(e) => { if (e.key === 'Enter' && v) done(v); }} /></label>
+        <div class="muted small">A full path on this computer. The bundled examples are never overwritten.</div>
+      </div>
+      <div class="row"><button class="btn" onClick={() => done(null)}>Cancel</button>
+        <button class="btn primary" disabled={!v} data-testid="path-ok" onClick={() => done(v)}>{d.action}</button></div>
     </div>
   </div>;
 }

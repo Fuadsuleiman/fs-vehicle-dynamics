@@ -191,6 +191,13 @@ def build_axle_map(hf: Any, axle: str, offset_mm: Any, s_range_mm: tuple[float, 
             ok[j, i] = True
             P = model.system.all_points(pose.q)
             pts[j, i] = (np.array([P[k] for k in names]) + off) * 1e-3
+    # a rack line that never solves (the linkage locks before the stated rack travel) is trimmed, symmetrically so
+    # the grid stays centred; the car's rack limit is then the map's (build.py)
+    while nr > 1 and (not ok[0].any() or not ok[-1].any()):
+        racks = racks[1:-1]
+        V, ok, pts = V[1:-1], ok[1:-1], pts[1:-1]
+        failed = [f for f in failed if f[0] in racks]
+        nr = len(racks)
     _fill_failed(V, ok)
     if not ok.all():
         # extrapolate the points the same way (drawing only)

@@ -149,6 +149,21 @@ function DamperEditor(p: { axle: 'front' | 'rear'; fields: Field[] }) {
   </div>;
 }
 
+/** Which car the setup simulates, and the switch between the opened car and the generic example. */
+function CarLine(p: { car: { name?: string; front: string; rear: string; mode?: string; bundled?: boolean; opened?: string; message?: string; unsupported?: string } }) {
+  const c = p.car;
+  const files = `${c.front.split('/').slice(-2).join('/')}, ${c.rear.split('/').pop()}`;
+  return <>
+    <div class="carline small"><span>Car: <b data-testid="sim-car">{c.name || files}</b></span>
+      {c.mode === 'car' && !c.bundled && <button class="linkbtn small" data-testid="sim-use-generic" onClick={() => void simApi.useCar('generic')}>Use generic example car</button>}
+      {c.mode === 'generic' && !c.unsupported && c.opened && <button class="linkbtn small" data-testid="sim-use-opened" onClick={() => void simApi.useCar('opened')}>Use {c.opened}</button>}
+    </div>
+    {c.mode === 'generic' && c.message && <div class="carwarn small" data-testid="sim-car-warning">{c.message}</div>}
+    {c.mode === 'car' && c.message && <div class="carnote small" data-testid="sim-car-note">{c.message}</div>}
+    <div class="muted small" title={`${c.front}\n${c.rear}`}>Files: {files}</div>
+  </>;
+}
+
 function SetupPanel() {
   const setup = useSim((s) => s.setup);
   const [tyrePath, setTyrePath] = useState('');
@@ -158,7 +173,7 @@ function SetupPanel() {
   for (const f of setup.fields) (groups[f.group] ??= []).push(f);
   const ty = setup.tyre ?? {};
   return <aside class="panel simside" aria-label="Setup" data-testid="sim-setup">
-    <div class="phead">Setup<span class="muted" style={{ fontWeight: 400 }}>{setup.name}</span></div>
+    <div class="phead">Setup<span class="muted" style={{ fontWeight: 400 }} data-testid="sim-setup-name">{setup.name}</span></div>
     <div class="simscroll">
       <div class="who">
         <div class="row2"><select class="gin" aria-label="Example setup" data-testid="sim-example" value=""
@@ -166,7 +181,7 @@ function SetupPanel() {
           <option value="">Load an example setup…</option>
           {Object.keys(setup.examples).map((k) => <option value={k}>{k}</option>)}
         </select></div>
-        <div class="muted small">Car: {setup.car.front.split('/').slice(-2).join('/')}, {setup.car.rear.split('/').pop()}</div>
+        <CarLine car={setup.car as any} />
         <button class="linkbtn small" data-testid="sim-assumed-toggle" onClick={() => setShowAssumed(!showAssumed)}>
           {setup.assumed.length} values assumed{showAssumed ? '' : ': show'}</button>
         {showAssumed && <div class="assumedlist small" data-testid="sim-assumed-list">{(setup as any).assumed_labels?.join('; ') ?? setup.assumed.join(', ')}</div>}
@@ -333,7 +348,7 @@ function ReplayPanel() {
   const t = useSim((s) => s.t);
   const playing = useSim((s) => s.playing);
   const speed = useSim((s) => s.speed);
-  const chase = useSim((s) => s.chase);
+  const camera = useSim((s) => s.camera);
   const data = useSim((s) => s.data);
   const theme = useStore((s) => s.theme);
   const sysDark = useStore((s) => s.systemDark);
@@ -341,6 +356,7 @@ function ReplayPanel() {
     const v = new ReplayView(host.current!);
     replayApi.view = v;
     (window as any).__replayView = v;
+    v.setMode(sim.get().camera);
     v.setTrack(sim.get().trackGeo);
     v.setReplay(sim.get().replay);
     v.show(sim.get().t);
@@ -349,7 +365,7 @@ function ReplayPanel() {
   useEffect(() => { replayApi.view?.retheme(); }, [theme, sysDark]);
   useEffect(() => { replayApi.view?.setTrack(geo); }, [geo]);
   useEffect(() => { const v = replayApi.view; if (!v) return; v.setReplay(replay); v.show(sim.get().t); }, [replay]);
-  useEffect(() => { const v = replayApi.view; if (v) { v.chase = chase; if (!chase && v.dist < 15) v.dist = 30; v.show(sim.get().t); } }, [chase]);
+  useEffect(() => { const v = replayApi.view; if (v) { v.setMode(camera); v.show(sim.get().t); } }, [camera]);
   const T = replay?.t ?? [];
   const t0 = T.length ? T[0] : 0, t1 = T.length ? T[T.length - 1] : 0;
   const ch = data?.channels;
@@ -371,7 +387,8 @@ function ReplayPanel() {
       <span class="val num" data-testid="sim-time">{fmt(t, 2)} s</span>
       <label>Speed<select value={String(speed)} aria-label="Playback speed" onChange={(e) => sim.set({ speed: parseFloat((e.target as HTMLSelectElement).value) })}>
         {[0.1, 0.25, 0.5, 1, 2, 4].map((x) => <option value={String(x)}>{x}×</option>)}</select></label>
-      <label><input type="checkbox" checked={chase} data-testid="sim-chase" onChange={(e) => sim.set({ chase: (e.target as HTMLInputElement).checked })} />Chase camera</label>
+      <label>Camera<select value={camera} aria-label="Camera" data-testid="sim-camera" onChange={(e) => sim.set({ camera: (e.target as HTMLSelectElement).value as any })}>
+        <option value="track">Whole track</option><option value="follow">Follow (north up)</option><option value="chase">Chase</option></select></label>
     </div>
   </section>;
 }
@@ -535,8 +552,10 @@ function DeltaTable() {
 }
 
 export function Simulation() {
+  const carKey = useStore((s) => (s.model ? `${s.model.path}|${s.model.name}` : ''));
+  // the setup follows the car opened in the kinematics workspace (the engine decides which setup that is)
+  useEffect(() => { void simApi.loadSetup(); }, [carKey]);
   useEffect(() => {
-    if (!sim.get().setup) void simApi.loadSetup();
     void simApi.runs();
     if (!sim.get().trackGeo) void simApi.track(sim.get().track);
   }, []);

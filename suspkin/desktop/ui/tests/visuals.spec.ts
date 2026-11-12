@@ -499,6 +499,11 @@ test('overlays free their GPU buffers: geometries stay flat over 50 drag frames 
   };
   await drag(-10, 10);                                     // warm up: every overlay drawn once
   await page.waitForFunction(() => !(window as any).__store.get().clearance?.busy);
+  // the background precompute (bump, rack and roll tables) finishes first: a table arriving inside the measured
+  // window is not a leak
+  await page.waitForFunction(() => !(window as any).__store.get().progress, null, { timeout: 180_000 });
+  await drag(-10, 3);
+  await page.evaluate(() => (window as any).__vp.renderNow());
   const g0 = await geoms();
   await drag(-6, 50);
   await page.waitForFunction(() => !(window as any).__store.get().clearance?.busy);

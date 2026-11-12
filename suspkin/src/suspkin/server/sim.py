@@ -168,8 +168,13 @@ class Job:
 class SimSession:
     """The Simulation workspace state (thread-safe)."""
 
-    def __init__(self, publish: Callable[[dict[str, Any]], None] | None = None) -> None:
+    def __init__(self, publish: Callable[[dict[str, Any]], None] | None = None,
+                 opened_car: Callable[[], dict[str, Any] | None] | None = None) -> None:
         self._lock = threading.RLock()
+        # the car open in the kinematics workspace ({name, front, rear, project} or None): the setup follows it
+        self.opened_car = opened_car or (lambda: None)
+        self.car_key: tuple[str, str] | None = None
+        self.car_status: dict[str, Any] = {"mode": "example", "message": ""}
         self.publish = publish or (lambda ev: None)
         self.raw: dict[str, Any] | None = None
         self.raw0: dict[str, Any] | None = None
@@ -182,13 +187,103 @@ class SimSession:
 
     # ------------------------------------------------------------------ setup
     def _ensure(self) -> None:
+        self._sync_car()
         if self.raw is None:
             ex = example_setups()
             if not ex:
                 raise SessionError("no example dynamics setup is bundled")
-            self.load_setup(path=next(iter(ex.values())))
+            self.load_setup(path=next(iter(ex.values())), _keep_status=True)
 
-    def load_setup(self, path: str | None = None, example: str | None = None) -> dict[str, Any]:
+    @staticmethod
+    def _key(front: Any, rear: Any) -> tuple[str, str]:
+        return (str(Path(str(front)).resolve()), str(Path(str(rear)).resolve()))
+
+    def _sync_car(self, force: bool = False) -> None:
+        """Follow the car opened in the kinematics workspace: its bundled dynamics setup when one names the same
+        hardpoint files, otherwise a setup built from its own files (everything they do not give is assumed); a
+        topology the simulator cannot drive falls back to the generic example car, and the status says so."""
+        try:
+            oc = self.opened_car()
+        except Exception:  # noqa: BLE001 - no kinematics session: keep the current setup
+            oc = None
+        if not oc or not oc.get("front") or not oc.get("rear"):
+            return
+        key = self._key(oc["front"], oc["rear"])
+        # the check and the rebuild under one lock: a concurrent request (the dirty state, the setup) waits for the
+        # new setup instead of reading the old one
+        with self._lock:
+            if key == self.car_key and not force:
+                return
+            before = self.car_key
+            try:
+                self._build_for_car(oc, key)
+            except BaseException:
+                self.car_key = before                      # try again on the next request
+                raise
+
+    def _build_for_car(self, oc: dict[str, Any], key: tuple[str, str]) -> None:
+        from suspkin.dynamics.setup import car_unsupported, load_setup, setup_for_car, setup_from_dict
+        name = str(oc.get("name") or Path(str(oc["front"])).stem)
+        with self._lock:
+            self.car_key = key
+            # a setup saved with the car (<project stem>.dynsetup.yaml beside its project file), then the bundled ones
+            own: list[str] = []
+            if oc.get("project"):
+                pp = Path(str(oc["project"]))
+                own = [str(x) for x in [pp.with_name(f"{pp.stem}.dynsetup.yaml")] if x.is_file()]
+            for ex_path in own + list(example_setups().values()):
+                try:
+                    s = load_setup(ex_path)
+                except Exception:  # noqa: BLE001
+                    continue
+                if self._key(s.front_file, s.rear_file) == key:
+                    self.load_setup(path=ex_path, _keep_status=True)
+                    self.car_status = {"mode": "car", "name": name, "opened": name, "bundled": ex_path not in own,
+                                       "message": f"{name}: its dynamics setup '{s.name}'"
+                                                  + (f" ({Path(ex_path).name})" if ex_path in own else "")}
+                    return
+            why = car_unsupported(oc["front"], oc["rear"])
+            if why:
+                self._load_generic()
+                self.car_status = {"mode": "generic", "name": "generic FS car", "opened": name, "unsupported": why,
+                                   "message": f"{name} cannot be simulated: {why}. Using the generic example car."}
+                return
+            raw = setup_for_car(oc["front"], oc["rear"], name, oc.get("project"))
+            base = Path(str(oc.get("project") or oc["front"])).resolve().parent
+            setup_from_dict(raw, base, name)                    # validates
+            self.raw, self.raw0 = raw, copy.deepcopy(raw)
+            self.base_dir, self.source = base, f"{name} (built from the car files)"
+            self._tyre_info = None
+            self.car_status = {"mode": "car", "name": name, "opened": name,
+                               "message": f"{name}: built from its hardpoint files; values they do not give are assumed"}
+
+    def _load_generic(self) -> None:
+        ex = example_setups()
+        if not ex:
+            raise SessionError("no example dynamics setup is bundled")
+        self.load_setup(path=ex.get("generic_fs_car/baseline") or next(iter(ex.values())), _keep_status=True)
+
+    def use_car(self, which: str) -> dict[str, Any]:
+        """``generic``: simulate the generic example car instead of the opened one; ``opened``: back to the opened car."""
+        oc = None
+        try:
+            oc = self.opened_car()
+        except Exception:  # noqa: BLE001
+            pass
+        name = str((oc or {}).get("name") or "the opened car")
+        if which == "generic":
+            self._load_generic()
+            if oc and oc.get("front") and oc.get("rear"):
+                self.car_key = self._key(oc["front"], oc["rear"])
+            self.car_status = {"mode": "generic", "name": "generic FS car", "opened": name,
+                               "message": f"Using the generic example car, not {name}."}
+        elif which == "opened":
+            self._sync_car(force=True)
+        else:
+            raise SessionError("car must be 'generic' or 'opened'")
+        return self.describe()
+
+    def load_setup(self, path: str | None = None, example: str | None = None, _keep_status: bool = False) -> dict[str, Any]:
         import yaml
 
         from suspkin.dynamics.setup import load_setup
@@ -207,11 +302,21 @@ class SimSession:
             self.base_dir = p.parent
             self.source = str(p)
             self._tyre_info = None
-        return self.describe(s)
+            if not _keep_status:
+                # the user's own choice: the opened car no longer replaces it
+                self.car_status = {"mode": "file", "name": s.name, "message": ""}
+                try:
+                    oc = self.opened_car()
+                    if oc and oc.get("front") and oc.get("rear"):
+                        self.car_key = self._key(oc["front"], oc["rear"])
+                except Exception:  # noqa: BLE001
+                    pass
+        return self.describe(s) if not _keep_status else {}
 
     def setup(self) -> Any:
         from suspkin.dynamics.setup import setup_from_dict
         self._ensure()
+        assert self.raw is not None
         assert self.raw is not None and self.base_dir is not None
         return setup_from_dict(self.raw, self.base_dir, self.source)
 
@@ -257,10 +362,24 @@ class SimSession:
                            "value": v, "source": src})
         return _clean({"name": s.name, "source": self.source, "fields": fields, "assumed": s.assumed,
                        "assumed_labels": [f"{field_label(k)} ({value_text(k, s.get(k))})" for k in s.assumed],
-                       "car": {"front": str(s.front_file), "rear": str(s.rear_file)}, "tyre": self.tyre_info(s),
+                       "car": {"front": str(s.front_file), "rear": str(s.rear_file), "name": self._car_name(s),
+                               **self.car_status}, "tyre": self.tyre_info(s),
                        "examples": example_setups(), "tracks": TRACKS,
                        "grip_note": "Rig (belt) grip is usually higher than a track surface's: LMUX and LMUY scale "
                                     "the tyre's peak friction to the track (1.0 = as measured)."})
+
+    def _car_name(self, s: Any) -> str:
+        """The name of the car the setup simulates (its project's name, or its hardpoint files')."""
+        car = (s.raw or {}).get("car") or {}
+        if car.get("project"):
+            try:
+                from suspkin.app.project import load_project
+                pp = Path(str(car["project"]))
+                return str(load_project(pp if pp.is_absolute() else Path(s.base_dir) / pp).name)
+            except Exception:  # noqa: BLE001
+                pass
+        f, r = Path(str(s.front_file)), Path(str(s.rear_file))
+        return f"{f.parent.name}/{f.name}, {r.name}"
 
     def tyre_info(self, s: Any = None) -> dict[str, Any]:
         from suspkin.tyre import TyreFileError, load_tyre
@@ -350,7 +469,7 @@ class SimSession:
         if not (0.0 < float(t_max) <= T_MAX_LIMIT):
             raise SessionError(f"t_max must be in (0, {T_MAX_LIMIT:g}] s")
         track_from_spec(spec)                              # fail fast on a bad track
-        s = self.setup()
+        self.setup()                                       # validates the setup before a process starts
         raw, base = copy.deepcopy(self.raw), str(self.base_dir)
         label = run_label(raw, self.raw0 or {}, spec)
         job = Job("run", name or label)
@@ -554,11 +673,14 @@ def _route(sim: SimSession, method: str, path: str, body: dict[str, Any]) -> Any
             return sim.load_setup(body.get("path"), body.get("example"))
         if body.get("reset"):
             sim.raw = None
+            sim.car_key = None
             return sim.describe()
         ch = body.get("changes")
         if not isinstance(ch, dict):
             raise SessionError("give {example}, {path} or {changes: {dotted key: value}}")
         return sim.change(ch)
+    if path == "/api/sim/car":
+        return sim.use_car(str(body.get("use", "")))
     if path == "/api/sim/tyre":
         return sim.load_tyre(str(body.get("path", "")), body.get("LMUX"), body.get("LMUY"))
     if path == "/api/sim/track":

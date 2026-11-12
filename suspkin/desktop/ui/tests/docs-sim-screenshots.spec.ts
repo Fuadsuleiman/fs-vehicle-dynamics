@@ -17,6 +17,7 @@ test('simulation docs screenshots', async ({ page }) => {
   test.setTimeout(900_000);
   await page.goto('/#token=e2e');
   await page.waitForFunction(() => { const s = (window as any).__store.get(); return s.openDialog || s.model; }, null, { timeout: 120_000 });
+  page.on('dialog', (d) => void d.accept());
   if (await page.evaluate(() => (window as any).__store.get().openDialog)) await page.getByTestId('example-generic_fs_car').click();
   await page.waitForFunction(() => !!(window as any).__store.get().model, null, { timeout: 120_000 });
   await page.getByTestId('tab-simulation').click();
@@ -28,7 +29,9 @@ test('simulation docs screenshots', async ({ page }) => {
   await runAndWait(page);
   await expect(page.getByTestId('sim-cones')).toHaveText('No cones hit');
   await expect(page.getByTestId('sim-gradient-method')).toBeVisible();
-  await page.evaluate(() => { const r = (window as any).__sim.get().replay; (window as any).__replay.setT(r.t[Math.floor(r.t.length * 0.3)]); });
+  // the default camera frames the whole track; mid-lap on the right circle, the trail behind the car
+  expect(await page.evaluate(() => (window as any).__replayView.mode)).toBe('track');
+  await page.evaluate(() => { const r = (window as any).__sim.get().replay; (window as any).__replay.setT(r.t[0] + 8.5); });
   await page.waitForTimeout(1500);
   await page.screenshot({ path: path.join(DOCS, 'sim-replay.png') });
 

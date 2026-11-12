@@ -7,10 +7,15 @@
 // a served page. If the sidecar exits (crash, killed, failed start), `engine_info` reports it, the page shows its
 // "Engine stopped" dialog, and its Restart button calls `restart_engine`, which spawns a new sidecar. The sidecar is
 // killed when the app exits.
+//
+// Files: the native save / open / ask dialogs come from tauri-plugin-dialog (the page calls them for Save as, Compare
+// with and Export report). Closing the window with unsaved changes: the close is held, the page is told
+// (`suspkin://close-requested`), asks, and calls `confirm_close` to close for real.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
-use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_shell::{process::CommandChild, process::CommandEvent, ShellExt};
 
 #[derive(Default)]
@@ -133,11 +138,39 @@ fn restart_engine(app: AppHandle) {
     spawn_engine(&app);
 }
 
+/// Set by the page once the user agreed to close (or nothing was unsaved).
+static CLOSE_OK: AtomicBool = AtomicBool::new(false);
+/// Set by the page once it listens for close requests; until then the window closes at once.
+static GUARD: AtomicBool = AtomicBool::new(false);
+
+#[tauri::command]
+fn close_guard(on: bool) {
+    GUARD.store(on, Ordering::SeqCst);
+}
+
+#[tauri::command]
+fn confirm_close(app: AppHandle) {
+    CLOSE_OK.store(true, Ordering::SeqCst);
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.close();
+    }
+}
+
 fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_dialog::init())
         .manage(EngineState(Mutex::new(Engine::default())))
-        .invoke_handler(tauri::generate_handler![engine_info, restart_engine])
+        .invoke_handler(tauri::generate_handler![engine_info, restart_engine, confirm_close, close_guard])
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                if GUARD.load(Ordering::SeqCst) && !CLOSE_OK.load(Ordering::SeqCst) {
+                    // the page decides: it asks when there are unsaved changes, then calls confirm_close
+                    api.prevent_close();
+                    let _ = window.emit("suspkin://close-requested", ());
+                }
+            }
+        })
         .setup(|app| {
             spawn_engine(app.handle());
             WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))

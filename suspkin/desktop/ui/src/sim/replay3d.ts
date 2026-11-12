@@ -19,6 +19,56 @@ function css(name: string): THREE.Color {
 }
 
 type CornerVis = { links: { mesh: THREE.Mesh; a: number; b: number }[]; wheel: THREE.Group; spin: THREE.Group };
+export type CameraMode = 'track' | 'follow' | 'chase';
+
+/** Cone positions (x, y, m) of a track: the FS skidpad from the rules layout (16 cones inside each inner circle, 13
+ *  outside each outer circle away from the crossing, the entry and exit lanes), otherwise both edges every few metres. */
+export function conePositions(t: TrackGeo): number[][] {
+  const out: number[][] = [];
+  const info = t.info ?? {};
+  if (t.kind === 'skidpad' && Array.isArray(info.centres_m)) {
+    const ri = (info.inner_d_m ?? 15.25) / 2, ro = (info.outer_d_m ?? 21.25) / 2;
+    const C: number[][] = info.centres_m;
+    for (const c of C) {
+      for (let k = 0; k < 16; k++) { const a = (2 * Math.PI * k) / 16; out.push([c[0] + ri * Math.cos(a), c[1] + ri * Math.sin(a)]); }
+      // outer circle: the arc that lies outside the other circle's outer circle
+      const other = C.find((o) => o !== c)!;
+      const arc: number[] = [];
+      for (let k = 0; k < 720; k++) {
+        const a = (2 * Math.PI * k) / 720;
+        const x = c[0] + ro * Math.cos(a), y = c[1] + ro * Math.sin(a);
+        if (Math.hypot(x - other[0], y - other[1]) > ro + 1.0 && Math.abs(x) > 2.0) arc.push(a);
+      }
+      if (arc.length) {
+        // the arc can wrap through angle 0: order it from its start
+        let start = 0;
+        for (let k = 1; k < arc.length; k++) if (arc[k] - arc[k - 1] > 0.05) { start = k; break; }
+        const ord = [...arc.slice(start), ...arc.slice(0, start).map((a) => a + 2 * Math.PI)];
+        for (let k = 0; k < 13; k++) {
+          const a = ord[0] + ((ord[ord.length - 1] - ord[0]) * k) / 12;
+          out.push([c[0] + ro * Math.cos(a), c[1] + ro * Math.sin(a)]);
+        }
+      }
+    }
+    // entry and exit lanes, 3 m wide, up to the outer circles
+    const xs = Math.min(...t.x), xe = Math.max(...t.x);
+    for (const side of [-1.5, 1.5]) {
+      for (let x = xs; x <= -ro + 0.5; x += 3) out.push([x, side]);
+      for (let x = ro - 0.5; x <= xe; x += 3) out.push([x, side]);
+    }
+    return out;
+  }
+  if (t.kind === 'rig') return out;
+  const step = t.kind === 'accel' || (t.length_m ?? 0) > 400 ? 5 : 3;
+  for (const edge of [t.left, t.right]) {
+    let acc = step;
+    for (let i = 1; i < edge.length; i++) {
+      acc += Math.hypot(edge[i][0] - edge[i - 1][0], edge[i][1] - edge[i - 1][1]);
+      if (acc >= step) { out.push(edge[i]); acc = 0; }
+    }
+  }
+  return out.slice(0, 4000);
+}
 
 export class ReplayView {
   host: HTMLElement;
@@ -31,8 +81,14 @@ export class ReplayView {
   body = new THREE.Group();
   corners: CornerVis[] = [];
   replay: Replay | null = null;
-  chase = true;
-  az = -2.4; el = 0.42; dist = 7;
+  mode: CameraMode = 'track';
+  az = -1.95; el = 0.95; dist = 7; zoom = 1;
+  bounds = { cx: 0, cy: 0, size: 40 };
+  conePos: number[][] = [];
+  private trail: THREE.Mesh[] = [];
+  private marker: THREE.Mesh | null = null;
+  private camYaw: number | null = null;
+  private lastT: number | null = null;
   private mats = new Map<string, THREE.MeshStandardMaterial>();
   private cyl = new THREE.CylinderGeometry(1, 1, 1, 10);
   private drag: { x: number; y: number } | null = null;
@@ -65,7 +121,7 @@ export class ReplayView {
       this.dirty = true;
     });
     el.addEventListener('pointerup', () => { this.drag = null; });
-    el.addEventListener('wheel', (e) => { e.preventDefault(); this.dist = Math.min(400, Math.max(1.5, this.dist * (1 + Math.sign(e.deltaY) * 0.1))); this.dirty = true; }, { passive: false });
+    el.addEventListener('wheel', (e) => { e.preventDefault(); this.zoom = Math.min(8, Math.max(0.1, this.zoom * (1 + Math.sign(e.deltaY) * 0.1))); this.dirty = true; }, { passive: false });
     new ResizeObserver(() => this.resize()).observe(host);
     this.resize();
     const loop = () => { if (this.dirty) this.render(); requestAnimationFrame(loop); };
@@ -90,7 +146,7 @@ export class ReplayView {
   /** Re-read the theme colours (light / dark). */
   retheme() {
     this.mats.forEach((m) => m.color.copy(css((m as any).userData.v)));
-    this.trackG.traverse((o: any) => { if (o.material?.userData?.v) o.material.color.copy(css(o.material.userData.v)); });
+    this.world.traverse((o: any) => { if (o.material?.userData?.v) o.material.color.copy(css(o.material.userData.v)); });
     this.dirty = true;
   }
 
@@ -128,11 +184,34 @@ export class ReplayView {
     let xmin = Infinity, xmax = -Infinity, ymin = Infinity, ymax = -Infinity;
     t.x.forEach((x, i) => { xmin = Math.min(xmin, x); xmax = Math.max(xmax, x); ymin = Math.min(ymin, t.y[i]); ymax = Math.max(ymax, t.y[i]); });
     const size = Math.max(xmax - xmin, ymax - ymin) + 40;
-    const grid = new THREE.GridHelper(Math.ceil(size / 5) * 5, Math.ceil(size / 5), css('--border-subtle'), css('--border-subtle'));
-    grid.rotation.x = Math.PI / 2;
-    grid.position.set((xmin + xmax) / 2, (ymin + ymax) / 2, -0.002);
-    (grid.material as any).userData = { v: '--border-subtle' };
-    this.trackG.add(grid);
+    this.bounds = { cx: (xmin + xmax) / 2, cy: (ymin + ymax) / 2, size: Math.max(xmax - xmin, ymax - ymin, 10) };
+    // ground: a 1 m grid with a 5 m major grid, so motion and turning read in every camera
+    const n5 = Math.ceil(size / 5);
+    for (const [cell, v] of [[1, '--border-subtle'], [5, '--ground-hatch']] as [number, string][]) {
+      const div = Math.ceil((n5 * 5) / cell);
+      const grid = new THREE.GridHelper(div * cell, div, css(v), css(v));
+      grid.rotation.x = Math.PI / 2;
+      grid.position.set(Math.round((xmin + xmax) / 10) * 5, Math.round((ymin + ymax) / 10) * 5, cell === 1 ? -0.003 : -0.002);
+      const gm = grid.material as THREE.LineBasicMaterial;
+      gm.userData = { v };
+      if (cell === 5) { gm.transparent = true; gm.opacity = 0.45; }
+      this.trackG.add(grid);
+    }
+    // cones
+    this.conePos = conePositions(t);
+    if (this.conePos.length) {
+      const cg = new THREE.ConeGeometry(0.114, 0.325, 12);
+      cg.translate(0, 0.1625, 0);
+      cg.rotateX(Math.PI / 2);
+      const cm = new THREE.MeshStandardMaterial({ color: css('--cone'), roughness: 0.6 });
+      (cm as any).userData.v = '--cone';
+      const im = new THREE.InstancedMesh(cg, cm, this.conePos.length);
+      const M = new THREE.Matrix4();
+      this.conePos.forEach((p, i) => { M.makeTranslation(p[0], p[1], 0); im.setMatrixAt(i, M); });
+      im.instanceMatrix.needsUpdate = true;
+      im.name = 'cones';
+      this.trackG.add(im);
+    }
     // start / timing lines
     const tm = t.timing ?? {};
     const gates: number[] = tm.kind === 'skidpad' ? [tm.entry_m] : (tm.gates_m ?? []);
@@ -158,8 +237,42 @@ export class ReplayView {
     this.body.clear();
     this.car.children.filter((c) => c !== this.body).forEach((c) => this.car.remove(c));
     this.corners = [];
+    this.trail.forEach((l) => { this.world.remove(l); l.geometry.dispose(); });
+    this.trail = [];
+    if (this.marker) { this.world.remove(this.marker); this.marker = null; }
+    this.camYaw = null; this.lastT = null;
     if (!r || !r.geometry?.x_axle_m) { this.dirty = true; return; }
     const g = r.geometry;
+    // the car's path: a 0.35 m ribbon in three segments that fade with age (last 1.5 s, 1.5 to 5 s, older)
+    const nX = r.X.length;
+    const tp = new Float32Array(nX * 2 * 3);
+    for (let i = 0; i < nX; i++) {
+      const a = r.X[Math.max(i - 1, 0)], b = r.X[Math.min(i + 1, nX - 1)];
+      let dx = b[0] - a[0], dy = b[1] - a[1];
+      const L = Math.hypot(dx, dy) || 1;
+      dx /= L; dy /= L;
+      const x = r.X[i];
+      tp.set([x[0] - dy * 0.175, x[1] + dx * 0.175, 0.02, x[0] + dy * 0.175, x[1] - dx * 0.175, 0.02], 6 * i);
+    }
+    const idx: number[] = [];
+    for (let i = 0; i + 1 < nX; i++) idx.push(2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 1, 2 * i + 3, 2 * i + 2);
+    for (const op of [0.9, 0.5, 0.2]) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(tp, 3));
+      geo.setIndex(idx);
+      geo.setDrawRange(0, 0);
+      const m = new THREE.MeshBasicMaterial({ color: css('--accent'), transparent: true, opacity: op, side: THREE.DoubleSide, depthWrite: false });
+      (m as any).userData.v = '--accent';
+      const l = new THREE.Mesh(geo, m);
+      l.frustumCulled = false;
+      this.trail.push(l);
+      this.world.add(l);
+    }
+    // a ring under the car so it reads at track scale
+    const mk = new THREE.Mesh(new THREE.RingGeometry(1.0, 1.25, 40), new THREE.MeshBasicMaterial({ color: css('--accent'), transparent: true, opacity: 0.8, side: THREE.DoubleSide }));
+    (mk.material as any).userData.v = '--accent';
+    this.marker = mk;
+    this.world.add(mk);
     const xf = g.x_axle_m[0], xr = g.x_axle_m[1];
     // body: a tapered tub between the axles (drawn in the body frame, relative to the CG)
     const cg = g.r_cg_m;
@@ -243,6 +356,23 @@ export class ReplayView {
     // the car group sits at the CG with the body attitude; corner points are body-frame relative to the engine origin
     this.car.position.copy(X);
     this.car.quaternion.copy(q);
+    if (this.marker) this.marker.position.set(X.x, X.y, 0.015);
+    if (this.trail.length === 3) {
+      const back = (dt: number) => { let lo = 0, hi = i; const tt = t - dt; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (T[m] <= tt) lo = m; else hi = m; } return T[lo] <= tt ? lo : 0; };
+      const a = back(1.5), b = back(5.0);
+      this.trail[0].geometry.setDrawRange(6 * a, 6 * (i - a));
+      this.trail[1].geometry.setDrawRange(6 * b, 6 * (a - b));
+      this.trail[2].geometry.setDrawRange(0, 6 * b);
+    }
+    // chase camera yaw: a first-order lag on the body yaw (snaps on a jump in time)
+    const dts = this.lastT === null ? 1e9 : Math.abs(t - this.lastT);
+    this.lastT = t;
+    if (this.camYaw === null || dts > 0.5) this.camYaw = this.pose.yaw;
+    else {
+      let d = this.pose.yaw - this.camYaw;
+      d = Math.atan2(Math.sin(d), Math.cos(d));
+      this.camYaw += d * (1 - Math.exp(-dts / 0.6));
+    }
     const rack = lerp(r.rack_mm[i], r.rack_mm[j]);
     CORNERS.forEach((c, k) => {
       const ax = c[0] === 'F' ? 'front' : 'rear';
@@ -272,27 +402,69 @@ export class ReplayView {
     this.dirty = true;
   }
 
+  /** Camera: 'track' frames the whole track from a three-quarter view (orbit with the mouse), 'follow' keeps the
+   *  car centred with a fixed (north-up) heading, 'chase' sits behind the car and turns with it after a lag. */
+  setMode(m: CameraMode) {
+    if (m === this.mode) return;
+    this.mode = m;
+    this.zoom = 1;
+    if (m === 'track') { this.az = -1.95; this.el = 0.95; }
+    if (m === 'follow') { this.az = -Math.PI / 2; this.el = 1.05; }
+    if (m === 'chase') { this.el = 0.55; this.camYaw = null; }
+    this.dirty = true;
+  }
+
   render() {
     this.dirty = false;
-    const target = this.pose.X.clone();
-    if (this.chase) {
-      const yaw = this.pose.yaw;
-      const back = new THREE.Vector3(-Math.cos(yaw), -Math.sin(yaw), 0);
-      this.camera.position.copy(target).addScaledVector(back, this.dist * Math.cos(this.el) * 0.9).add(new THREE.Vector3(0, 0, this.dist * Math.sin(this.el)));
-      this.camera.lookAt(target.clone().addScaledVector(back, -2.0));
-    } else {
-      const d = this.dist;
-      this.camera.position.set(target.x + d * Math.cos(this.el) * Math.cos(this.az), target.y + d * Math.cos(this.el) * Math.sin(this.az), target.z + d * Math.sin(this.el));
+    const car = this.pose.X.clone();
+    const orbit = (target: THREE.Vector3, d: number, az: number, el: number) => {
+      this.camera.position.set(target.x + d * Math.cos(el) * Math.cos(az), target.y + d * Math.cos(el) * Math.sin(az), target.z + d * Math.sin(el));
       this.camera.lookAt(target);
+    };
+    if (this.mode === 'chase') {
+      const yaw = this.camYaw ?? this.pose.yaw;
+      const back = new THREE.Vector3(-Math.cos(yaw), -Math.sin(yaw), 0);
+      const d = 9 * this.zoom;
+      this.camera.position.copy(car).addScaledVector(back, d * Math.cos(this.el)).add(new THREE.Vector3(0, 0, d * Math.sin(this.el)));
+      this.camera.lookAt(car.clone().addScaledVector(back, -2.5));
+    } else if (this.mode === 'follow') {
+      orbit(car, 14 * this.zoom, this.az, this.el);
+    } else {
+      const b = this.bounds;
+      const vfov = (this.camera.fov * Math.PI) / 180;
+      const hfov = 2 * Math.atan(Math.tan(vfov / 2) * this.camera.aspect);
+      const half = b.size / 2 + 4;
+      const d = (half / Math.tan(Math.min(vfov, hfov) / 2)) * this.zoom;
+      orbit(new THREE.Vector3(b.cx, b.cy, 0), d, this.az, this.el);
     }
     this.renderer.render(this.scene, this.camera);
     this.renders++;
   }
 
-  overview() {
-    this.chase = false;
-    this.dist = 40; this.el = 1.1;
-    this.dirty = true;
+  /** Screen position (px) of a ground point (m): for tests. */
+  groundScreen(x: number, y: number): [number, number] {
+    const v = new THREE.Vector3(x, y, 0).project(this.camera);
+    const w = this.renderer.domElement.clientWidth, h = this.renderer.domElement.clientHeight;
+    return [(v.x + 1) / 2 * w, (1 - v.y) / 2 * h];
+  }
+
+  /** Screen position (px, from the top left of the canvas) of the car's CG: for tests. */
+  carScreen(): [number, number] {
+    const v = this.pose.X.clone().project(this.camera);
+    const w = this.renderer.domElement.clientWidth, h = this.renderer.domElement.clientHeight;
+    return [(v.x + 1) / 2 * w, (1 - v.y) / 2 * h];
+  }
+
+  /** Road-wheel steer of the drawn wheel k (0 FL … 3 RR) relative to the body, deg, left turn + (the heading of its
+   *  spin axis, as the engine's steer channel; the toe channel is toe-in +, so steer_FL = −toe_FL, steer_FR = toe_FR). */
+  wheelSteerDeg(k: number): number {
+    const vis = this.corners[k];
+    if (!vis) return NaN;
+    const a = Y.clone().applyQuaternion(vis.wheel.quaternion);
+    const right = k % 2 === 1;
+    // left wheel: axis points +y; a nose-left rotation turns it to −x
+    const steer = right ? Math.atan2(a.x, -a.y) : Math.atan2(-a.x, a.y);
+    return (steer * 180) / Math.PI;
   }
 
   dispose() { this.renderer.dispose(); this.renderer.domElement.remove(); }

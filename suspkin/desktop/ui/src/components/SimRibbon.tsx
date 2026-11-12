@@ -7,7 +7,7 @@ export function SimRibbon(p: { RB: any; Group: any }) {
   const job = useSim((s) => s.job);
   const replay = useSim((s) => s.replay);
   const playing = useSim((s) => s.playing);
-  const chase = useSim((s) => s.chase);
+  const camera = useSim((s) => s.camera);
   const cmp = useSim((s) => s.compareIds);
   const track = useSim((s) => s.track);
   const ev = (k: string) => () => { const spec: any = { kind: k }; void simApi.track(spec); };
@@ -24,7 +24,14 @@ export function SimRibbon(p: { RB: any; Group: any }) {
     <Group cap="Replay">
       <RB icon={playing ? 'player-pause' : 'player-play'} label={playing ? 'Pause' : 'Play'} cls="run" disabled={!replay} onClick={() => replayApi.play()} />
       <RB icon="player-skip-back" label="Start" disabled={!replay} onClick={() => { sim.set({ playing: false }); replayApi.setT(replay?.t[0] ?? 0); }} />
-      <RB icon="video" label="Chase" pressed={chase} onClick={() => sim.set({ chase: !chase })} testid="sim-rb-chase" />
+    </Group>
+    <Group cap="Camera">
+      <RB icon="map" label="Track" pressed={camera === 'track'} onClick={() => sim.set({ camera: 'track' })} testid="sim-rb-cam-track"
+        title="The whole track from above at three-quarter view; drag to orbit" />
+      <RB icon="navigation" label="Follow" pressed={camera === 'follow'} onClick={() => sim.set({ camera: 'follow' })} testid="sim-rb-cam-follow"
+        title="Follow the car, north up" />
+      <RB icon="video" label="Chase" pressed={camera === 'chase'} onClick={() => sim.set({ camera: 'chase' })} testid="sim-rb-cam-chase"
+        title="Behind the car, turning with it after a short lag" />
     </Group>
     <Group cap="Compare">
       <RB icon="git-compare" label={cmp.length >= 2 ? `${cmp.length} runs` : 'Compare'} pressed={cmp.length >= 2} disabled={cmp.length < 2}

@@ -108,8 +108,77 @@ class App:
         self.session = Session()
         self.token = token
         self.events = Events()
-        self.sim = SimSession(self.events.publish)
+        self.sim = SimSession(self.events.publish, self._opened_car)
+        self.compare: Session | None = None        # the design compared with the open one (File, Compare with…)
         self.ui_dir = ui_dir
+
+    def dirty(self) -> dict[str, Any]:
+        """Unsaved changes: hardpoint edits or a changed CAD assignment (kinematics), a changed setup (simulation)."""
+        s = self.session
+        try:
+            self.sim._sync_car()                   # the setup follows the opened car before it is compared
+        except Exception:  # noqa: BLE001 - a setup that does not build is reported by the Simulation tab
+            pass
+        kin = s.project is not None and (any(s.edits.values()) or bool(getattr(s, "cad_dirty", False)))
+        sim = self.sim.raw is not None and self.sim.raw != self.sim.raw0
+        return {"kinematics": bool(kin), "simulation": bool(sim), "any": bool(kin or sim),
+                "name": s.project.name if s.project is not None else ""}
+
+    def save(self, path: str | None = None) -> dict[str, Any]:
+        """Save (``path`` None) or Save as (a project file path) the whole design: the hardpoint edits and the CAD
+        assignment (kinematics) and the simulation setup. Save as writes the project, its two hardpoint files and
+        ``<stem>.dynsetup.yaml`` beside it."""
+        from suspkin.app.saving import SaveError, add_recent, save_kinematics, save_setup
+        s = self.session
+        out: dict[str, Any] = {"saved": [], "notes": []}
+        try:
+            if path is None:
+                d = self.dirty()
+                if d["kinematics"]:
+                    r = save_kinematics(s)
+                    out["saved"] += r["saved"]
+                    out["notes"] += r["notes"]
+                if d["simulation"]:
+                    try:
+                        r = save_setup(self.sim)
+                    except SaveError:
+                        # a setup without its own file goes beside the car's project file
+                        if s.project is None or s.project.path is None:
+                            raise
+                        pp = Path(s.project.path)
+                        r = save_setup(self.sim, pp.with_name(f"{pp.stem}.dynsetup.yaml"))
+                    out["saved"] += r["saved"]
+                out["path"] = str(s.project.path) if s.project is not None and s.project.path else ""
+            elif s.project is not None:
+                r = save_kinematics(s, path)
+                out["saved"] += r["saved"]
+                out["notes"] += r["notes"]
+                out["path"] = r["path"]
+                pp = Path(r["path"])
+                if self.sim.raw is not None:
+                    # the saved copy is now the opened car: keep the session's setup (do not rebuild it)
+                    self.sim.car_key = self.sim._key(s.project.corners["front"], s.project.corners["rear"])
+                    r2 = save_setup(self.sim, pp.with_name(f"{pp.stem}.dynsetup.yaml"), project=pp)
+                    out["saved"] += r2["saved"]
+            else:
+                r = save_setup(self.sim, path)
+                out["saved"] += r["saved"]
+                out["path"] = r["path"]
+        except SaveError as exc:
+            raise SessionError(str(exc)) from None
+        if out.get("path"):
+            add_recent(out["path"], "project" if s.project is not None else "setup",
+                       s.project.name if s.project is not None else "")
+        out["dirty"] = self.dirty()
+        return out
+
+    def _opened_car(self) -> dict[str, Any] | None:
+        """The car open in the kinematics workspace, for the Simulation setup."""
+        p = self.session.project
+        if p is None:
+            return None
+        return {"name": p.name, "front": str(p.corners["front"]), "rear": str(p.corners["rear"]),
+                "project": str(p.path) if getattr(p, "path", None) else None}
 
     # every handler takes the JSON body and returns a JSON-able answer
     def route(self, method: str, path: str, body: dict[str, Any]) -> Any:
@@ -137,13 +206,79 @@ class App:
             if s.cad is None:
                 raise SessionError("no CAD parts are loaded")
             return s.cad.mesh_bytes(1)
+        if method == "GET" and path == "/api/compare":
+            return {"model": self.compare.describe() if self.compare is not None else None}
+        if method == "GET" and path == "/api/dirty":
+            return self.dirty()
+        if method == "GET" and path == "/api/recent":
+            from suspkin.app.saving import recent
+            return {"recent": recent()}
         if method == "GET" and path == "/api/forces/cases":
             return {"cases": visuals.force_cases()}
         if method != "POST":
             raise LookupError(path)
         if path == "/api/open":
-            return self._task("Opening the car", lambda p: s.open(body.get("path"), body.get("front"), body.get("rear"),
-                                                       body.get("example")))
+            def _open(p: Any) -> Any:
+                out = s.open(body.get("path"), body.get("front"), body.get("rear"), body.get("example"))
+                if body.get("path") and not body.get("example"):
+                    from suspkin.app.saving import add_recent
+                    add_recent(str(body["path"]), "project", out.get("name", ""))
+                return out
+            return self._task("Opening the car", _open)
+        if path == "/api/compare/open":
+            def _cmp(p: Any) -> Any:
+                b = Session()
+                out = b.open(body.get("path"), body.get("front"), body.get("rear"), body.get("example"))
+                self.compare = b
+                return out
+            return self._task("Opening the design to compare with", _cmp)
+        if path == "/api/compare/close":
+            self.compare = None
+            return {"model": None}
+        if path == "/api/compare/table":
+            if self.compare is None:
+                raise SessionError("no design to compare with is open")
+            b = self.compare
+            kind, axle = str(body.get("kind", "bump")), str(body.get("axle", "front"))
+            return self._task(f"Precomputing the {kind} sweep of the compared design, {axle} axle", lambda p: b.table(
+                kind, axle, _num(body, "at", 0.0), _num(body, "lo", -30.0), _num(body, "hi", 30.0),
+                _num(body, "step", 0.25), p))
+        if path == "/api/compare/diff":
+            if self.compare is None:
+                raise SessionError("no design to compare with is open")
+            from suspkin.app.compare import compare
+            s._need()
+            b = self.compare
+            preset = str(body.get("preset", "fs"))
+            return self._task("Comparing the designs", lambda p: compare(s, b, preset, bool(body.get("checks", True))))
+        if path == "/api/report":
+            from suspkin.app.report import ReportError, build_report
+            out_path = body.get("path")
+            if not isinstance(out_path, str) or not out_path.strip():
+                raise SessionError("give the report's file path (the .pdf and .xlsx are written there)")
+            runs = body.get("runs") or []
+            if not isinstance(runs, list) or not all(isinstance(r, str) for r in runs):
+                raise SessionError("runs must be a list of run ids")
+            sim = self.sim if body.get("simulation") else None
+            cmp_ = self.compare if body.get("compare") else None
+
+            def _rep(p: Any) -> Any:
+                try:
+                    r = build_report(s, out_path, str(body.get("preset", "fs")), sim, runs, cmp_, p)
+                except ReportError as exc:
+                    raise SessionError(str(exc)) from None
+                return {"pdf": r["pdf"], "xlsx": r["xlsx"], "inputs_sha256": r["data"]["inputs_sha256"]}
+            return self._task("Writing the design report", _rep)
+        if path == "/api/save":
+            return self.save(body.get("path"))
+        if path == "/api/sim/save":
+            from suspkin.app.saving import SaveError, add_recent, save_setup
+            try:
+                out = save_setup(self.sim, body.get("path"))
+            except SaveError as exc:
+                raise SessionError(str(exc)) from None
+            add_recent(out["path"], "setup")
+            return {**out, "dirty": self.dirty()}
         if path == "/api/solve":
             return s.solve(str(body.get("corner", "")), _num(body, "bump", 0.0), _num(body, "rack", 0.0))
         if path == "/api/table":

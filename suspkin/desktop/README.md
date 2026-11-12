@@ -55,6 +55,32 @@ rebinding); request bodies are limited to 16 MB (413), and a bad `Content-Length
   "Stopped at rack -27.75 mm: TRAVEL_LIMIT …"), or the end of the swept range. Before a table is ready, bump, rack
   and roll fall back to exact solves; a pose that does not assemble is never drawn: the value goes back to the last
   pose the engine solved and the message says why.
+- **Saving** (File, the floppy button, Ctrl+S, Ctrl+Shift+S): Save writes the hardpoint edits into the car's own YAML
+  files (only the moved points' lines change: comments, key order, number style and the file's own frame, units and
+  origin are kept, for flow lists and block lists alike), the CAD part-to-body assignment into the project file (as
+  per-part `cad.assign` rules, so a reload gives the same assignment), and a changed simulation setup into its file
+  (or `<project>.dynsetup.yaml` beside the project). Save as writes a project file plus `<name>_front.yaml` and
+  `<name>_rear.yaml` beside it, every path rebased, and `<name>.dynsetup.yaml` referencing them and the tyre file; the
+  app then works on the saved copy, and opening it again brings its simulation setup back. Every write goes through a
+  temporary file and an atomic rename; the bundled examples are never overwritten (Save on one opens Save as). The
+  title bar shows unsaved changes as "ULM019* - suspkin"; opening another car, or closing the window, asks first. The
+  desktop app uses the native save, open and confirm dialogs (tauri-plugin-dialog); a browser gets a path field. File
+  lists the recent files.
+- **Compare designs** (File, Compare with…): opens a second car or a saved version as B, the reference; the open car,
+  with its unsaved edits, is A, and every difference is A − B, computed by the engine (`suspkin.app.compare`). B is
+  drawn as a dashed ghost at its design pose in the 3D view and in the 2D front and side views, its bump curves are
+  overlaid on the plots (legend A / B), and the bottom Compare tab lists the hardpoint differences (dx, dy, dz per
+  point, "Changed points only"), the results at design and over the travel (camber, toe, caster, KPI, scrub, trail,
+  roll centre, motion ratio, bump steer, camber gain, half-track change, anti %: both ends, the change across the
+  travel and the largest A − B on it) and the checker findings side by side (fixed: in B only; new: in A only;
+  unchanged). An edit of A re-runs the comparison.
+- **Design report** (File, Export report): a PDF and an Excel workbook of the open design for a design event or
+  review, written by the engine (`suspkin.app.report`, the optional `report` extra: reportlab and openpyxl): the car
+  and topology, the hardpoint table, static values, curves over bump, roll and steer from the same tables the app
+  draws, the checker findings with their reasons and remedies, optionally the comparison and the simulation (setup,
+  KPIs, channel plots of the selected or compared runs, run deltas), the assumed values, and the engine version with
+  a SHA-256 of the inputs. The workbook has one sheet per section with real numbers and units; the PDF is set in
+  Source Sans 3 with vector charts and page numbers. Without reportlab the engine says which package to install.
 - **Engine stopped**: if the engine stops answering, a dialog says so and the view keeps the last solved pose.
   Restart starts a new sidecar (desktop) or reconnects to a restarted `python -m suspkin serve` (browser) and
   reopens the car from its files.
@@ -199,8 +225,9 @@ change files outside it).
 - Only the double-wishbone family (push / pullrod, rocker, damper, rack or toe link) is drawn with named links; other
   topologies open but show points and the upright only.
 - Calipers are not drawn (rims and tyres are, parametric).
-- Loads, compliance, design, clearance and the Table / Output tabs of the mockup are not in v1. Saving an edited car
-  back to YAML is not in v1 (edits live in the session).
+- Loads, compliance, design, clearance and the Table / Output tabs of the mockup are not in v1.
+- The compared design (B) is drawn at its design pose only; it does not follow the bump, roll or steer of A.
+- The native close prompt (Tauri) was checked with `cargo check` only, not in a running desktop build.
 - Combined bump and roll: a wheel drag while the car is rolled resets the roll to 0 first.
 - **Every frame time here is software-rendered** (SwiftShader in headless Chromium, no GPU in the container), and
   `vp.perf.frameTimes` now holds intervals between frames that were drawn (an animation frame with nothing to draw

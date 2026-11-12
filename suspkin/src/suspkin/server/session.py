@@ -184,6 +184,7 @@ class Session:
         self._vm: Any = None
         self.last_solve: dict[str, Any] = {}
         self.cad: Any = None                     # visuals.CadParts of the open car (None until loaded)
+        self.cad_dirty = False                   # the CAD part-to-body assignment changed since it was loaded or saved
         self._forces_axles: dict[tuple, Any] = {}
 
     # ------------------------------------------------------------------ open
@@ -210,6 +211,7 @@ class Session:
             self.project, self.files = proj, files
             self.edits = {"front": {}, "rear": {}}
             self.cad = None
+            self.cad_dirty = False
             self._rebuild()
         return self.describe()
 

@@ -334,3 +334,19 @@ def test_human_labels():
     name = run_label(raw, s.raw, {"kind": "skidpad"})
     assert name == "Skidpad, front ARB 300 Nm/deg" and "·" not in name
     assert run_label(s.raw, s.raw, {"kind": "accel"}) == "Acceleration, baseline"
+
+
+def test_a_car_without_a_setup_builds_from_its_files_and_the_rack_stops_where_the_linkage_solves():
+    """ULM019 has no dynamics setup: it builds from its hardpoint files; its stated 30 mm rack locks the front linkage
+    before the end, so the map trims the rack lines that never solve and the car's rack limit follows."""
+    from pathlib import Path
+    from suspkin.dynamics.build import build_car
+    from suspkin.dynamics.setup import setup_for_car, setup_from_dict
+    d = Path(__file__).resolve().parents[2] / "data"
+    raw = setup_for_car(d / "ulm019_front.yaml", d / "ulm019_rear.yaml", "ULM019", d / "examples/ulm019/project.yaml")
+    s = setup_from_dict(raw, d, "ulm019")
+    assert s.sources["mass.total_kg"] == "car file" and s.sources["tyre.file"] == "assumed"
+    car = build_car(s)
+    assert car.params.max_rack == float(car.maps.front.rack.max()) < 30.0
+    assert any("rack limit" in n for n in car.info.get("notes", []))
+    assert abs(car.maps.mean_steer(car.params.max_rack)) > 0.3       # it still steers well past 17 deg

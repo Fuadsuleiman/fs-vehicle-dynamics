@@ -36,14 +36,14 @@ export type SimState = {
   t: number;
   playing: boolean;
   speed: number;
-  chase: boolean;
+  camera: 'track' | 'follow' | 'chase';
   drawing: number[][];
   plotX: 'time' | 'distance';
 };
 
 export const simInitial: SimState = {
   setup: null, error: '', track: { kind: 'skidpad' }, trackGeo: null, pct: 0.85, job: null, runs: [], selected: null, data: null,
-  replay: null, compareIds: [], compare: null, compareData: {}, t: 0, playing: false, speed: 1, chase: true, drawing: [], plotX: 'time',
+  replay: null, compareIds: [], compare: null, compareData: {}, t: 0, playing: false, speed: 1, camera: 'track', drawing: [], plotX: 'time',
 };
 
 type L = () => void;
@@ -69,6 +69,10 @@ export const simApi = {
       const d = body ? await api<SetupDesc>('/api/sim/setup', body) : await api<SetupDesc>('/api/sim/setup');
       sim.set({ setup: d, error: '' });
     } catch (e: any) { sim.set({ error: e.message }); }
+  },
+  async useCar(which: 'generic' | 'opened') {
+    try { sim.set({ setup: await api<SetupDesc>('/api/sim/car', { use: which }), error: '' }); }
+    catch (e: any) { sim.set({ error: e.message }); }
   },
   async change(key: string, value: any) {
     try { sim.set({ setup: await api<SetupDesc>('/api/sim/setup', { changes: { [key]: value } }), error: '' }); }

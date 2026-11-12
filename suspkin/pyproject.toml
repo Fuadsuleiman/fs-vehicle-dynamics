@@ -19,6 +19,8 @@ dependencies = [
 [project.optional-dependencies]
 test = ["pytest>=7.0"]
 plot = ["matplotlib>=3.7"]
+# design report (suspkin.app.report): reportlab BSD-3-Clause, openpyxl MIT; the bundled font is Source Sans 3 (SIL OFL 1.1)
+report = ["reportlab>=4.0,<6", "openpyxl>=3.1,<4"]
 cad = ["cadquery-ocp>=7.7"]          # OpenCascade for the STEP link (suspkin.cad); the core never needs it
 check = ["python-fcl>=0.7", "trimesh>=4"]   # optional extra cross-checks of the clearance distances (tests only)
 
@@ -26,7 +28,7 @@ check = ["python-fcl>=0.7", "trimesh>=4"]   # optional extra cross-checks of the
 where = ["src"]
 
 [tool.setuptools.package-data]
-suspkin = ["py.typed", "library/*.yaml"]
+suspkin = ["py.typed", "library/*.yaml", "library/fonts/*.ttf", "library/fonts/*.txt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -48,3 +50,5 @@ max-complexity = 12
 "scripts/*" = ["E501"]
 "tests/*" = ["E501"]
 "src/suspkin/app/channels.py" = ["E501"]   # the registry is a data table, one channel per line
+"src/suspkin/app/report.py" = ["E501", "C901"]   # page layout: long table rows and one long story builder
+"src/suspkin/app/saving.py" = ["C901"]   # the YAML text round trip handles flow and block lists in one pass

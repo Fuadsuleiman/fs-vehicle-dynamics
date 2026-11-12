@@ -8,11 +8,18 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SHOTS = path.join(__dirname, '../test-results/shots');
 fs.mkdirSync(SHOTS, { recursive: true });
 
-async function openSim(page: Page) {
+async function openSim(page: Page, example = 'generic_fs_car') {
   await page.goto('/#token=e2e');
   await page.waitForFunction(() => { const s = (window as any).__store.get(); return s.openDialog || s.model; }, null, { timeout: 120_000 });
-  if (await page.evaluate(() => (window as any).__store.get().openDialog)) await page.getByTestId('example-generic_fs_car').click();
-  await page.waitForFunction(() => !!(window as any).__store.get().model, null, { timeout: 120_000 });
+  // an earlier test may have left unsaved changes on the shared engine: discard them when asked
+  page.on('dialog', (d) => void d.accept());
+  const want = example === 'ulm019' ? 'ULM019' : 'generic FS car';
+  // the engine is shared by the tests: open the wanted car unless it is the one already open
+  if (await page.evaluate((n) => (window as any).__store.get().model?.name !== n, want)) {
+    if (!(await page.evaluate(() => (window as any).__store.get().openDialog))) await page.evaluate(() => (window as any).__store.set({ openDialog: true }));
+    await page.getByTestId(`example-${example}`).click();
+  }
+  await page.waitForFunction((n) => (window as any).__store.get().model?.name === n, want, { timeout: 120_000 });
   await page.getByTestId('tab-simulation').click();
   await expect(page.getByTestId('sim-workspace')).toBeVisible();
   await page.waitForFunction(() => !!(window as any).__sim.get().setup, null, { timeout: 60_000 });
@@ -124,4 +131,51 @@ test('leaving the track is reported, not hidden', async ({ page }) => {
   const st = await page.evaluate(() => (window as any).__sim.get().data);
   expect(['completed', 'off_track', 'spun']).toContain(st.status);
   if (st.status !== 'completed') await expect(page.getByTestId('sim-events')).toBeVisible();
+});
+
+test('ULM019 skidpad: the opened car is simulated, the car drives the circles in the track view, the wheels steer', async ({ page }) => {
+  test.setTimeout(600_000);
+  await openSim(page, 'ulm019');
+  await expect(page.getByTestId('sim-car')).toHaveText('ULM019', { timeout: 60_000 });
+  await expect(page.getByTestId('sim-setup-name')).toContainText('ULM019');
+  await page.getByTestId('sim-rb-skidpad').click();
+  await page.waitForFunction(() => (window as any).__sim.get().trackGeo?.kind === 'skidpad');
+  await runAndWait(page);
+  await expect(page.getByTestId('sim-summary')).toContainText('completed');
+  expect(await page.evaluate(() => (window as any).__replayView.mode)).toBe('track');
+  expect(await page.evaluate(() => (window as any).__replayView.conePos.length)).toBeGreaterThan(50);
+  // play from the first timed lap and record where the car is drawn on the screen
+  const t0 = await page.evaluate(() => { const s = (window as any).__sim.get(); (window as any).__replay.setT(s.replay.t[0] + 6); (window as any).__sim.set({ speed: 2 }); return s.replay.t[0] + 6; });
+  await page.getByTestId('sim-play').click();
+  await page.waitForFunction((a) => (window as any).__sim.get().t > a + 1, t0, { timeout: 60_000 });   // it plays
+  await page.getByTestId('sim-play').click();
+  // where the car is drawn over one lap of the right circle (about 4.9 s), frame by frame
+  const pts: number[][] = await page.evaluate((a) => {
+    const out: number[][] = [];
+    for (let k = 0; k < 24; k++) { (window as any).__replay.setT(a + k * 0.2); out.push((window as any).__replayView.carScreen()); }
+    return out;
+  }, t0);
+  // not a line: the smaller principal extent of the screen path is a large share of the larger one
+  const n = pts.length, mx = pts.reduce((a, p) => a + p[0], 0) / n, my = pts.reduce((a, p) => a + p[1], 0) / n;
+  let sxx = 0, syy = 0, sxy = 0;
+  for (const p of pts) { sxx += (p[0] - mx) ** 2; syy += (p[1] - my) ** 2; sxy += (p[0] - mx) * (p[1] - my); }
+  const tr = sxx + syy, det = sxx * syy - sxy * sxy, l1 = tr / 2 + Math.sqrt(tr * tr / 4 - det), l2 = tr / 2 - Math.sqrt(tr * tr / 4 - det);
+  // the drawn size of a skidpad circle (9.125 m radius) in this view: a lap round it spreads the path by r / sqrt(2)
+  const rpx = await page.evaluate(() => { const v = (window as any).__replayView; const c = v.groundScreen(0, -9.125), e = v.groundScreen(9.125, -9.125);
+    return Math.hypot(e[0] - c[0], e[1] - c[1]); });
+  expect(Math.sqrt(l1 / n)).toBeGreaterThan(0.4 * rpx);     // it moves on the screen, round the circle
+  expect(Math.sqrt(l2 / l1)).toBeGreaterThan(0.3);          // around a curve, not along a line
+  await page.screenshot({ path: path.join(SHOTS, 'sim-ulm019-skidpad.png') });
+  // the drawn front-left wheel's steer equals the engine's, and it is clearly steered
+  const chk = await page.evaluate(() => {
+    const s = (window as any).__sim.get(), r = s.replay, ch = s.data.channels;
+    const i = r.t.findIndex((x: number) => x >= r.t[0] + 8);
+    (window as any).__replay.setT(r.t[i]);
+    const v = (window as any).__replayView;
+    const j = ch.time.findIndex((x: number) => x >= r.t[i] - 1e-6);
+    return { fl: v.wheelSteerDeg(0), fr: v.wheelSteerDeg(1), toeFL: ch.toe_FL[j], toeFR: ch.toe_FR[j], steer: ch.steer[j] };
+  });
+  expect(Math.abs(chk.fl)).toBeGreaterThan(4);
+  expect(Math.abs(chk.fl - -chk.toeFL)).toBeLessThan(0.1);
+  expect(Math.abs(chk.fr - chk.toeFR)).toBeLessThan(0.1);
 });

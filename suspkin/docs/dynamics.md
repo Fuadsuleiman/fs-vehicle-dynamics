@@ -179,6 +179,26 @@ the design pose is static.
   the skidpad at 85 % and 95 % of the limit and on the example autocross (`data/examples/tracks/autocross_example.csv`,
   an invented 244 m course: straight, slalom, hairpin, sweeper) at 85 % (tests/validation).
 
+## 2a. Which car, and the replay
+
+The Simulation tab simulates the car open in the kinematics workspace. When that car has a bundled dynamics setup
+naming the same hardpoint files (the generic FS car), that setup is used; otherwise a setup is built from the car's own
+files (`dynamics.setup.setup_for_car`): its hardpoints, and so its kinematic maps, motion ratios and rack, plus
+whatever its hardpoint and project files give (mass, CG height, weight split or corner weights, unsprung masses,
+spring rates, damper travel, rack travel). Everything else is the generic defaults, tagged assumed, with the
+synthetic tyre. The Setup panel names the car ("Car: ULM019") and offers "Use generic example car". A topology the
+simulator cannot drive (a solid axle or twist beam, or a front axle without a rack) falls back to the generic car,
+and the panel says why. If the front linkage does not solve to the full stated rack travel (ULM019 locks between
+27.5 and 30 mm), the rack lines that never solve are dropped from the map, symmetrically, and the rack limit becomes
+the last one that solves; the car's info notes say so.
+
+The replay opens on the whole track from a three-quarter view (drag to orbit, wheel to zoom), with the car's path as a
+ribbon that fades with age, a ring under the car, a 1 m and 5 m ground grid, and cones: the FS skidpad from the rules
+layout (16 inside each inner circle, 13 outside each outer circle away from the crossing, the entry and exit lanes),
+other tracks every 3 to 5 m along both edges. "Follow" keeps the car centred, north up; "Chase" sits behind and above
+the car and turns with it after a 0.6 s lag. Each wheel is drawn from the engine's corner points at its bump and the
+frame's rack, so the drawn steer equals the engine's toe channel within 0.1° (Playwright test).
+
 ## 3. Results
 
 Channels (100 Hz): speed, a_x, a_y, yaw rate, roll, pitch, heave, body slip, rack and road-wheel steer, throttle,

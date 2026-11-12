@@ -74,6 +74,12 @@ def build_car(s: Setup, progress: Callable[[float, str], None] | None = None, us
                            prog(0.8, 0.9), use_cache)
     if not fmap.has_rack:
         raise SetupError("the front axle has no rack: the simulator steers the front axle")
+    rack_note = ""
+    if float(fmap.rack.max()) < max_rack - 1e-9:
+        # the linkage locks before the stated rack travel: steer only as far as the corner solves
+        rack_note = (f"the front linkage does not solve beyond ±{float(fmap.rack.max()):g} mm of rack, so the rack limit "
+                     f"is {float(fmap.rack.max()):g} mm instead of {max_rack:g} mm")
+        max_rack = float(fmap.rack.max())
     for ax, m in (("front", fmap), ("rear", rmap)):
         rate = s.get(f"arb.{ax}.rate_deg_per_mm")
         if not m.has_arb_geometry and rate not in (None, ""):
@@ -181,6 +187,8 @@ def build_car(s: Setup, progress: Callable[[float, str], None] | None = None, us
     st = static_equilibrium(model, initial_state(model, 0.0))
     params.ride_height_mode = np.zeros(4, bool)
     info = car_info(s, params, maps, st, inert, track, L, r_tot)
+    if rack_note:
+        info["notes"] = list(info.get("notes", [])) + [rack_note]
     car = Car(s, params, maps, st, info)
     car.custom_tyre = custom_tyre
     return car

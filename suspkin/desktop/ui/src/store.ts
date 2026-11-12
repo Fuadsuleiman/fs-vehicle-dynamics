@@ -59,7 +59,7 @@ export type State = {
   ortho: boolean;
   tab: 'kinematics' | 'checks' | 'simulation' | 'view';
   motion: 'bump' | 'roll' | 'steer';
-  bottom: 'curves' | 'checks' | 'clearance' | 'forces' | 'measure';
+  bottom: 'curves' | 'checks' | 'clearance' | 'forces' | 'measure' | 'compare';
   selection: Selection;
   active: Corner;
   bump: Record<Corner, number>;
@@ -106,6 +106,8 @@ export type State = {
   measurements: Measurement[];
   section: { on: boolean; axis: 'x' | 'y' | 'z'; offset: number };
   recording: string | null;
+  compareDialog: boolean;
+  reportDialog: boolean;
 };
 
 function load<T>(k: string, d: T): T {
@@ -123,7 +125,7 @@ export const initial: State = {
   tablesReady: {}, engineDown: false,
   views2d: load('views2d', false), cad: null, cadLoading: false, cadHidden: {}, cadOpacity: {}, partSel: null, showCad: true,
   colourBy: 'family', forceCases: [], forceCase: null, forceVehicle: {}, forces: null, clearance: null,
-  measureMode: null, measurements: [], section: { on: false, axis: 'x', offset: 0 }, recording: null,
+  measureMode: null, measurements: [], section: { on: false, axis: 'x', offset: 0 }, recording: null, compareDialog: false, reportDialog: false,
   systemDark: typeof matchMedia !== 'undefined' && matchMedia('(prefers-color-scheme: dark)').matches,
 };
 

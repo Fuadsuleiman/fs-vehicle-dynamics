@@ -408,6 +408,42 @@ export class Viewport {
     return blob;
   }
 
+  /** The compared design (B) as dashed lines and small dots at its design pose, in the body frame; null removes it. */
+  private compareG: THREE.Group | null = null;
+  setCompare(groups: { pts: Points; links: { a: string; b: string }[] }[] | null) {
+    if (this.compareG) { this.car.remove(this.compareG); this.compareG.traverse((o: any) => o.geometry?.dispose?.()); this.compareG = null; }
+    if (groups) {
+      const g = new THREE.Group();
+      g.name = 'compare';
+      const lm = new THREE.LineDashedMaterial({ dashSize: 14, gapSize: 8, transparent: true, opacity: 0.9 });
+      lm.userData.var = '--compare';
+      lm.color.copy(cssColor('--compare'));
+      this.ghostMats.add(lm as any);
+      const pm = new THREE.PointsMaterial({ size: 4, sizeAttenuation: false, transparent: true, opacity: 0.8 });
+      (pm as any).userData.var = '--compare';
+      pm.color.copy(cssColor('--compare'));
+      this.ghostMats.add(pm as any);
+      for (const c of groups) {
+        const seg: number[] = [], dots: number[] = [];
+        for (const l of c.links) { const a = c.pts[l.a], b = c.pts[l.b]; if (a && b) seg.push(...a, ...b); }
+        for (const [k, p] of Object.entries(c.pts)) if (p && k !== 'CP' && k !== 'SP') dots.push(...p);
+        const lg = new THREE.BufferGeometry();
+        lg.setAttribute('position', new THREE.Float32BufferAttribute(seg, 3));
+        const ls = new THREE.LineSegments(lg, lm);
+        ls.computeLineDistances();
+        ls.renderOrder = 5;
+        const pg = new THREE.BufferGeometry();
+        pg.setAttribute('position', new THREE.Float32BufferAttribute(dots, 3));
+        const pp = new THREE.Points(pg, pm);
+        pp.renderOrder = 5;
+        g.add(ls, pp);
+      }
+      this.compareG = g;
+      this.car.add(g);
+    }
+    this.request();
+  }
+
   /** Show the faint design-pose lines of a corner. */
   setGhost(corner: Corner, on: boolean) {
     const v = this.corners[corner];

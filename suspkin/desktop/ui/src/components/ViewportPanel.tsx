@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { useEffect, useRef } from 'preact/hooks';
 import { Icon } from '../icons';
+import { cmp, ghostPoints, onCompareModel } from '../compare';
 import { kin } from '../kin';
 import { CORNER_NAME, persist, store, useStore, fmt } from '../store';
 import { Viewport, type ViewName } from '../viewport/scene';
@@ -84,6 +85,10 @@ export function ViewportPanel() {
     (window as any).__vp = vp;
     kin.attach(vp);
     visuals.attach(vp, host.current!);
+    // the compared design (File, Compare with…) as a ghost at its design pose
+    const ghost = (m: any) => vp.setCompare(m ? (['FL', 'FR', 'RL', 'RR'] as const).map((c) => ({ pts: ghostPoints(m, c), links: m.axles[c[0] === 'F' ? 'front' : 'rear'].links })) : null);
+    onCompareModel(ghost);
+    ghost(cmp.get().model);
     const basePick = vp.onPick;
     vp.onPick = (h, e) => (visuals.measureClick(h) ? false : basePick ? basePick(h, e) : false);
     const place = () => {

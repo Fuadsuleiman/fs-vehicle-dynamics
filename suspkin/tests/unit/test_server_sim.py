@@ -141,3 +141,62 @@ def test_two_runs_at_once_use_separate_processes(server):
     assert all(o["state"] == "done" for o in outs)
     pids = {p.pid for i in ids for p in app.sim.jobs[i].procs}
     assert len(pids) == 2
+
+
+def _session_with(car):
+    from suspkin.server.sim import SimSession
+    return SimSession(opened_car=lambda: car)
+
+
+def test_the_setup_follows_the_opened_car(tmp_path):
+    from pathlib import Path
+    from suspkin.server.sim import data_dir
+    d = data_dir()
+    ulm = {"name": "ULM019", "front": str(d / "ulm019_front.yaml"), "rear": str(d / "ulm019_rear.yaml"),
+           "project": str(d / "examples" / "ulm019" / "project.yaml")}
+    s = _session_with(ulm)
+    out = s.describe()
+    assert out["car"]["name"] == "ULM019" and out["car"]["mode"] == "car"
+    assert Path(out["car"]["front"]).name == "ulm019_front.yaml"
+    src = {f["key"]: f["source"] for f in out["fields"]}
+    val = {f["key"]: f["value"] for f in out["fields"]}
+    # the car's own values come from its files; everything else is assumed and tagged
+    assert src["mass.total_kg"] == "car file" and val["mass.total_kg"] == 380.0
+    assert src["springs.front.rate_N_per_mm"] == "car file" and val["springs.front.rate_N_per_mm"] == 61.29
+    assert abs(val["mass.front_weight_fraction"] - (85.9 + 86.2) / 380.0) < 1e-3
+    assert src["aero.ClA_m2"] == "assumed" and src["dampers.front.bump"] == "assumed"
+    assert "tyre.file" in out["assumed"]
+    # the user can switch to the generic example car and back
+    g = s.use_car("generic")
+    assert g["car"]["mode"] == "generic" and "generic" in g["car"]["name"].lower()
+    assert s.describe()["car"]["mode"] == "generic"            # stays: the opened car did not change
+    assert s.use_car("opened")["car"]["name"] == "ULM019"
+
+
+def test_the_generic_car_opened_uses_its_own_bundled_setup():
+    from suspkin.server.sim import data_dir
+    d = data_dir() / "examples" / "generic_fs_car"
+    s = _session_with({"name": "generic FS car", "front": str(d / "front.yaml"), "rear": str(d / "rear.yaml"),
+                       "project": str(d / "project.yaml")})
+    out = s.describe()
+    assert out["name"] == "baseline" and out["car"]["mode"] == "car" and out["car"]["name"] == "generic FS car"
+
+
+def test_a_topology_the_simulator_cannot_drive_says_so_and_falls_back():
+    from suspkin.server.sim import data_dir
+    f = data_dir() / "examples" / "solid_axle_watts.yaml"
+    s = _session_with({"name": "Watts axle", "front": str(f), "rear": str(f), "project": None})
+    out = s.describe()
+    assert out["car"]["mode"] == "generic" and out["car"]["unsupported"]
+    assert out["car"]["message"].startswith("Watts axle cannot be simulated")
+    assert out["car"]["opened"] == "Watts axle"
+
+
+def test_an_explicitly_loaded_setup_is_kept_while_the_car_stays_open():
+    from suspkin.server.sim import data_dir, example_setups
+    d = data_dir()
+    s = _session_with({"name": "ULM019", "front": str(d / "ulm019_front.yaml"), "rear": str(d / "ulm019_rear.yaml"),
+                       "project": None})
+    s.load_setup(example="generic_fs_car/baseline")
+    assert s.describe()["name"] == "baseline" and s.describe()["car"]["mode"] == "file"
+    assert example_setups()

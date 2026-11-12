@@ -191,10 +191,19 @@ def _car_values(front: Path, rear: Path, project_vehicle: Mapping[str, Any]) -> 
     put("mass.cg_height_mm", project_vehicle.get("cg_height_mm", hf.vehicle_value("cg_height_mm")))
     put("mass.front_weight_fraction", project_vehicle.get("front_weight_fraction",
                                                           hf.vehicle_value("front_weight_fraction")))
+    if project_vehicle.get("front_weight_fraction") is None and hf.vehicle_value("front_weight_fraction") is None:
+        cw = hf.vehicle.get("corner_weights_kg")
+        cw = cw.get("value") if isinstance(cw, Mapping) else cw
+        if isinstance(cw, list) and len(cw) == 4 and all(isinstance(x, (int, float)) for x in cw) and sum(cw) > 0:
+            put("mass.front_weight_fraction", round(float(cw[0] + cw[1]) / float(sum(cw)), 4))
     um = hf.vehicle.get("unsprung_mass_kg")
     um = um.get("value") if isinstance(um, Mapping) else um
     if isinstance(um, list) and len(um) == 2:
         put("mass.unsprung_kg", [float(um[0]), float(um[1])])
+    elif isinstance(um, (int, float)) and um > 0:
+        ur = hr.vehicle.get("unsprung_mass_kg")
+        ur = ur.get("value") if isinstance(ur, Mapping) else ur
+        put("mass.unsprung_kg", [float(um), float(ur) if isinstance(ur, (int, float)) and ur > 0 else float(um)])
     for ax, h in (("front", hf), ("rear", hr)):
         k = project_vehicle.get(f"spring_rate_{ax}", h.vehicle_value("spring_rate_N_per_mm"))
         put(f"springs.{ax}.rate_N_per_mm", None if k is None else float(k))
@@ -211,6 +220,48 @@ def _car_values(front: Path, rear: Path, project_vehicle: Mapping[str, Any]) -> 
     if project_vehicle.get("brake_front_fraction") is not None:
         put("brakes.bias_front", float(project_vehicle["brake_front_fraction"]))
     return out
+
+
+SYNTHETIC_TYRE = Path(__file__).resolve().parents[1] / "library" / "tyres" / "synthetic_generic_fs.tir"
+
+
+def _synthetic_tyre() -> Path:
+    for p in (SYNTHETIC_TYRE, Path(__file__).resolve().parents[3] / "data" / "tyres" / "synthetic_generic_fs.tir"):
+        if p.is_file():
+            return p
+    raise SetupError("the synthetic tyre file is missing from this installation")
+
+
+def car_unsupported(front: str | Path, rear: str | Path) -> str:
+    """Why the simulator cannot build a car from these hardpoint files ('' when it can): each axle needs an
+    independent corner moved by its wheel-centre height, and the front corner a rack."""
+    from suspkin.model.corner import build_corner
+    from suspkin.model.hardpoints import load_hardpoints
+    for ax, f in (("front", front), ("rear", rear)):
+        try:
+            hf = load_hardpoints(Path(f))
+            hp = next((c for c in hf.corners.values() if c.side == "left"), next(iter(hf.corners.values())))
+            model = build_corner(hp)
+        except Exception as exc:  # noqa: BLE001 - reported to the user as the reason
+            return f"the {ax} corner does not build ({type(exc).__name__}: {exc})"
+        topo = str(getattr(hp, "topology", "") or getattr(model, "topology", "") or "")
+        if "wheel_centre_z" not in model.drivers:
+            return f"the {ax} suspension ({topo or 'this topology'}) has no independent wheel travel the simulator can drive"
+        if ax == "front" and "rack_travel" not in model.drivers:
+            return f"the front suspension ({topo or 'this topology'}) has no steering rack"
+    return ""
+
+
+def setup_for_car(front: str | Path, rear: str | Path, name: str, project: str | Path | None = None) -> dict[str, Any]:
+    """A setup document for an opened car that has no dynamics setup of its own: the car's hardpoints (and so its
+    kinematic maps, motion ratios and rack) and whatever its hardpoint and project files give (mass, CG, weight split,
+    unsprung masses, spring rates, damper travel, rack travel); everything else is the generic defaults, marked
+    assumed, and the tyre is the synthetic one."""
+    car: dict[str, Any] = {"project": str(Path(project).resolve())} if project else \
+        {"front": str(Path(front).resolve()), "rear": str(Path(rear).resolve())}
+    return {"schema": SCHEMA, "name": f"{name}, built from the car files", "car": car,
+            "tyre": {"file": str(_synthetic_tyre()), "LMUX": 1.0, "LMUY": 1.0},
+            "assumed": ["tyre.file"]}
 
 
 def setup_from_dict(doc: Mapping[str, Any], base_dir: str | Path = ".", source: str = "<dict>") -> Setup:
