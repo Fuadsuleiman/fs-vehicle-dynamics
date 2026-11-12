@@ -101,3 +101,10 @@ def run_label(raw: Mapping[str, Any], raw0: Mapping[str, Any], spec: Mapping[str
     ch = [c[0].lower() + c[1:] if c[:2] not in ("Cl", "Cd") else c for c in ch]
     head = TRACK_NAMES.get(str(spec.get("kind")), str(spec.get("kind", "run")).capitalize())
     return head + (", " + ", ".join(ch[:3]) + (", …" if len(ch) > 3 else "") if ch else ", baseline")
+
+
+# vehicle-model extensions (compliance, steering system, aero map, rig)
+from suspkin.dynamics.labels_ext import EXT_LABELS, EXT_TRACK_NAMES  # noqa: E402
+
+LABELS.update(EXT_LABELS)
+TRACK_NAMES.update(EXT_TRACK_NAMES)

@@ -22,6 +22,9 @@ KPIS = (("time_s", "s", "time"), ("v_max_kmh", "km/h", "max speed"), ("ay_peak_g
         ("pitch_max_deg", "deg", "max |pitch|"), ("roll_gradient_deg_per_g", "deg/g", "roll gradient"),
         ("understeer_gradient_deg_per_g", "deg/g", "understeer gradient"), ("lltd_front", "-", "LLTD front"),
         ("Fz_min_N", "N", "min tyre load"), ("bump_stop_time_s", "s", "time on bump stops"))
+from suspkin.dynamics.ext import EXT_KPIS  # noqa: E402  (steering torque, compliance, aero, rig)
+
+KPIS = KPIS + EXT_KPIS
 
 
 def _flat(d: Any, prefix: str = "") -> dict[str, Any]:

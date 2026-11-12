@@ -360,5 +360,10 @@ CASES = {"understeer": understeer_case, "roll_lltd": roll_lltd_case, "frequencie
          "energy": energy_case, "gyro": gyro_case, "anti": anti_case, "driver": driver_case, "kpi_sign": kpi_sign_case, "step_steer": step_steer_case, "events": event_times_case}
 
 
+from suspkin.dynamics.validation_ext import CASES as _EXT_CASES  # noqa: E402  (compliance, steering, rig, road, aero)
+
+CASES.update(_EXT_CASES)
+
+
 def run_all(only: list[str] | None = None) -> dict[str, list[dict]]:
     return {k: f() for k, f in CASES.items() if not only or k in only}

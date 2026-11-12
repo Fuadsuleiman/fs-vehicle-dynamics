@@ -90,3 +90,18 @@
 .dplot { flex: none; background: var(--ribbon); border: 1px solid var(--border); }
 .dlbl { font-size: 10px; fill: var(--text-muted); }
 .work.sim .simside { flex: 0 0 360px; }
+/* vehicle-model extensions: per-link stiffness, road features, rig plots */
+.linkstiff { padding: 4px 8px 6px; display: flex; flex-direction: column; gap: 4px; border-bottom: 1px solid var(--border-faint); }
+.ltab { border-collapse: collapse; width: 100%; table-layout: fixed; }
+.ltab th { font-weight: 400; color: var(--text-muted); font-size: 11px; text-align: left; padding: 0 2px; }
+.ltab th:not(:first-child) { text-align: right; width: 78px; }
+.ltab td { padding: 1px 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ltab .gin, .roadparams .gin { box-sizing: border-box; border: 1px solid var(--border); border-radius: 2px; background: var(--surface);
+  color: var(--text); padding: 0 3px; font: inherit; font-size: 11.5px; width: 100%; }
+.roadrow { display: flex; flex-direction: column; gap: 3px; }
+.roadparams { display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.roadparams label { display: inline-flex; align-items: center; gap: 3px; }
+.roadparams select.gin { width: auto; }
+.roadedit .row2 { flex-wrap: wrap; }
+.rigplot { height: 150px; }
+.rigplot .cmpkey { border-bottom: 0; padding: 0 0 2px; }

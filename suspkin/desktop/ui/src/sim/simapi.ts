@@ -12,9 +12,12 @@ export type RunData = { id: string; name: string; status: string; units: Record<
   setup: { name: string; assumed: string[] }; all_channels: string[] };
 export type Replay = { id: string; t: number[]; X: number[][]; q: number[][]; s_mm: number[][]; rack_mm: number[]; spin: number[][];
   tables: Record<'front' | 'rear', { s_mm: number[]; rack_mm: number[]; names: string[]; points_mm: number[][][][]; loaded_radius_mm: number }>;
-  links: { a: string; b: string; family: string }[]; geometry: any; meta: any };
+  links: { a: string; b: string; family: string }[]; geometry: any; meta: any;
+  posts_mm?: number[][]; surface?: RoadSurface };
+/** A road surface sampled along the track (dynamics/road.py RoadSurface.grid): heights in mm at world x, y. */
+export type RoadSurface = { s_m: number[]; l_m: number[]; z_mm: number[][]; x: number[][]; y: number[][]; features: any[] };
 export type TrackGeo = { name: string; kind: string; closed: boolean; length_m: number; x: number[]; y: number[];
-  left: number[][]; right: number[][]; timing: any; start: any; info: any };
+  left: number[][]; right: number[][]; timing: any; start: any; info: any; surface?: RoadSurface };
 export type Compare = { ids: string[]; names: string[]; x: string; grid: number[]; channels: Record<string, (number[] | null)[]>;
   kpis: { key: string; label: string; unit: string; values: any[]; deltas: (number | null)[] | null }[];
   setup_deltas: { key: string; label: string; values: any[]; texts: string[] }[]; status: string[]; units: Record<string, string> };
@@ -25,7 +28,7 @@ export type SimState = {
   track: any;
   trackGeo: TrackGeo | null;
   pct: number;
-  job: { id: string; name: string; fraction: number; message: string } | null;
+  job: { id: string; name: string; fraction: number; message: string; kind?: string } | null;
   runs: RunRow[];
   selected: string | null;
   data: RunData | null;
@@ -61,7 +64,9 @@ export const sim = new SimStore();
 export const PLOT_CHANNELS = ['time', 'distance', 'speed', 'v_target', 'ay', 'ax', 'roll', 'pitch', 'steer', 'yaw_rate', 'beta',
   'Fz_FL', 'Fz_FR', 'Fz_RL', 'Fz_RR', 'damper_travel_FL', 'damper_travel_FR', 'damper_travel_RL', 'damper_travel_RR',
   'slip_angle_FL', 'slip_angle_FR', 'slip_angle_RL', 'slip_angle_RR', 'camber_ground_FL', 'camber_ground_FR', 'camber_ground_RL',
-  'camber_ground_RR', 'bumpstop_contact_FL', 'bumpstop_contact_FR', 'bumpstop_contact_RL', 'bumpstop_contact_RR', 'throttle', 'brake'];
+  'camber_ground_RR', 'bumpstop_contact_FL', 'bumpstop_contact_FR', 'bumpstop_contact_RL', 'bumpstop_contact_RR', 'throttle', 'brake',
+  'steering_torque', 'rack_force', 'compliance_steer_FL', 'compliance_steer_FR', 'compliance_steer_RL', 'compliance_steer_RR',
+  'ride_height_front', 'ride_height_rear', 'aero_balance'];
 
 export const simApi = {
   async loadSetup(body?: any) {
@@ -95,6 +100,14 @@ export const simApi = {
     try {
       const j = await api<any>('/api/sim/run', { track: s.track, driver: { pct_of_limit: s.pct }, name: name ?? '' });
       sim.set({ job: { id: j.job, name: j.name, fraction: 0, message: 'started' }, error: '' });
+    } catch (e: any) { sim.set({ error: e.message }); }
+  },
+  /** Run the setup with one value changed to each of ``values`` (in parallel processes), then compare the runs. */
+  async sweep(key: string, values: any[]) {
+    const s = sim.get();
+    try {
+      const j = await api<any>('/api/sim/sweep', { key, values, track: s.track, driver: { pct_of_limit: s.pct } });
+      sim.set({ job: { id: j.job, name: j.name, fraction: 0, message: 'started', kind: 'sweep' }, error: '' });
     } catch (e: any) { sim.set({ error: e.message }); }
   },
   async cancel() { const j = sim.get().job; if (j) await api('/api/sim/cancel', { job: j.id }).catch(() => null); },
@@ -140,6 +153,16 @@ export function onSimEvent(e: any): boolean {
   if (e.type === 'progress') sim.set({ job: { ...j, fraction: e.fraction ?? 0, message: e.message ?? '' } });
   if (e.type === 'done') {
     sim.set({ job: null, error: e.ok ? '' : (e.state === 'cancelled' ? 'Run cancelled.' : e.message || 'The run failed.') });
+    if (j.kind === 'sweep') {
+      // a sweep: select the first run and compare them all
+      void (async () => {
+        await simApi.runs();
+        const jobs = (await api<any>('/api/sim/jobs').catch(() => ({ jobs: [] }))).jobs as any[];
+        const ids = ((jobs.find((x) => x.job === e.job)?.result?.runs ?? []) as any[]).map((r) => r.id).filter(Boolean);
+        if (ids.length) { await simApi.select(ids[0]); if (ids.length >= 2) await simApi.compare(ids); }
+      })();
+      return true;
+    }
     void simApi.runs().then(() => { if (e.run) void simApi.select(e.run); });
   }
   return true;

@@ -74,12 +74,34 @@ FIELDS: list[tuple[str, str, str, str, str, Any]] = [
     ("Brakes", "brakes.max_total_torque_Nm", "Brake torque, all wheels", "Nm", "number", None),
     ("Brakes", "brakes.bias_front", "Brake bias front", "-", "number", None),
 ]
+# vehicle-model extensions (dynamics.ext): compliance, steering system, aero map
+FIELDS += [
+    ("Compliance", "compliance.enabled", "Compliance (off: rigid kinematics)", "", "bool", None),
+    ("Compliance", "compliance.corners", "Corner compliance (links, rod ends, bearings)", "", "bool", None),
+    ("Compliance", "compliance.steering_system", "Steering column and rack mounting", "", "bool", None),
+    ("Compliance", "compliance.chassis_torsion_Nm_per_deg", "Chassis torsion (blank: rigid)", "Nm/deg", "number", None),
+    ("Compliance", "compliance.steering.column_Nm_per_deg", "Steering column", "Nm/deg", "number", None),
+    ("Compliance", "compliance.steering.rack_mount_N_per_mm", "Rack mounting", "N/mm", "number", None),
+    ("Compliance", "compliance.front.rod_end_radial_N_per_mm", "Front rod ends, radial", "N/mm", "number", None),
+    ("Compliance", "compliance.front.inboard_bearing_radial_N_per_mm", "Front inboard bearings", "N/mm", "number", None),
+    ("Compliance", "compliance.front.ball_joint_radial_N_per_mm", "Front ball joints", "N/mm", "number", None),
+    ("Compliance", "compliance.front.bracket_N_per_mm", "Front chassis brackets", "N/mm", "number", None),
+    ("Compliance", "compliance.rear.rod_end_radial_N_per_mm", "Rear rod ends, radial", "N/mm", "number", None),
+    ("Compliance", "compliance.rear.inboard_bearing_radial_N_per_mm", "Rear inboard bearings", "N/mm", "number", None),
+    ("Compliance", "compliance.rear.ball_joint_radial_N_per_mm", "Rear ball joints", "N/mm", "number", None),
+    ("Compliance", "compliance.rear.bracket_N_per_mm", "Rear chassis brackets", "N/mm", "number", None),
+    ("Steering", "steering.c_factor_mm_per_rev", "C-factor (rack per wheel turn)", "mm/rev", "number", None),
+    ("Steering", "steering.rack_friction_N", "Rack friction", "N", "number", None),
+    ("Steering", "steering.power_assist", "Power assist share", "-", "number", None),
+    ("Aero", "aero.map", "Aero map file (blank: constant)", "", "text", None),
+]
 
 TRACKS = [{"kind": "accel", "label": "FS acceleration (75 m)"}, {"kind": "skidpad", "label": "FS skidpad"},
           {"kind": "points", "label": "Autocross (drawn or CSV)"}, {"kind": "csv", "label": "Centreline CSV file"},
           {"kind": "step_steer", "label": "Step steer"}, {"kind": "ramp_steer", "label": "Ramp steer"},
           {"kind": "circle", "label": "Constant radius"}, {"kind": "bump", "label": "Single-wheel bump"},
-          {"kind": "kerb", "label": "Kerb strike"}, {"kind": "sine", "label": "Sine road"}]
+          {"kind": "kerb", "label": "Kerb strike"}, {"kind": "sine", "label": "Sine road"},
+          {"kind": "straight", "label": "Straight (road features)"}, {"kind": "rig4", "label": "4-post rig"}]
 
 
 def example_setups() -> dict[str, str]:
@@ -377,13 +399,67 @@ class SimSession:
             src = s.sources.get(base, "setup")
             fields.append({"group": group, "key": key, "label": label, "unit": unit, "kind": kind, "options": opts,
                            "value": v, "source": src})
+        for f in fields:
+            if f["key"] == "aero.map" and isinstance(f["value"], dict):
+                f["value"] = "(inline map in the setup file)"
         return _clean({"name": s.name, "source": self.source, "fields": fields, "assumed": s.assumed,
+                       "links": self._links(s), "aero": self._aero_info(s),
                        "assumed_labels": [f"{field_label(k)} ({value_text(k, s.get(k))})" for k in s.assumed],
                        "car": {"front": str(s.front_file), "rear": str(s.rear_file), "name": self._car_name(s),
                                **self.car_status}, "tyre": self.tyre_info(s),
                        "examples": example_setups(), "tracks": TRACKS,
                        "grip_note": "Rig (belt) grip is usually higher than a track surface's: LMUX and LMUY scale "
                                     "the tyre's peak friction to the track (1.0 = as measured)."})
+
+    def _links(self, s: Any) -> dict[str, Any]:
+        """Per axle, the corner's two-force links and what their ends are (rod ends or inboard bearings), with the
+        per-link stiffness overrides of the setup (``compliance.<axle>.links``), for the per-link editor."""
+        key = (str(s.front_file), str(s.rear_file))
+        cache = getattr(self, "_links_cache", None)
+        if cache is None or cache[0] != key:
+            from suspkin.dynamics.elasto import _corner_model
+            out: dict[str, Any] = {}
+            for ax, path in (("front", s.front_file), ("rear", s.rear_file)):
+                try:
+                    m = _corner_model(Path(path))
+                    from suspkin.compliance.generic import compliant_corner
+                    from suspkin.outputs.pose import solve_pose
+                    cc = compliant_corner(m, solve_pose(m).q, __import__("suspkin.compliance.model", fromlist=["x"])
+                                          .CompliantSpec(), hold="wheel_centre_z", spring_rate=1.0)
+                    rows = []
+                    for e in cc.elements:
+                        if e.kind != "member" or e.name in ("spring_damper",):
+                            continue
+                        kinds = [nm for nm, _ in e.parts]
+                        end = "inboard bearing" if any("inboard bearing" in k for k in kinds) else (
+                            "rod ends" if any("rod end" in k for k in kinds) else "link")
+                        rows.append({"name": e.name, "label": e.name.replace("_", " ").capitalize(), "end": end})
+                    out[ax] = rows
+                except Exception:  # noqa: BLE001 - a topology the editor cannot list: no per-link rows
+                    out[ax] = []
+            cache = (key, out)
+            self._links_cache = cache
+        res = {}
+        for ax, rows in cache[1].items():
+            try:
+                ov = s.get(f"compliance.{ax}.links") or {}
+            except KeyError:
+                ov = {}
+            res[ax] = [{**r, "values": dict(ov.get(r["name"], {}) or {})} for r in rows]
+        return res
+
+    def _aero_info(self, s: Any) -> dict[str, Any]:
+        from suspkin.dynamics.aeromap import AeroMapError, load_map_doc, parse_map
+        try:
+            doc, src = load_map_doc(s.get("aero.map"), Path(s.base_dir))
+            if doc is None:
+                return {"kind": "constant"}
+            m = parse_map(doc, 1.53)
+            return {"kind": "map", "source": src, "points": [len(m["u"]), len(m["w"])],
+                    "front_mm": [float(m["u"][0]), float(m["u"][-1])], "rear_mm": [float(m["w"][0]), float(m["w"][-1])],
+                    "ClA": m["z"][:, :, 0].tolist(), "front_axis": m["u"].tolist(), "rear_axis": m["w"].tolist()}
+        except (AeroMapError, KeyError) as exc:
+            return {"kind": "error", "error": str(exc)}
 
     def _car_name(self, s: Any) -> str:
         """The name of the car the setup simulates (its project's name, or its hardpoint files')."""
@@ -433,7 +509,10 @@ class SimSession:
         except (KeyError, ValueError, OSError) as exc:
             raise SessionError(f"track: {exc}") from exc
         step = max(1, len(t.x) // 1500)
-        return _clean(t.to_dict(step), 4)
+        d = t.to_dict(step)
+        if getattr(t, "surface", None) is not None:
+            d["surface"] = t.surface.grid()
+        return _clean(d, 4)
 
     # ------------------------------------------------------------------ runs (each in its own process)
     def _spawn(self, job: Job, raw: dict[str, Any], base: str, spec: dict[str, Any], driver: Any, t_max: float,
@@ -643,9 +722,20 @@ class SimSession:
             geo = {"r_cg_m": p.r_cg.tolist(), "x_axle_m": p.x_axle.tolist(), "tyre_R0_m": float(p.tyre.R0),
                    "tyre_width_m": float(getattr(p.tyre, "width", 0.2) or 0.2),
                    "track_front_m": car.info["track_front_m"], "track_rear_m": car.info["track_rear_m"]}
+        extra: dict[str, Any] = {}
+        if "posts" in fr:
+            extra["posts_mm"] = fr["posts"][sl]                       # the 4-post rig's post heights
+        spec = (run.meta or {}).get("track_spec")
+        if isinstance(spec, dict) and spec.get("road"):
+            try:
+                from suspkin.dynamics.sweep import track_from_spec
+                tt = track_from_spec(spec)
+                extra["surface"] = tt.surface.grid()
+            except Exception:  # noqa: BLE001 - the replay works without the drawn road
+                pass
         return _clean({"id": run_id, "name": run.name, "t": t[sl], "X": fr["X"][sl], "q": fr["q"][sl],
                        "s_mm": fr["s"][sl], "rack_mm": fr["rack"][sl], "spin": fr["spin"][sl], "tables": tables,
-                       "links": links, "families": FAMILY, "geometry": geo, "meta": run.meta}, 5)
+                       "links": links, "families": FAMILY, "geometry": geo, "meta": run.meta, **extra}, 5)
 
     def compare(self, ids: list[str], channels: list[str] | None = None, x: str = "distance") -> dict[str, Any]:
         from suspkin.dynamics.runs import compare

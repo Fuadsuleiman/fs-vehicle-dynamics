@@ -126,6 +126,8 @@ class Road:
     dz/dy)."""
 
     profile: Callable[[Arr, Arr], tuple[Arr, Arr, Arr]] | None = None
+    #: vertical velocity of a moving surface (m/s) at (x, y), e.g. a 4-post rig's posts (``dynamics.rig``)
+    rate: Callable[[Arr, Arr], Arr] | None = None
 
     def at(self, x: Arr, y: Arr) -> tuple[Arr, Arr]:
         """(height (4,), unit normal (4, 3))."""
@@ -171,6 +173,8 @@ class Params:
     damping: bool = True
     gravity: float = G
     tyre_damping: bool = True
+    #: vehicle-model extensions: compliance, steering system (``dynamics.ext.VehicleExt``; None = rigid, as before)
+    ext: Any = None
 
     @property
     def M_total(self) -> float:
@@ -196,10 +200,13 @@ class State:
     vy: Arr
     rack: float = 0.0
     spin_angle: Arr = field(default_factory=lambda: np.zeros(4))
+    #: compliance state of the previous step (``dynamics.ext``; None = none yet)
+    cl: Arr | None = None
 
     def copy(self) -> "State":
         return State(self.t, self.X.copy(), self.R.copy(), self.V.copy(), self.w.copy(), self.s.copy(),
-                     self.sd.copy(), self.Om.copy(), self.ux.copy(), self.vy.copy(), self.rack, self.spin_angle.copy())
+                     self.sd.copy(), self.Om.copy(), self.ux.copy(), self.vy.copy(), self.rack, self.spin_angle.copy(),
+                     None if self.cl is None else self.cl.copy())
 
     @property
     def u(self) -> Arr:
@@ -244,7 +251,10 @@ class Model:
         p = self.p
         hz = p.tyre_horizontal if horizontal is None else horizontal
         R = st.R
-        e = p.maps.evaluate(st.s, st.rack)
+        x_ext = p.ext
+        e = p.maps.evaluate(st.s, st.rack if x_ext is None else x_ext.rack(st))
+        if x_ext is not None:
+            x_ext.apply(e, st)                     # compliance steer and camber, chassis twist (dynamics.ext)
         Wb, Ws, Wss, a_b, Omb = e["W"], e["W_s"], e["W_ss"], e["a"], e["Om"]
         rhoW = Wb - p.r_cg
         Ww = st.X + rhoW @ R.T
@@ -269,6 +279,8 @@ class Model:
         x_w = _norm_rows(_cross(a_w, n))
         y_w = _cross(n, x_w)
         Vcx, Vcy, Vn = _dot(Vc_w, x_w), _dot(Vc_w, y_w), _dot(Vc_w, n)
+        if self.road.rate is not None:
+            Vn = Vn - self.road.rate(Ww[:, 0], Ww[:, 1]) * n[:, 2]          # a moving surface (4-post rig)
         contact = pen > 0.0
         Fz = p.tyre.Cz * pen + (p.tyre.Kz * (-Vn) if p.tyre_damping else 0.0)
         Fz = np.where(contact, np.maximum(Fz, 0.0), 0.0)
@@ -334,6 +346,11 @@ class Model:
         pr = np.array([x_r, 0.0, 0.0])
         dh_f = float((st.X + R @ (pf - p.r_cg))[2] - pf[2])
         dh_r = float((st.X + R @ (pr - p.r_cg))[2] - pr[2])
+        if self.road.profile is not None and (p.aero.rh_front is not None or getattr(p.aero, "table", None) is not None):
+            # ride heights above the road under the axle lines (aero maps; rough roads, kerbs, rigs)
+            pa = st.X + np.stack((pf, pr)) @ R.T - R @ p.r_cg
+            za, _ = self.road.at(pa[:, 0], pa[:, 1])
+            dh_f, dh_r = dh_f - float(za[0]), dh_r - float(za[1])
         Df, Dr, Dd = p.aero.forces(vx_b, dh_f, dh_r)
         F_af = np.array([0.0, 0.0, -Df])
         F_ar = np.array([0.0, 0.0, -Dr])
@@ -444,6 +461,8 @@ class Model:
         n.t = st.t + dt
         n.spin_angle = st.spin_angle + dt * n.Om
         ev["ud"] = ud
+        if p.ext is not None:
+            p.ext.update(p, st, ev, inp, n, dt)    # the compliance state for the next step (dynamics.ext)
         return n, ev
 
     def _hold(self, st: State, ev: dict[str, Any], ud: Arr, dt: float) -> Arr:

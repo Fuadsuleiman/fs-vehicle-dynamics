@@ -11,6 +11,19 @@ from suspkin.dynamics.setup import Setup, setup_from_dict
 
 
 def track_from_spec(spec: dict[str, Any]) -> Any:
+    """A track from a JSON-able spec (``_base_track``), with the spec's road features on it (``spec["road"]``, a
+    list of ``dynamics.road`` features) and the 4-post rig (kind ``rig4``, ``dynamics.rig``)."""
+    from suspkin.dynamics.road import attach
+    if spec.get("kind") == "rig4":
+        from suspkin.dynamics.rig import rig_track
+        return rig_track(spec)
+    t = _base_track(spec)
+    if spec.get("road"):
+        attach(t, spec["road"])
+    return t
+
+
+def _base_track(spec: dict[str, Any]) -> Any:
     """A track from a JSON-able spec: {"kind": "accel" | "skidpad" | "csv" | "points" | "bump" | "kerb" | "sine" |
     "straight" | "circle", …parameters}."""
     from suspkin.dynamics import tracks
@@ -67,6 +80,13 @@ def run_one(raw: dict[str, Any], base_dir: str, track_spec: dict[str, Any], driv
     from suspkin.dynamics.simulate import simulate
     s = setup_from_dict(raw, base_dir, raw.get("name", "setup"))
     car = build_car(s)
+    if track_spec.get("kind") == "rig4":                  # the 4-post rig has its own loop (dynamics.rig)
+        from suspkin.dynamics.rig import run_rig
+        run = run_rig(car, track_spec, progress, cancel, name=name)
+        run.meta["track_spec"] = dict(track_spec)
+        rid = save_run(run, store, s) if store else None
+        return {"id": rid, "name": run.name, "status": run.status, "summary": run.summary, "timing": run.timing,
+                "perf": run.perf, "events": [e.to_dict() for e in run.events]}
     tr = track_from_spec(track_spec)
     drv = driver_for(car, track_spec)
     opts = DriverOptions(**(driver or {}))
@@ -75,6 +95,7 @@ def run_one(raw: dict[str, Any], base_dir: str, track_spec: dict[str, Any], driv
         t = float(track_spec.get("duration_s", 4.0 if track_spec.get("kind") != "ramp_steer" else 12.0))
     run = simulate(car, tr, drv, t_max=t, driver_options=opts, name=name or f"{tr.name}, {s.name}", progress=progress,
                    cancel=cancel)
+    run.meta["track_spec"] = dict(track_spec)
     rid = save_run(run, store, s) if store else None
     return {"id": rid, "name": run.name, "status": run.status, "summary": run.summary, "timing": run.timing,
             "perf": run.perf, "events": [e.to_dict() for e in run.events]}

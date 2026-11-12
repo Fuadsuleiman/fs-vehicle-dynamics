@@ -218,22 +218,24 @@ the channels against distance. `dynamics.sweep` runs a parameter list in paralle
 
 What the model does not do, all of which MSC Adams Car can:
 
-* **Flexible bodies**: chassis torsion, wishbone and upright compliance (Adams: MNF / modal flex bodies). Here every
-  body is rigid; `suspkin.compliance` computes compliance steer and camber statically but the dynamics do not use
-  it yet.
-* **Bushings and joints**: no bushing stiffness, damping or nonlinearity, no joint friction or lash (Adams: full
-  nonlinear bushings). The corner is the engine's ideal kinematic linkage.
+* **Flexible bodies**: no modal flex bodies (Adams: MNF). Compliance is quasi-static (§5): compliance steer and
+  camber from the engine's linear compliant corner, the steering column and rack mounting, and the chassis torsion
+  as massless subframe springs. The compliant deflection of the wheel centre itself is not applied (only the wheel's
+  angles), and the compliance coefficients are taken at rack 0 (not against steer).
+* **Bushings and joints**: linear stiffness only (per link rod ends, inboard bearings or bushes, ball joints,
+  brackets, bushes per pickup); no bushing damping, nonlinearity, joint friction or lash (Adams: full nonlinear
+  bushings).
 * **Tyre**: MF 5.2 with first-order relaxation and a rigid-disc contact on a smooth road. No FTire or MF-Swift
   (belt dynamics, enveloping of short obstacles, high-frequency content), no MF 6.x pressure terms, no tyre
   temperature or wear. The single-wheel bump and kerb rigs therefore overstate the input of short sharp obstacles.
 * **Unsprung bodies**: each unsprung mass is a point at the wheel centre moving on the kinematic path (its
   rotational inertia apart from spin is ignored; the links are massless).
-* **Steering**: the rack is a kinematic input (rate-limited); no steering column compliance, friction or the
-  driver's torque feel; steering torque from Mz is not fed back.
+* **Steering**: the driver commands the rack (position control); the steering-wheel torque (§5) is an output, it does
+  not drive a steering-wheel inertia. Rack friction acts on the torque, not on the rack motion.
 * **Driveline**: no shaft compliance or backlash; a locked differential is a stiff viscous coupling; motor maps are
   a torque, power and speed limit.
-* **Aero**: point forces at the axle lines with optional ride-height scaling; no pitch or yaw sensitivity maps, no
-  transient aero.
+* **Aero**: maps over front and rear ride height (so pitch) with the centre of pressure (§5); no yaw or roll
+  sensitivity, no transient aero.
 * **Integrator**: fixed-step first order (Adams uses variable-step stiff integrators); the 1 ms step is verified by
   convergence tests, not adaptive error control.
 * **Driver**: curvature feed-forward with preview and a PI speed controller; no driver model of perception delay
@@ -258,7 +260,95 @@ stiffness and rolling resistance from the `.tir`) are tagged "derived". Editing 
 assumed tag. The app names every value ("Front ARB 300 Nm/deg", "Rear spring 35 N/mm"), never a dotted key, and runs
 are named after the event and the setup changes ("Skidpad, front ARB 300 Nm/deg").
 
-## 5. Tyre data policy
+## 5. Elastokinematics, rough roads, the 4-post rig, steering torque and aero maps
+
+All in new modules (`dynamics.ext` and the modules it joins: `elasto`, `steering`, `road`, `rig`, `aeromap`); the
+model, the build and the logging call them through small hooks, and with every extension off (the default) the
+results are bit for bit the earlier ones (`tests/unit/test_dynamics_ext.py`).
+
+```bash
+python -m suspkin dynamics compliance SETUP.yaml        # compliance coefficients, steering stiffness, kingpin
+python -m suspkin dynamics sweep SETUP.yaml --key compliance.enabled --values false true --track skidpad
+python -m suspkin dynamics run SETUP.yaml --track straight --road road.yaml --param speed=15 duration_s=6
+python -m suspkin dynamics run SETUP.yaml --track rig4 --param input=sine_sweep pattern=heave amplitude_mm=3
+```
+
+### Compliance (`compliance:` in the setup; `dynamics.elasto`)
+
+| Key | Default (typical FS, assumed) |
+|---|---|
+| `enabled` | false (the rigid model); the rigid toggle, also in the setup panel and the sweep |
+| `corners`, `steering_system` | true, true: the parts that `enabled` switches on |
+| `chassis_torsion_Nm_per_deg` | 1500 (front axle to rear axle); null = rigid |
+| `steering.column_Nm_per_deg`, `steering.rack_mount_N_per_mm` | 15, 8000 |
+| `<axle>.rod_end_radial_N_per_mm`, `inboard_bearing_radial_N_per_mm`, `ball_joint_radial_N_per_mm`, `bracket_N_per_mm` | 30000, 40000, 50000, 10000 |
+| `<axle>.links.<link>` | per link: `rod_end_radial_N_per_mm`, `inboard_bearing_radial_N_per_mm` (a wishbone leg's chassis bearing or bush), `axial_N_per_mm` (the link's EA/L) |
+| `<axle>.bushings.<pickup>` | the engine's bushes per pickup: `{k: [kx, ky, kz], R}` |
+
+* **Corners**: the engine's compliant corner (`suspkin.compliance`, s09) is solved at bump nodes −40 … 40 mm for
+  unit forces at the wheel centre and unit couples on the upright; the 2 × 6 matrices give the compliance toe and
+  camber of each corner from its upright load: the tyre force at the model's contact point moved to the wheel
+  centre, its couple without the part about the spin axis (a free wheel turns) and with the spin torque an outboard
+  brake or a hub motor reacts on the upright. They turn the spin axis by small rotations about the vertical and the
+  wheel's heading: wheel angles = kinematic map + compliance under the current loads (refreshed every 2 ms).
+* **Steering**: 1/k_s = 1/k_mount + 1/(k_col (2π/C)²); the rack force moves the rack by Q_R / k_s, and the corner maps
+  give both front wheels the exact steer of that travel.
+* **Chassis torsion**: the front and rear suspensions sit on massless subframes rolling against the chassis'
+  segments K_c L/a and K_c L/b (a uniform torsion tube split at the sprung CG); the springs, dampers, stops and ARB
+  see the bump relative to their subframe, so each axle's elastic roll stiffness becomes K_φ K_seg/(K_φ + K_seg) and
+  the lateral load transfer moves toward the axle that carries more of the sprung roll moment.
+* Per-link stiffnesses are an engine extension too: `CompliantSpec.rod_ends_by_link` and `inboard_bearings_by_link`
+  (`rod_ends: {default: …, tie_rod: …}` in a `suspkin.compliance/1` file).
+* The GG-V speed target is computed with the rigid model.
+
+### Road surfaces and the 4-post rig (`dynamics.road`, `dynamics.rig`)
+
+A track spec carries `road:` features in track coordinates (arc length s, lateral l, left +): `profile` (height
+against distance), `camber` (cross slope in %, + left up, with ramps), `bump` (1 − cos, a side or both), `kerb`
+(a step over a ramp between two lateral offsets), `iso8608` (classes A … H, seeded; the standard's harmonic sum
+on a 0.05 m grid, independent left and right wheel tracks). Each wheel reads the surface at its own (s, l), so
+features follow curved tracks; the road normal tilts the contact. The replay draws the surface at true scale,
+shaded by height.
+
+The 4-post rig (`rig4`) stands the car on four posts (brakes held; pads fixed, or floating without horizontal tyre
+force): a logarithmic sine sweep, a single sine, a step or an ISO road passing at a speed (the rear posts see the
+front's road a wheelbase later), in heave, pitch, roll, warp or one corner. The tyre damping sees the post's
+velocity. Outputs: tyre-load variation per corner (RMS, minimum), heave, pitch, roll, the body over each wheel, and
+their frequency responses H1 against the post input (Welch, 4 s Hann segments) with the coherence; the body
+resonance and the wheel hop are picked from them.
+
+### Steering torque (`steering:` keys; `dynamics.steering`)
+
+`c_factor_mm_per_rev` (90), `rack_friction_N` (60), `power_assist` (0), all assumed. The rack force is the
+generalised force of everything on the front uprights along the rack with the bumps held: tyre forces at the contact
+point through W_r + Ω⊥_r × (P − W), the tyre moments, the outboard torque reaction, the spring, damper and stop
+forces through ∂L/∂r, the unsprung weight and inertia, the ARB. Ω_r (the upright's rotation per rack travel) comes
+from Kabsch rotations of the engine's solved upright points between the map's rack lines. In static equilibrium this
+equals the kingpin form: the moment of the tyre loads about the exact kingpin axis k̂ (with its caster and KPI) from
+the scrub radius r_s and the mechanical trail t at the contact point,
+M_kp = k_z (−t F_y − r_s F_x − F_z (r_s tan caster + t tan KPI) + M_z), divided by the steering arm of the tie rod.
+Steering-wheel torque T_sw = (1 − assist) σ (−Q_R + F_f tanh(ṙ/1 mm/s)) C/2π, + to the left. Channels:
+`steering_torque`, `steering_angle`, `rack_force` (and per front corner), `rack_compliance`.
+
+### Aero maps (`aero.map`; `dynamics.aeromap`)
+
+`aero.map` (inline or a YAML file): `design_ride_height_mm` [front, rear], the two axes `front_ride_height_mm`,
+`rear_ride_height_mm` and the tables `ClA`, `CdA` and `balance_front` (or `cop_x_mm` behind the front axle).
+Interpolation: bicubic Hermite with Catmull-Rom slopes, clamped at the edges; the live ride heights are the axle
+lines' heights above the road under them. With no map the constant coefficients act exactly as before. Channels:
+`ride_height_front/rear`, `aero_ClA`, `aero_CdA`, `aero_balance`, `aero_cop_x`, `aero_pitch`.
+
+### Speed
+
+Measured on the 2-core machine while two other builds ran on it (load average about 2, so the absolute numbers vary
+by ±15 %), the 22.5 s skidpad run as the server runs it (`run_one`: driver, traction control, logging), three runs
+each, interleaved: rigid (the default) 1.33, 1.36 and 1.37 × real time (729 to 753 µs per step; the steering-torque
+channels cost about 4 µs per step at the 100 Hz log rate); compliance on 1.23, 1.25 and 1.27 × real time (791 to 815
+µs per step). The compliance state is refreshed every 2 ms (`ext.UPDATE_EVERY`) and applied every step. The bare
+model step, interleaved in one process: rigid 564 µs, compliant 629 µs. Road features cost about 40 µs per road read
+(the projection is reused while the car moves less than 0.25 m).
+
+## 6. Tyre data policy
 
 Real tyre fits (a manufacturer's MF-Tyre file, FSAE TTC data) are confidential. The repository ships only
 `data/tyres/synthetic_generic_fs.tir`, an invented and clearly labelled MF 5.2 file used by the tests, examples and

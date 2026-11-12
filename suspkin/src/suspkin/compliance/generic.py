@@ -245,8 +245,8 @@ class ElasticStructure:
                     r = lk.rate(L0) if hasattr(lk, "rate") else float(lk)
                     if math.isfinite(r):
                         parts.append((f"{name} link axial", 1.0 / r))
-                if spec.rod_end is not None:
-                    cr = 1.0 / spec.rod_end.radial_N_per_mm
+                if spec.rod_end_of(name) is not None:
+                    cr = 1.0 / spec.rod_end_of(name).radial_N_per_mm
                     parts += [(f"{name} rod end {c.i}", cr), (f"{name} rod end {c.j}", cr)]
                 cc = sum(v for _, v in parts)
                 if cc > 0:

@@ -2,6 +2,25 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
+## Unreleased (2026-11-12): vehicle model, compliance, rough roads and rigs, steering torque, aero maps
+
+All in new modules (`dynamics.ext`, `elasto`, `steering`, `road`, `rig`, `aeromap`, `validation_ext`), with small
+hooks in the model, the build, the logging, the sweep and the server; with the extensions off (the default) the
+results are unchanged. docs/dynamics.md §5, docs/dynamics_validation.md cases 11 to 16.
+
+- Elastokinematics: compliance steer and camber per corner from the engine's compliant corner (rod ends and inboard
+  bearings or bushes per link, ball joints, brackets, bushes per pickup), the steering column and rack mounting,
+  the chassis torsion between the axles; a rigid toggle (`compliance.enabled`) in the setup panel and the sweep.
+  Engine: `CompliantSpec.rod_ends_by_link` and `inboard_bearings_by_link`.
+- Road features on any track (profile, cambered road, bumps, kerbs, ISO 8608 classes A to H), drawn in the replay;
+  the 4-post rig (sine sweep, sine, step, ISO road; heave, pitch, roll, warp or one corner) with the tyre-load
+  variation, heave, pitch, roll and their frequency responses.
+- Steering: rack force through the exact kingpin geometry, steering-wheel torque through the C-factor, rack
+  friction, power assist; channels `steering_torque`, `steering_angle`, `rack_force`.
+- Aero maps over front and rear ride height (ClA, CdA, balance or centre of pressure) at the live ride heights.
+- The app: compliance and steering groups and a per-link editor, road features, the 4-post rig, a sweep panel that
+  compares its runs, the rig's frequency responses, new plots.
+
 ## Unreleased (2026-11-12): saving, compare and report, independent-review fixes
 
 The review is in `theory/notes/review_save_compare_report.md`; each finding has a regression test in

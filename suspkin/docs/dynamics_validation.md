@@ -181,7 +181,129 @@ travel-based estimate used the wheel rate k MR² without the −F dMR/dz term. B
 that pitches, not modelling errors; with the pitch included the model reads 19.2 %. The QSS now includes the
 outboard brake and hub-motor torque reaction at the upright, so the GG-V envelope sees the same anti forces.
 
+## 11. Compliance steer and camber against the engine's compliance study
+
+`validation_ext.compliance_case`. The generic car with compliance on (defaults: rod ends 30 000, inboard bearings
+40 000, ball joints 50 000, brackets 10 000 N/mm; steering column 15 N·m/deg and rack mounting 8000 N/mm, 2749 N/mm
+in series at the rack through the 90 mm/rev C-factor). A static K&C load in the vehicle model: the car level at its
+static heights, 1 kN inboard added to one tyre's lateral force, the compliance state updated from the loads exactly
+as a time step does, the wheel's toe and camber change read from its spin axis. Reference: the engine's
+`compliance.study.axle_compliance` with the same elements, the rack support at the model's steering stiffness and
+the model's loaded radius (233.4 mm).
+
+| Corner | Quantity | Model (deg/kN) | Engine study (deg/kN) | Error | Tolerance |
+|---|---|---|---|---|---|
+| FL, FR | compliance steer (rack mounting and column in series) | 0.04447 | 0.04472 | −0.56 % | ±1 % |
+| FL, FR | compliance camber | 0.06390 | 0.06377 | +0.20 % | ±1 % |
+| RL | compliance steer | 0.083866 | 0.083866 | −2e-7 | ±1 % |
+| RL | compliance camber | 0.060287 | 0.060287 | 3e-8 | ±1 % |
+
+The rear (no rack) agrees to the solver's precision. At the front the corner part agrees as well and the 0.56 %
+is the rack: in the engine's K&C structure the spring is an element beside the wheel-centre hold, so a little of
+the load goes through it (rack force 185.30 N against the model's 185.94 N per kN; with a 0.001 N/mm spring the
+engine gives 186.25 N, and its own virtual-work rack force at the same pose is 186.25 N). The model's rack force
+(the generalised force along the rack with the bumps held, §5 of dynamics.md) is the vehicle's: on the car the
+spring is not held. Two conventions had to match for this: the load must be applied at the same contact point (the
+model's deflected tyre, not the hardpoint file's loaded radius: 3.9 mm lower, 3 % on the rack force) and on a level
+body (the static car pitches 0.03°, which moves the contact point 0.12 mm behind the wheel centre, 1 % on the rack
+force through the 13.7 rad/m steer rate).
+
+## 12. Chassis torsion: load transfer against two springs in series
+
+`validation_ext.twist_case`. Linear verification car (as case 2), compliance on with only the chassis torsion. The
+reference is case 2's linear roll model with each axle's suspension roll stiffness in series with its chassis
+segment, K_φ K_seg/(K_φ + K_seg), K_seg = K_c L/a at the front and K_c L/b at the rear (`analytic.roll_response`
+with `k_segments`). The model is solved quasi-statically: d'Alembert a_y = 0.5 g, the axle lateral forces from the
+yaw balance, no steer (so the motion ratio is the straight-ahead one), the subframe twist iterated to equilibrium.
+
+| Case | Model LLTD front | Closed form | Difference | Tolerance |
+|---|---|---|---|---|
+| ARB 0, chassis rigid | 0.49053 | 0.49045 | +0.0001 | ±0.002 |
+| ARB 0, chassis 1000 N·m/deg | 0.48344 | 0.48330 | +0.0001 | ±0.002 |
+| ARB 0, chassis 300 N·m/deg | 0.47401 | 0.47380 | +0.0002 | ±0.002 |
+| ARB 300, chassis rigid | 0.54530 | 0.54547 | −0.0002 | ±0.002 |
+| ARB 300, chassis 1000 N·m/deg | 0.52623 | 0.52629 | −0.0001 | ±0.002 |
+| ARB 300, chassis 300 N·m/deg | 0.50227 | 0.50220 | +0.0001 | ±0.002 |
+| **Shift from the 300 N·m/deg chassis, ARB 0** | **−0.01652** | **−0.01665** | −0.8 % | ±3 % |
+| **Shift from the 300 N·m/deg chassis, ARB 300** | **−0.04304** | **−0.04326** | −0.5 % | ±3 % |
+| Time-domain steady turn (15 m/s, rack −3 mm), chassis 300 | 0.47087 | 0.47380 | −0.003 | ±0.01 (as case 2) |
+
+A soft chassis moves the load transfer toward the rear (this car's sprung CG is behind mid-wheelbase, so the front
+segment is the longer, softer one), and it takes away much of a front ARB's effect: 300 N·m/deg of chassis halves the
+ARB's +0.055 shift. The time-domain number carries case 2's −0.005 offset from the steered motion ratio.
+
+## 13. Steering-wheel torque against a hand calculation from scrub and trail
+
+`validation_ext.steering_case`. Linear verification car, quasi-static states (prescribed tyre forces, no aligning
+moment, d'Alembert loads). Hand: per front corner, the trail t and the scrub radius r_s at the contact point from
+the engine's kingpin axis (LBJ–UBJ at that corner's bump), M_kp = k_z (−t F_y − r_s F_x − F_z (r_s tan caster +
+t tan KPI)) plus the unsprung weight's moment about the axis, the rack force through the tie rod's statics
+k̂·((TRO − L) × d̂), and T_sw = Σ F_rack C/2π. Model: the generalised rack force (§5 of dynamics.md).
+
+| Case | Model | Hand | Error | Tolerance |
+|---|---|---|---|---|
+| 0.5 g cornering, steering-wheel torque (trail 14.0 mm, scrub 15.1 mm) | 1.6828 N·m | 1.6821 N·m | +0.04 % | ±1 % |
+| 0.5 g cornering, rack force | 117.48 N | 117.43 N | +0.04 % | ±1 % |
+| Braking 700 N left, 300 N right front, outboard brakes | −1.2051 N·m | −1.2056 N·m | −0.04 % | ±1 % |
+
+The agreement shows that with the spring length held the upright of this double wishbone turns about LBJ–UBJ, so
+the model's general form (spring and weight terms included) reduces to the kingpin statics. In a left turn the
+driver holds a left torque (positive), as the trail's self-centring requires.
+
+## 14. 4-post rig against the 2-DOF quarter car
+
+`validation_ext.quarter_car_case`. The generic car on the rig, posts in heave, 1 mm sine dwells, floating pads,
+linear dampers (1500 N·s/m), no aero, the pitch inertia set to I_yy = m_s a b (dynamic index 1, so the sprung mass
+acts as two independent masses over the axles). Reference: the 2-DOF quarter car with m_s = the front share over two
+(51.8 kg), m_u 14 kg, the wheel rate from case 2 (55.17 N/mm incl. the spring-force term), c × MR², tyre 105 N/mm
+with its damping. Response: body over the front-left wheel per post displacement, a least-squares fit over the last
+whole cycles of each dwell.
+
+| f (Hz) | Model (mm/mm) | Quarter car | Error | Phase model / quarter car |
+|---|---|---|---|---|
+| 1 | 1.0640 | 1.0639 | 0.00 % | −0.1° / −0.4° |
+| 2 | 1.2844 | 1.2846 | −0.02 % | −3.1° / −3.8° |
+| 3 | 1.7685 | 1.7695 | −0.06 % | −13.5° / −14.7° |
+| 4.5 | 2.7567 | 2.7287 | +1.03 % | −66.4° / −68.2° |
+| 6 | 1.5929 | 1.5806 | +0.78 % | −119.1° / −120.8° |
+| 10 | 0.5031 | 0.5044 | −0.25 % | −154.4° / −157.6° |
+| 14 | 0.2557 | 0.2554 | +0.14 % | −173.4° / −178.5° |
+| 17 | 0.1674 | 0.1655 | +1.15 % | 175.2° / 168.8° |
+| Tyre-load variation 4.5 / 10 / 17 Hz (N/mm) | 133.0 / 117.2 / 125.3 | 131.6 / 118.4 / 127.2 | +1.1 / −1.0 / −1.5 % | |
+
+Tolerance ±2.5 % on every magnitude. What the quarter car leaves out: the unsprung mass moves on its kinematic path
+(track change, camber), the motion ratio changes over the stroke, and the disc contact turns with the camber; near
+the body resonance and the wheel hop these add about 1 %. The sweep's H1 estimate (the rig's default output) is
+within 2 % of these below 4 Hz and 4 % at the resonance, where a 30 s sweep passes faster than the response
+settles: use a longer sweep or the sine dwells for a sharper peak.
+
+## 15. Random road PSD against its ISO 8608 class
+
+`validation_ext.road_psd_case`. A 2000 m profile per class (seeded), Welch PSD (100 m Hann segments), least squares
+of log G_d over 0.05 to 2 cycles/m.
+
+| Class | G_d(n0), waviness 2 fixed (m³) | Nominal | Error | Fitted waviness |
+|---|---|---|---|---|
+| A | 1.596e-5 | 1.6e-5 | −0.25 % | 2.003 |
+| C | 2.560e-4 | 2.56e-4 | −0.01 % | 2.007 |
+| D | 1.0226e-3 | 1.024e-3 | −0.14 % | 2.000 |
+| C on a track, read along the left wheel track (1100 m) | 2.479e-4 | 2.56e-4 | −3.2 % | |
+
+Tolerances ±10 % on G_d (a class spans a factor of 4) and ±0.05 on the waviness. Every fit lands in its own class.
+
+## 16. Aero map: the constant map is the constant model
+
+`validation_ext.aero_case`. Step steer at 20 m/s for 3 s with the baseline aero (ClA 3.0, CdA 1.2, 45 % front) and
+with a 3 × 3 map holding those constants: every logged channel identical, largest difference **0.0** (exact; the
+interpolation adds increments to the node value, so a constant table returns it unchanged). A map linear in both ride
+heights on an 8 mm sine road: the ClA applied at every sample against the table at the logged live ride heights,
+largest relative difference 3e-16 while the ClA varies by 0.31 m².
+
 ## Speed
+
+With the vehicle-model extensions (dynamics.md §5, measured with two other builds sharing the 2-core machine): the
+skidpad as the server runs it, rigid 1.33 to 1.37 × real time, compliance on 1.23 to 1.27 × real time; the 4-post
+rig (200 Hz logging) about 1.0 × real time.
 
 `python -m suspkin dynamics bench` (2-core machine shared with other jobs; ±30 %): 0.55 ms per model step at
 h = 1 ms (1.8 × real time for the bare model). Through the server, each run in its own process (skidpad, 22.5 s

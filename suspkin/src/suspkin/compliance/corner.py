@@ -118,12 +118,13 @@ class CompliantCorner:
                     r = lk.rate(L0) if hasattr(lk, "rate") else float(lk)
                     parts.append((f"{mb.name} link axial", 1.0 / r if math.isfinite(r) else 0.0))
                 if mb.body in ARM_POINTS:                        # wishbone leg: inboard bearing, bore along the axis
-                    if spec.inboard_bearing is not None:
+                    ib = spec.inboard_bearing_of(mb.name)
+                    if ib is not None:
                         fr, rr, _ = ARM_POINTS[mb.body]
                         bore = P[rr] - P[fr]
-                        parts.append((f"{mb.name} inboard bearing", float(u @ spec.inboard_bearing.compliance(bore) @ u)))
-                elif spec.rod_end is not None:                   # rod ends at both ends, loaded radially
-                    cr = 1.0 / spec.rod_end.radial_N_per_mm
+                        parts.append((f"{mb.name} inboard bearing", float(u @ ib.compliance(bore) @ u)))
+                elif spec.rod_end_of(mb.name) is not None:       # rod ends at both ends, loaded radially
+                    cr = 1.0 / spec.rod_end_of(mb.name).radial_N_per_mm
                     parts += [(f"{mb.name} rod end {mb.i}", cr), (f"{mb.name} rod end {mb.j}", cr)]
             elif mb.kind == "rocker":
                 parts = [(f"{mb.name} rocker bar", 1.0 / spec.rocker_N_per_mm if math.isfinite(spec.rocker_N_per_mm)
