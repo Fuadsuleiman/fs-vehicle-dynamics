@@ -359,7 +359,8 @@ def _tessellate_to(step: str, deflection: float | None, angular: float, out: str
     import tempfile
     fd, tmp = tempfile.mkstemp(prefix=".tess-", suffix=".npz", dir=os.path.dirname(out))
     try:
-        os.fchmod(fd, 0o600)
+        if hasattr(os, "fchmod"):          # POSIX; Windows has no mode bits (mkstemp files are private there)
+            os.fchmod(fd, 0o600)
         with os.fdopen(fd, "wb") as fh:
             np.savez(fh, vertices=V, triangles=tris.astype(np.uint32), deflection=np.float64(defl), **rows)
         os.replace(tmp, out)

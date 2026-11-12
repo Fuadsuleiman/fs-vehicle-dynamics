@@ -421,3 +421,11 @@ def test_vehicle_pose_carries_the_front_and_side_view_outputs(server):
     assert r["ic_frame_vehicle"] == 1.0 and r["krc_z_mm"] == v["axles"]["front"]["krc_z_mm"]
     assert abs(r["krc_y_mm"]) > 10.0                               # the roll centre moves sideways in roll
     assert r["fvic_y_mm"] != pytest.approx(fl["readouts"]["fvic_y_mm"], abs=1.0)
+
+
+def test_tessellation_works_without_posix_mode_bits(tmp_path, monkeypatch, synthetic_step):
+    """Windows has no os.fchmod: the tessellation cache must still be written (the desktop app's STEP import failed)."""
+    monkeypatch.delattr(os, "fchmod", raising=False)
+    out = tmp_path / "t.npz"
+    visuals._tessellate_to(str(synthetic_step), None, 0.5, str(out))
+    assert out.is_file() and out.stat().st_size > 0
