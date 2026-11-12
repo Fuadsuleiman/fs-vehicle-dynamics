@@ -1,6 +1,7 @@
 // Ribbon of the Simulation tab (the workspace is components/Simulation.tsx).
 import { sim, simApi } from '../sim/simapi';
 import { replayApi, useSim } from './Simulation';
+import { RIG_DEFAULT } from './SimVehicle';
 
 export function SimRibbon(p: { RB: any; Group: any }) {
   const { RB, Group } = p;
@@ -16,6 +17,8 @@ export function SimRibbon(p: { RB: any; Group: any }) {
       <RB icon="road" label="Accel" pressed={track.kind === 'accel'} onClick={ev('accel')} testid="sim-rb-accel" />
       <RB icon="route" label="Skidpad" pressed={track.kind === 'skidpad'} onClick={ev('skidpad')} testid="sim-rb-skidpad" />
       <RB icon="flag" label="Autocross" pressed={track.kind === 'points'} onClick={() => void simApi.track({ kind: 'points', xy: sim.get().drawing, width_m: 3 })} />
+      <RB icon="arrows-vertical" label="4-post rig" pressed={track.kind === 'rig4'} onClick={() => void simApi.track({ ...RIG_DEFAULT })} testid="sim-rb-rig4"
+        title="The car on four moving posts: sine sweep, step or ISO road; frequency responses" />
     </Group>
     <Group cap="Run">
       <RB icon="player-play" label={job ? 'Running' : 'Run'} cls="run" disabled={!!job} onClick={() => void simApi.run()} testid="sim-rb-run" />

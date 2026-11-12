@@ -35,6 +35,17 @@ stops:
           droop_rate_N_per_mm: 2000.0}
   rear: {bump_gap_mm: 20.0, bump_rate_N_per_mm: 150.0, progression_mm: 5.0, droop_gap_mm: 25.0,
          droop_rate_N_per_mm: 2000.0}
+compliance:
+  # elastokinematics (dynamics.elasto): off = the rigid kinematic model. Typical FS values, ASSUMED: give your car's
+  enabled: false
+  corners: true                  # compliance steer and camber of the corners (links, rod ends, bearings, brackets)
+  steering_system: true          # steering column and rack mounting
+  chassis_torsion_Nm_per_deg: 1500.0   # between the axles; null = rigid chassis
+  steering: {column_Nm_per_deg: 15.0, rack_mount_N_per_mm: 8000.0}
+  front: {rod_end_radial_N_per_mm: 30000.0, inboard_bearing_radial_N_per_mm: 40000.0,
+          ball_joint_radial_N_per_mm: 50000.0, bracket_N_per_mm: 10000.0, links: {}, bushings: {}}
+  rear: {rod_end_radial_N_per_mm: 30000.0, inboard_bearing_radial_N_per_mm: 40000.0,
+         ball_joint_radial_N_per_mm: 50000.0, bracket_N_per_mm: 10000.0, links: {}, bushings: {}}
 aero:
   ClA_m2: 3.0
   CdA_m2: 1.2
@@ -42,6 +53,7 @@ aero:
   air_density_kg_m3: 1.20
   drag_height_mm: 300.0          # height of the drag force
   ride_height_map: null          # optional: {front_mm: [...], ClA_scale_front: [...], rear_mm: [...], ClA_scale_rear: [...]}
+  map: null                      # optional aero map (dynamics.aeromap): inline tables or a YAML file; null = the constants above
 powertrain:
   # electric powertrain (suspkin.dynamics.powertrain). Generic assumed values, not any product's data.
   layout: hub4                   # hub4 (4 motors) | rear_hub2 (2 rear motors) | rear_diff | front_diff (1 motor)
@@ -91,6 +103,9 @@ brakes:
 steering:
   max_rack_mm: 25.0
   rack_rate_mm_per_s: 300.0
+  c_factor_mm_per_rev: 90.0      # rack travel per steering-wheel revolution (dynamics.steering)
+  rack_friction_N: 60.0          # Coulomb friction of the rack in its housing
+  power_assist: 0.0              # share of the rack force the assist supplies (0: none, FS cars are manual)
 tyre:
   file: null
   LMUX: 1.0                      # track grip scaling (rig belts usually give more grip than a track surface)

@@ -184,10 +184,13 @@ def build_car(s: Setup, progress: Callable[[float, str], None] | None = None, us
                     rh_mode)
     from suspkin.tyre.thermal import TyreThermal          # lumped tyre temperature (off unless enabled)
     params.thermal = TyreThermal.from_setup(s.values.get("tyre", {}).get("thermal"))
+    from suspkin.dynamics.ext import attach as _attach_ext
+    ext_info = _attach_ext(s, params, maps, use_cache)         # aero map, steering system, compliance (dynamics.ext)
     model = Model(params)
     st = static_equilibrium(model, initial_state(model, 0.0))
     params.ride_height_mode = np.zeros(4, bool)
     info = car_info(s, params, maps, st, inert, track, L, r_tot)
+    info.update(ext_info)
     if rack_note:
         info["notes"] = list(info.get("notes", [])) + [rack_note]
     car = Car(s, params, maps, st, info)

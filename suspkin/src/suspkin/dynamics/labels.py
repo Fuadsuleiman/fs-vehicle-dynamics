@@ -118,3 +118,10 @@ def run_label(raw: Mapping[str, Any], raw0: Mapping[str, Any], spec: Mapping[str
     if spec.get("line") == "optimised":
         head += ", optimised line"
     return head + (", " + ", ".join(ch[:3]) + (", …" if len(ch) > 3 else "") if ch else ", baseline")
+
+
+# vehicle-model extensions (compliance, steering system, aero map, rig)
+from suspkin.dynamics.labels_ext import EXT_LABELS, EXT_TRACK_NAMES  # noqa: E402
+
+LABELS.update(EXT_LABELS)
+TRACK_NAMES.update(EXT_TRACK_NAMES)

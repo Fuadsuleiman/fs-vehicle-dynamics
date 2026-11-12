@@ -81,4 +81,6 @@ def track_view(sim: Any, spec: dict[str, Any]) -> dict[str, Any]:
     if cl is not None:
         d["racing_line"] = True
         d["centreline"] = cl[::max(1, len(cl) // 1500)]
+    if getattr(t, "surface", None) is not None:          # road features (dynamics.road), drawn in the replay
+        d["surface"] = t.surface.grid()
     return _clean(d, 4)

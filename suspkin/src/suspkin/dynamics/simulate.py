@@ -47,6 +47,9 @@ CHANNELS: dict[str, tuple[str, str]] = {
     "drive_torque": ("N m", "drive torque at the wheel"), "brake_torque": ("N m", "brake torque at the wheel"),
     "toe": ("deg", "toe (toe-in +, includes steer)"), "spin_angle": ("rad", "wheel spin angle"),
 }
+from suspkin.dynamics.ext import EXTRA_CHANNELS, log_hook as _ext_log, summary as _ext_summary  # noqa: E402
+
+CHANNELS.update(EXTRA_CHANNELS)
 PER_CORNER = ("Fz", "Fx", "Fy", "Mz", "slip_angle", "slip_ratio", "camber_ground", "damper_travel", "damper_velocity",
               "spring_force", "damper_force", "arb_force", "bumpstop_force", "bumpstop_contact", "wheel_travel",
               "wheel_speed", "drive_torque", "brake_torque", "toe", "spin_angle")
@@ -432,6 +435,7 @@ def simulate(car: Any, track: Any, driver: Any = None, t_max: float = 120.0, dt:
         cl["brake_torque"].append(np.abs(np.asarray(ev.get("T_brake", inp.brake), float)))
         cl["toe"].append(np.degrees(e["toe"]))
         cl["spin_angle"].append(st.spin_angle.copy())
+        _ext_log(logged, model, st_prev, ev, inp)         # steering torque, compliance, aero, road (dynamics.ext)
         frames["t"].append(st.t)
         frames["X"].append(st.X.copy())
         frames["q"].append(_quat(R))
@@ -579,6 +583,7 @@ def summarise(run: Run, car: Any) -> dict[str, Any]:
                                           / run.meta.get("log_hz", 100.0) / 4.0),
                 "kpi_window": "timed part" if len(cr) >= 2 else "whole run"})
     out.update(gradients(c, run.meta.get("log_hz", 100.0)))
+    out.update(_ext_summary(c, w))                     # steering torque, compliance, aero (dynamics.ext)
     if run.timing.get("laps_s"):
         out["laps_s"] = run.timing["laps_s"]
     out["events"] = len(run.events)

@@ -770,7 +770,7 @@ def fea_csv(res: Mapping[str, Any], run_name: str = "") -> str:
             "pose_source dynamic": "the sample's own pose; rack_mm is the corner's template rack travel (right "
                                    "corners: minus the car's rack)",
             "loads": "dynamic upright loads at the instant: tyre force and moments, unsprung gravity and inertia, "
-                     "wheel gyroscopic moment, outboard torque reactions, ARB drop link (docs/dynamics.md §5)"}
+                     "wheel gyroscopic moment, outboard torque reactions, ARB drop link (docs/dynamics.md §7)"}
     for ins in res["instants"]:
         meta[ins["name"]] = (f"t {ins['t']:.3f} s, distance {ins['distance_m']:.1f} m, {ins['load_case']}; governs: "
                              + "; ".join(ins["governs"][:6]))

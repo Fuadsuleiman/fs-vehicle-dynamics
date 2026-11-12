@@ -361,9 +361,11 @@ CASES = {"understeer": understeer_case, "roll_lltd": roll_lltd_case, "frequencie
 
 
 def all_cases() -> dict[str, Callable[[], list[dict]]]:
-    """These cases and the electric powertrain and racing-line cases (``validation_pt``)."""
+    """These cases, the electric powertrain and racing-line cases (``validation_pt``) and the vehicle-model cases:
+    compliance, chassis twist, steering torque, 4-post rig, road PSD, aero map (``validation_vehicle``)."""
     from suspkin.dynamics.validation_pt import CASES as PT
-    return {**CASES, **PT}
+    from suspkin.dynamics.validation_vehicle import CASES as VEH
+    return {**CASES, **PT, **VEH}
 
 
 def run_all(only: list[str] | None = None) -> dict[str, list[dict]]:

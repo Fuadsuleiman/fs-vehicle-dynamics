@@ -84,7 +84,7 @@ def axle_data(car: Any) -> dict[str, AxleData]:
     return out
 
 
-def roll_response(car: Any) -> dict[str, float]:
+def roll_response(car: Any, k_segments: tuple[float, float] | None = None) -> dict[str, float]:
     """Steady-state roll and lateral load transfer per g from the roll stiffnesses (Milliken RCVD ch. 18) with the
     tyres in series, solved as one linear system (a rigid body on two axles):
 
@@ -99,6 +99,9 @@ def roll_response(car: Any) -> dict[str, float]:
     * the whole car: Σ ΔF_a T_a = M a_y h + M_s g (h' φ_s + h_s φ_t) (the gravity moment of the rolled sprung mass).
 
     Wheel spin and motor-rotor gyroscopics are not in this model (run the comparison with a small spin inertia).
+
+    ``k_segments`` (N m/rad, front and rear): a torsionally compliant chassis (``dynamics.elasto.ChassisTwist``), each
+    axle's suspension roll stiffness in series with its chassis segment, K_φ K_seg / (K_φ + K_seg).
     """
     p = car.params
     ad = axle_data(car)
@@ -126,11 +129,14 @@ def roll_response(car: Any) -> dict[str, float]:
                 N[nm] = M * share[nm] * a.rc_height + a.unsprung * hw
         # unknowns [φ, φ_sf, φ_sr, ΔF_f T_f, ΔF_r T_r] per unit a_y (m/s²)
         f, r = ad["front"], ad["rear"]
+        kf, kr = f.k_phi_susp, r.k_phi_susp
+        if k_segments is not None:
+            kf, kr = kf * k_segments[0] / (kf + k_segments[0]), kr * k_segments[1] / (kr + k_segments[1])
         A = np.zeros((5, 5))
         b = np.zeros(5)
-        A[0, :] = [0, f.k_phi_susp, 0, -1, 0]
+        A[0, :] = [0, kf, 0, -1, 0]
         b[0] = -N["front"]
-        A[1, :] = [0, 0, r.k_phi_susp, 0, -1]
+        A[1, :] = [0, 0, kr, 0, -1]
         b[1] = -N["rear"]
         A[2, :] = [1, -1, 0, -1 / f.k_phi_tyres, 0]
         A[3, :] = [1, 0, -1, 0, -1 / r.k_phi_tyres]

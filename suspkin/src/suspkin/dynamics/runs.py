@@ -26,6 +26,9 @@ KPIS = (("time_s", "s", "time"), ("v_max_kmh", "km/h", "max speed"), ("ay_peak_g
         ("energy_kWh", "kWh", "energy used"), ("soc_end_pct", "%", "SOC at the end"),
         ("motor_temp_max_C", "°C", "max motor temperature"), ("tv_active_share", "-", "torque vectoring active"),
         ("qss_time_s", "s", "QSS predicted time"), ("sim_vs_qss_pct", "%", "simulated vs QSS"))
+from suspkin.dynamics.ext import EXT_KPIS  # noqa: E402  (steering torque, compliance, aero, rig)
+
+KPIS = KPIS + EXT_KPIS
 
 
 def _flat(d: Any, prefix: str = "") -> dict[str, Any]:
