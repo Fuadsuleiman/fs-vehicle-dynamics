@@ -18,7 +18,7 @@ function css(name: string): THREE.Color {
   return new THREE.Color(v.slice(0, 7));
 }
 
-type CornerVis = { links: { mesh: THREE.Mesh; a: number; b: number }[]; wheel: THREE.Group; spin: THREE.Group };
+type CornerVis = { links: { mesh: THREE.Mesh; a: number; b: number; na: string; nb: string }[]; wheel: THREE.Group; spin: THREE.Group };
 export type CameraMode = 'track' | 'follow' | 'chase';
 
 /** Cone positions (x, y, m) of a track: the FS skidpad from the rules layout (16 cones inside each inner circle, 13
@@ -295,7 +295,7 @@ export class ReplayView {
         const m = new THREE.Mesh(this.cyl, this.mat(FAMILY_VAR[l.family] ?? '--upright'));
         (m as any).userData.r = RADIUS[l.family] ?? 0.008;
         this.car.add(m);
-        return { mesh: m, a: idx(l.a), b: idx(l.b) };
+        return { mesh: m, a: idx(l.a), b: idx(l.b), na: l.a, nb: l.b };   // names: force colouring (sim/linkforce.ts)
       });
       const wheel = new THREE.Group();
       const spin = new THREE.Group();

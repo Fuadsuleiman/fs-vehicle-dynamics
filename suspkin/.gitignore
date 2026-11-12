@@ -7,9 +7,11 @@ dist/
 results/
 
 # Tyre property files are often proprietary (e.g. a manufacturer's MF-Tyre fit): never commit one.
-# The only .tir in the repo is the invented synthetic tyre used by the tests, examples and screenshots.
+# The only .tir files in the repo are the invented synthetic tyres (MF 5.2 and MF 6.1) used by the tests, examples
+# and screenshots.
 *.tir
 *.TIR
 !data/tyres/synthetic_generic_fs.tir
+!data/tyres/synthetic_generic_fs_mf61.tir
 # simulation run stores written by the examples and tests
 sim_runs/

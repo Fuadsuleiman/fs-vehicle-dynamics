@@ -59,8 +59,10 @@ def driver_for(car: Any, spec: dict[str, Any]) -> Any:
 
 def run_one(raw: dict[str, Any], base_dir: str, track_spec: dict[str, Any], driver: dict[str, Any] | None = None,
             t_max: float = 120.0, store: str | None = None, name: str = "", progress: Callable | None = None,
-            cancel: Callable | None = None) -> dict[str, Any]:
-    """Build the setup, run it on the track and (optionally) store it: {id, name, status, summary, timing}."""
+            cancel: Callable | None = None, loads: bool = True) -> dict[str, Any]:
+    """Build the setup, run it on the track and (optionally) store it: {id, name, status, summary, timing}. With a
+    store and ``loads``, the link loads over the run are computed after it and stored with it
+    (``dynamics.linkloads``; ``loads`` in the result is their status)."""
     from suspkin.dynamics.build import build_car
     from suspkin.dynamics.driver import DriverOptions
     from suspkin.dynamics.runs import save_run
@@ -73,11 +75,14 @@ def run_one(raw: dict[str, Any], base_dir: str, track_spec: dict[str, Any], driv
     t = float(track_spec.get("t_max", t_max)) if drv is not None else t_max
     if drv is not None and track_spec.get("kind") in ("step_steer", "ramp_steer", "bump", "kerb", "sine", "straight"):
         t = float(track_spec.get("duration_s", 4.0 if track_spec.get("kind") != "ramp_steer" else 12.0))
+    from suspkin.dynamics.linkloads import LoadRecorder, run_and_store_loads
+    rec = LoadRecorder(car) if (store and loads) else None
     run = simulate(car, tr, drv, t_max=t, driver_options=opts, name=name or f"{tr.name}, {s.name}", progress=progress,
-                   cancel=cancel)
+                   cancel=cancel, samplers=[rec] if rec is not None else [])
     rid = save_run(run, store, s) if store else None
+    ld = run_and_store_loads(car, run, rec, store, rid, progress) if (rec is not None and rid) else None
     return {"id": rid, "name": run.name, "status": run.status, "summary": run.summary, "timing": run.timing,
-            "perf": run.perf, "events": [e.to_dict() for e in run.events]}
+            "perf": run.perf, "events": [e.to_dict() for e in run.events], "loads": ld}
 
 
 def sweep(setup: Setup, key: str, values: Sequence[Any], track_spec: dict[str, Any], store: str | Path,

@@ -36,7 +36,8 @@ class LinearTyre:
         n = np.ones_like(np.asarray(Fz, float))
         return n * self.relax_m, n * self.relax_m
 
-    def forces4(self, Fz: Arr, kappa: Arr, alpha: Arr, gamma: Arr, Vx: Arr) -> tuple[Arr, Arr, Arr, Arr, Arr]:
+    def forces4(self, Fz: Arr, kappa: Arr, alpha: Arr, gamma: Arr, Vx: Arr,
+                mu_scale: Arr | None = None) -> tuple[Arr, Arr, Arr, Arr, Arr]:
         on = (np.asarray(Fz) > 0).astype(float)
         z = np.zeros(len(Fz))
         return self.C_kappa * np.asarray(kappa) * on, -self.C_alpha * np.asarray(alpha) * on, z, z.copy(), z.copy()

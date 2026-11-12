@@ -5,7 +5,8 @@ the integrator, and summarise a tyre file (qualitatively: model, side, peak μ; 
     python -m suspkin dynamics sweep SETUP.yaml --key arb.front.at_bar_Nm_per_deg --values 0 150 300 --track skidpad
     python -m suspkin dynamics validate [--only understeer roll_lltd …] [--json OUT.json]
     python -m suspkin dynamics bench [SETUP.yaml]
-    python -m suspkin dynamics tyre FILE.tir [--LMUY 0.6]
+    python -m suspkin dynamics tyre FILE.tir [--LMUY 0.6] [--pressure-kPa 90]
+    python -m suspkin dynamics loads RUN_ID [--store DIR] [--fea OUT.csv] [--rainflow OUT.csv]
 """
 from __future__ import annotations
 
@@ -43,6 +44,12 @@ def add_parser(sub: Any) -> None:
     ty.add_argument("file")
     ty.add_argument("--LMUX", type=float)
     ty.add_argument("--LMUY", type=float)
+    ty.add_argument("--pressure-kPa", type=float, dest="pressure_kPa", help="inflation pressure (MF 6.1 files)")
+    lo = ds.add_parser("loads", help="link and pickup loads over a stored run: peak table, FEA and rainflow CSV")
+    lo.add_argument("run_id")
+    lo.add_argument("--store", default="sim_runs", help="run store folder (default ./sim_runs)")
+    lo.add_argument("--fea", metavar="OUT.csv", help="write the top-N peak instants as FEA load cases (loads CSV)")
+    lo.add_argument("--rainflow", metavar="OUT.csv", help="write the rainflow cycle histograms per member")
 
 
 def _spec(t: str) -> dict[str, Any]:
@@ -67,6 +74,12 @@ def run(a: Any) -> int:
         for e in out["events"]:
             print(f"  [{e['severity']}] {e['t']:.2f} s {e['message']}")
         print(f"  real-time factor {out['perf']['realtime_factor']:.2f}; stored as {out['id']} in {a.store}")
+        ld = out.get("loads") or {}
+        if ld.get("status") == "ok":
+            print(f"  link loads stored ({ld['wall_s']:.1f} s): python -m suspkin dynamics loads {out['id']} "
+                  f"--store {a.store}")
+        elif ld:
+            print(f"  link loads: {ld.get('status')}: {ld.get('message', '')}")
         return 0 if out["status"] == "completed" else 2
     if a.dcmd == "sweep":
         from suspkin.dynamics.sweep import sweep
@@ -91,20 +104,55 @@ def run(a: Any) -> int:
         if a.json:
             Path(a.json).write_text(json.dumps(res, indent=1, default=str))
         return 0 if ok else 2
+    if a.dcmd == "loads":
+        return _loads(a)
     if a.dcmd == "bench":
         return _bench(a.setup)
     if a.dcmd == "tyre":
         from suspkin.tyre import load_tyre
         sc = {k: v for k, v in (("LMUX", a.LMUX), ("LMUY", a.LMUY)) if v is not None}
-        t = load_tyre(a.file, sc)
+        t = load_tyre(a.file, sc, pressure_Pa=None if a.pressure_kPa is None else a.pressure_kPa * 1e3)
         s = t.summary()
         print(f"model {s['model']}, side {s['tyre_side']}, USE_MODE {s['use_mode']}")
+        if s["model"] == "MF61":
+            rng = s.get("pressure_range_kPa")
+            print(f"pressure {s['pressure_kPa']:.0f} kPa (nominal {s['nominal_pressure_kPa']:.0f} kPa"
+                  + (f", fitted {rng[0]:.0f} to {rng[1]:.0f} kPa" if rng else "") + "), turn slip off")
         print(f"peak mu_y {s['peak_mu_y']:.2f} at {abs(s['peak_alpha_deg']):.1f} deg, peak mu_x {s['peak_mu_x']:.2f} "
               f"at FNOMIN (LMUX {s['LMUX']:g}, LMUY {s['LMUY']:g})")
         for w in s["warnings"]:
             print(f"warning: {w}")
         return 0
     return 1
+
+
+def _loads(a: Any) -> int:
+    from suspkin.dynamics import linkloads as LL
+    try:
+        doc, _ = LL.load_loads(a.store, a.run_id)
+    except KeyError as exc:
+        print(f"error: {str(exc).strip(chr(39))}")
+        return 2
+    print(f"{'member':42s} {'max tension N':>14s} {'at s':>8s} {'max compression N':>18s} {'at s':>8s}")
+    for p in doc["peaks"]:
+        if p["kind"] != "member":
+            continue
+        te, co = p.get("tension"), p.get("compression")
+        def f(x: Any, key: str, w: int, d: int) -> str:
+            return f"{x[key]:{w}.{d}f}" if x else f"{'-':>{w}s}"
+        print(f"{p['corner'] + ' ' + p['label']:42s} {f(te, 'value_N', 14, 0)} {f(te, 't', 8, 2)} "
+              f"{f(co, 'value_N', 18, 0)} {f(co, 't', 8, 2)}")
+    c = doc["checks"]
+    print(f"checks: upright force residual {c['upright_force_residual_max']:.1e}, moment "
+          f"{c['upright_moment_residual_max']:.1e}; spring closure {c['spring_closure_error_max']:.1e}; channels "
+          f"against the exact solves {c['interp_error_max']:.1e}")
+    for ins in doc["instants"]:
+        print(f"  {ins['name']}: {ins['load_case']} at {ins['distance_m']:.1f} m")
+    for kind, out in (("fea", a.fea), ("rainflow", a.rainflow)):
+        if out:
+            Path(out).write_text(LL.export_text(a.store, a.run_id, kind))
+            print(f"wrote {out}")
+    return 0
 
 
 def _bench(path: str | None) -> int:

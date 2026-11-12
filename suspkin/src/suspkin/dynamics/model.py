@@ -171,6 +171,7 @@ class Params:
     damping: bool = True
     gravity: float = G
     tyre_damping: bool = True
+    thermal: Any = None            # suspkin.tyre.thermal.TyreThermal (per-tyre grip scaling), or None
 
     @property
     def M_total(self) -> float:
@@ -287,7 +288,10 @@ class Model:
             Fx, Fy = (np.asarray(v, float) for v in force_override)
             Mz = Mx = My = np.zeros(4)
         elif hz:
-            Fx, Fy, Mz, Mx, My = p.tyre.forces4(Fz, kappa_e, m * alpha_e, m * gamma, Vcx)
+            if p.thermal is None:
+                Fx, Fy, Mz, Mx, My = p.tyre.forces4(Fz, kappa_e, m * alpha_e, m * gamma, Vcx)
+            else:                                        # tyre thermal model: grip scaling per tyre
+                Fx, Fy, Mz, Mx, My = p.tyre.forces4(Fz, kappa_e, m * alpha_e, m * gamma, Vcx, p.thermal.scale)
             Fy, Mz, Mx = m * Fy, m * Mz, m * Mx
             if p.c_rr is not None:
                 My = -p.c_rr * Fz * dist * np.tanh(om_rel / 0.5)
@@ -444,6 +448,8 @@ class Model:
         n.t = st.t + dt
         n.spin_angle = st.spin_angle + dt * n.Om
         ev["ud"] = ud
+        if p.thermal is not None and p.tyre_horizontal:
+            p.thermal.step(ev, dt)                       # tyre temperatures over the step (suspkin.tyre.thermal)
         return n, ev
 
     def _hold(self, st: State, ev: dict[str, Any], ud: Arr, dt: float) -> Arr:

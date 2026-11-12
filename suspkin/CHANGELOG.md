@@ -2,6 +2,18 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
+## Unreleased (2026-11-12): link loads over a run, MF 6.1 tyre, tyre thermal model
+
+- Link loads over a simulation run (`dynamics.linkloads`): every member and pickup load at every sample from the
+  dynamic upright loads with the engine's s09 solver (structure grid, exact solves at the peaks), the peak table with
+  time, track position and load case, the top-N peak instants as FEA load cases in the loads CSV, rainflow
+  histograms (`forces.rainflow`, ASTM E1049), the checks (upright equilibrium, spring closure). CLI
+  `dynamics loads`, routes `/api/sim/loads*`, the Loads view and force-coloured links in the Simulation tab.
+- MF 6.1 (`tyre.mf61`): pressure terms, 6.1 camber terms, combined slip, turn slip off, relaxation as 5.2; selected by
+  FITTYP 61; setup `tyre.pressure_kPa`; synthetic file `data/tyres/synthetic_generic_fs_mf61.tir`.
+- Tyre thermal model (`tyre.thermal`, off by default): lumped temperature per tyre, grip scaling against temperature.
+- Validation: docs/dynamics_validation.md §11 to §15.
+
 ## Unreleased (2026-11-12): saving, compare and report, independent-review fixes
 
 The review is in `theory/notes/review_save_compare_report.md`; each finding has a regression test in

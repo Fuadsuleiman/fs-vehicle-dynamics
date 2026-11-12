@@ -37,7 +37,7 @@ LAYOUTS = ("hub4", "rear_diff", "front_diff", "rear_hub2")
 #: keys whose empty value means "derive it" (not an assumption): the spring preload in ride-height mode, the tyre's
 #: vertical stiffness and rolling resistance from the .tir
 DERIVED_WHEN_EMPTY = ("springs.front.preload_N", "springs.rear.preload_N", "tyre.vertical_stiffness_N_per_mm",
-                      "tyre.rolling_resistance")
+                      "tyre.rolling_resistance", "tyre.pressure_kPa")
 
 
 class SetupError(ValueError):
@@ -320,6 +320,11 @@ def setup_from_dict(doc: Mapping[str, Any], base_dir: str | Path = ".", source: 
     if k_ := "aero.ride_height_map":
         if sources.get(k_) == "assumed" and not get_value(values, k_):
             sources[k_] = "unused"
+    # --- tyre thermal model (suspkin.tyre.thermal): its values are unused while it is off
+    if not _get_or(values, "tyre.thermal.enabled", False):
+        for k in [k for k in sources if k.startswith("tyre.thermal.")]:
+            if sources[k] == "assumed":
+                sources[k] = "unused"
     # values the setup's author declares assumed (a list of dotted keys or prefixes)
     declared = doc.get("assumed") or []
     if not isinstance(declared, list):
@@ -332,6 +337,13 @@ def setup_from_dict(doc: Mapping[str, Any], base_dir: str | Path = ".", source: 
               rear, base, source, copy.deepcopy(dict(doc)))
     validate(s)
     return s
+
+
+def _get_or(d: Mapping[str, Any], key: str, default: Any) -> Any:
+    try:
+        return get_value(d, key)
+    except KeyError:
+        return default
 
 
 def _pos(s: Setup, key: str, allow_zero: bool = False) -> float:
@@ -378,7 +390,15 @@ def validate(s: Setup) -> None:
     if s.get("brakes.location") not in ("outboard", "inboard"):
         raise SetupError(f"{s.source}: brakes.location must be outboard or inboard")
     if not s.get("tyre.file"):
-        raise SetupError(f"{s.source}: tyre.file must name a .tir file (MF 5.2)")
+        raise SetupError(f"{s.source}: tyre.file must name a .tir file (MF 5.2 or MF 6.1)")
+    if _get_or(s.values, "tyre.pressure_kPa", None) not in (None, ""):
+        _pos(s, "tyre.pressure_kPa")
+    if _get_or(s.values, "tyre.thermal.enabled", False):
+        from suspkin.tyre.thermal import TyreThermal
+        try:
+            TyreThermal.from_setup(s.get("tyre.thermal"))
+        except (TypeError, ValueError, KeyError) as exc:
+            raise SetupError(f"{s.source}: {exc}") from exc
 
 
 def inertia_estimate(s: Setup, sprung_kg: float, wheelbase_m: float, track_m: float) -> dict[str, float]:

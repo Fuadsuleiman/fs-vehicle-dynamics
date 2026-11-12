@@ -240,16 +240,23 @@ def simulate(car: Any, track: Any, driver: Any = None, t_max: float = 120.0, dt:
              progress: Callable[[float, str], None] | None = None, cancel: Callable[[], bool] | None = None,
              stop_on: tuple[str, ...] = ("off_track", "spin", "numerical_failure"), name: str = "",
              driver_options: DriverOptions | None = None, after_finish_s: float = 1.5,
-             driver_hz: float = 200.0) -> Run:
+             driver_hz: float = 200.0, samplers: Any = ()) -> Run:
     """Run ``car`` on ``track`` (see the module docstring). ``driver`` None: the closed-loop path driver at the QSS
     speed profile (``driver_options.pct_of_limit`` of the GG-V envelope); else a callable ``driver(state, ev, dt) ->
     Inputs`` (``PathDriver``, ``OpenLoop``), sampled at ``driver_hz`` (inputs held between samples, as a controller
-    would)."""
+    would). ``samplers``: callables ``f(state, ev, inputs)`` called at every log sample with the state the
+    evaluation ``ev`` belongs to (``dynamics.linkloads.LoadRecorder`` records the link-load inputs this way); a
+    sampler with a ``channels()`` method adds its channels to the run."""
     from suspkin.dynamics.qss import ggv_for, speed_profile
     if not (0.0 < float(t_max) <= T_MAX_LIMIT):
         raise ValueError(f"t_max must be in (0, {T_MAX_LIMIT:g}] s, got {t_max}")
     p = copy.copy(car.params)
     p.powertrain = copy.deepcopy(car.params.powertrain)
+    samplers = list(samplers)
+    if getattr(p, "thermal", None) is not None:          # tyre thermal model: a fresh state per run, logged
+        from suspkin.tyre.thermal import ThermalLog
+        p.thermal = p.thermal.fresh()
+        samplers.append(ThermalLog(p.thermal))
     car_run = copy.copy(car)
     car_run.params = p
     model = Model(p, _road_for(track))
@@ -418,6 +425,8 @@ def simulate(car: Any, track: Any, driver: Any = None, t_max: float = 120.0, dt:
         frames["s"].append(st.s * 1e3)
         frames["rack"].append(st.rack)
         frames["spin"].append(st.spin_angle.copy())
+        for f_s in samplers:                             # link-load recorder, tyre temperatures
+            f_s(st_prev, ev, inp)
         if progress is not None and len(logged["time"]) % 50 == 0:
             frac = min(st.t / t_max, 0.99)
             if timer.gates and track.timing.get("kind") in ("gates", "skidpad"):
@@ -444,6 +453,10 @@ def simulate(car: Any, track: Any, driver: Any = None, t_max: float = 120.0, dt:
     for k in corner_log:
         for nme in CORNER_NAMES:
             units[f"{k}_{nme}"] = CHANNELS[k][0]
+    for f_s in samplers:
+        if hasattr(f_s, "channels"):
+            for k, (u, v) in f_s.channels().items():
+                ch[k], units[k] = np.asarray(v, float), u
     fr = {k: np.asarray(v, float) for k, v in frames.items()}
     timing = timer.result()
     sim_t = float(st.t)

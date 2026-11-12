@@ -8,6 +8,7 @@ import { fmt, useStore } from '../store';
 import { ReplayView } from '../sim/replay3d';
 import { sim, simApi, type Field, type RunData, type SimState } from '../sim/simapi';
 import '../sim/sim.css';
+import { BottomViews, LoadsLegend } from './SimLoads';
 
 export function useSim<T>(sel: (s: SimState) => T): T {
   const [v, setV] = useState(() => sel(sim.get()));
@@ -78,7 +79,7 @@ function FieldInput(p: { f: Field }) {
     setV(null);
     if (raw === shown) return;
     if (f.kind === 'number') {
-      if (raw.trim() === '' && f.key.endsWith('preload_N')) { void simApi.change(f.key, null); return; }
+      if (raw.trim() === '' && (f.key.endsWith('preload_N') || f.key === 'tyre.pressure_kPa')) { void simApi.change(f.key, null); return; }
       const x = parseFloat(raw);
       if (isFinite(x)) void simApi.change(f.key, x);
       return;
@@ -377,6 +378,7 @@ function ReplayPanel() {
         : <div class="sub">{geo ? `${geo.name}. Run a simulation to replay it here.` : 'Pick a track.'}</div>}</div>
       {replay && <div class="legend"><div><span class="sw" style={{ background: 'var(--link-lower)' }} />Lower wishbone</div><div><span class="sw" style={{ background: 'var(--link-upper)' }} />Upper wishbone</div>
         <div><span class="sw" style={{ background: 'var(--link-tierod)' }} />Tie rod</div><div><span class="sw" style={{ background: 'var(--link-rod)' }} />Pushrod, rocker, damper</div></div>}
+      <LoadsLegend />
     </div>
     <div class="motionbar">
       <button class="play" aria-label={playing ? 'Pause' : 'Play'} data-testid="sim-play" disabled={!T.length} onClick={() => replayApi.play()}>
@@ -565,7 +567,7 @@ export function Simulation() {
     <div class="center">
       <ReplayPanel />
       <div class="simbottom">
-        <PlotStack />
+        <BottomViews plots={<PlotStack />} />
         {cmp && <DeltaTable />}
       </div>
     </div>

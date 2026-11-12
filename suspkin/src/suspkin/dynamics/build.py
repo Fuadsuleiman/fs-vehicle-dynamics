@@ -14,7 +14,7 @@ from suspkin.dynamics.elements import Aero, Brakes, DamperTable, Powertrain, Sto
 from suspkin.dynamics.maps import CH, CarMaps, cached_axle_map
 from suspkin.dynamics.model import G, Model, Params, Road, initial_state, static_equilibrium
 from suspkin.dynamics.setup import Setup, SetupError, inertia_estimate
-from suspkin.tyre import MF52Tyre, load_tir
+from suspkin.tyre import MF52Tyre, load_tir, tyre_from_tir
 
 S_RANGE_MM = (-45.0, 45.0, 2.5)
 RACK_STEP_MM = 2.5
@@ -98,8 +98,12 @@ def build_car(s: Setup, progress: Callable[[float, str], None] | None = None, us
         tpath = s.resolve_path(s.get("tyre.file"))
         assert tpath is not None
         kz = s.get("tyre.vertical_stiffness_N_per_mm")
-        tyre = MF52Tyre(load_tir(tpath), {"LMUX": float(s.get("tyre.LMUX")), "LMUY": float(s.get("tyre.LMUY"))},
-                        None if kz in (None, "") else float(kz) * 1e3)
+        pk = s.values.get("tyre", {}).get("pressure_kPa")
+        # MF 5.2 or MF 6.1 by the file's FITTYP (the pressure is used by MF 6.1 only)
+        tyre = tyre_from_tir(load_tir(tpath, accept_mf61=True), {"LMUX": float(s.get("tyre.LMUX")),
+                                                                 "LMUY": float(s.get("tyre.LMUY"))},
+                             None if kz in (None, "") else float(kz) * 1e3,
+                             None if pk in (None, "") else float(pk) * 1e3)
     if tyre.Cz <= 0:
         raise SetupError("the tyre has no vertical stiffness: give tyre.vertical_stiffness_N_per_mm")
     side = tyre.side if tyre.side in ("LEFT", "RIGHT") else "LEFT"
@@ -183,6 +187,8 @@ def build_car(s: Setup, progress: Callable[[float, str], None] | None = None, us
     params = Params(maps, tyre, mirror, m_u, Ms, I_s, r_cg, J_w, J_r, G_r, k, F_pre, e0["L"].copy(), dampers, K_arb, stops, aero,
                     np.array([x_f, x_r]), pt, br, crr, tau, max_rack, float(s.get("steering.rack_rate_mm_per_s")),
                     rh_mode)
+    from suspkin.tyre.thermal import TyreThermal          # lumped tyre temperature (off unless enabled)
+    params.thermal = TyreThermal.from_setup(s.values.get("tyre", {}).get("thermal"))
     model = Model(params)
     st = static_equilibrium(model, initial_state(model, 0.0))
     params.ride_height_mode = np.zeros(4, bool)

@@ -90,3 +90,31 @@
 .dplot { flex: none; background: var(--ribbon); border: 1px solid var(--border); }
 .dlbl { font-size: 10px; fill: var(--text-muted); }
 .work.sim .simside { flex: 0 0 360px; }
+/* Loads view (components/SimLoads.tsx) */
+.bviews { flex: 1 1 55%; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.bviews > .panel { flex: 1; min-height: 0; }
+.bvswitch { flex: none; }
+.bvswitch .btn { padding: 1px 12px; }
+.simloads { display: flex; flex-direction: column; }
+.ltools { display: flex; align-items: center; gap: 10px; padding: 4px 8px; border-bottom: 1px solid var(--border-subtle); flex-wrap: wrap; }
+.ltools .seg .btn { padding: 1px 9px; }
+.ltools label { display: inline-flex; align-items: center; gap: 4px; }
+.ltools .grow { flex: 1; }
+.lbody { flex: 1; min-height: 0; display: flex; }
+.ltable { flex: 1 1 52%; min-width: 0; overflow: auto; }
+.ptable th:first-child, .ptable td:first-child { width: 34%; }
+.ptable td { vertical-align: top; }
+.ptable .pk { display: inline-flex; align-items: baseline; gap: 6px; text-align: right; }
+.ptable .pk .v { font-weight: 600; color: var(--text); }
+.ptable .pk .at { font-size: 11px; }
+.ptable .lc { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
+.ptable td { padding-top: 2px; padding-bottom: 2px; }
+.lchecks { padding: 6px 8px; line-height: 1.35; }
+.lplot { flex: 1 1 48%; min-width: 0; position: relative; display: flex; flex-direction: column; padding: 2px 6px; border-left: 1px solid var(--border-subtle); }
+.lplot .host { flex: 1; min-height: 0; }
+.lplot .lkey { display: flex; flex-wrap: wrap; gap: 2px 10px; padding: 2px 0; }
+.lplot .lkey span { display: inline-flex; align-items: center; gap: 4px; }
+.lplot .lkey .sw { width: 16px; height: 0; border-top: 2px solid; }
+.lplot .lkey .sw.dash { border-top-style: dashed; }
+.lplot .pv { position: absolute; right: 10px; bottom: 34px; background: var(--surface); border: 1px solid var(--border-menu); padding: 0 5px; font-size: 11px; pointer-events: none; }
+.simforce { top: auto; bottom: 10px; }

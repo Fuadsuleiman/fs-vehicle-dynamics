@@ -64,3 +64,14 @@ tyre:
   vertical_stiffness_N_per_mm: null   # null: the .tir VERTICAL_STIFFNESS
   rolling_resistance: null            # null: the .tir QSY1 when present, else 0.015
   low_speed_damping_s: [0.005, 0.02]  # slip-state damping time constants below VXLOW (longitudinal, lateral)
+  pressure_kPa: null                  # MF 6.1 tyres only: inflation pressure; null: the .tir INFLPRES (else NOMPRES)
+  # lumped tyre thermal model (suspkin.tyre.thermal): generic, assumed values; off by default
+  thermal:
+    enabled: false
+    heat_capacity_J_per_K: 3000.0     # lumped surface and carcass
+    heating_share: 0.6                # share of the slip power that heats the tyre
+    cooling_W_per_K: 4.0              # convection at standstill
+    cooling_W_per_K_per_mps: 1.2      # extra convection per m/s of rolling speed
+    ambient_C: 25.0
+    initial_C: 25.0
+    grip_curve: [[0.0, 0.80], [30.0, 0.90], [60.0, 0.97], [80.0, 1.0], [100.0, 0.97], [130.0, 0.88], [160.0, 0.75]]

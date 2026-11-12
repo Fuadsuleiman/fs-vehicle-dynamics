@@ -97,3 +97,13 @@ run (`LoadsRun.to_dict()`).
   `strut_bending_moment_SL_Nmm`; axle springs, `leaf_windup_moment_Nmm`, `beam_torsion_moment_Nmm`).
 * Friction μ: the cases file's `vehicle.mu`, else a tyre spec (`vehicle.tyre: {mu: …}` in the cases file or a
   hardpoint file), else the `vehicle.category` preset (fs 1.7, club_race 1.4, road 1.0); no tool-wide default.
+
+## Load cases from a simulation run
+
+`python -m suspkin dynamics loads RUN_ID --fea fea.csv` (or the app's Loads view, "FEA load cases") writes the top-N
+peak instants of a run (docs/dynamics.md §6) in the same CSV: `case` is `peakNN_t<time>s`, every instant has all four
+corners, `pose_source` is `dynamic` (the sample's own pose), `rack_mm` the corner's own template rack travel (a right
+corner: minus the car's rack). The loads on each upright are the dynamic ones (tyre force and moments, unsprung
+gravity and inertia, gyroscopic moment, outboard torque reaction, ARB drop link); the header lines name each
+instant's time, distance, load case and the members that peak there. `--rainflow` writes the rainflow cycle
+histograms (`corner, member, range_lo_N, range_hi_N, cycles, mean_N`).

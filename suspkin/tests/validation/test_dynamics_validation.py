@@ -51,3 +51,20 @@ def test_driver_hits_no_cones():
 
 def test_front_arb_gives_more_understeer_in_the_run_kpis():
     _assert(V.kpi_sign_case())
+
+
+def test_link_loads_over_a_skidpad_run_match_the_quasi_static_solver_and_close():
+    _assert(V.CASES["link_loads"]())
+
+
+def test_rainflow_counting_matches_the_astm_e1049_example():
+    _assert(V.CASES["rainflow"]())
+
+
+def test_mf61_reduces_to_mf52_and_follows_the_pressure_equations():
+    _assert(V.CASES["mf61_reduction"]())
+    _assert(V.CASES["mf61_pressure"]())
+
+
+def test_tyre_thermal_reaches_the_analytical_steady_temperature():
+    _assert(V.CASES["tyre_thermal"]())

@@ -18,6 +18,7 @@ POST /api/sim/replay         ``{id, fps?}`` -> frames (CG, attitude, bumps, rack
 POST /api/sim/compare        ``{ids, channels?, x?}`` -> overlays, KPI and setup deltas
 POST /api/sim/sweep          ``{key, values, track}`` -> ``{job}`` (parallel runs, each stored)
 POST /api/sim/delete         ``{id}``
+POST /api/sim/loads*         link loads over a run (``server.sim_loads``)
 ==========================  ==========================================================================================
 """
 from __future__ import annotations
@@ -61,9 +62,19 @@ FIELDS: list[tuple[str, str, str, str, str, Any]] = [
     ("Aero", "aero.ClA_m2", "ClA", "m²", "number", None),
     ("Aero", "aero.CdA_m2", "CdA", "m²", "number", None),
     ("Aero", "aero.front_split", "Downforce on the front axle", "-", "number", None),
-    ("Tyre", "tyre.file", "Tyre file (.tir, MF 5.2)", "", "file", None),
+    ("Tyre", "tyre.file", "Tyre file (.tir, MF 5.2 or MF 6.1)", "", "file", None),
     ("Tyre", "tyre.LMUX", "Track grip scaling LMUX", "-", "number", None),
     ("Tyre", "tyre.LMUY", "Track grip scaling LMUY", "-", "number", None),
+    # MF 6.1 tyres only (describe() leaves it out for an MF 5.2 tyre)
+    ("Tyre", "tyre.pressure_kPa", "Inflation pressure (blank: the file's)", "kPa", "number", None),
+    # the tyre thermal model: the switch always, its values while it is on
+    ("Tyre", "tyre.thermal.enabled", "Tyre thermal model", "", "bool", None),
+    ("Tyre", "tyre.thermal.heat_capacity_J_per_K", "Heat capacity", "J/K", "number", None),
+    ("Tyre", "tyre.thermal.heating_share", "Share of slip power heating the tyre", "-", "number", None),
+    ("Tyre", "tyre.thermal.cooling_W_per_K", "Cooling at rest", "W/K", "number", None),
+    ("Tyre", "tyre.thermal.cooling_W_per_K_per_mps", "Cooling per m/s", "W/K", "number", None),
+    ("Tyre", "tyre.thermal.ambient_C", "Ambient temperature", "°C", "number", None),
+    ("Tyre", "tyre.thermal.initial_C", "Tyre start temperature", "°C", "number", None),
     ("Powertrain", "powertrain.layout", "Layout", "", "select", ["hub4", "rear_hub2", "rear_diff", "front_diff"]),
     ("Powertrain", "powertrain.motor.peak_torque_Nm", "Motor peak torque", "Nm", "number", None),
     ("Powertrain", "powertrain.motor.reduction", "Reduction", "-", "number", None),
@@ -368,7 +379,13 @@ class SimSession:
     def describe(self, s: Any = None) -> dict[str, Any]:
         s = s or self.setup()
         fields = []
+        tyre = self.tyre_info(s)
+        thermal_on = bool((s.values.get("tyre", {}).get("thermal") or {}).get("enabled"))
         for group, key, label, unit, kind, opts in FIELDS:
+            if key == "tyre.pressure_kPa" and tyre.get("model") != "MF61":
+                continue                                   # pressure terms: MF 6.1 only
+            if key.startswith("tyre.thermal.") and key != "tyre.thermal.enabled" and not thermal_on:
+                continue
             base = key.rsplit(".", 1)[0] if key.split(".")[-1].isdigit() else key
             try:
                 v = s.get(key)
@@ -380,7 +397,7 @@ class SimSession:
         return _clean({"name": s.name, "source": self.source, "fields": fields, "assumed": s.assumed,
                        "assumed_labels": [f"{field_label(k)} ({value_text(k, s.get(k))})" for k in s.assumed],
                        "car": {"front": str(s.front_file), "rear": str(s.rear_file), "name": self._car_name(s),
-                               **self.car_status}, "tyre": self.tyre_info(s),
+                               **self.car_status}, "tyre": tyre,
                        "examples": example_setups(), "tracks": TRACKS,
                        "grip_note": "Rig (belt) grip is usually higher than a track surface's: LMUX and LMUY scale "
                                     "the tyre's peak friction to the track (1.0 = as measured)."})
@@ -405,11 +422,13 @@ class SimSession:
         s = s or self.setup()
         path = s.resolve_path(s.get("tyre.file"))
         try:
-            t = load_tyre(path, {"LMUX": float(s.get("tyre.LMUX")), "LMUY": float(s.get("tyre.LMUY"))})
+            pk = s.values.get("tyre", {}).get("pressure_kPa")
+            t = load_tyre(path, {"LMUX": float(s.get("tyre.LMUX")), "LMUY": float(s.get("tyre.LMUY"))},
+                          pressure_Pa=None if pk in (None, "") else float(pk) * 1e3)
             info = t.summary()
             info["file"] = str(path)
             info["synthetic"] = "synthetic" in Path(str(path)).name.lower()
-        except (TyreFileError, OSError) as exc:
+        except (TyreFileError, OSError, ValueError) as exc:
             info = {"error": str(exc), "file": str(path)}
         self._tyre_info = _clean(info)
         return self._tyre_info
@@ -417,7 +436,7 @@ class SimSession:
     def load_tyre(self, path: str, lmux: float | None = None, lmuy: float | None = None) -> dict[str, Any]:
         from suspkin.tyre import load_tir
         p = Path(path).expanduser().resolve()
-        load_tir(p)                                         # raises a clear error for a bad or unsupported file
+        load_tir(p, accept_mf61=True)                       # raises a clear error for a bad or unsupported file
         ch: dict[str, Any] = {"tyre.file": str(p)}
         if lmux is not None:
             ch["tyre.LMUX"] = float(lmux)
@@ -677,6 +696,12 @@ def route(sim: SimSession, method: str, path: str, body: dict[str, Any]) -> Any:
 
 
 def _route(sim: SimSession, method: str, path: str, body: dict[str, Any]) -> Any:
+    if method == "POST" and path.startswith("/api/sim/loads"):     # link loads over a run (server.sim_loads)
+        from suspkin.server.sim_loads import route_loads
+        try:
+            return route_loads(sim, method, path, body)
+        except LookupError as exc:
+            raise _NoRoute(path) from exc
     if method == "GET":
         if path == "/api/sim/setup":
             return sim.describe()

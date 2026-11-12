@@ -362,3 +362,12 @@ CASES = {"understeer": understeer_case, "roll_lltd": roll_lltd_case, "frequencie
 
 def run_all(only: list[str] | None = None) -> dict[str, list[dict]]:
     return {k: f() for k, f in CASES.items() if not only or k in only}
+
+
+def _register_extra() -> None:
+    """The link-load, MF 6.1 and tyre-thermal cases (``dynamics.validation_ext``)."""
+    from suspkin.dynamics.validation_ext import EXTRA_CASES
+    CASES.update(EXTRA_CASES)
+
+
+_register_extra()

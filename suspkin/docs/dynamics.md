@@ -12,7 +12,8 @@ python -m suspkin dynamics sweep data/examples/generic_fs_car/dynamics/baseline.
     --key arb.front.at_bar_Nm_per_deg --values 0 150 300 --track skidpad
 python -m suspkin dynamics validate          # every verification case, PASS / FAIL with numbers
 python -m suspkin dynamics bench             # µs per step and the real-time factor
-python -m suspkin dynamics tyre my.tir       # model, side, peak μ (never the coefficients)
+python -m suspkin dynamics tyre my.tir       # model, side, peak μ (never the coefficients); --pressure-kPa for MF 6.1
+python -m suspkin dynamics loads RUN_ID --store sim_runs --fea fea.csv --rainflow rainflow.csv   # link loads (§6)
 python -m suspkin serve --ui desktop/ui/dist # the desktop app: Simulation tab
 ```
 
@@ -105,10 +106,30 @@ beam) are not in the dynamics yet.
 * **Track grip scaling**: LMUX and LMUY (default 1.0) scale the peak friction. A rig (belt) measurement usually
   gives more grip than a track surface; the app shows this note beside the two values.
 
-The reader (`suspkin.tyre.tir`) accepts the MF 5.2 / PAC2002 key sets (missing keys take the neutral MF5.2 values),
-refuses MF 6.x unless `allow_mf6=True` (then it evaluates the 6.x file with the 5.2 equations at the nominal
-pressure and says so), and refuses PAC89, PAC94, Fiala, MF-Swift contact models and FTire with a message naming the
-model. Units: meter or mm, newton, radians, second.
+* **MF 6.1** (`suspkin.tyre.mf61`, Pacejka 2012 §4.3.2): a file with `FITTYP = 61` (or 'MF_61') selects it. It adds
+  the inflation-pressure terms (PPX1–PPX4 on K_xκ and μx, PPY1–PPY5 on K_yα, μy and the camber stiffness, PPZ1–PPZ2
+  on the trail and the residual moment, PPMX1, QSY8 on rolling resistance, PFZ1 on the vertical stiffness), the 6.1
+  camber model (camber stiffness PKY6, PKY7 with the shift (K_yγ0 γ − S_Vyγ)/K_yα instead of 5.2's PHY3; PKY4,
+  PKY5, PEY5, QBZ6, QDZ10, QDZ11, RBX3, RBY4, QSX4–QSX11, QSY5–QSY7) and λ′μ on the vertical shifts. The pressure is
+  the setup's `tyre.pressure_kPa` (empty: the file's INFLPRES, else NOMPRES; outside PRESMIN–PRESMAX a warning says
+  the terms are extrapolated). Turn slip is off (ζ = 1; the file's turn-slip coefficients are reported as unused).
+  Relaxation lengths as for 5.2 (PTX*, PTY*), or K/C from LONGITUDINAL_STIFFNESS and LATERAL_STIFFNESS for a file
+  without PTY1. As in the 5.2 implementation, α and γ enter as angles (the TNO equations write tan α and sin γ; under
+  0.4 % apart below 6°), so with the pressure at NOMPRES and the 6.1-only coefficients neutral the model gives the
+  5.2 result to round-off (dynamics_validation.md §12).
+* **Tyre thermal model** (`suspkin.tyre.thermal`, off by default, `tyre.thermal.enabled`): one lumped surface/carcass
+  temperature per tyre, C dT/dt = η P − (h0 + h1 |V|)(T − T_amb) with the slip power P = |Fx κ Vcx| + |Fy tan α Vcx|,
+  integrated exactly per step; a piecewise-linear grip curve s(T) multiplies LMUX and LMUY of that tyre (peak force,
+  not slip stiffness). Every value is a generic assumed default (heat capacity 3000 J/K, η 0.6, h0 4 W/K, h1 1.2 W/K
+  per m/s, grip 0.90 at 30 °C, 1.0 at 80 °C, 0.88 at 130 °C). Channels `tyre_temp_*` (°C), `tyre_grip_scale_*`,
+  `tyre_slip_power_*` (W). The GG-V speed target uses the grip at 80 °C (scale 1), so a cold tyre makes the driver
+  run wide and lift.
+
+The reader (`suspkin.tyre.tir`) accepts the MF 5.2 / PAC2002 key sets (missing keys take the neutral MF5.2 values)
+and MF 6.1 through `suspkin.tyre.load_tyre` (a plain `load_tir` still refuses 6.x, since the 5.2 class cannot
+evaluate it); MF 6.2 is refused unless `allow_mf6=True` (then it is evaluated with the 5.2 equations at the nominal
+pressure and says so); PAC89, PAC94, Fiala, MF-Swift contact models and FTire are refused with a message naming the
+model. Units: meter or mm, newton, radians, second, pascal (or kPa, bar, psi).
 
 ### Elements and inputs
 
@@ -223,9 +244,9 @@ What the model does not do, all of which MSC Adams Car can:
   it yet.
 * **Bushings and joints**: no bushing stiffness, damping or nonlinearity, no joint friction or lash (Adams: full
   nonlinear bushings). The corner is the engine's ideal kinematic linkage.
-* **Tyre**: MF 5.2 with first-order relaxation and a rigid-disc contact on a smooth road. No FTire or MF-Swift
-  (belt dynamics, enveloping of short obstacles, high-frequency content), no MF 6.x pressure terms, no tyre
-  temperature or wear. The single-wheel bump and kerb rigs therefore overstate the input of short sharp obstacles.
+* **Tyre**: MF 5.2 or MF 6.1 (pressure terms, no turn slip) with first-order relaxation and a rigid-disc contact on
+  a smooth road. No FTire or MF-Swift (belt dynamics, enveloping of short obstacles, high-frequency content), no
+  wear; the thermal model is a single lumped temperature with generic assumed values, not a fitted thermal tyre. The single-wheel bump and kerb rigs therefore overstate the input of short sharp obstacles.
 * **Unsprung bodies**: each unsprung mass is a point at the wheel centre moving on the kinematic path (its
   rotational inertia apart from spin is ignored; the links are massless).
 * **Steering**: the rack is a kinematic input (rate-limited); no steering column compliance, friction or the
@@ -261,6 +282,57 @@ are named after the event and the setup changes ("Skidpad, front ARB 300 Nm/deg"
 ## 5. Tyre data policy
 
 Real tyre fits (a manufacturer's MF-Tyre file, FSAE TTC data) are confidential. The repository ships only
-`data/tyres/synthetic_generic_fs.tir`, an invented and clearly labelled MF 5.2 file used by the tests, examples and
+`data/tyres/synthetic_generic_fs.tir` and `data/tyres/synthetic_generic_fs_mf61.tir`, invented and clearly labelled
+MF 5.2 and MF 6.1 files (own coefficients, not fitted to or copied from any tyre) used by the tests, examples and
 screenshots; `suspkin/.gitignore` ignores every other `.tir`; the app and the CLI print a tyre's model, side and peak
 friction, never its coefficients. Load your own `.tir` from your disk (setup `tyre.file`, or the app's tyre field).
+
+## 6. Link loads over a run (`dynamics.linkloads`)
+
+Every stored run carries the force in every suspension member and on every chassis pickup at every logged sample
+(100 Hz), computed after the run (a 22 s skidpad: about 1.5 s; the first run of a new geometry adds about 7 s to
+solve the structure grid, then cached). Double-wishbone corners only (the s09 structure); other topologies say so.
+
+**Loads on the upright.** At each sample `LoadRecorder` takes from the model, in body axes: the tyre force F at the
+contact point P and the tyre moments; the outboard drive or brake torque T_out (its stator or caliper reaction on the
+upright); the unsprung mass's gravity and inertia m_u (g − a_W) at the wheel centre W, a_W from the model's own
+accelerations; the gyroscopic moment −h ȧ of the wheel and hub-motor rotor; and the ARB: its drop-link force from the
+bar torque K (θ_L − θ_R) (or, for a bar given only by a motion ratio, the equivalent force along the wheel path). The
+upright then carries F_C = F + m_u (g − a_W) at W and M_C = (P − W) × F + M_t − (a·((P − W) × F + M_t)) a − T_out a
+− h ȧ about W (the bearing passes no spin moment). These are exactly the loads of the model's bump equation, so the
+locked spring member of the s09 structure must come out as the model's spring + damper + stop force: that is checked
+at every sample.
+
+**Solve.** At a fixed pose every link load is linear in the upright load (Φ_qᵀ λ = Q). The engine's structure
+(`forces.structure`, truss wishbones, pushrod bracket, rocker truss with the drop-link node) is solved once per node
+of the corner map's bump × rack grid for nine unit loads (force and moment at W, drop-link force); a sample is the
+bilinear blend of its four nodes. Each member's largest tension and compression, and each pickup's largest force,
+are located on these channels and solved again exactly with `forces.structure.corner_loads` at the sample's own
+pose (placards, transmission angles, joints, CAD frame): the peak table shows the exact values, and the largest
+difference from the channels is reported (0.03 % on the skidpad).
+
+**Outputs.**
+
+* channels `link_<member>_<corner>` (N, tension +: wishbone legs front and rear, tie rod or toe link, push or
+  pullrod, spring and damper, ARB drop link), `pickup_<point>_<corner>` and `rocker_pivot_<corner>` (|F|, N; the
+  vectors are in `loads.npz`);
+* the peak table: per member max tension and max compression, per pickup the largest force, each with its time,
+  distance along the track, x, y and the load case at that instant ("braking 0.62 g", "right turn 1.60 g", "bump,
+  wheel load 3.1 × static");
+* the top-N (8) peak instants as FEA load cases in the loads CSV of docs/loads_format.md (`loads_fea.csv`, one case
+  per instant with all four corners, `pose_source` dynamic): every instant is the peak of at least one member, ranked
+  by how many members peak there, at least 0.1 s apart. These replace guessed 3 g cases with what the car sees;
+* rainflow cycle histograms per member (`loads_rainflow.csv`, ASTM E1049-85 counting in `forces.rainflow`, 20 range
+  bins per member, half cycles count 0.5, with the mean of the cycles in each bin);
+* checks with every run: upright ΣF and ΣM from the recovered joint forces, the spring closure, the exact solves'
+  own equilibrium, the channel-to-exact difference.
+
+In the app the Simulation tab's bottom area switches between Channels and Loads: the peak table of a corner (a
+click on a peak jumps the replay to that instant), the member channels against time with the replay cursor, the
+exports, and "Colour links by force", which draws the replay's links in the kinematics workspace's force ramp
+(purple compression, orange tension, symmetric scale) at the replay time. The server routes are in
+`server/sim_loads.py`; the CLI is `python -m suspkin dynamics loads RUN_ID`.
+
+**Limits.** The links are massless and the upright is the s09 rigid triangle; the wheel's transverse inertia, joint
+friction and compliance are not modelled (as in the dynamics). The load cases are as good as the setup's assumed
+values (dampers, aero, tyre). Truss bracket idealisation: see the BRACKET_TRUSS placard (docs/loads_format.md).

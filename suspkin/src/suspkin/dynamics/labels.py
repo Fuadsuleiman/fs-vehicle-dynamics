@@ -47,6 +47,13 @@ LABELS: dict[str, tuple[str, str]] = {
     "tyre.vertical_stiffness_N_per_mm": ("Tyre vertical stiffness", "N/mm"),
     "tyre.rolling_resistance": ("Rolling resistance", ""),
     "tyre.low_speed_damping_s": ("Low-speed slip damping", "s"),
+    "tyre.pressure_kPa": ("Tyre pressure", "kPa"), "tyre.thermal.enabled": ("Tyre thermal model", ""),
+    "tyre.thermal.heat_capacity_J_per_K": ("Tyre heat capacity", "J/K"),
+    "tyre.thermal.heating_share": ("Share of slip power heating the tyre", ""),
+    "tyre.thermal.cooling_W_per_K": ("Tyre cooling at rest", "W/K"),
+    "tyre.thermal.cooling_W_per_K_per_mps": ("Tyre cooling per m/s", "W/K per m/s"),
+    "tyre.thermal.ambient_C": ("Ambient temperature", "°C"), "tyre.thermal.initial_C": ("Tyre start temperature", "°C"),
+    "tyre.thermal.grip_curve": ("Grip against tyre temperature", ""),
 }
 
 TRACK_NAMES = {"accel": "Acceleration", "skidpad": "Skidpad", "points": "Drawn track", "csv": "Track file",

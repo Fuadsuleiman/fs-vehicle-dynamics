@@ -181,9 +181,86 @@ travel-based estimate used the wheel rate k MR² without the −F dMR/dz term. B
 that pitches, not modelling errors; with the pitch included the model reads 19.2 %. The QSS now includes the
 outboard brake and hub-motor torque reaction at the upright, so the GG-V envelope sees the same anti forces.
 
+## 11. Link loads over a run against the quasi-static solver
+
+`dynamics.validation_ext.loads_skidpad_case`: the generic car on the skidpad with a front ARB of 300 Nm/deg (so the
+drop link is in the structure), MF 5.2 synthetic tyre. At a steady-state instant (middle of the longest quasi-steady
+stretch of the second right lap) each corner's whole upright load (tyre force and moments, unsprung gravity and
+inertia, gyroscopic moment, torque reaction) is given to the engine's quasi-static solver
+`forces.structure.corner_loads` as one force at the wheel centre and one moment, at the pose solved from scratch, with
+the drop link from both sides' exact lever angles; this is written independently of the link-load module's own exact
+path. Compared: every two-force member and every pickup above 2 % of the corner's largest member load.
+
+| Check | Result | Tolerance |
+|---|---|---|
+| Largest difference, t = 7.18 s, a_y = −1.51 g (64 member and pickup loads; worst FR rocker bearing 1) | 0.018 % | < 0.1 % |
+| Upright ΣF / applied load, every sample (2 270 samples × 4 corners) | 3.1e-15 | < 1e-6 |
+| Upright ΣM / (applied load × loaded radius), every sample | 9.2e-6 | < 1e-4 |
+| Spring member force against the model's spring + damper + stop force, every sample | 1.5e-4 | < 2e-3 |
+| Interpolated channels against the exact solves at the 75 peak instants | 3.1e-4 | < 2e-3 |
+| Exact solves' own body equilibrium (s12 check) | 4.8e-14 | < 1e-9 |
+
+The equilibrium is taken from the recovered joint forces (ball joints, tie rod) on the upright, not from the
+multiplier equations. The spring closure is the strong check: the structure's locked spring force equals the force
+the model's suspension elements produce only if the upright loads above are the model's own (the inertia, the
+gyroscopic moment, the torque reactions and the contact point at the deflected radius). The remaining 1e-4 is the
+corner-map and structure-grid interpolation at 2.5 mm.
+
+## 12. MF 6.1 reduces to MF 5.2
+
+`mf61_reduction_case`: the synthetic MF 5.2 file read as MF 6.1 (FITTYP 61), so every 6.1-only coefficient is at its
+neutral value (zero, PKY4 = 2) and the pressure at NOMPRES; 400 random points, Fz 150 to 3000 N, κ ±0.4, α ±0.3 rad,
+γ ±0.1 rad, Vx 0.5 to 35 m/s; Fx, Fy, Mz, Mx, My from both the numpy and the scalar time-loop evaluations.
+
+| Case | Largest difference | Tolerance |
+|---|---|---|
+| Zero camber, the synthetic 5.2 coefficients | 0.0 N | < 1e-9 |
+| Camber ±0.1 rad, the same file with PHY3 = PVY3 = 0 | 9.1e-13 N | < 1e-9 |
+
+At non-zero camber MF 6.1 replaces 5.2's camber shift PHY3 and the camber force of PVY3/PVY4 at small slip by the
+camber stiffness PKY6/PKY7 (S_Hy = (K_yγ0 γ − S_Vyγ)/K_yα), drops QBZ4 and takes QDZ3 on |γ|: the two are the same
+model when those 5.2 terms are zero, which the second row checks.
+
+## 13. MF 6.1 pressure sensitivity
+
+`mf61_pressure_case`: the synthetic MF 6.1 tyre at 60, 83 (nominal) and 110 kPa, three loads and three slip and
+camber combinations, against `mf61_pressure_reference`, an independent transcription of the pure-slip equations with
+pressure (Pacejka 2012 eqs 4.E9 to 4.E30), written apart from `tyre.mf61`.
+
+| Check | Result | Tolerance |
+|---|---|---|
+| Fx0, Fy0, K_xκ, K_yα, 27 points per pressure | 5.0e-13 relative | < 1e-10 |
+| 60 kPa: cornering stiffness at FNOMIN, peak μy | 23 841 N/rad, 1.740 | information |
+| 83 kPa | 24 997 N/rad, 1.650 | information |
+| 110 kPa | 25 552 N/rad, 1.564 | information |
+
+Higher pressure: more cornering stiffness (PPY1, PPY2 > 0), less friction (PPY3 < 0), stiffer vertically (PFZ1),
+as the invented coefficients intend.
+
+## 14. Tyre thermal model: analytical steady state
+
+`thermal_case`: one tyre, constant slip power P = 1500 W at V = 15 m/s (h = 4 + 1.2 × 15 = 22 W/K, C = 3000 J/K,
+η = 0.6, T_amb = 25 °C), through the model's own update.
+
+| Check | Result | Analytical | Tolerance |
+|---|---|---|---|
+| Temperature after 40 time constants, 1 s steps | 65.9091 °C | T_ss = 25 + 0.6 × 1500 / 22 = 65.9091 °C | 1e-9 relative |
+| Largest difference from T_ss + (T0 − T_ss) e^(−h t / C) over 5 τ (τ = 136 s), 1 ms steps | 5.1e-11 °C | | < 1e-9 °C |
+
+## 15. Rainflow counting
+
+`rainflow_case`: the worked example of ASTM E1049-85 (Fig. 6, history −2, 1, −3, 5, −1, 3, −4, 4, −2) gives the
+standard's counts exactly: range 3: 0.5, range 4: 1.5, range 6: 0.5, range 8: 1.0, range 9: 0.5 cycles, and no other
+range.
+
 ## Speed
 
 `python -m suspkin dynamics bench` (2-core machine shared with other jobs; ±30 %): 0.55 ms per model step at
 h = 1 ms (1.8 × real time for the bare model). Through the server, each run in its own process (skidpad, 22.5 s
 simulated, driver, traction control and logging, 0.74 ms per step): one run 1.35 × real time; two runs at once
 1.37 × and 1.32 × each.
+
+With the link-load recorder and the MF 6.1 / thermal hooks (2026-11-12, measured back to back with the previous
+commit on the same machine while other jobs shared its 2 cores): skidpad 1.31 × and 1.33 × real time against 1.23 ×
+and 1.40 × before, the same within the noise. The link loads are computed after the run (≈ 1.5 s for the 22 s
+skidpad, cached structure grid).
