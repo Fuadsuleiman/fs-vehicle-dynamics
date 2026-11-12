@@ -231,18 +231,35 @@ class SimSession:
             if oc.get("project"):
                 pp = Path(str(oc["project"]))
                 own = [str(x) for x in [pp.with_name(f"{pp.stem}.dynsetup.yaml")] if x.is_file()]
-            for ex_path in own + list(example_setups().values()):
+            why = car_unsupported(oc["front"], oc["rear"])
+            for o in own:
+                # the setup saved with this project is used whatever car it names: the car itself, or the generic
+                # car it fell back to (a topology the simulator cannot drive, or the user's choice)
+                try:
+                    s = load_setup(o)
+                except Exception:  # noqa: BLE001 - a broken saved setup: fall through to the usual choice
+                    continue
+                self.load_setup(path=o, _keep_status=True)
+                if self._key(s.front_file, s.rear_file) == key:
+                    self.car_status = {"mode": "car", "name": name, "opened": name, "bundled": False,
+                                       "message": f"{name}: its dynamics setup '{s.name}' ({Path(o).name})"}
+                else:
+                    self.car_status = {"mode": "generic", "name": self._car_name(s), "opened": name,
+                                       **({"unsupported": why} if why else {}),
+                                       "message": f"{name}: the setup saved with it ({Path(o).name}) simulates "
+                                                  f"{self._car_name(s)}" + (f", because {name} cannot be simulated: "
+                                                                             f"{why}" if why else "") + "."}
+                return
+            for ex_path in list(example_setups().values()):
                 try:
                     s = load_setup(ex_path)
                 except Exception:  # noqa: BLE001
                     continue
                 if self._key(s.front_file, s.rear_file) == key:
                     self.load_setup(path=ex_path, _keep_status=True)
-                    self.car_status = {"mode": "car", "name": name, "opened": name, "bundled": ex_path not in own,
-                                       "message": f"{name}: its dynamics setup '{s.name}'"
-                                                  + (f" ({Path(ex_path).name})" if ex_path in own else "")}
+                    self.car_status = {"mode": "car", "name": name, "opened": name, "bundled": True,
+                                       "message": f"{name}: its dynamics setup '{s.name}'"}
                     return
-            why = car_unsupported(oc["front"], oc["rear"])
             if why:
                 self._load_generic()
                 self.car_status = {"mode": "generic", "name": "generic FS car", "opened": name, "unsupported": why,

@@ -124,7 +124,19 @@ class App:
         return {"kinematics": bool(kin), "simulation": bool(sim), "any": bool(kin or sim),
                 "name": s.project.name if s.project is not None else ""}
 
-    def save(self, path: str | None = None) -> dict[str, Any]:
+    def _setup_is_for_open_car(self) -> bool:
+        """The simulation setup names the open car's own hardpoint files (not the generic car it fell back to)."""
+        s = self.session
+        if s.project is None or self.sim.raw is None:
+            return False
+        try:
+            st = self.sim.setup()
+        except Exception:  # noqa: BLE001
+            return False
+        return self.sim._key(st.front_file, st.rear_file) == self.sim._key(s.project.corners["front"],
+                                                                         s.project.corners["rear"])
+
+    def save(self, path: str | None = None, overwrite: bool = False) -> dict[str, Any]:
         """Save (``path`` None) or Save as (a project file path) the whole design: the hardpoint edits and the CAD
         assignment (kinematics) and the simulation setup. Save as writes the project, its two hardpoint files and
         ``<stem>.dynsetup.yaml`` beside it."""
@@ -150,15 +162,19 @@ class App:
                     out["saved"] += r["saved"]
                 out["path"] = str(s.project.path) if s.project is not None and s.project.path else ""
             elif s.project is not None:
-                r = save_kinematics(s, path)
+                self.sim._sync_car()
+                for_car = self._setup_is_for_open_car()
+                r = save_kinematics(s, path, overwrite)
                 out["saved"] += r["saved"]
                 out["notes"] += r["notes"]
                 out["path"] = r["path"]
                 pp = Path(r["path"])
                 if self.sim.raw is not None:
-                    # the saved copy is now the opened car: keep the session's setup (do not rebuild it)
+                    # the saved copy is now the opened car: keep the session's setup (do not rebuild it). A setup of
+                    # the car itself is pointed at the saved copy; the generic car's setup (a fallback or the user's
+                    # choice) keeps naming the generic car, so its values are never given to this car
                     self.sim.car_key = self.sim._key(s.project.corners["front"], s.project.corners["rear"])
-                    r2 = save_setup(self.sim, pp.with_name(f"{pp.stem}.dynsetup.yaml"), project=pp)
+                    r2 = save_setup(self.sim, pp.with_name(f"{pp.stem}.dynsetup.yaml"), project=pp if for_car else None)
                     out["saved"] += r2["saved"]
             else:
                 r = save_setup(self.sim, path)
@@ -270,7 +286,7 @@ class App:
                 return {"pdf": r["pdf"], "xlsx": r["xlsx"], "inputs_sha256": r["data"]["inputs_sha256"]}
             return self._task("Writing the design report", _rep)
         if path == "/api/save":
-            return self.save(body.get("path"))
+            return self.save(body.get("path"), bool(body.get("overwrite", False)))
         if path == "/api/sim/save":
             from suspkin.app.saving import SaveError, add_recent, save_setup
             try:

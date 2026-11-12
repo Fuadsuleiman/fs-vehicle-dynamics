@@ -3,7 +3,7 @@
 [data-theme="dark"] { --cone: #F08A3C; }
 .simside .carline { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
 .simside .carnote { color: var(--text-2); }
-.simside .carwarn { border-left: 3px solid var(--warning); padding: 3px 6px; background: var(--section); }
+.simside .carwarn { padding: 3px 6px; background: var(--warning-wash); color: var(--warning-text); }
 .work.sim .simside { flex: 0 0 316px; }
 .work.sim .simside.right { flex: 0 0 300px; }
 .simscroll { flex: 1; min-height: 0; overflow: auto; }

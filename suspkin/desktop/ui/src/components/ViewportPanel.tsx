@@ -87,7 +87,7 @@ export function ViewportPanel() {
     visuals.attach(vp, host.current!);
     // the compared design (File, Compare with…) as a ghost at its design pose
     const ghost = (m: any) => vp.setCompare(m ? (['FL', 'FR', 'RL', 'RR'] as const).map((c) => ({ pts: ghostPoints(m, c), links: m.axles[c[0] === 'F' ? 'front' : 'rear'].links })) : null);
-    onCompareModel(ghost);
+    const offGhost = onCompareModel(ghost);
     ghost(cmp.get().model);
     const basePick = vp.onPick;
     vp.onPick = (h, e) => (visuals.measureClick(h) ? false : basePick ? basePick(h, e) : false);
@@ -136,7 +136,7 @@ export function ViewportPanel() {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); void kin.redo(); }
     };
     window.addEventListener('keydown', onKey);
-    return () => { window.removeEventListener('keydown', onKey); vp.dispose(); };
+    return () => { offGhost(); window.removeEventListener('keydown', onKey); vp.dispose(); };
   }, []);
 
   useEffect(() => { if (viewApi.vp) viewApi.vp.nav = nav; }, [nav]);

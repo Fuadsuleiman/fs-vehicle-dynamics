@@ -119,7 +119,7 @@ export function Plots() {
   return <div class="plots" data-testid="plots">
     {PLOTS.map((p, i) => <div class="plot">
       <div class="pt">{p.title}{p.key === 'krc_z_mm' && rack !== 0 ? ', at rack 0' : ''}
-        {cmpDiff && <span class="cmplegend" data-testid={`plot-legend-${p.key}`}><span class="sw a" />A {cmpDiff.a.name}<span class="sw b" />B {cmpDiff.b.name}</span>}</div>
+        {cmpDiff && <span class="cmplegend" data-testid={`plot-legend-${p.key}`}><span class="sw a" />A {cmpDiff.a.name}<span class="sw b" />B {cmpDiff.b.name}{rack !== 0 ? ', at rack 0' : ''}</span>}</div>
       <div class="pv num" ref={(el) => { vals.current[i] = el; }} data-testid={`plot-value-${p.key}`} />
       <div class="host" ref={(el) => { hosts.current[i] = el; }} />
       {!t && i === 0 && <div class="empty" style={{ position: 'absolute', top: '30px' }}>{model ? 'Precomputing the bump sweep…' : ''}</div>}

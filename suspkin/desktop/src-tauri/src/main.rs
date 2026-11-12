@@ -15,6 +15,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_shell::{process::CommandChild, process::CommandEvent, ShellExt};
 
@@ -142,6 +143,15 @@ fn restart_engine(app: AppHandle) {
 static CLOSE_OK: AtomicBool = AtomicBool::new(false);
 /// Set by the page once it listens for close requests; until then the window closes at once.
 static GUARD: AtomicBool = AtomicBool::new(false);
+/// When the last close request was handed to the page and not yet answered: a page that does not answer within
+/// HUNG_AFTER (hung or crashed) cannot keep the window open, the next close goes through.
+static ASKED: Mutex<Option<Instant>> = Mutex::new(None);
+const HUNG_AFTER: Duration = Duration::from_secs(5);
+
+#[tauri::command]
+fn close_answered() {
+    *ASKED.lock().unwrap() = None;
+}
 
 #[tauri::command]
 fn close_guard(on: bool) {
@@ -161,13 +171,21 @@ fn main() {
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(EngineState(Mutex::new(Engine::default())))
-        .invoke_handler(tauri::generate_handler![engine_info, restart_engine, confirm_close, close_guard])
+        .invoke_handler(tauri::generate_handler![engine_info, restart_engine, confirm_close, close_guard, close_answered])
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 if GUARD.load(Ordering::SeqCst) && !CLOSE_OK.load(Ordering::SeqCst) {
-                    // the page decides: it asks when there are unsaved changes, then calls confirm_close
-                    api.prevent_close();
-                    let _ = window.emit("suspkin://close-requested", ());
+                    let mut asked = ASKED.lock().unwrap();
+                    let hung = matches!(*asked, Some(t) if t.elapsed() > HUNG_AFTER);
+                    if !hung {
+                        // the page decides: it asks when there are unsaved changes, then calls confirm_close (or
+                        // close_answered when the user keeps the window)
+                        api.prevent_close();
+                        if asked.is_none() {
+                            *asked = Some(Instant::now());
+                        }
+                        let _ = window.emit("suspkin://close-requested", ());
+                    }
                 }
             }
         })

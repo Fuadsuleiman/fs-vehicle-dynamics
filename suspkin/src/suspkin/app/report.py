@@ -190,10 +190,18 @@ def _sim_section(sim: Any, runs: Sequence[str]) -> tuple[dict[str, Any], Any]:
     from suspkin.dynamics.runs import KPIS, compare as compare_runs, load_run
     from suspkin.server.sim import store_dir
     desc = sim.describe()
-    fields = [{"group": f["group"], "label": f["label"], "unit": f["unit"], "value": f["value"], "source": f["source"]}
-              for f in desc["fields"] if f["kind"] not in ("table",)]
+    # the tyre is named by its file name only, never its folder: a private tyre's location stays private, and its
+    # coefficients never go into a report
+    tpath = str((desc.get("tyre") or {}).get("file") or "")
+    tname = Path(tpath).name if tpath else ""
+
+    def private(v: Any) -> Any:
+        return v.replace(tpath, tname) if tpath and isinstance(v, str) else v
+    fields = [{"group": f["group"], "label": f["label"], "unit": f["unit"],
+               "value": Path(str(f["value"])).name if f["key"] == "tyre.file" and f["value"] else f["value"],
+               "source": f["source"]} for f in desc["fields"] if f["kind"] not in ("table",)]
     out: dict[str, Any] = {"setup": desc["name"], "car": desc["car"].get("name", ""), "fields": fields,
-                           "assumed": desc.get("assumed_labels") or desc.get("assumed", []),
+                           "assumed": [private(a) for a in (desc.get("assumed_labels") or desc.get("assumed", []))],
                            "tyre": {k: desc["tyre"].get(k) for k in ("model", "synthetic", "peak_mu_y", "peak_mu_x", "file")
                                     if k in (desc.get("tyre") or {})}, "runs": []}
     # the tyre is named by its file only: its coefficients never go into a report
@@ -213,7 +221,13 @@ def _sim_section(sim: Any, runs: Sequence[str]) -> tuple[dict[str, Any], Any]:
                             "events": [e.to_dict() for e in run.events][:20]})
     if len(runs) >= 2:
         c = compare_runs(store_dir(), list(runs))
-        out["deltas"] = {"names": c["names"], "kpis": c["kpis"], "setup": c["setup_deltas"]}
+        setup_rows = []
+        for row in c["setup_deltas"]:
+            if row.get("key") == "tyre.file":
+                row = {**row, "values": [Path(str(v)).name if v else v for v in row["values"]],
+                       "texts": [Path(str(v)).name if v else str(v) for v in row["values"]]}
+            setup_rows.append(row)
+        out["deltas"] = {"names": c["names"], "kpis": c["kpis"], "setup": setup_rows}
     return out, sim.raw
 
 
@@ -346,10 +360,11 @@ def write_xlsx(data: Mapping[str, Any], path: str | Path) -> Path:
                    if not isinstance(k["values"][0], list)])
     sheet("Assumed", ["Value", "Assumed as", "Why"], [(a["what"], a["value"], a["why"]) for a in data["assumed"]],
           "Values the numbers rest on that are not measured on the car.")
-    p = Path(path)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    wb.save(p)
-    return p
+    import io
+    from suspkin.app.saving import write_atomic
+    buf = io.BytesIO()
+    wb.save(buf)
+    return write_atomic(path, buf.getvalue())
 
 
 # ------------------------------------------------------------------ PDF
@@ -681,13 +696,14 @@ def write_pdf(data: Mapping[str, Any], path: str | Path) -> Path:
         story.append(P("None.", "body"))
     story.append(Spacer(1, 6 * mm))
     story.append(P(f"Engine suspkin {data['version']}. Inputs sha256 {data['inputs_sha256']}.", "small"))
-    p = Path(path)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    doc = SimpleDocTemplate(str(p), pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=16 * mm,
+    import io
+    from suspkin.app.saving import write_atomic
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=16 * mm,
                             bottomMargin=18 * mm, title=_t(f"{data['name']} design report"), author="suspkin",
                             subject="Suspension design report", creator=f"suspkin {data['version']}")
     doc.build(story, canvasmaker=Numbered)
-    return p
+    return write_atomic(path, buf.getvalue())
 
 
 PRESET_NAMES = {"fs": "Formula Student", "club_race": "Club race", "road": "Road"}
@@ -724,9 +740,12 @@ def build_report(s: Any, out: str | Path, preset: str = "fs", sim: Any = None, r
     """Write ``<out>.pdf`` and ``<out>.xlsx`` (``out`` without its suffix); returns their paths and the data."""
     _need("reportlab", "reportlab")
     _need("openpyxl", "openpyxl")
-    base = Path(out).expanduser()
+    from suspkin.app.saving import is_bundled
+    base = Path(out).expanduser().resolve()
     if base.suffix.lower() in (".pdf", ".xlsx"):
         base = base.with_suffix("")
+    if is_bundled(base):
+        raise ReportError("the report cannot be written into the bundled examples folder: pick another folder")
     data = report_data(s, preset, sim, runs, compare_with, progress)
     pdf = write_pdf(data, base.with_suffix(".pdf"))
     xlsx = write_xlsx(data, base.with_suffix(".xlsx"))

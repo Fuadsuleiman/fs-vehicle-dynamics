@@ -237,9 +237,9 @@ export class ReplayView {
     this.body.clear();
     this.car.children.filter((c) => c !== this.body).forEach((c) => this.car.remove(c));
     this.corners = [];
-    this.trail.forEach((l) => { this.world.remove(l); l.geometry.dispose(); });
+    this.trail.forEach((l) => { this.world.remove(l); l.geometry.dispose(); (l.material as THREE.Material).dispose(); });
     this.trail = [];
-    if (this.marker) { this.world.remove(this.marker); this.marker = null; }
+    if (this.marker) { this.world.remove(this.marker); this.marker.geometry.dispose(); (this.marker.material as THREE.Material).dispose(); this.marker = null; }
     this.camYaw = null; this.lastT = null;
     if (!r || !r.geometry?.x_axle_m) { this.dirty = true; return; }
     const g = r.geometry;

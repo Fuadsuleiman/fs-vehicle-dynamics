@@ -222,14 +222,26 @@ def _car_values(front: Path, rear: Path, project_vehicle: Mapping[str, Any]) -> 
     return out
 
 
-SYNTHETIC_TYRE = Path(__file__).resolve().parents[1] / "library" / "tyres" / "synthetic_generic_fs.tir"
+SYNTHETIC_NAME = "synthetic_generic_fs.tir"
+
+
+def synthetic_tyre_candidates() -> list[Path]:
+    """Where the synthetic tyre is looked for, in order: the data folder named by ``SUSPKIN_DATA`` (the desktop
+    sidecar sets it to its bundled data), then the source checkout's ``data`` folder."""
+    import os
+    out = []
+    if os.environ.get("SUSPKIN_DATA"):
+        out.append(Path(os.environ["SUSPKIN_DATA"]) / "tyres" / SYNTHETIC_NAME)
+    out.append(Path(__file__).resolve().parents[3] / "data" / "tyres" / SYNTHETIC_NAME)
+    return out
 
 
 def _synthetic_tyre() -> Path:
-    for p in (SYNTHETIC_TYRE, Path(__file__).resolve().parents[3] / "data" / "tyres" / "synthetic_generic_fs.tir"):
+    for p in synthetic_tyre_candidates():
         if p.is_file():
-            return p
-    raise SetupError("the synthetic tyre file is missing from this installation")
+            return p.resolve()
+    raise SetupError("the synthetic tyre file is missing from this installation (looked in "
+                     + ", ".join(str(p.parent) for p in synthetic_tyre_candidates()) + ")")
 
 
 def car_unsupported(front: str | Path, rear: str | Path) -> str:
@@ -243,10 +255,18 @@ def car_unsupported(front: str | Path, rear: str | Path) -> str:
             hp = next((c for c in hf.corners.values() if c.side == "left"), next(iter(hf.corners.values())))
             model = build_corner(hp)
         except Exception as exc:  # noqa: BLE001 - reported to the user as the reason
-            return f"the {ax} corner does not build ({type(exc).__name__}: {exc})"
-        topo = str(getattr(hp, "topology", "") or getattr(model, "topology", "") or "")
+            import re
+            m = re.search(r"axle-topology file \(([^)]*)\)", str(exc))
+            if m:
+                return (f"the {ax} axle is a {m.group(1).replace('_', ' ')}: one axle body, not the independent "
+                        "corners the simulator drives")
+            msg = re.sub(r"\[[A-Z_]+\]\s*", "", str(exc).split("\n")[-1]).strip(" -")
+            return f"the {ax} hardpoint file does not build a corner ({msg})"
+        t = getattr(hp, "topology", None)
+        topo = str(getattr(t, "suspension", "") or "").replace("_", " ")
         if "wheel_centre_z" not in model.drivers:
-            return f"the {ax} suspension ({topo or 'this topology'}) has no independent wheel travel the simulator can drive"
+            return (f"the {ax} suspension ({topo or 'this topology'}) has no independent wheel travel the simulator "
+                    "can drive")
         if ax == "front" and "rack_travel" not in model.drivers:
             return f"the front suspension ({topo or 'this topology'}) has no steering rack"
     return ""

@@ -53,7 +53,7 @@ CH: dict[str, tuple[int, int]] = {"W": (0, 3), "W_s": (3, 3), "W_ss": (6, 3), "a
 NCH = 25
 #: channels whose s-derivative is another channel (exact): value -> derivative
 EXACT_D = {"W": "W_s", "W_s": "W_ss", "a": "a_s", "L": "L_s", "th": "th_s"}
-MAP_VERSION = 3
+MAP_VERSION = 4                 # 4: rack lines that never solve are trimmed
 
 
 @dataclass

@@ -2,7 +2,7 @@
 // computes every number (suspkin/app/compare.py); this module keeps B's model and the comparison, and gives B's
 // design points for the ghost drawn in the 3D and 2D views.
 import { useEffect, useState } from 'preact/hooks';
-import { api } from './api';
+import { api, onApiPost } from './api';
 import { AXLE_OF, store, type Corner, type Model, type Points } from './store';
 
 export type CmpRow = { axle: string; key: string; label: string; unit: string; decimals: number; a: number | null; b: number | null; d: number | null };
@@ -35,28 +35,37 @@ export function useCmp<T>(sel: (s: CmpState) => T): T {
 }
 
 const listeners = new Set<(m: Model | null) => void>();
-/** Called when the compared design opens or closes (the viewport draws its ghost). */
-export function onCompareModel(l: (m: Model | null) => void) { listeners.add(l); }
+/** Called when the compared design opens or closes (the viewport draws its ghost); returns the unsubscribe. */
+export function onCompareModel(l: (m: Model | null) => void): () => void { listeners.add(l); return () => { listeners.delete(l); }; }
+
+// every request carries a number: an answer older than the newest request is dropped
+let seq = 0;
 
 export const cmpApi = {
   async open(req: { path?: string; example?: string; front?: string; rear?: string }) {
+    const my = ++seq;
     cmp.set({ busy: true, error: '' });
     try {
       const model = await api<Model>('/api/compare/open', req);
+      if (my !== seq) return;
       cmp.set({ model, diff: null });
       listeners.forEach((l) => l(model));
       store.set({ compareDialog: false, bottom: 'compare' as any });
       await cmpApi.refresh();
-    } catch (e: any) { cmp.set({ error: e.message }); } finally { cmp.set({ busy: false }); }
+    } catch (e: any) { if (my === seq) cmp.set({ error: e.message }); } finally { if (my === seq) cmp.set({ busy: false }); }
   },
-  /** Re-run the comparison (after an edit of A, or a new preset). */
+  /** Re-run the comparison (after an edit of A, another car opened as A, or a new preset). */
   async refresh() {
     if (!cmp.get().model) return;
+    const my = ++seq;
     cmp.set({ busy: true, error: '' });
-    try { cmp.set({ diff: await api<CmpDiff>('/api/compare/diff', { preset: store.get().preset }) }); }
-    catch (e: any) { cmp.set({ error: e.message }); } finally { cmp.set({ busy: false }); }
+    try {
+      const diff = await api<CmpDiff>('/api/compare/diff', { preset: store.get().preset });
+      if (my === seq) cmp.set({ diff });
+    } catch (e: any) { if (my === seq) cmp.set({ error: e.message }); } finally { if (my === seq) cmp.set({ busy: false }); }
   },
   async close() {
+    ++seq;
     await api('/api/compare/close', {}).catch(() => null);
     cmp.set({ model: null, diff: null, error: '' });
     listeners.forEach((l) => l(null));
@@ -71,3 +80,11 @@ export function ghostPoints(m: Model, c: Corner): Points {
   for (const [k, p] of Object.entries(ax.points)) out[k] = [p.xyz[0] + ax.offset[0], (mirror ? -1 : 1) * p.xyz[1], p.xyz[2] + ax.offset[2]];
   return out;
 }
+
+// A changes (an edit, another car opened as A, a save that reopens it): the comparison follows
+let tmr: any = 0;
+onApiPost((p) => {
+  if (!/^\/api\/(edit|open|save)$/.test(p) || !cmp.get().model) return;
+  cmp.set({ diff: null });
+  clearTimeout(tmr); tmr = setTimeout(() => void cmpApi.refresh(), 300);
+});

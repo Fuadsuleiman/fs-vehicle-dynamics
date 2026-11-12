@@ -2,7 +2,6 @@
 // differences (every number from the engine, suspkin/app/compare.py). A is the open car with its edits; B is the
 // reference, so every delta is A − B.
 import { useState } from 'preact/hooks';
-import { onApiPost } from '../api';
 import { cmp, cmpApi, useCmp, type CmpDiff } from '../compare';
 import { askPath, useFiles } from '../files';
 import { Icon } from '../icons';
@@ -16,9 +15,6 @@ const POINT: Record<string, string> = {
   RA2: 'Rocker axis 2', RD: 'Rocker, damper end', DC: 'Damper, chassis end',
 };
 
-// an edit of A re-runs the comparison (debounced)
-let tmr: any = 0;
-onApiPost((p) => { if (p === '/api/edit' && cmp.get().model) { clearTimeout(tmr); tmr = setTimeout(() => void cmpApi.refresh(), 400); } });
 
 export function CompareDialog() {
   const open = useStore((s) => s.compareDialog);
@@ -114,7 +110,7 @@ export function ComparePanel() {
   return <div class="cmppanel" data-testid="compare-panel">
     <div class="cmptools">
       <span class="cmplegend"><span class="sw a" />A {d?.a.name ?? ''}{d?.a.edited ? ' (edited)' : ''}<span class="sw b" />B {m.name}</span>
-      <span class="seg">{(['hardpoints', 'results', 'checks'] as const).map((t) => <button class={tab === t ? 'on' : ''} data-testid={`cmp-tab-${t}`} onClick={() => setTab(t)}>
+      <span class="seg">{(['hardpoints', 'results', 'checks'] as const).map((t) => <button class={tab === t ? 'on' : ''} aria-pressed={tab === t} data-testid={`cmp-tab-${t}`} onClick={() => setTab(t)}>
         {t === 'hardpoints' ? 'Hardpoints' : t === 'results' ? 'Results' : 'Checks'}</button>)}</span>
       <button class="btn" disabled={busy} onClick={() => void cmpApi.refresh()}>{busy ? 'Comparing…' : 'Refresh'}</button>
       <button class="btn" data-testid="cmp-close" onClick={() => void cmpApi.close()}>Close comparison</button>

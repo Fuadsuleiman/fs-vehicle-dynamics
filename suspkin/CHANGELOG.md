@@ -2,6 +2,30 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
+## Unreleased (2026-11-12): saving, compare and report, independent-review fixes
+
+The review is in `theory/notes/review_save_compare_report.md`; each finding has a regression test in
+`tests/unit/test_saving_review.py`.
+
+- Front and rear in one hardpoint file: Save in place only with identical edits on both axles, Save as writes a file
+  per axle; no edit is lost or moved to the other axle.
+- An edit made during a save is kept: the session lock spans snapshot, write and reload, and only the saved edits
+  are cleared.
+- A setup saved with a project is used on reopen, also when it simulates the generic car; Save as keeps a generic
+  setup on the generic car instead of pointing it at a car the simulator cannot drive.
+- Compare: checker findings are matched within each (check, corner) group by title, limit and pose, so the bump and
+  rebound `damper.stroke` findings stay apart and every finding is counted once.
+- Metre files save (decimals scale with the unit); a .json project is written as JSON; CRLF line endings and file
+  permissions are kept; Save as asks before replacing files.
+- The report names the tyre by its file name only; the PDF and the workbook are written atomically and never into
+  the bundled data.
+- The synthetic tyre is found through `SUSPKIN_DATA`; the sidecar bundles `data/tyres` and every example file
+  (dynamics setups, ARB geometry, tracks). Map cache version 4 (rack-line trimming).
+- UI: recent setups ask before discarding changes; compare requests are ordered and the diff follows A; ghost
+  materials, replay trail and listeners are disposed; a close right after a change still asks; a page that does not
+  answer a close within 5 s no longer blocks it; the warning box and the pressed segment follow DESIGN.md.
+- The unsupported-topology message is in words ("the front suspension (trailing arm) has no steering rack").
+
 ## Unreleased (2026-11-11): saving, compare designs, design report
 
 - **Saving** (`suspkin.app.saving`; File menu, Ctrl+S, Ctrl+Shift+S): hardpoint edits written back into the hardpoint

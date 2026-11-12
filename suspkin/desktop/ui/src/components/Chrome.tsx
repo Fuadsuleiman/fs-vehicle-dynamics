@@ -211,7 +211,7 @@ export function FileMenu() {
       <div class="msep" />
       <div class="mhead"><Icon name="history" size={14} />Recent files</div>
       {recent.length ? recent.map((r) => <button role="menuitem" class="mitem recent" title={r.path} data-testid="fm-recent"
-        onClick={() => { close(); if (r.kind === 'setup') void import('./../sim/simapi').then((m) => m.simApi.loadSetup({ path: r.path })); else void openPath(r.path); }}>
+        onClick={async () => { close(); if (r.kind === 'setup') { if (await confirmDiscard('Load another simulation setup')) { const m = await import('./../sim/simapi'); await m.simApi.loadSetup({ path: r.path }); } } else void openPath(r.path); }}>
         <span class="rname">{r.name}</span><span class="rpath">{r.path}</span></button>)
         : <div class="muted mempty">Nothing yet: files you open or save are listed here.</div>}
     </div>

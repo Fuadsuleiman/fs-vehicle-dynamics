@@ -34,10 +34,17 @@ export function useFiles<T>(sel: (s: FileState) => T): T {
 
 const MUTATING = /^\/api\/(edit|open|save|cad\/assign|cad\/load|sim\/setup|sim\/car|sim\/tyre|sim\/save)$/;
 let timer: any = 0;
+// set at once by a change that may leave unsaved work, until the engine's answer replaces it: a close in between
+// still asks
+let pending = false;
 export async function refreshDirty() {
-  try { files.set({ dirty: await api<Dirty>('/api/dirty') }); } catch { /* engine down: keep the last state */ }
+  try { files.set({ dirty: await api<Dirty>('/api/dirty') }); pending = false; } catch { /* engine down: keep the last state */ }
 }
-onApiPost((path) => { if (MUTATING.test(path)) { clearTimeout(timer); timer = setTimeout(() => void refreshDirty(), 150); } });
+onApiPost((path) => {
+  if (!MUTATING.test(path)) return;
+  if (!/save$/.test(path)) pending = true;
+  clearTimeout(timer); timer = setTimeout(() => void refreshDirty(), 150);
+});
 
 export async function refreshRecent() {
   try { files.set({ recent: (await api<{ recent: Recent[] }>('/api/recent')).recent }); } catch { /* */ }
@@ -51,20 +58,30 @@ export async function askPath(title: string, label: string, value: string, kind:
       return typeof r === 'string' ? r : r?.path ?? null;
     } catch { /* the dialog plugin is missing: fall back to the path field */ }
   }
+  // a second request answers the first one with "cancelled" instead of leaving it waiting
+  files.get().pathDialog?.resolve(null);
   return new Promise((resolve) => files.set({ pathDialog: { title, label, value, action: kind === 'save' ? 'Save' : 'Open', resolve } }));
 }
 
 /** Ask before discarding unsaved changes; true when it is fine to go on. */
 export async function confirmDiscard(what: string): Promise<boolean> {
   await refreshDirty();
+  return askDiscard(what);
+}
+
+async function ask(msg: string, title: string): Promise<boolean> {
+  if (inTauri()) {
+    try { return !!(await window.__TAURI_INTERNALS__!.invoke('plugin:dialog|ask', { message: msg, title, kind: 'warning' })); } catch { /* */ }
+  }
+  return window.confirm(msg);
+}
+
+async function askDiscard(what: string): Promise<boolean> {
   const d = files.get().dirty;
   if (!d.any) return true;
   const parts = [d.kinematics ? 'hardpoint or CAD changes' : '', d.simulation ? 'simulation setup changes' : ''].filter(Boolean).join(' and ');
   const msg = `${d.name || 'The design'} has unsaved ${parts}. ${what} anyway and lose them?`;
-  if (inTauri()) {
-    try { return !!(await window.__TAURI_INTERNALS__!.invoke('plugin:dialog|ask', { message: msg, title: 'Unsaved changes', kind: 'warning' })); } catch { /* */ }
-  }
-  return window.confirm(msg);
+  return ask(msg, 'Unsaved changes');
 }
 
 function savedMessage(out: any) {
@@ -102,10 +119,16 @@ export async function saveAs(): Promise<void> {
   const p = await askPath('Save as', 'Project file (the hardpoint files and the simulation setup are written beside it)', `${base}.yaml`, 'save');
   if (!p) return;
   try {
-    const out = await api<any>('/api/save', { path: p });
+    let out: any;
+    try { out = await api<any>('/api/save', { path: p }); }
+    catch (e: any) {
+      // files of that name already there: replace them only when the user says so
+      if (!/^already exist/.test(e.message) || !(await ask(`${e.message}`, 'Save as'))) throw e;
+      out = await api<any>('/api/save', { path: p, overwrite: true });
+    }
     savedMessage(out);
     await reloadAfterSave();
-  } catch (e: any) { store.set({ error: e.message }); }
+  } catch (e: any) { if (!/^already exist/.test(e.message)) store.set({ error: e.message }); }
   void refreshDirty(); void refreshRecent();
 }
 
@@ -126,14 +149,16 @@ export function installFileKeys() {
     }
   });
   window.addEventListener('beforeunload', (e) => {
-    if (files.get().dirty.any) { e.preventDefault(); e.returnValue = ''; }
+    if (files.get().dirty.any || pending) { e.preventDefault(); e.returnValue = ''; }
   });
   if (inTauri()) {
     // the shell asks before closing (src-tauri/src/main.rs emits close-requested and waits for confirm_close)
     const T = window.__TAURI_INTERNALS__ as any;
     try {
       const id = T.transformCallback(async () => {
+        // answer every request: confirm closes, a refusal tells the shell the page is alive (src-tauri main.rs)
         if (await confirmDiscard('Close suspkin')) await T.invoke('confirm_close');
+        else await T.invoke('close_answered').catch(() => null);
       });
       void T.invoke('plugin:event|listen', { event: 'suspkin://close-requested', target: { kind: 'Any' }, handler: id })
         .then(() => T.invoke('close_guard', { on: true })).catch(() => null);

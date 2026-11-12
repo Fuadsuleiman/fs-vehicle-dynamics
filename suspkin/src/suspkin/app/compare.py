@@ -110,21 +110,34 @@ def results_diff(ca: dict[str, Any], cb: dict[str, Any]) -> dict[str, list[dict[
 
 
 def checker_diff(fa: list[dict[str, Any]], fb: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
-    """Findings matched on (check id, corner): fixed (B only), new (A only), unchanged (both; with both
-    severities and measured values)."""
+    """Findings matched within each (check id, corner) group, so a check that reports several findings for one
+    corner (the bump and the rebound end of ``damper.stroke``, a vehicle check reported twice) keeps them apart:
+    first the same title, then the same limit, then the same pose, then in order. Unmatched findings of A are new,
+    of B fixed; every finding of A is new or unchanged and every finding of B fixed or unchanged."""
     def key(f: dict[str, Any]) -> tuple[str, str]:
         return (str(f.get("id")), str((f.get("where") or {}).get("corner", "")))
-    ka = {key(f): f for f in fa}
-    kb = {key(f): f for f in fb}
+    groups: dict[tuple[str, str], tuple[list[dict[str, Any]], list[dict[str, Any]]]] = {}
+    for f in fa:
+        groups.setdefault(key(f), ([], []))[0].append(f)
+    for f in fb:
+        groups.setdefault(key(f), ([], []))[1].append(f)
     out: dict[str, list[dict[str, Any]]] = {"fixed": [], "new": [], "unchanged": []}
-    for k, f in kb.items():
-        if k not in ka:
-            out["fixed"].append({"id": k[0], "corner": k[1], "b": f})
-    for k, f in ka.items():
-        if k not in kb:
-            out["new"].append({"id": k[0], "corner": k[1], "a": f})
-        else:
-            out["unchanged"].append({"id": k[0], "corner": k[1], "a": f, "b": kb[k]})
+    for (cid, corner), (la, lb) in groups.items():
+        la, lb = list(la), list(lb)
+        pairs = []
+        for attr in (lambda f: f.get("title"), lambda f: f.get("threshold"),
+                     lambda f: (f.get("where") or {}).get("pose")):
+            for a in list(la):
+                m = next((b for b in lb if attr(b) == attr(a)), None)
+                if m is not None:
+                    pairs.append((a, m))
+                    la.remove(a)
+                    lb.remove(m)
+        while la and lb:                                  # the rest in order
+            pairs.append((la.pop(0), lb.pop(0)))
+        out["unchanged"] += [{"id": cid, "corner": corner, "a": a, "b": b} for a, b in pairs]
+        out["new"] += [{"id": cid, "corner": corner, "a": a} for a in la]
+        out["fixed"] += [{"id": cid, "corner": corner, "b": b} for b in lb]
     return out
 
 

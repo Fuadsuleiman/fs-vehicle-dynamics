@@ -411,7 +411,14 @@ export class Viewport {
   /** The compared design (B) as dashed lines and small dots at its design pose, in the body frame; null removes it. */
   private compareG: THREE.Group | null = null;
   setCompare(groups: { pts: Points; links: { a: string; b: string }[] }[] | null) {
-    if (this.compareG) { this.car.remove(this.compareG); this.compareG.traverse((o: any) => o.geometry?.dispose?.()); this.compareG = null; }
+    if (this.compareG) {
+      this.car.remove(this.compareG);
+      this.compareG.traverse((o: any) => {
+        o.geometry?.dispose?.();
+        if (o.material) { this.ghostMats.delete(o.material); o.material.dispose(); }
+      });
+      this.compareG = null;
+    }
     if (groups) {
       const g = new THREE.Group();
       g.name = 'compare';

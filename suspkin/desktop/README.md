@@ -62,7 +62,16 @@ rebinding); request bodies are limited to 16 MB (413), and a bad `Content-Length
   (or `<project>.dynsetup.yaml` beside the project). Save as writes a project file plus `<name>_front.yaml` and
   `<name>_rear.yaml` beside it, every path rebased, and `<name>.dynsetup.yaml` referencing them and the tyre file; the
   app then works on the saved copy, and opening it again brings its simulation setup back. Every write goes through a
-  temporary file and an atomic rename; the bundled examples are never overwritten (Save on one opens Save as). The
+  temporary file and an atomic rename that keeps the file's permissions and line endings (a new file gets the
+  umask default); numbers are written to 1e-6 mm or finer in the file's own unit (9 decimals in a metre file). The
+  bundled examples are never overwritten (Save on one opens Save as); Save as asks before replacing existing files and
+  refuses the car's own files as a target. A car whose front and rear axle are one hardpoint file is saved in place
+  only when both axles carry the same edits; otherwise Save as writes a file per axle. The session is locked from the
+  snapshot of the edits to the reload, so an edit made during a save lands on the saved files and stays unsaved. A
+  setup saved with a project (`<name>.dynsetup.yaml`) is used whenever the project opens, also when it simulates the
+  generic car (a topology the simulator cannot drive, or the user's choice); Save as keeps such a setup on the
+  generic car. Paths in saved files are relative within one project tree and absolute when they would climb to the
+  filesystem root or above the home folder. The
   title bar shows unsaved changes as "ULM019* - suspkin"; opening another car, or closing the window, asks first. The
   desktop app uses the native save, open and confirm dialogs (tauri-plugin-dialog); a browser gets a path field. File
   lists the recent files.
