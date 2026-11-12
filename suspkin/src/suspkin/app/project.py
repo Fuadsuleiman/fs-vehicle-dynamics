@@ -123,11 +123,7 @@ class Project:
     def to_document(self) -> dict[str, Any]:
         """The document with paths relative to the project file."""
         def rel(p: Path) -> str:
-            try:
-                return str(Path(p).resolve().relative_to(self.base_dir.resolve()))
-            except ValueError:
-                import os
-                return os.path.relpath(Path(p).resolve(), self.base_dir.resolve())
+            return _portable_rel(p, self.base_dir)
         return {"schema": SCHEMA, "schema_version": self.schema_version, "name": self.name,
                 "corners": {k: rel(v) for k, v in self.corners.items()}, "vehicle": dict(self.vehicle),
                 "load_cases": {k: rel(v) for k, v in self.load_cases.items()},
@@ -302,7 +298,7 @@ def new_project(folder: str | Path, name: str, front: str | Path, rear: str | Pa
     def rel(p: Any) -> Any:
         if isinstance(p, Mapping):
             return {**p, "file": rel(p["file"])}
-        return os.path.relpath(Path(p).resolve(), folder)
+        return _portable_rel(p, folder)
     doc: dict[str, Any] = {"schema": SCHEMA, "schema_version": SCHEMA_VERSION, "name": name,
                            "corners": {"front": rel(front), "rear": rel(rear)}, "vehicle": dict(vehicle or {}),
                            "results_dir": "runs"}
@@ -311,3 +307,14 @@ def new_project(folder: str | Path, name: str, front: str | Path, rear: str | Pa
     proj = project_from_dict(doc, folder, str(folder / filename), folder / filename)
     proj.save(folder / filename)
     return proj
+
+
+def _portable_rel(p: Any, base: Any) -> str:
+    """``p`` relative to ``base`` with forward slashes (a project file must open on Windows, macOS and Linux);
+    absolute when no relative path exists (another drive on Windows)."""
+    import os
+    t, b = Path(p).resolve(), Path(base).resolve()
+    try:
+        return Path(os.path.relpath(t, b)).as_posix()
+    except ValueError:
+        return str(t)

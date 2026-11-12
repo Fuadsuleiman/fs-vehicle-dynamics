@@ -111,10 +111,13 @@ def _rel(target: Path, base: Path) -> str:
         return str(t)
     home = Path.home().resolve()
     if t.is_relative_to(b):
-        return str(t.relative_to(b))
+        return t.relative_to(b).as_posix()
     if common == Path(common.anchor) or common == home or common in home.parents:
         return str(t)
-    return os.path.relpath(t, b)
+    try:
+        return Path(os.path.relpath(t, b)).as_posix()
+    except ValueError:                                   # another drive on Windows
+        return str(t)
 
 
 def _read_text(p: Path) -> str:

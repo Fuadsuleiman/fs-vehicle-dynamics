@@ -116,7 +116,7 @@ def test_source_tree_has_no_ulm019_specific_constants():
     the test car; every default lives in the options library."""
     bad = []
     for p in sorted(SRC.rglob("*.py")):
-        rel = str(p.relative_to(SRC))
+        rel = p.relative_to(SRC).as_posix()
         if rel in ADAPTERS:
             continue
         for node in _constants(p):
