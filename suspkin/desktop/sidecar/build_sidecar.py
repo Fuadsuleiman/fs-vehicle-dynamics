@@ -1,6 +1,7 @@
 """Build the sidecar with PyInstaller and copy it to ``src-tauri/binaries/suspkin-server-<target triple>[.exe]``
 (the name Tauri's ``externalBin`` expects). Run from ``suspkin/``: ``python desktop/sidecar/build_sidecar.py``.
 Needs ``pip install pyinstaller`` and ``rustc`` (for the target triple) on the build machine."""
+import importlib.util
 import os
 import shutil
 import subprocess
@@ -47,11 +48,20 @@ def main() -> int:
     sep = ";" if os.name == "nt" else ":"
     data = ROOT / "data"
     work = ROOT / "desktop" / "sidecar" / "build"
-    args = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--onefile", "--name", "suspkin-server",
+    # one folder, not one file: a one-file build unpacks itself to a temporary folder on every start (slow, and
+    # with OpenCascade several hundred MB); the folder ships as a Tauri resource (src-tauri/engine)
+    args = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--onedir", "--name", "suspkin-server",
             "--distpath", str(work / "dist"), "--workpath", str(work / "tmp"), "--specpath", str(work),
             "--paths", str(ROOT / "src"), "--collect-data", "suspkin", "--collect-submodules", "suspkin",
-            "--exclude-module", "matplotlib", "--exclude-module", "OCP", "--exclude-module", "tkinter",
-            "--exclude-module", "pkg_resources", "--exclude-module", "setuptools"]
+            "--exclude-module", "matplotlib", "--exclude-module", "tkinter",
+            "--exclude-module", "pkg_resources", "--exclude-module", "setuptools",
+            "--exclude-module", "vtk", "--exclude-module", "vtkmodules"]          # OCP's optional VTK viewer
+    if importlib.util.find_spec("OCP") is not None:          # STEP import and CAD parts (suspkin[cad])
+        args += ["--collect-all", "OCP", "--collect-all", "cadquery_ocp", "--collect-all", "cadquery_ocp_proxy"]
+        print("sidecar: with OpenCascade (STEP import)")
+    else:
+        args += ["--exclude-module", "OCP"]
+        print("sidecar: WITHOUT OpenCascade: STEP import will report that CAD support is not installed")
     # the package's own data (library YAML, report fonts), added explicitly: --collect-data finds nothing when the
     # build environment's suspkin is an editable install of another checkout
     for f in sorted((ROOT / "src" / "suspkin").rglob("*")):
@@ -62,11 +72,13 @@ def main() -> int:
     args.append(str(HERE / "suspkin_server.py"))
     subprocess.run(args, check=True, cwd=ROOT)
     exe = ".exe" if os.name == "nt" else ""
-    dest = ROOT / "desktop" / "src-tauri" / "binaries"
-    dest.mkdir(parents=True, exist_ok=True)
-    target = dest / f"suspkin-server-{triple()}{exe}"
-    shutil.copy2(work / "dist" / f"suspkin-server{exe}", target)
-    print(f"sidecar: {target}")
+    dest = ROOT / "desktop" / "src-tauri" / "engine"
+    if dest.exists():
+        shutil.rmtree(dest)
+    shutil.copytree(work / "dist" / "suspkin-server", dest)
+    # OpenCascade links VTK's shared libraries (kept) but suspkin never imports VTK's Python package (~300 MB)
+    shutil.rmtree(dest / "_internal" / "vtkmodules", ignore_errors=True)
+    print(f"sidecar: {dest / ('suspkin-server' + exe)}")
     return 0
 
 

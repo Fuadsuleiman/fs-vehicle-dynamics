@@ -78,22 +78,30 @@ jobs:
       - name: Install the engine and PyInstaller
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[test,report]" pyinstaller==6.22.3
+          python -m pip install -e ".[test,report,cad]" pyinstaller==6.22.3
           python -m pytest -q -p no:cacheprovider tests/unit/test_server.py
 
       - name: Freeze the engine sidecar (PyInstaller)
         run: python desktop/sidecar/build_sidecar.py
 
-      - name: Smoke-test the sidecar (server starts; a skidpad run with link loads completes)
+      - name: Smoke-test the engine (server starts; a STEP loads; a skidpad run with link loads completes)
         shell: bash
+        env:
+          SUSPKIN_USER_DATA: ${{ runner.temp }}/suspkin-user-data
         run: |
-          BIN=$(ls desktop/src-tauri/binaries/suspkin-server-*.exe)
-          "$BIN" serve --port 0 --token ci > sidecar.log 2>&1 &
+          BIN=desktop/src-tauri/engine/suspkin-server.exe
+          test -f "$BIN"
+          test -d desktop/src-tauri/engine/_internal/OCP
+          "$BIN" serve --port 8790 --token ci > engine.log 2>&1 &
           PID=$!
-          for i in $(seq 1 60); do grep -q listening sidecar.log && break; sleep 1; done
-          cat sidecar.log
+          for i in $(seq 1 90); do grep -q listening engine.log && break; sleep 1; done
+          cat engine.log; grep -q listening engine.log
+          H=(-H "X-Suspkin-Token: ci" -H "Content-Type: application/json")
+          curl -s -X POST "${H[@]}" -d '{"example":"generic_fs_car_cad"}' http://127.0.0.1:8790/api/open | head -c 200; echo
+          curl -s -X POST "${H[@]}" -d '{}' http://127.0.0.1:8790/api/cad/load > cad.json
+          head -c 300 cad.json; echo
+          grep -q '"parts"' cad.json || { echo "::error title=Engine smoke::STEP load failed: $(head -c 600 cad.json)"; exit 1; }
           kill $PID || true
-          grep -q listening sidecar.log
           mkdir -p "$RUNNER_TEMP/smoke" && cd "$RUNNER_TEMP/smoke"
           "$GITHUB_WORKSPACE/suspkin/$BIN" dynamics run "$GITHUB_WORKSPACE/suspkin/data/examples/generic_fs_car/dynamics/baseline.yaml" --track skidpad --store runs | tee run.log
           grep -q "link loads stored" run.log

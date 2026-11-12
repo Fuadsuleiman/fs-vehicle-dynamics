@@ -57,10 +57,20 @@ fn spawn_engine(app: &AppHandle) {
         e.stopped = None;
         e.generation
     };
-    let spawned = app
-        .shell()
-        .sidecar("suspkin-server")
-        .and_then(|c| c.args(["serve", "--port", "0", "--exit-with-stdin"]).spawn());
+    // the engine is a one-folder PyInstaller build shipped as a resource (engine/suspkin-server[.exe])
+    let exe = if cfg!(windows) { "suspkin-server.exe" } else { "suspkin-server" };
+    let spawned = match app.path().resource_dir() {
+        Ok(dir) => {
+            let engine = dir.join("engine");
+            app.shell()
+                .command(engine.join(exe))
+                .current_dir(&engine)
+                .args(["serve", "--port", "0", "--exit-with-stdin"])
+                .spawn()
+                .map_err(|e| e.to_string())
+        }
+        Err(e) => Err(e.to_string()),
+    };
     let (mut rx, child) = match spawned {
         Ok(x) => x,
         Err(err) => {

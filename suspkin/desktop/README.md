@@ -217,7 +217,7 @@ Tauri 2 needs Rust, the platform WebView (WebView2 / WebKit / webkit2gtk-4.1) an
 ```bash
 cd suspkin
 pip install -e . pyinstaller==6.22.3
-python desktop/sidecar/build_sidecar.py                  # -> desktop/src-tauri/binaries/suspkin-server-<triple>
+python desktop/sidecar/build_sidecar.py                  # -> desktop/src-tauri/engine/ (one folder; with OpenCascade if suspkin[cad] is installed)
 cd desktop/ui && npm ci && npm run build
 cd ../src-tauri && npx @tauri-apps/cli@2.12.4 build       # installers in src-tauri/target/release/bundle/
 ```
