@@ -191,11 +191,20 @@ fn main() {
         })
         .setup(|app| {
             spawn_engine(app.handle());
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+            let mut window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("suspkin")
                 .inner_size(1440.0, 900.0)
-                .min_inner_size(1024.0, 640.0)
-                .build()?;
+                .min_inner_size(1024.0, 640.0);
+            // Windows only, for the automated UI test: SUSPKIN_WEBVIEW_DEBUG_PORT opens WebView2's DevTools protocol on
+            // 127.0.0.1 (Tauri passes its own browser arguments, so WebView2's environment variable is ignored)
+            if let Ok(port) = std::env::var("SUSPKIN_WEBVIEW_DEBUG_PORT") {
+                if let Ok(port) = port.parse::<u16>() {
+                    window = window.additional_browser_args(&format!(
+                        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port={port}"
+                    ));
+                }
+            }
+            window.build()?;
             Ok(())
         })
         .build(tauri::generate_context!())

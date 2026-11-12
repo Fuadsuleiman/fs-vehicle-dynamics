@@ -113,7 +113,7 @@ jobs:
         shell: pwsh
         working-directory: suspkin/desktop
         env:
-          WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: --remote-debugging-port=9222
+          SUSPKIN_WEBVIEW_DEBUG_PORT: "9222"
         run: |
           $setup = Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
           Start-Process -FilePath $setup.FullName -ArgumentList '/S' -Wait
@@ -129,17 +129,6 @@ jobs:
           try { $diag += (Invoke-WebRequest -UseBasicParsing http://127.0.0.1:9222/json/version -TimeoutSec 5).Content } catch { $diag += "cdp: $_" }
           $diag += "webview2: " + ((Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}' -ErrorAction SilentlyContinue).pv)
           Write-Output ("::notice title=UI smoke diag::" + (($diag -join "`n") -replace '%','%25' -replace "`r",'' -replace "`n",'%0A'))
-          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-          $bmp = New-Object System.Drawing.Bitmap 1100, ([int](1100 * $b.Height / $b.Width))
-          $full = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-          [System.Drawing.Graphics]::FromImage($full).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-          $g = [System.Drawing.Graphics]::FromImage($bmp); $g.DrawImage($full, 0, 0, $bmp.Width, $bmp.Height)
-          $enc = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' }
-          $ep = New-Object System.Drawing.Imaging.EncoderParameters 1
-          $ep.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality), 35L
-          $ms = New-Object System.IO.MemoryStream; $bmp.Save($ms, $enc, $ep)
-          Write-Output ("::notice title=screenshot desktop::data:image/jpeg;base64," + [Convert]::ToBase64String($ms.ToArray()))
           npm install --no-save --prefix ci playwright-core@1.63.0
           $env:NODE_PATH = (Resolve-Path ci/node_modules).Path
           node ci/win_ui_smoke.mjs

@@ -8,13 +8,14 @@ const note = (lvl, title, msg) => console.log(`::${lvl} title=${title}::${esc(ms
 const log = [];
 let shots = 0;
 
-async function shot(page, name) {
-  if (shots >= 9) return;
+async function shot(page, name) {               // annotations hold 4 KB: a text snapshot instead of an image
   try {
-    const b = await page.screenshot({ type: 'jpeg', quality: 30, scale: 'css' });
-    shots++;
-    note('notice', `screenshot ${name}`, 'data:image/jpeg;base64,' + b.toString('base64'));
-  } catch (e) { log.push(`screenshot ${name} failed: ${e}`); }
+    const t = await page.evaluate(() => {
+      const dlg = [...document.querySelectorAll('.backdrop, [role="dialog"], .filemenu')].map((d) => d.className + ': ' + d.innerText.replace(/\s+/g, ' ').slice(0, 200));
+      return { dialogs: dlg, active: document.querySelector('[role="tab"][aria-selected="true"]')?.textContent, status: document.querySelector('.statusbar, .status')?.innerText?.slice(0, 200) };
+    });
+    log.push(`snapshot ${name}: ${JSON.stringify(t)}`);
+  } catch (e) { log.push(`snapshot ${name} failed: ${e}`); }
 }
 
 let browser;
@@ -50,6 +51,11 @@ async function tryClick(label, sel) {
     return true;
   } catch (e) { log.push(`clicked ${label}: FAILED ${String(e).split('\n')[0]}`); return false; }
 }
+// the start dialog: open the generic example like a user would
+if (await tryClick('example generic FS car', '[data-testid="example-generic_fs_car"]')) {
+  await page.waitForTimeout(8000);
+  await shot(page, 'after opening the example');
+}
 if (await tryClick('File', '[data-testid="file-menu"]')) {
   await shot(page, 'file menu');
   log.push('file menu text: ' + (await page.evaluate(() => document.querySelector('.filemenu')?.innerText ?? 'no .filemenu')).slice(0, 600));
@@ -62,5 +68,5 @@ for (const t of tabs.slice(0, 8)) {
   if (await tryClick(`tab ${t}`, `[role="tab"]:has-text("${t}")`)) await shot(page, `tab ${t}`);
 }
 note(errors.length ? 'error' : 'notice', 'UI smoke errors', errors.length ? errors.slice(0, 80).join('\n') : 'none');
-note('notice', 'UI smoke log', log.join('\n'));
+for (let k = 0; k < log.length; k += 12) note('notice', `UI smoke log ${k / 12 + 1}`, log.slice(k, k + 12).join('\n'));
 await browser.close().catch(() => {});
