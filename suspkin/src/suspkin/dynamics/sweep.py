@@ -11,10 +11,42 @@ from suspkin.dynamics.setup import Setup, setup_from_dict
 
 
 def track_from_spec(spec: dict[str, Any]) -> Any:
-    """A track from a JSON-able spec: {"kind": "accel" | "skidpad" | "csv" | "points" | "bump" | "kerb" | "sine" |
-    "straight" | "circle", …parameters}."""
+    """A track from a JSON-able spec: {"kind": "accel" | "skidpad" | "csv" | "points" | "endurance" | "bump" | "kerb" |
+    "sine" | "straight" | "circle", …parameters}. ``line: "optimised"`` replaces the centreline of a csv, points or
+    endurance track by the minimum-curvature line (``dynamics.racing_line``) for a car of half width
+    ``car_half_width_m`` (default 0.75 m) plus ``margin_m`` (default 0.3 m)."""
+    t = _base_track(spec)
+    if spec.get("line", "centreline") == "optimised":
+        if spec.get("kind") not in ("csv", "points", "endurance"):
+            raise ValueError("an optimised line is for a drawn, CSV or endurance track")
+        from suspkin.dynamics.racing_line import line_track
+        t = line_track(t, float(spec.get("car_half_width_m", 0.75)), float(spec.get("margin_m", 0.3)))
+    elif spec.get("line", "centreline") != "centreline":
+        raise ValueError("line must be centreline or optimised")
+    return t
+
+
+def endurance_track_path() -> Path:
+    """The bundled example circuit (an invented closed course) for endurance runs."""
+    for d in ([Path(os.environ["SUSPKIN_DATA"])] if os.environ.get("SUSPKIN_DATA") else []) + \
+            [Path(__file__).resolve().parents[3] / "data"]:
+        p = d / "examples" / "tracks" / "endurance_example.csv"
+        if p.is_file():
+            return p
+    raise ValueError("the example endurance track is missing from this installation")
+
+
+def _base_track(spec: dict[str, Any]) -> Any:
     from suspkin.dynamics import tracks
     k = spec.get("kind", "skidpad")
+    if k == "endurance":
+        t = tracks.from_csv(spec.get("path") or endurance_track_path(), float(spec.get("width_m", 4.0)),
+                            laps=int(spec.get("laps", 3)))
+        if not t.closed:
+            raise ValueError("endurance needs a closed course (the ends of the centreline must meet)")
+        n = int(spec.get("laps", 3))
+        t.name = f"Endurance, {n} lap{'s' if n != 1 else ''} of {t.name}"
+        return t
     if k == "accel":
         return tracks.acceleration()
     if k == "skidpad":
@@ -67,7 +99,13 @@ def run_one(raw: dict[str, Any], base_dir: str, track_spec: dict[str, Any], driv
     from suspkin.dynamics.simulate import simulate
     s = setup_from_dict(raw, base_dir, raw.get("name", "setup"))
     car = build_car(s)
+    if track_spec.get("line") == "optimised" and "car_half_width_m" not in track_spec:
+        # the same width the app's track preview uses, so the run drives the line the app drew
+        from suspkin.dynamics.racing_line import setup_half_width
+        track_spec = {**track_spec, "car_half_width_m": setup_half_width(s)}
     tr = track_from_spec(track_spec)
+    if track_spec.get("kind") == "endurance":
+        t_max = max(t_max, min(600.0, tr.timing.get("laps", 1) * tr.length / 7.0 + 20.0))
     drv = driver_for(car, track_spec)
     opts = DriverOptions(**(driver or {}))
     t = float(track_spec.get("t_max", t_max)) if drv is not None else t_max
@@ -75,6 +113,10 @@ def run_one(raw: dict[str, Any], base_dir: str, track_spec: dict[str, Any], driv
         t = float(track_spec.get("duration_s", 4.0 if track_spec.get("kind") != "ramp_steer" else 12.0))
     run = simulate(car, tr, drv, t_max=t, driver_options=opts, name=name or f"{tr.name}, {s.name}", progress=progress,
                    cancel=cancel)
+    if tr.info.get("racing_line"):
+        step = max(1, len(tr.x) // 1500)                # the line, for the replay
+        run.meta["line_xy"] = [[round(float(x), 3), round(float(y), 3)] for x, y in zip(tr.x[::step], tr.y[::step])]
+        run.meta["line"] = "optimised"
     rid = save_run(run, store, s) if store else None
     return {"id": rid, "name": run.name, "status": run.status, "summary": run.summary, "timing": run.timing,
             "perf": run.perf, "events": [e.to_dict() for e in run.events]}

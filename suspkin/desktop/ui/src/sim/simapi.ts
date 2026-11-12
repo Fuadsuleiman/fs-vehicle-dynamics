@@ -1,6 +1,7 @@
 // Simulation workspace: state and engine calls (/api/sim/*, see suspkin/server/sim.py). The workspace keeps its own
 // small store so the kinematics workspace is untouched.
 import { api } from '../api';
+import { EV_CHANNELS } from './evchannels';
 
 export type Field = { group: string; key: string; label: string; unit: string; kind: 'number' | 'text' | 'select' | 'table' | 'file' | 'bool';
   options: string[] | null; value: any; source: 'setup' | 'car file' | 'assumed' | 'default' };
@@ -14,7 +15,7 @@ export type Replay = { id: string; t: number[]; X: number[][]; q: number[][]; s_
   tables: Record<'front' | 'rear', { s_mm: number[]; rack_mm: number[]; names: string[]; points_mm: number[][][][]; loaded_radius_mm: number }>;
   links: { a: string; b: string; family: string }[]; geometry: any; meta: any };
 export type TrackGeo = { name: string; kind: string; closed: boolean; length_m: number; x: number[]; y: number[];
-  left: number[][]; right: number[][]; timing: any; start: any; info: any };
+  left: number[][]; right: number[][]; timing: any; start: any; info: any; racing_line?: boolean; centreline?: number[][] };
 export type Compare = { ids: string[]; names: string[]; x: string; grid: number[]; channels: Record<string, (number[] | null)[]>;
   kpis: { key: string; label: string; unit: string; values: any[]; deltas: (number | null)[] | null }[];
   setup_deltas: { key: string; label: string; values: any[]; texts: string[] }[]; status: string[]; units: Record<string, string> };
@@ -119,7 +120,7 @@ export const simApi = {
     try {
       const cmp = await api<Compare>('/api/sim/compare', { ids, channels: ['speed', 'ay', 'roll', 'steer'], x: 'distance' });
       const datas: Record<string, RunData> = {};
-      for (const id of ids) datas[id] = await api<RunData>('/api/sim/channels', { id, channels: PLOT_CHANNELS.filter((c) => true) }).catch(() => null as any);
+      for (const id of ids) datas[id] = await api<RunData>('/api/sim/channels', { id, channels: PLOT_CHANNELS, optional: EV_CHANNELS }).catch(() => null as any);
       sim.set({ compare: cmp, compareData: datas, plotX: 'distance', error: '' });
     } catch (e: any) { sim.set({ error: e.message }); }
   },

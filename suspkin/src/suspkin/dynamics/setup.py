@@ -379,6 +379,8 @@ def validate(s: Setup) -> None:
         raise SetupError(f"{s.source}: brakes.location must be outboard or inboard")
     if not s.get("tyre.file"):
         raise SetupError(f"{s.source}: tyre.file must name a .tir file (MF 5.2)")
+    from suspkin.dynamics import powertrain as _ev        # electric powertrain keys (dynamics.powertrain)
+    _ev.validate(s)
 
 
 def inertia_estimate(s: Setup, sprung_kg: float, wheelbase_m: float, track_m: float) -> dict[str, float]:

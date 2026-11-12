@@ -49,9 +49,17 @@ LABELS: dict[str, tuple[str, str]] = {
     "tyre.low_speed_damping_s": ("Low-speed slip damping", "s"),
 }
 
+def _ev_labels() -> None:
+    from suspkin.dynamics.powertrain import LABELS as EV
+    LABELS.update(EV)
+
+
+_ev_labels()
+
 TRACK_NAMES = {"accel": "Acceleration", "skidpad": "Skidpad", "points": "Drawn track", "csv": "Track file",
                "step_steer": "Step steer", "ramp_steer": "Ramp steer", "circle": "Constant radius",
-               "bump": "Single-wheel bump", "kerb": "Kerb strike", "sine": "Sine road", "straight": "Straight"}
+               "bump": "Single-wheel bump", "kerb": "Kerb strike", "sine": "Sine road", "straight": "Straight",
+               "endurance": "Endurance"}
 
 
 def label(key: str) -> str:
@@ -100,4 +108,6 @@ def run_label(raw: Mapping[str, Any], raw0: Mapping[str, Any], spec: Mapping[str
     ch = [change_text(k, b[k]) for k in sorted(b) if k.split(".")[0] not in skip and a.get(k) != b[k]]
     ch = [c[0].lower() + c[1:] if c[:2] not in ("Cl", "Cd") else c for c in ch]
     head = TRACK_NAMES.get(str(spec.get("kind")), str(spec.get("kind", "run")).capitalize())
+    if spec.get("line") == "optimised":
+        head += ", optimised line"
     return head + (", " + ", ".join(ch[:3]) + (", …" if len(ch) > 3 else "") if ch else ", baseline")

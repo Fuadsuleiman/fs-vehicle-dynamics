@@ -43,13 +43,47 @@ aero:
   drag_height_mm: 300.0          # height of the drag force
   ride_height_map: null          # optional: {front_mm: [...], ClA_scale_front: [...], rear_mm: [...], ClA_scale_rear: [...]}
 powertrain:
-  layout: hub4                   # hub4 | rear_diff | front_diff | rear_hub2
-  motor: {peak_torque_Nm: 21.0, reduction: 13.0, max_power_kW: 35.0, max_speed_rpm: 20000.0, efficiency: 0.92,
-          rotor_inertia_kgm2: 0.00027}   # rotor inertia at the motor (reflected to the wheel × reduction²)
-  total_power_limit_kW: 80.0     # the FS rules limit
+  # electric powertrain (suspkin.dynamics.powertrain). Generic assumed values, not any product's data.
+  layout: hub4                   # hub4 (4 motors) | rear_hub2 (2 rear motors) | rear_diff | front_diff (1 motor)
+  motor_location: hub            # hub (on the upright, reacts there) | inboard (on the body, drive shafts)
+  motor:
+    peak_torque_Nm: 21.0         # at the motor shaft
+    continuous_torque_Nm: 10.0   # the envelope a hot motor or inverter derates to
+    reduction: 13.0              # motor speed / wheel speed
+    max_power_kW: 35.0           # peak, per motor, at the rated DC voltage
+    continuous_power_kW: 15.0
+    max_speed_rpm: 20000.0
+    rated_dc_voltage_V: 540.0    # the power envelope scales with DC voltage / this (voltage sag lowers it)
+    gear_efficiency: 0.97
+    efficiency: 0.92             # used only with efficiency_map: constant
+    efficiency_map: null         # null: the generic loss model below; constant; or {torque_Nm: [..], speed_rpm: [..], efficiency: [[..]]}
+    loss_model: {copper_W_per_Nm2: 1.5, iron_W_at_max_speed: 360.0, constant_W: 30.0}
+    rotor_inertia_kgm2: 0.00027  # rotor inertia at the motor (reflected to the wheel × reduction²)
+  inverter: {efficiency: 0.97}
+  battery:
+    series_cells: 140
+    capacity_Ah: 14.0
+    internal_resistance_ohm: 0.30   # pack
+    soc_start: 0.95
+    max_discharge_A: 200.0
+    max_charge_A: 60.0
+    cell_min_V: 3.0
+    cell_max_V: 4.2
+    ocv_curve: {soc: [0.0, 0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0],
+                cell_V: [3.0, 3.30, 3.45, 3.55, 3.62, 3.68, 3.74, 3.82, 3.92, 4.02, 4.10, 4.20]}
+  thermal:                       # lumped masses cooled toward the coolant temperature
+    coolant_C: 40.0
+    motor: {heat_capacity_J_per_K: 2000.0, resistance_K_per_W: 0.06, start_C: 40.0, derate_start_C: 120.0,
+            derate_end_C: 150.0}
+    inverter: {heat_capacity_J_per_K: 800.0, resistance_K_per_W: 0.05, start_C: 40.0, derate_start_C: 70.0,
+               derate_end_C: 85.0}
+  total_power_limit_kW: 80.0     # the FS rules limit, at the accumulator output
   diff: open                     # open | locked (diff layouts only)
   torque_split: axle_load        # hub motors: axle_load (axles by load, equal left/right) | load (each wheel by load)
-  traction_control: {enabled: true, slip_target: 0.10}
+  regen: {enabled: true, front_share: 0.6, max_torque_fraction: 1.0, fade_start_kmh: 10.0, fade_end_kmh: 4.0}
+  traction_control: {enabled: true, slip_target: 0.10, kp_Nm: 3000.0, ki_Nm_per_s: 60000.0}
+  torque_vectoring: {enabled: false, gain_Nm_s_per_rad: 2000.0, reference_understeer_deg_per_g: 0.0, max_ay_g: 1.6,
+                     max_yaw_moment_Nm: 1500.0}
 brakes:
   max_total_torque_Nm: 2400.0    # at the wheels, all four
   bias_front: 0.65

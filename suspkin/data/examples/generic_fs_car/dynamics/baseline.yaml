@@ -25,7 +25,7 @@ arb:
   front: {at_bar_Nm_per_deg: 0.0, geometry: arb_front.yaml}
   rear: {at_bar_Nm_per_deg: 0.0, geometry: arb_rear.yaml}
 aero: {ClA_m2: 3.0, CdA_m2: 1.2, front_split: 0.45}  # assumed typical FS aero package
-powertrain:                                         # assumed: four hub motors (AMK-class), 13:1 reduction
+powertrain:                                         # assumed: four generic hub motors, 13:1 reduction
   layout: hub4
   motor: {peak_torque_Nm: 21.0, reduction: 13.0, max_power_kW: 35.0, max_speed_rpm: 20000.0, efficiency: 0.92,
           rotor_inertia_kgm2: 0.00027}
