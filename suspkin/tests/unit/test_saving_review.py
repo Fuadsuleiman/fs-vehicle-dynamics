@@ -325,3 +325,23 @@ def test_rank_falls_back_to_the_qr_iteration_svd_when_the_default_driver_fails(m
     assert rank.numerical_rank(J) == want == 2
     with pytest.raises(np.linalg.LinAlgError):
         rank.singular_values(np.array([[np.nan, 1.0]]))
+
+
+def test_the_desktop_copies_the_examples_once_and_never_overwrites_edits(tmp_path):
+    """Frozen app: the bundled data is unpacked to a temporary folder; it is copied to the user's documents once,
+    edits there survive, and files new in an update are added."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("sk_sidecar", ROOT / "desktop" / "sidecar" / "suspkin_server.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    bundled, user = tmp_path / "mei" / "data", tmp_path / "docs" / "suspkin" / "data"
+    (bundled / "examples" / "car").mkdir(parents=True)
+    (bundled / "examples" / "car" / "project.yaml").write_text("name: car\n", encoding="utf-8")
+    assert mod.install_user_data(bundled, user) == user
+    f = user / "examples" / "car" / "project.yaml"
+    assert f.read_text(encoding="utf-8") == "name: car\n"
+    f.write_text("name: my edit\n", encoding="utf-8")
+    (bundled / "tracks.csv").write_text("x\n", encoding="utf-8")            # new in an update
+    mod.install_user_data(bundled, user)
+    assert f.read_text(encoding="utf-8") == "name: my edit\n"
+    assert (user / "tracks.csv").exists()
