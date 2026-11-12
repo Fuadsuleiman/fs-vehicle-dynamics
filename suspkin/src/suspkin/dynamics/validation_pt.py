@@ -69,7 +69,7 @@ def envelope_accel(car: Any, x_end: float = 75.3, x_start: float = 0.3, dt: floa
     p = car.params
     pt = p.powertrain
     R = float(p.tyre.R0)
-    J = float(np.sum(p.J_w + p.J_r * p.G_r ** 2))
+    J = float(np.sum(p.J_w + p.J_r * p.G_r ** 2 + (0.0 if p.J_body is None else p.J_body)))
     m = p.M_total + J / R ** 2
     a = p.aero
     nm, G_, eg, ei = pt.nm, pt.ratio, pt.eta_g, pt.eta_inv
@@ -213,7 +213,36 @@ def ev_energy_case() -> list[dict]:
                         f"{b['mechanical_change_J'] / 1e3:.2f} kJ, dissipated {b['dissipated_J'] / 1e3:.2f} kJ, "
                         f"regen at the terminals {b['regen_J'] / 1e3:.2f} kJ"),
             _check("wheel work: the powertrain's account against the model's drive-torque power",
-                   b["wheel_work_ev_J"] / 1e3, b["wheel_work_model_J"] / 1e3, 1e-3, "kJ")]
+                   b["wheel_work_ev_J"] / 1e3, b["wheel_work_model_J"] / 1e3, 1e-3, "kJ")] + \
+        ev_power_point_case(car)
+
+
+def ev_power_point_case(car: Any) -> list[dict]:
+    """The battery terminal power the energy chain books at fixed operating points against the hand formula: drive
+    P = Σ T ω / (η_g η_m η_inv), regen P = Σ T ω η_g η_m η_inv, η_m read from the motor map at the motor torque
+    (T / (G η_g) driving, T η_g / G braking) and speed G ω. The chain's own closure (chemical = losses + wheel work)
+    holds whatever the efficiencies; this does not (η in place of 1/η fails it)."""
+    import copy
+    from types import SimpleNamespace
+
+    from suspkin.dynamics.powertrain import FLUSH_DT, RPM
+    out = []
+    for T, w in ((60.0, 80.0), (-45.0, 120.0)):
+        pt = copy.deepcopy(car.params.powertrain)
+        pt.reset()
+        Tw = np.full(4, T) * pt.driven
+        om = np.full(4, w)
+        pt.accumulate({"om_rel": om, "Om_par": np.zeros(4)}, SimpleNamespace(Om=om, sd=np.zeros(4)), Tw, FLUSH_DT)
+        G, eg, ei = pt.ratio, pt.eta_g, pt.eta_inv
+        want = 0.0
+        for i in np.flatnonzero(pt.driven):
+            Tm = T / (G * eg) if T > 0 else T * eg / G
+            em = float(pt.map(np.array([Tm]), np.array([G * w * RPM]))[0])
+            want += T * w / (eg * em * ei) if T > 0 else T * w * eg * em * ei
+        ref = "T ω / (η_g η_m η_inv), drive" if T > 0 else "T ω η_g η_m η_inv, regen"
+        out.append(_check(f"battery terminal power at {T:+.0f} N·m per wheel and {w:.0f} rad/s against {ref}",
+                          pt.P_term / 1e3, want / 1e3, 1e-9, "kW"))
+    return out
 
 
 def tv_car(gain: float) -> Any:

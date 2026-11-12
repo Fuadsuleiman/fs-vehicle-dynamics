@@ -37,6 +37,7 @@ NAMES = ("FL", "FR", "RL", "RR")
 PATTERNS = {"heave": (1, 1, 1, 1), "pitch": (1, 1, -1, -1), "roll": (1, -1, 1, -1), "warp": (1, -1, -1, 1),
             "FL": (1, 0, 0, 0), "FR": (0, 1, 0, 0), "RL": (0, 0, 1, 0), "RR": (0, 0, 0, 1)}
 INPUTS = ("sine_sweep", "step", "sine", "iso")
+RIG_MAX_S = 600.0                                     # settle plus duration of one rig run (s)
 
 
 class RigError(ValueError):
@@ -117,11 +118,16 @@ class RigInput:
             self.duration = float(sp.get("duration_s", 3.0))
             self.u_fn = u
         else:
-            from suspkin.dynamics.road import iso8608_profile
+            from suspkin.dynamics.road import ISO_MAX_LENGTH_M, iso8608_profile
             v = float(sp.get("speed", 15.0))
-            if v <= 0:
-                raise RigError("rig ISO road: speed must be > 0")
+            if not (0 < v <= 100.0):
+                raise RigError("rig ISO road: speed must be > 0 and at most 100 m/s")
             self.duration = float(sp.get("duration_s", 20.0))
+            if not (0 < self.duration <= RIG_MAX_S):
+                raise RigError(f"rig ISO road: duration_s must be > 0 and at most {RIG_MAX_S:g} s")
+            if v * self.duration > ISO_MAX_LENGTH_M:
+                raise RigError(f"rig ISO road: speed × duration_s must be at most {ISO_MAX_LENGTH_M / 1e3:g} km "
+                               f"of road (got {v * self.duration / 1e3:g} km)")
             x, H = iso8608_profile(str(sp.get("iso_class", "C")), int(sp.get("seed", 1)),
                                    v * self.duration + self.wheelbase + 10.0)
             self.iso = (x, H)
@@ -142,7 +148,8 @@ class RigInput:
                            * self.v if xs[i] > 0 else 0.0 for i in range(4)])
             # fade in over the first metre so the posts start at rest
             g = min(self.v * tt / 1.0, 1.0)
-            return z * g, dz * g, float(z[0] * g)
+            dg = self.v / 1.0 if g < 1.0 else 0.0            # d(z g)/dt = ż g + z ġ during the fade-in
+            return z * g, dz * g + z * dg, float(z[0] * g)
         assert self.u_fn is not None
         u, du = self.u_fn(tt)
         return self.sign * u, self.sign * du, u
@@ -218,17 +225,15 @@ def run_rig(car: Any, spec: dict[str, Any], progress: Callable[[float, str], Non
     """Run the 4-post rig (module docstring); returns a ``simulate.Run`` (channels, frames with the post heights,
     the frequency responses in ``summary['frf']``). ``samplers``: callables ``f(state, ev, inputs)`` at every log
     sample, as ``simulate`` takes them (the link-load recorder)."""
-    import copy
-
-    from suspkin.dynamics.simulate import Event, Run, _quat
-    p = copy.copy(car.params)
+    from suspkin.dynamics.simulate import Event, Run, _quat, run_params
+    p = run_params(car.params)                     # own powertrain, tyre temperatures, logging state
     if str(spec.get("pads", "fixed")) == "floating":
         p = p.with_(tyre_horizontal=False)
     L = float(p.x_axle[0] - p.x_axle[1])
     inp_def = RigInput(dict(spec), L)
     t_end = inp_def.settle + inp_def.duration
-    if not (0 < t_end <= 600.0):
-        raise RigError("rig run: settle plus duration must be within 600 s")
+    if not (0 < t_end <= RIG_MAX_S):
+        raise RigError(f"rig run: settle plus duration must be within {RIG_MAX_S:g} s")
     m0 = Model(p)
     st = static_equilibrium(m0, initial_state(m0, 0.0), solve_preload=False)
     ev0 = m0.evaluate(st, Inputs(), horizontal=False)

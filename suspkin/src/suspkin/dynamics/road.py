@@ -24,6 +24,7 @@ between them the height is blended linearly in l (|l| < 0.5 m), beyond they hold
 from __future__ import annotations
 
 import math
+from array import array
 from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping, Sequence
 
@@ -35,6 +36,9 @@ ISO_CLASSES = {c: 16e-6 * 4 ** k for k, c in enumerate("ABCDEFGH")}
 ISO_N0 = 0.1
 ISO_BAND = (0.011, 2.83)
 KINDS = ("profile", "camber", "bump", "kerb", "iso8608")
+#: the longest ISO 8608 record (m): a road is generated on a power-of-two grid of 0.05 m, so 20 km is 2^19 points
+#: (about 17 MB with its gradient); longer requests are refused (RoadError) rather than exhausting the memory
+ISO_MAX_LENGTH_M = 20000.0
 
 
 class RoadError(ValueError):
@@ -48,6 +52,9 @@ def iso8608_profile(iso_class: str, seed: int, length_m: float, ds: float = 0.05
     if c not in ISO_CLASSES:
         raise RoadError(f"ISO 8608 class must be one of {', '.join(ISO_CLASSES)}, got {iso_class!r}")
     Gd = ISO_CLASSES[c]
+    if not (math.isfinite(length_m) and length_m <= ISO_MAX_LENGTH_M + 100.0) or not ds > 0:
+        raise RoadError(f"ISO 8608 road: the record length must be at most {ISO_MAX_LENGTH_M / 1e3:g} km, "
+                        f"got {length_m:g} m")
     n = int(2 ** math.ceil(math.log2(max(length_m, 10.0) / ds)))
     L = n * ds
     dn = 1.0 / L
@@ -212,10 +219,14 @@ def make_feature(d: Mapping[str, Any]) -> Feature:
         f.lo, f.hi = a, b
         if b <= a:
             raise RoadError("road iso8608: to_m must be beyond from_m")
+        if b - a > ISO_MAX_LENGTH_M:
+            raise RoadError(f"road iso8608: from_m to to_m must span at most {ISO_MAX_LENGTH_M / 1e3:g} km "
+                            f"(got {(b - a) / 1e3:g} km)")
         xg, H = iso8608_profile(str(p.get("class", "C")), int(p.get("seed", 1)), b - a + 2.0)
         f._tab = (xg, H, np.gradient(H, float(xg[1] - xg[0]), axis=1))
         f._ds = float(xg[1] - xg[0])
-        f._lists = (H[0].tolist(), H[1].tolist(), f._tab[2][0].tolist(), f._tab[2][1].tolist())
+        # compact float arrays (8 bytes a point; indexing gives plain floats, as fast as a list in ``z1``)
+        f._lists = (array("d", H[0]), array("d", H[1]), array("d", f._tab[2][0]), array("d", f._tab[2][1]))
     return f
 
 
@@ -341,5 +352,5 @@ def attach(track: Any, features: Sequence[Mapping[str, Any]], half_track_m: floa
     return track
 
 
-__all__ = ["ISO_CLASSES", "KINDS", "Feature", "RoadError", "RoadSurface", "attach", "fit_class", "iso8608_profile",
+__all__ = ["ISO_CLASSES", "ISO_MAX_LENGTH_M", "KINDS", "Feature", "RoadError", "RoadSurface", "attach", "fit_class", "iso8608_profile",
            "make_feature", "psd_welch"]

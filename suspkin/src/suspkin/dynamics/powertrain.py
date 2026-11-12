@@ -398,7 +398,8 @@ class EVPowertrain(Powertrain):
 
     def _vector(self, T: Arr, lim: Arr) -> Arr:
         """Torque vectoring: the yaw-moment demand turned into a left/right torque difference on each driven axle with
-        individual motors, the axle sum kept, each wheel inside ±its limit."""
+        individual motors, added to the incoming left/right split (a zero demand leaves it unchanged), the axle sum
+        kept, each wheel inside ±its limit."""
         self.tv_M = 0.0
         r, V, delta = self._ctx
         if V > 0.5:
@@ -415,13 +416,13 @@ class EVPowertrain(Powertrain):
         out = T.copy()
         Mdone = 0.0
         for i, j, t in axles:
-            S = T[i] + T[j]
             dT = (M / len(axles)) * self._R_loaded / t
-            # T_j (right) = S/2 + dT, T_i (left) = S/2 − dT, both within ±lim
-            hi = min(lim[j] - S / 2, S / 2 + lim[i])
-            lo = max(-lim[j] - S / 2, S / 2 - lim[i])
+            # the vectoring difference on top of the incoming split (``torque_split``; M = 0 keeps it):
+            # T_j (right) + dT, T_i (left) − dT, the axle sum kept, both within ±lim
+            hi = min(lim[j] - T[j], T[i] + lim[i])
+            lo = max(-lim[j] - T[j], T[i] - lim[i])
             dT = min(max(dT, lo), hi) if hi >= lo else 0.0
-            out[i], out[j] = S / 2 - dT, S / 2 + dT
+            out[i], out[j] = T[i] - dT, T[j] + dT
             Mdone += dT * t / self._R_loaded
         self.tv_M = Mdone
         return out
@@ -432,6 +433,8 @@ class EVPowertrain(Powertrain):
         T0 = T.copy()
         if self.fx_peak_table is not None:
             cap = self.tc_margin * np.interp(np.maximum(fz, 0.0), *self.fx_peak_table) * self.wheel_radius
+            if self.tyre_thermal is not None:                # the tyres' current grip (tyre thermal model)
+                cap = cap * self.tyre_thermal.scale
             T = np.where(T > 0, np.minimum(T, cap), T)
         e = np.asarray(slip, float) - self.slip_target
         act = (e > 0) | (self.tc_int > 0)
@@ -692,7 +695,7 @@ def envelope(s: Any, n: int = 60) -> dict[str, Any]:
     try:
         from suspkin.tyre import load_tir
         p = s.resolve_path(s.get("tyre.file"))
-        R = float(load_tir(p).get("UNLOADED_RADIUS", R)) if p else R
+        R = float(load_tir(p, accept_mf61=True).get("UNLOADED_RADIUS", R)) if p else R
     except Exception:  # noqa: BLE001 - the plot uses a typical radius
         pass
     v_max = pt.w_max / pt.ratio * R

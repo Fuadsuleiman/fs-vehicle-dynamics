@@ -201,7 +201,9 @@ def test_inboard_motors_react_on_the_body(setup):
     hub = load_car(BASELINE)
     assert not car.params.powertrain.outboard and hub.params.powertrain.outboard
     assert np.all(car.params.J_r == 0.0)
-    assert np.allclose(car.params.J_w, hub.params.J_w + hub.params.J_r * 13.0 ** 2)
+    # the rotor's reflected inertia is in the spin equation only (no gyroscopic momentum on the upright)
+    assert np.allclose(car.params.J_w, hub.params.J_w)
+    assert np.allclose(car.params.J_body, hub.params.J_r * 13.0 ** 2)
     m = Model(car.params)
     st = static_equilibrium(m, initial_state(m, 10.0), solve_preload=False)
     ev_in = m.evaluate(st, Inputs(drive=np.full(4, 100.0)))

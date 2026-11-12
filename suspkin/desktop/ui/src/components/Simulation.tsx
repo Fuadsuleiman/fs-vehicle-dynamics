@@ -445,8 +445,9 @@ function PlotStack() {
   const hosts = useRef<(HTMLDivElement | null)[]>([]);
   const vals = useRef<(HTMLDivElement | null)[]>([]);
   const plots = useRef<(uPlot | null)[]>([]);
+  const cmpX = useSim((s) => s.compare?.x);
   const comparing = cmpIds.length >= 2 && cmpIds.every((i) => cmp[i]);
-  const xKey = comparing ? 'distance' : plotX;
+  const xKey = comparing ? (cmpX === 'time' ? 'time' : 'distance') : plotX;
   const sources: RunData[] = comparing ? cmpIds.map((i) => cmp[i]) : data ? [data] : [];
   const defs: PlotDef[] = [...PLOTS, ...evPlots(sources[0])];
   const cursorX = () => {
@@ -536,7 +537,7 @@ function PlotStack() {
   }, [data, cmp, cmpIds.join(','), xKey, theme, sysDark]);
   useEffect(() => { replayApi.listeners.add(drawCursor); return () => { replayApi.listeners.delete(drawCursor); }; });
   return <section class="panel simplots" aria-label="Channels" data-testid="sim-plots">
-    <div class="phead">Channels{comparing ? `: ${cmpIds.length} runs against distance` : ''}
+    <div class="phead">Channels{comparing ? `: ${cmpIds.length} runs against ${xKey}` : ''}
       {!comparing && <span class="muted small" style={{ fontWeight: 400 }}>x <select value={plotX} aria-label="Plot x axis" onChange={(e) => sim.set({ plotX: (e.target as HTMLSelectElement).value as any })}>
         <option value="time">time (s)</option><option value="distance">distance (m)</option></select></span>}</div>
     {!sources.length && <div class="empty">No run selected.</div>}

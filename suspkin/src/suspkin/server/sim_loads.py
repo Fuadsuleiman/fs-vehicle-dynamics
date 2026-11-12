@@ -37,11 +37,12 @@ def route_loads(sim: Any, method: str, path: str, body: dict[str, Any]) -> Any:
                                         for k, v in doc["rainflow"].items()}})
         if path == "/api/sim/loads/channels":
             doc, arr = LL.load_loads(store_dir(), rid)
-            names = body.get("channels") or [k for k in arr if k != "t"]
+            from suspkin.server.sim import _names, _step
+            names = _names(body.get("channels"), "channels") or [k for k in arr if k != "t"]
             bad = [k for k in names if k not in arr]
             if bad:
                 raise SessionError(f"unknown link-load channels {bad}")
-            st = max(int(body.get("step", 1)), 1)
+            st = _step(body.get("step", 1))
             return _clean({"id": rid, "t": arr["t"][::st], "channels": {k: arr[k][::st] for k in names},
                            "units": {k: "N" for k in names}}, 2)
         if path == "/api/sim/loads/export":

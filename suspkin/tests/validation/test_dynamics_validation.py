@@ -64,6 +64,7 @@ def test_rainflow_counting_matches_the_astm_e1049_example():
 def test_mf61_reduces_to_mf52_and_follows_the_pressure_equations():
     _assert(V.CASES["mf61_reduction"]())
     _assert(V.CASES["mf61_pressure"]())
+    _assert(V.CASES["mf61_combined"]())
 
 
 def test_tyre_thermal_reaches_the_analytical_steady_temperature():

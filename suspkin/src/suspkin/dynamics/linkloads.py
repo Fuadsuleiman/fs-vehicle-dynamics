@@ -33,7 +33,9 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 import pickle
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping, Sequence
@@ -78,7 +80,13 @@ def _arb_on_structure(car: Any, axle: str) -> bool:
 
 class LoadRecorder:
     """A ``simulate`` sampler: at every log sample, the loads on each upright (module docstring), body frame, SI
-    (N, N·m). ``data()`` returns the arrays."""
+    (N, N·m). ``data()`` returns the arrays.
+
+    The pose recorded is the bump s and the rack the corner maps saw (with ``compliance.steering_system`` the
+    compliant rack ``ext.rack``, the input plus Q_R / k_s). The compliance toe and camber rotations of the wheel
+    (``compliance``) are not part of the pose: the structure is solved at the kinematic pose of (s, rack), whose
+    member directions differ from the compliant ones by those small rotations (a fraction of a degree); the loads
+    on the upright are the dynamics' own."""
 
     def __init__(self, car: Any) -> None:
         p = car.params
@@ -86,7 +94,8 @@ class LoadRecorder:
         self.m_u = np.asarray(p.m_u, float)
         self.Jsum = p.J_w + p.J_r
         self.Jg = p.J_w + p.J_r * p.G_r
-        self.hub = p.powertrain.layout in ("hub4", "rear_hub2")
+        # the drive torque reacts on the upright only for motors on the upright (hub motors), as in the model's T_out
+        self.hub = bool(p.powertrain.outboard)
         self.outboard = bool(p.brakes.outboard)
         # an ARB with a lever geometry on the rocker or upright is a drop link on the structure; one with only a
         # motion ratio (or a drop link on an arm) is applied as its equivalent wheel-centre force
@@ -129,7 +138,8 @@ class LoadRecorder:
         r = self.rows
         r["s"].append(st.s.copy())
         r["sd"].append(st.sd.copy())
-        r["rack"].append(float(st.rack))
+        # the rack the corner maps saw in the dynamics: with a compliant steering system the input plus Q_R / k_s
+        r["rack"].append(float(p.ext.rack(st) if p.ext is not None else st.rack))
         r["F_tyre"].append(F_b)
         r["F_body"].append(F_body)
         r["M_C"].append(M_C)
@@ -396,7 +406,9 @@ def cached_axle_influence(hf_path: Path, model: Any, axle_map: Any, spec: Any, a
             pass
     inf = build_axle_influence(model, axle_map, spec, axle, progress)
     if use_cache:
-        tmp = f.with_suffix(".tmp")
+        # a name of its own per process and thread: parallel sweep workers building the same geometry each write
+        # their own file and the last rename wins (a shared name races: one worker's rename removes the other's)
+        tmp = f.with_name(f"{f.name}.{os.getpid()}.{threading.get_ident()}.tmp")
         with tmp.open("wb") as fh:
             pickle.dump(inf, fh)
         tmp.replace(f)

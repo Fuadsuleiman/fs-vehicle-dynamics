@@ -40,7 +40,7 @@ PER_LENGTH_KEYS = {"VERTICAL_STIFFNESS", "VERTICAL_DAMPING"}
 ANGLE_KEYS = {"ALPMIN", "ALPMAX", "CAMMIN", "CAMMAX"}
 #: pressure keys (Pa), converted from the [UNITS] PRESSURE unit
 PRESSURE_KEYS = {"NOMPRES", "INFLPRES", "PRESMIN", "PRESMAX"}
-PRESSURE_UNITS = {"pascal": 1.0, "pa": 1.0, "kpa": 1e3, "kilopascal": 1e3, "bar": 1e5, "psi": 6894.757293168}
+PRESSURE_UNITS = {"pascal": 1.0, "pa": 1.0, "n/m2": 1.0, "n/m^2": 1.0, "n/m**2": 1.0, "n/m²": 1.0, "kpa": 1e3, "kilopascal": 1e3, "bar": 1e5, "psi": 6894.757293168}
 
 MF52_FORMATS = {"MF_05", "MF_52", "MF5.2", "MF52", "PAC2002", "MF-TYRE", "MF_TYRE", "MFTYRE", "PAC_2002"}
 MF6_FORMATS = {"MF_61", "MF_62", "MF6.1", "MF6.2", "MF61", "MF62", "PAC_MF61", "MF-SWIFT_61"}
@@ -164,6 +164,7 @@ def parse_tir(text: str, source: str = "<text>", allow_mf6: bool = False, accept
     tf = TirFile(params, sections, tables, source=source, header_comments=comments)
     _check_units(tf)
     tf.tyre_model = _detect_model(tf, allow_mf6, accept_mf61)
+    _check_pressure_unit(tf)
     _check_essentials(tf)
     return tf
 
@@ -205,9 +206,18 @@ def _check_units(tf: TirFile) -> None:
                 tf.params[k] = math.radians(tf.params[k])
     elif angle not in {"radians", "radian", "rad"}:
         raise TyreFileError(f"{tf.source}: [UNITS] ANGLE is not supported (radians or degrees)")
+
+
+def _check_pressure_unit(tf: TirFile) -> None:
+    """Convert the pressures to Pa. Only MF 6.x evaluates pressure, so an unlisted [UNITS] PRESSURE is an error
+    there and a warning (pressures left as written, unused) in an MF 5.2 file."""
     pres = _unit(tf, "PRESSURE", "pascal")
     if pres not in PRESSURE_UNITS:
-        raise TyreFileError(f"{tf.source}: [UNITS] PRESSURE is not supported (pascal, kPa, bar or psi)")
+        if tf.tyre_model in ("MF61", "MF6_AS_MF52"):
+            raise TyreFileError(f"{tf.source}: [UNITS] PRESSURE is not supported (pascal, N/m2, kPa, bar or psi)")
+        tf.warnings.append(f"[UNITS] PRESSURE '{pres}' is not a known unit: the file's pressures are not used "
+                           f"(MF 5.2 has no pressure terms)")
+        return
     for k in PRESSURE_KEYS:
         if isinstance(tf.params.get(k), float):
             tf.params[k] *= PRESSURE_UNITS[pres]

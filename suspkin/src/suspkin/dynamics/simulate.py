@@ -253,12 +253,10 @@ def simulate(car: Any, track: Any, driver: Any = None, t_max: float = 120.0, dt:
     from suspkin.dynamics.qss import ggv_for, speed_profile
     if not (0.0 < float(t_max) <= T_MAX_LIMIT):
         raise ValueError(f"t_max must be in (0, {T_MAX_LIMIT:g}] s, got {t_max}")
-    p = copy.copy(car.params)
-    p.powertrain = copy.deepcopy(car.params.powertrain)
+    p = run_params(car.params)
     samplers = list(samplers)
-    if getattr(p, "thermal", None) is not None:          # tyre thermal model: a fresh state per run, logged
+    if getattr(p, "thermal", None) is not None:          # tyre thermal model: logged
         from suspkin.tyre.thermal import ThermalLog
-        p.thermal = p.thermal.fresh()
         samplers.append(ThermalLog(p.thermal))
     car_run = copy.copy(car)
     car_run.params = p
@@ -500,7 +498,31 @@ def simulate(car: Any, track: Any, driver: Any = None, t_max: float = 120.0, dt:
     if profile is not None:                            # the QSS prediction of the timed part (dynamics.racing_line)
         from suspkin.dynamics.racing_line import qss_report
         run.summary.update(qss_report(track, profile, run, g))
+        from suspkin.dynamics.qss import thermal_grip_scale
+        gs = thermal_grip_scale(car.params)
+        if gs is not None and "qss_time_s" in run.summary:
+            # the envelope the driver targets and the QSS times assume the tyres' grip at the start of the run
+            run.summary["qss_tyre_grip_scale"] = gs
     return run
+
+
+def run_params(params: Any) -> Any:
+    """The parameters of one run: a shallow copy of the car's with its own state where a run keeps state (the
+    powertrain, the tyre temperatures, the steering-rate memory of the vehicle extensions, the aero map's last
+    operating point), so runs of the same car (sweeps, the rig) do not see each other."""
+    p = copy.copy(params)
+    p.powertrain = copy.deepcopy(params.powertrain)
+    if getattr(p, "thermal", None) is not None:
+        p.thermal = p.thermal.fresh()
+        if hasattr(p.powertrain, "tyre_thermal"):     # traction control's feed-forward cap at the current grip
+            p.powertrain.tyre_thermal = p.thermal
+    if getattr(p, "ext", None) is not None:
+        p.ext = copy.copy(p.ext)
+        p.ext._last = (-1.0, 0.0)
+    if hasattr(p.aero, "last"):
+        p.aero = copy.copy(p.aero)
+        p.aero.last = {}
+    return p
 
 
 def steady_mask(c: dict[str, Arr], log_hz: float = 100.0) -> Arr:

@@ -61,7 +61,8 @@ class SimStore {
 export const sim = new SimStore();
 (window as any).__sim = sim;
 
-/** Channels the plot stack and the replay need. */
+/** Channels the plot stack draws (the compare overlays fetch them as optional: a run stored by an earlier version, or a
+ * 4-post rig run, has a different channel set, and its plots then show what it has). */
 export const PLOT_CHANNELS = ['time', 'distance', 'speed', 'v_target', 'ay', 'ax', 'roll', 'pitch', 'steer', 'yaw_rate', 'beta',
   'Fz_FL', 'Fz_FR', 'Fz_RL', 'Fz_RR', 'damper_travel_FL', 'damper_travel_FR', 'damper_travel_RL', 'damper_travel_RR',
   'slip_angle_FL', 'slip_angle_FR', 'slip_angle_RL', 'slip_angle_RR', 'camber_ground_FL', 'camber_ground_FR', 'camber_ground_RL',
@@ -133,8 +134,13 @@ export const simApi = {
     try {
       const cmp = await api<Compare>('/api/sim/compare', { ids, channels: ['speed', 'ay', 'roll', 'steer'], x: 'distance' });
       const datas: Record<string, RunData> = {};
-      for (const id of ids) datas[id] = await api<RunData>('/api/sim/channels', { id, channels: PLOT_CHANNELS, optional: EV_CHANNELS }).catch(() => null as any);
-      sim.set({ compare: cmp, compareData: datas, plotX: 'distance', error: '' });
+      const failed: string[] = [];
+      for (const id of ids) {
+        try { datas[id] = await api<RunData>('/api/sim/channels', { id, channels: ['time'], optional: [...PLOT_CHANNELS, ...EV_CHANNELS] }); }
+        catch (e: any) { failed.push(`${cmp.names[ids.indexOf(id)] ?? id}: ${e.message}`); }
+      }
+      sim.set({ compare: cmp, compareData: datas, plotX: cmp.x === 'time' ? 'time' : 'distance',
+        error: failed.length ? `Could not load the channels of ${failed.join('; ')}` : '' });
     } catch (e: any) { sim.set({ error: e.message }); }
   },
   async remove(id: string) {

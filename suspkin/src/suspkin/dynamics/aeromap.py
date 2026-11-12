@@ -28,7 +28,7 @@ front and rear axle lines (D × balance and D × (1 − balance)); drag ½ρ CdA
 heights are the live heights of the body's axle-line points above the road under them (design value plus the change),
 so a rough road, a kerb or a 4-post rig moves the aero load too.
 
-A map with constant tables is the constant-coefficient model exactly (same arithmetic; ``validation.aero_case``).
+A map with constant tables is the constant-coefficient model exactly (same arithmetic; ``validation_vehicle.aero_case``).
 """
 from __future__ import annotations
 

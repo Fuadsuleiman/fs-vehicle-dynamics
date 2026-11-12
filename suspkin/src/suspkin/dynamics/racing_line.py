@@ -52,7 +52,7 @@ def setup_half_width(s: Any) -> float:
     try:
         from suspkin.tyre import load_tir
         p = s.resolve_path(s.get("tyre.file"))
-        w = float(load_tir(p).get("WIDTH", w) or w) if p else w
+        w = float(load_tir(p, accept_mf61=True).get("WIDTH", w) or w) if p else w
     except Exception:  # noqa: BLE001
         pass
     return y + 0.5 * w

@@ -165,6 +165,12 @@ def compare(store: str | Path, ids: Sequence[str], channels: Sequence[str] = ("s
     loaded = [load_run(store, i) for i in ids]
     runs = [r for r, _ in loaded]
     docs = [d for _, d in loaded]
+    if any(not len(r.channels.get(x, [])) for r in runs):
+        # a run without this x channel (a 4-post rig run has no distance): compare against time instead
+        if all(len(r.channels.get("time", [])) for r in runs):
+            x = "time"
+        else:
+            raise ValueError(f"every run needs the channel '{x}' to be compared")
     xmax = min(float(np.nanmax(r.channels[x])) for r in runs if len(r.channels.get(x, [])))
     xmin = max(float(np.nanmin(r.channels[x])) for r in runs if len(r.channels.get(x, [])))
     grid = np.linspace(xmin, xmax, n)

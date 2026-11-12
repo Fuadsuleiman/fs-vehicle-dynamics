@@ -678,6 +678,7 @@ class SimSession:
             run, doc = load_run(store_dir(), run_id)
         except KeyError as exc:
             raise SessionError(str(exc)) from exc
+        names, optional = _names(names, "channels"), _names(optional, "optional")
         keys = names or list(run.channels)
         keys = list(keys) + [k for k in (optional or []) if k in run.channels and k not in keys]
         bad = [k for k in keys if k not in run.channels]
@@ -754,8 +755,9 @@ class SimSession:
 
     def compare(self, ids: list[str], channels: list[str] | None = None, x: str = "distance") -> dict[str, Any]:
         from suspkin.dynamics.runs import compare
-        if not isinstance(ids, list) or len(ids) < 2:
+        if not isinstance(ids, list) or len(ids) < 2 or not all(isinstance(i, str) for i in ids):
             raise SessionError("compare needs two or more run ids")
+        channels = _names(channels, "channels")
         try:
             return _clean(compare(store_dir(), ids, channels or ["speed", "ay", "roll", "steer"], x))
         except KeyError as exc:
@@ -769,6 +771,22 @@ class SimSession:
 
 class _NoRoute(LookupError):
     pass
+
+
+def _names(v: Any, what: str) -> list[str] | None:
+    """A list of channel names from a request (None stays None); anything else is a SessionError (a 400)."""
+    if v is None:
+        return None
+    if not isinstance(v, list) or not all(isinstance(k, str) for k in v):
+        raise SessionError(f"{what} must be a list of channel names")
+    return v
+
+
+def _step(v: Any) -> int:
+    try:
+        return max(int(v), 1)
+    except (TypeError, ValueError) as exc:
+        raise SessionError("step must be a whole number") from exc
 
 
 def route(sim: SimSession, method: str, path: str, body: dict[str, Any]) -> Any:
@@ -820,7 +838,7 @@ def _route(sim: SimSession, method: str, path: str, body: dict[str, Any]) -> Any
     if path == "/api/sim/cancel":
         return sim.cancel(str(body.get("job", "")))
     if path == "/api/sim/channels":
-        return sim.channels(str(body.get("id", "")), body.get("channels"), int(body.get("step", 1)),
+        return sim.channels(str(body.get("id", "")), body.get("channels"), _step(body.get("step", 1)),
                             body.get("optional"))
     if path == "/api/sim/replay":
         return sim.replay(str(body.get("id", "")), float(body.get("fps", 50.0)))

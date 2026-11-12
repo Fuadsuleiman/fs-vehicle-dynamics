@@ -14,7 +14,9 @@ What 6.1 adds and how it is evaluated here (dpi = (p − p0)/p0, p the inflation
   S_Vyγ = Fz (PVY3 + PVY4 dfz) γ λKyγ λ′μy and the shift S_Hy = (PHY1 + PHY2 dfz) λHy + (K_yγ0 γ − S_Vyγ)/K_yα
   (6.1 has no PHY3); E_y × (1 + PEY5 γ² − (PEY3 + PEY4 γ) sgn α_y); B_t × (1 + QBZ5 |γ| + QBZ6 γ²) (no QBZ4);
   D_t × (1 + QDZ3 |γ| + QDZ4 γ²); D_r camber term + (QDZ10 + QDZ11 dfz)|γ| γ; combined slip B_xα + RBX3 γ²,
-  B_yκ + RBY4 γ²; M_x with QSX4…QSX11; M_y with (QSY5 + QSY6 Fz/Fz0) γ² and (Fz/Fz0)^QSY7.
+  B_yκ + RBY4 γ²; M_x with QSX4…QSX11; M_y = −R0 Fz0 λMy {QSY1 + QSY2 Fx/Fz0 + QSY3 |Vx/Vref| + QSY4 (Vx/Vref)⁴
+  + (QSY5 + QSY6 Fz/Fz0) γ²} (Fz/Fz0)^QSY7 (p/p0)^QSY8 (eq. 4.E70: led by Fz0, so the load law is QSY7; QSY7 = 1
+  is MF 5.2's R0 Fz lead).
 * **λ′μ** = A_μ λ*μ / (1 + (A_μ − 1) λ*μ), A_μ = 10, on the vertical shifts (6.1 eq. 4.E8). No speed-dependent
   friction (LMUV is read and not used).
 * **turn slip**: off (every ζ factor is 1). A file's PDXP*, PDYP*, PKYP*, PHYP*, PECP*, QDTP*, QCRP*, QBRP*,
@@ -25,7 +27,7 @@ What 6.1 adds and how it is evaluated here (dpi = (p − p0)/p0, p the inflation
 Input convention: as the 5.2 implementation in this package, the slip angle and the inclination enter as angles
 (rad; the TNO equations write tan α and sin γ, which differ by under 0.4 % below 6°), and the combined-slip
 equivalent angles of the aligning moment are formed as atan(√(tan² α_t + (K_xκ/K_yα)² κ²)). So with the pressure at
-NOMPRES and every 6.1-only coefficient at its neutral value (zero, PKY4 = 2), the model gives exactly the MF 5.2
+NOMPRES and every 6.1-only coefficient at its neutral value (zero, PKY4 = 2, QSY7 = 1), the model gives exactly the MF 5.2
 result of the same coefficients whenever the 5.2 file has PHY3 = PVY3 = PVY4 = QBZ4 = 0 and QDZ3 γ ≥ 0, and at zero
 camber for any 5.2 coefficients (``tests/unit/test_mf61.py``, docs/dynamics_validation.md §12).
 """
@@ -49,10 +51,11 @@ COEFF61_EXTRA = ("PPX1", "PPX2", "PPX3", "PPX4", "PPY1", "PPY2", "PPY3", "PPY4",
 NOT_IN_61 = ("PHY3", "QBZ4")
 COEFF61 = tuple(k for k in COEFF_KEYS if k not in NOT_IN_61) + COEFF61_EXTRA + NOT_IN_61
 SCALING61 = SCALING_KEYS + ("LKYC", "LKZC", "LMUV", "LMP")
-NEUTRAL61 = {**NEUTRAL, "PKY4": 2.0}
+#: neutral values of the 6.1 additions: the ones that reduce 6.1 to 5.2 (PKY4 = 2; QSY7 = 1, the 5.2 load law of M_y)
+NEUTRAL61 = {**NEUTRAL, "PKY4": 2.0, "QSY7": 1.0}
 TURN_SLIP_PREFIXES = ("PDXP", "PDYP", "PKYP", "PHYP", "PECP", "QDTP", "QCRP", "QBRP", "QDRP")
 A_MU = 10.0
-#: 6.1 coefficients that are zero (PKY4 = 2) in a model equivalent to MF 5.2
+#: 6.1 coefficients that are zero (PKY4 = 2, QSY7 = 1) in a model equivalent to MF 5.2
 SIX1_ONLY = tuple(k for k in COEFF61_EXTRA if k not in ("PCFX1", "PCFY1"))
 
 
@@ -264,7 +267,8 @@ class MF61Tyre(MF52Tyre):
                              + self.QSX10 * np.arctan(self.QSX11 * Fz / F0) * g) * self.LMX
         v = vx / self.LONGVL
         fac = (np.maximum(Fz, 0.0) / F0) ** self.QSY7 * (self.p / self.p0) ** self.QSY8
-        my = -self.R0 * Fz * (self.QSY1 + self.QSY2 * fx / F0 + self.QSY3 * np.abs(v) + self.QSY4 * v ** 4
+        # Pacejka 2012 eq. 4.E70: the 6.1 form leads with Fz0 (the load law is (Fz/Fz0)^QSY7; QSY7 = 1 is MF 5.2's Fz)
+        my = -self.R0 * F0 * (self.QSY1 + self.QSY2 * fx / F0 + self.QSY3 * np.abs(v) + self.QSY4 * v ** 4
                               + (self.QSY5 + self.QSY6 * Fz / F0) * g * g) * fac * self.LMY * np.sign(vx + EPS)
         return mx, my
 
@@ -383,7 +387,7 @@ def _make_scalar61(t: MF61Tyre):  # noqa: ANN202, C901 - a straight transcriptio
                         + C.QSX10 * atan(C.QSX11 * fr) * g) * C.LMX
         v = vx / LONGVL
         fac = fr ** C.QSY7 * prat ** C.QSY8
-        my = -R0 * Fz * (C.QSY1 + C.QSY2 * fx / Fz0 + C.QSY3 * abs(v) + C.QSY4 * v ** 4 + (C.QSY5 + C.QSY6 * fr) * g2) \
+        my = -R0 * Fz0 * (C.QSY1 + C.QSY2 * fx / Fz0 + C.QSY3 * abs(v) + C.QSY4 * v ** 4 + (C.QSY5 + C.QSY6 * fr) * g2) \
             * fac * C.LMY * sgn(vx + EPS)
         return fx, fy, mz, mx, my
 

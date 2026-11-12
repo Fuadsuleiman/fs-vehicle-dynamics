@@ -209,7 +209,7 @@ corner-map and structure-grid interpolation at 2.5 mm.
 ## 12. MF 6.1 reduces to MF 5.2
 
 `mf61_reduction_case`: the synthetic MF 5.2 file read as MF 6.1 (FITTYP 61), so every 6.1-only coefficient is at its
-neutral value (zero, PKY4 = 2) and the pressure at NOMPRES; 400 random points, Fz 150 to 3000 N, κ ±0.4, α ±0.3 rad,
+neutral value (zero, PKY4 = 2, QSY7 = 1) and the pressure at NOMPRES; 400 random points, Fz 150 to 3000 N, κ ±0.4, α ±0.3 rad,
 γ ±0.1 rad, Vx 0.5 to 35 m/s; Fx, Fy, Mz, Mx, My from both the numpy and the scalar time-loop evaluations.
 
 | Case | Largest difference | Tolerance |
@@ -219,7 +219,10 @@ neutral value (zero, PKY4 = 2) and the pressure at NOMPRES; 400 random points, F
 
 At non-zero camber MF 6.1 replaces 5.2's camber shift PHY3 and the camber force of PVY3/PVY4 at small slip by the
 camber stiffness PKY6/PKY7 (S_Hy = (K_yγ0 γ − S_Vyγ)/K_yα), drops QBZ4 and takes QDZ3 on |γ|: the two are the same
-model when those 5.2 terms are zero, which the second row checks.
+model when those 5.2 terms are zero, which the second row checks. The rolling-resistance moment of MF 6.1 (Pacejka
+2012 eq. 4.E70) leads with Fz0 and carries the load law (Fz/Fz0)^QSY7, where MF 5.2 leads with Fz: the two are equal
+only for QSY7 = 1 (the neutral value a 6.1 file without QSY7 gets, and the value of the synthetic 6.1 file). Real 6.1
+fits have QSY7 of about 0.85 to 1; `tests/unit/test_integration_review.py` checks the load law for QSY7 = 0, 0.85, 1.
 
 ## 13. MF 6.1 pressure sensitivity
 
@@ -237,6 +240,23 @@ pressure (Pacejka 2012 eqs 4.E9 to 4.E30), written apart from `tyre.mf61`.
 Higher pressure: more cornering stiffness (PPY1, PPY2 > 0), less friction (PPY3 < 0), stiffer vertically (PFZ1),
 as the invented coefficients intend.
 
+### 13a. MF 6.1 combined slip and moments against an independent transcription
+
+`mf61_combined_case`: the full 6.1 steady state (combined slip 4.E50 to 4.E68, M_x 4.E69, M_y 4.E70, the combined
+aligning moment 4.E71 to 4.E78, with the pure-slip shifts S_Hx, S_Vx, S_Hy, S_Vy and λ′μ) against `mf61_reference`,
+written apart from `tyre.mf61`. The coefficients are the synthetic 6.1 file with the terms it leaves at zero set
+(`MF61_PERTURB`: PHX1/2, PVX1/2, PHY1/2, PVY1/2, PVY4, QSX1 to QSX11, PPMX1, QSY2 to QSY6, QSY7 = 0.85, RVY1/5/6,
+QHZ1/3, SSZ1/2), 40 random points (Fz 300 to 2500 N, κ and α ±0.25, γ ±0.06 rad, Vx 3 to 30 m/s) at 60, 83 and
+110 kPa and λμ 1 and 0.8, numpy and per-step scalar paths.
+
+| Output | Largest relative difference | Tolerance |
+|---|---|---|
+| Fx | 7.5e-13 | < 1e-9 |
+| Fy | 1.1e-12 | < 1e-9 |
+| Mz | 1.9e-12 | < 1e-9 |
+| Mx | 1.3e-12 | < 1e-9 |
+| My | 3.1e-14 | < 1e-9 |
+
 ## 14. Tyre thermal model: analytical steady state
 
 `thermal_case`: one tyre, constant slip power P = 1500 W at V = 15 m/s (h = 4 + 1.2 × 15 = 22 W/K, C = 3000 J/K,
@@ -246,6 +266,17 @@ as the invented coefficients intend.
 |---|---|---|---|
 | Temperature after 40 time constants, 1 s steps | 65.9091 °C | T_ss = 25 + 0.6 × 1500 / 22 = 65.9091 °C | 1e-9 relative |
 | Largest difference from T_ss + (T0 − T_ss) e^(−h t / C) over 5 τ (τ = 136 s), 1 ms steps | 5.1e-11 °C | | < 1e-9 °C |
+
+Those two rows check the update against the closed form it implements. Independent of it:
+
+* `thermal_ode_case`: P(t) = 1500 + 800 sin(0.05 t) W, V(t) = 15 + 5 sin(0.03 t) m/s over 300 s against an RK4
+  integration of C dT/dt = η P − (h0 + h1 V)(T − T_amb) written out from the parameters (10 ms steps): largest
+  difference 5.3e-8 °C (tolerance 1e-3 °C).
+* `thermal_heating_case`: the baseline car with the thermal model on, 12 m/s with a steer and a drive torque, open
+  loop for 3 s. The power each tyre is heated with against |F_x V_sx| + |F_y V_cy| of the model's tyre forces on the
+  kinematic sliding speeds of the contact points (the relaxed-slip form equals it in a steady state): largest
+  relative difference 0.14 % (tolerance 1 %; 1946, 465, 1342, 552 W). At the first step the lateral forces against
+  the tyre evaluated with LMUX, LMUY × the initial grip scale 0.883 (right tyres mirrored): 0.0 N.
 
 ## 15. Rainflow counting
 
@@ -289,6 +320,16 @@ step's midpoint speeds): tyre forces and moments, aero, dampers, tyre damping, f
 
 The regen is small against the friction brakes because the pack starts at 95 % SOC: the maximum cell voltage limits
 the charge current to 28 A.
+
+Every loss above is a difference along the same chain, so the closure holds whatever the efficiencies are (η in place
+of 1/η closes as well). `ev_power_point_case` checks the chain itself at fixed operating points: the terminal power it
+books against T ω / (η_g η_m η_inv) driving and T ω η_g η_m η_inv in regen, η_m from the motor map at the motor
+torque and speed.
+
+| Operating point (per wheel) | Chain | Hand | Tolerance |
+|---|---|---|---|
+| +60 N·m at 80 rad/s, drive | 21.195 kW | 21.195 kW (−2e-16 relative) | 1e-9 |
+| −45 N·m at 120 rad/s, regen | −19.281 kW | −19.281 kW (−2e-16 relative) | 1e-9 |
 
 ## 18. Torque vectoring: yaw moment and understeer gradient
 
@@ -342,9 +383,15 @@ of the corners (it trails by about 2 km/h while accelerating) and the transient 
 quasi-static peak at once. The optimised line is 1.36 s (6.7 %) faster than the centreline in the simulation and 1.56
 s in QSS.
 
+With the tyre thermal model on, the envelope the driver targets and the QSS times use the tyre grip at the start of
+the run (LMUX, LMUY × the grip scale at `initial_C`, 0.883 for the default curve at 25 °C; summary
+`qss_tyre_grip_scale`). Skidpad with the thermal model on: QSS 5.145 s, simulated 5.140 s (−0.1 %), no track-limit
+event (before, the warm-tyre envelope gave a QSS of 4.832 s and the driver overdrove the cold tyres: 5.017 s with a
+track-limit event).
+
 ## 22. Compliance steer and camber against the engine's compliance study
 
-`validation_ext.compliance_case`. The generic car with compliance on (defaults: rod ends 30 000, inboard bearings
+`validation_vehicle.compliance_case`. The generic car with compliance on (defaults: rod ends 30 000, inboard bearings
 40 000, ball joints 50 000, brackets 10 000 N/mm; steering column 15 N·m/deg and rack mounting 8000 N/mm, 2749 N/mm
 in series at the rack through the 90 mm/rev C-factor). A static K&C load in the vehicle model: the car level at its
 static heights, 1 kN inboard added to one tyre's lateral force, the compliance state updated from the loads exactly
@@ -371,7 +418,7 @@ force through the 13.7 rad/m steer rate).
 
 ## 23. Chassis torsion: load transfer against two springs in series
 
-`validation_ext.twist_case`. Linear verification car (as case 2), compliance on with only the chassis torsion. The
+`validation_vehicle.twist_case`. Linear verification car (as case 2), compliance on with only the chassis torsion. The
 reference is case 2's linear roll model with each axle's suspension roll stiffness in series with its chassis
 segment, K_φ K_seg/(K_φ + K_seg), K_seg = K_c L/a at the front and K_c L/b at the rear (`analytic.roll_response`
 with `k_segments`). The model is solved quasi-statically: d'Alembert a_y = 0.5 g, the axle lateral forces from the
@@ -395,7 +442,7 @@ ARB's +0.055 shift. The time-domain number carries case 2's −0.005 offset from
 
 ## 24. Steering-wheel torque against a hand calculation from scrub and trail
 
-`validation_ext.steering_case`. Linear verification car, quasi-static states (prescribed tyre forces, no aligning
+`validation_vehicle.steering_case`. Linear verification car, quasi-static states (prescribed tyre forces, no aligning
 moment, d'Alembert loads). Hand: per front corner, the trail t and the scrub radius r_s at the contact point from
 the engine's kingpin axis (LBJ–UBJ at that corner's bump), M_kp = k_z (−t F_y − r_s F_x − F_z (r_s tan caster +
 t tan KPI)) plus the unsprung weight's moment about the axis, the rack force through the tie rod's statics
@@ -413,7 +460,7 @@ driver holds a left torque (positive), as the trail's self-centring requires.
 
 ## 25. 4-post rig against the 2-DOF quarter car
 
-`validation_ext.quarter_car_case`. The generic car on the rig, posts in heave, 1 mm sine dwells, floating pads,
+`validation_vehicle.quarter_car_case`. The generic car on the rig, posts in heave, 1 mm sine dwells, floating pads,
 linear dampers (1500 N·s/m), no aero, the pitch inertia set to I_yy = m_s a b (dynamic index 1, so the sprung mass
 acts as two independent masses over the axles). Reference: the 2-DOF quarter car with m_s = the front share over two
 (51.8 kg), m_u 14 kg, the wheel rate from case 2 (55.17 N/mm incl. the spring-force term), c × MR², tyre 105 N/mm
@@ -440,7 +487,7 @@ settles: use a longer sweep or the sine dwells for a sharper peak.
 
 ## 26. Random road PSD against its ISO 8608 class
 
-`validation_ext.road_psd_case`. A 2000 m profile per class (seeded), Welch PSD (100 m Hann segments), least squares
+`validation_vehicle.road_psd_case`. A 2000 m profile per class (seeded), Welch PSD (100 m Hann segments), least squares
 of log G_d over 0.05 to 2 cycles/m.
 
 | Class | G_d(n0), waviness 2 fixed (m³) | Nominal | Error | Fitted waviness |
@@ -454,11 +501,19 @@ Tolerances ±10 % on G_d (a class spans a factor of 4) and ±0.05 on the wavines
 
 ## 27. Aero map: the constant map is the constant model
 
-`validation_ext.aero_case`. Step steer at 20 m/s for 3 s with the baseline aero (ClA 3.0, CdA 1.2, 45 % front) and
+`validation_vehicle.aero_case`. Step steer at 20 m/s for 3 s with the baseline aero (ClA 3.0, CdA 1.2, 45 % front) and
 with a 3 × 3 map holding those constants: every logged channel identical, largest difference **0.0** (exact; the
 interpolation adds increments to the node value, so a constant table returns it unchanged). A map linear in both ride
 heights on an 8 mm sine road: the ClA applied at every sample against the table at the logged live ride heights,
 largest relative difference 3e-16 while the ClA varies by 0.31 m².
+
+Both checks read the map through the model's own ride heights, so a wrong ride-height sign or a swapped axis would
+appear on both sides. `aero_hand_case` checks the loads against a hand calculation: a bilinear map (ClA 3.0 + 0.02
+(h_f − 30) − 0.008 (h_r − 40) + 0.0004 (h_f − 30)(h_r − 40), balance 0.40 + 0.002 (h_f − 30), CdA 1.2 + 0.003
+(h_r − 40), design heights 30 and 40 mm), the body heaved by +7.3, −6.1, +2.5, −3.0 mm and pitched by 0, 0, +0.4,
+−0.5° at 20 m/s, the ride heights from the rigid-body geometry of the axle-line points: front and rear downforce and
+drag against ½ρV² ClA(h_f, h_r) split by the balance and ½ρV² CdA, largest relative difference 2.7e-16 (tolerance
+1e-9). Swapping the table axes or the ride-height sign fails it.
 
 ## Speed
 
@@ -480,3 +535,8 @@ skidpad, cached structure grid).
 With the electric powertrain (§16-21): skidpad 1.31× and one endurance lap on the optimised line 1.29× real time on
 the process's CPU time (`perf.realtime_factor_cpu`, best of three, on a shared 2-core machine); the code before the
 powertrain measured the same way: 1.30×.
+After the fixes of the integration review (2026-11-12, back to back with the previous commit, shared 2-core machine):
+the bare model step 583 to 764 µs against 593 to 688 µs before; skidpad (as `simulate` runs it, logging included)
+rigid 1.14 × real time (1.16 on CPU time) against 1.11 × before, compliance on 1.04 × (1.05) against 1.11 × before,
+the same within the machine's noise; every channel of the rigid and compliant skidpad and acceleration runs is
+identical to before.

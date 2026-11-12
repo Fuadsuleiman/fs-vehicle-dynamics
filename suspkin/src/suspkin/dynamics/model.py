@@ -8,7 +8,9 @@ Bodies and generalised speeds u (14):
   kinematic path W_i(s, rack) from the engine's maps (``dynamics.maps``); each is a point mass at the wheel centre;
 * four wheel spins Ω_i (rad/s, about the left-pointing spin axis a_i, relative to the body): the wheel (spin inertia
   J_w) and, for hub motors, the motor rotor (J_r, coaxial, spinning at G Ω through the reduction G), so the spin
-  equation sees J_w + G² J_r while the gyroscopic angular momentum is (J_w + J_r)(a·ω) + (J_w + G J_r) Ω;
+  equation sees J_w + G² J_r while the gyroscopic angular momentum is (J_w + J_r)(a·ω) + (J_w + G J_r) Ω; a motor
+  on the body (inboard motors, a diff) adds its reflected inertia J_body = G² J_rotor to the spin equation only
+  (its rotor is not on the upright, so it carries no gyroscopic momentum there);
 * steering is kinematic: the rack travel (mm) is an input (driver or rig), the corner maps carry its effect.
 
 The absolute velocity of unsprung mass i is v_i = V + ω × ρ_i + W_s,i ṡ_i (ρ_i = W_i − r_cg); its acceleration adds
@@ -176,6 +178,9 @@ class Params:
     thermal: Any = None            # suspkin.tyre.thermal.TyreThermal (per-tyre grip scaling), or None
     #: vehicle-model extensions: compliance, steering system (``dynamics.ext.VehicleExt``; None = rigid, as before)
     ext: Any = None
+    #: reflected inertia of motors on the body (inboard motors, a diff), per wheel at the wheel (kg m²): spin
+    #: equation only, no gyroscopic momentum on the upright (None = none)
+    J_body: Any = None
 
     @property
     def M_total(self) -> float:
@@ -338,6 +343,8 @@ class Model:
         stick = (np.abs(om_rel) < STICK_SPEED) & (brake > 0.0)
         T_brake = np.where(stick, 0.0, -brake * np.sign(om_rel))
         Jsum, Jg, Jg2 = p.J_w + p.J_r, p.J_w + p.J_r * p.G_r, p.J_w + p.J_r * p.G_r ** 2
+        if p.J_body is not None:
+            Jg2 = Jg2 + p.J_body
         T_cpl = p.powertrain.coupling(om_rel, Jg2, dt)
         T_wheel = T_drive + T_brake + T_cpl
         T_out = (T_drive if p.powertrain.outboard else 0.0) + \

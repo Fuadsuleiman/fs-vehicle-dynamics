@@ -185,7 +185,7 @@ def hand_steering(car: Any, Fx: Any, Fy: Any, ax: float, ay: float) -> dict[str,
         st, xs, _ = static_equilibrium(m, st, solve_preload=False, force_override=(Fx * frac, Fy * frac),
                                        inertial=acc * frac, x_start=xs, return_x=True)
     ev = m.evaluate(st, Inputs(), horizontal=False, force_override=(Fx, Fy), inertial=acc)
-    hub = p.powertrain.layout in ("hub4", "rear_hub2")
+    hub = bool(p.powertrain.outboard)                       # hub motors on the upright, as the model's T_out
     T_out = np.where(Fx < 0, ev["dist"] * Fx if p.brakes.outboard else 0.0, ev["dist"] * Fx if hub else 0.0)
     Q, parts = stz.rack_force(p, st, ev, T_out, acc)
     R, e = st.R, ev["e"]
@@ -329,11 +329,57 @@ def aero_case() -> list[dict]:
                         f"table at the live ride heights, largest relative difference (ClA varies by {span:.3f} m²)",
                 "sim": err, "analytic": 0.0, "error": err,
                 "tolerance": "< 1e-9", "relative": False, "unit": "-", "pass": err < 1e-9, "note": ""})
-    return out
+    return out + aero_hand_case()
+
+
+def aero_hand_case() -> list[dict]:
+    """The model's aero loads from a non-constant map against a hand calculation: ClA = 3.0 + 0.02 (h_f − 30)
+    − 0.008 (h_r − 40) + 0.0004 (h_f − 30)(h_r − 40) (bilinear: the map's cubic interpolation is exact for it),
+    balance 0.40 + 0.002 (h_f − 30), CdA 1.2 + 0.003 (h_r − 40), design heights 30 and 40 mm; the body raised by
+    Δz and pitched by θ (nose down +) at 20 m/s, the ride heights from the rigid-body geometry of the axle-line
+    points, D = ½ρV² ClA(h_f, h_r) split by the balance at the axle lines, drag ½ρV² CdA. Catches a wrong ride-height
+    sign, a wrong design offset, swapped table axes and an interpolation error."""
+    s = _baseline()
+    hf_n, hr_n = [10.0, 20.0, 30.0, 40.0, 50.0], [20.0, 30.0, 40.0, 50.0, 60.0]
+    cla = lambda u, w: 3.0 + 0.02 * (u - 30.0) - 0.008 * (w - 40.0) + 0.0004 * (u - 30.0) * (w - 40.0)  # noqa: E731
+    bal = lambda u, w: 0.40 + 0.002 * (u - 30.0)  # noqa: E731
+    cda = lambda u, w: 1.2 + 0.003 * (w - 40.0)  # noqa: E731
+    mp = {"design_ride_height_mm": [30.0, 40.0], "front_ride_height_mm": hf_n, "rear_ride_height_mm": hr_n,
+          "ClA": [[cla(u, w) for w in hr_n] for u in hf_n], "CdA": [[cda(u, w) for w in hr_n] for u in hf_n],
+          "balance_front": [[bal(u, w) for w in hr_n] for u in hf_n]}
+    car = build_car(s.with_values({"aero.map": mp}))
+    p = car.params
+    m = Model(p)
+    rho = float(s.get("aero.air_density_kg_m3"))
+    worst = 0.0
+    rows = []
+    for dz_mm, th_deg in ((7.3, 0.0), (-6.1, 0.0), (2.5, 0.4), (-3.0, -0.5)):
+        st = car.static.copy()
+        th = math.radians(th_deg)
+        c, sn = math.cos(th), math.sin(th)
+        st.R = np.array([[c, 0.0, sn], [0.0, 1.0, 0.0], [-sn, 0.0, c]])      # rotation about +y: nose down for θ > 0
+        st.X = np.array([0.0, 0.0, float(p.r_cg[2]) + dz_mm * 1e-3])
+        st.V = np.array([20.0, 0.0, 0.0])
+        ev = m.evaluate(st, Inputs())
+        Df, Dr, Dd = ev["aero"]
+        # axle-line point (x_a, 0, 0) of the body: height above its design height = Δz + z-row of R (x_a − r_cg) + r_cg z
+        h = [dz_mm + 1e3 * (-sn * (float(x_a) - float(p.r_cg[0])) + c * (0.0 - float(p.r_cg[2])) + float(p.r_cg[2]))
+             for x_a in p.x_axle]
+        hf, hr = 30.0 + h[0], 40.0 + h[1]
+        q = 0.5 * rho * 20.0 ** 2
+        D = q * cla(hf, hr)
+        want = (D * bal(hf, hr), D * (1.0 - bal(hf, hr)), q * cda(hf, hr))
+        e = max(abs(a - b) for a, b in zip((Df, Dr, Dd), want)) / max(abs(x) for x in want)
+        worst = max(worst, e)
+        rows.append(f"h_f {hf:.2f} mm, h_r {hr:.2f} mm: D {Df + Dr:.1f} N")
+    return [{"name": "non-constant (bilinear) aero map, body heaved and pitched at 20 m/s: front, rear downforce and "
+             "drag against the hand calculation, largest relative difference", "sim": worst, "analytic": 0.0,
+             "error": worst, "tolerance": "< 1e-9", "relative": False, "unit": "-", "pass": worst < 1e-9,
+             "note": "; ".join(rows)}]
 
 
 CASES = {"compliance": compliance_case, "chassis_twist": twist_case, "steering_torque": steering_case,
          "quarter_car": quarter_car_case, "road_psd": road_psd_case, "aero_map": aero_case}
 
-__all__ = ["CASES", "aero_case", "compliance_case", "engine_kc", "hand_steering", "kc_compliance", "quarter_car_case",
+__all__ = ["CASES", "aero_case", "aero_hand_case", "compliance_case", "engine_kc", "hand_steering", "kc_compliance", "quarter_car_case",
            "quasi_static_lltd", "road_psd_case", "steering_case", "twist_case"]

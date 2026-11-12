@@ -113,7 +113,9 @@ beam) are not in the dynamics yet.
   the inflation-pressure terms (PPX1–PPX4 on K_xκ and μx, PPY1–PPY5 on K_yα, μy and the camber stiffness, PPZ1–PPZ2
   on the trail and the residual moment, PPMX1, QSY8 on rolling resistance, PFZ1 on the vertical stiffness), the 6.1
   camber model (camber stiffness PKY6, PKY7 with the shift (K_yγ0 γ − S_Vyγ)/K_yα instead of 5.2's PHY3; PKY4,
-  PKY5, PEY5, QBZ6, QDZ10, QDZ11, RBX3, RBY4, QSX4–QSX11, QSY5–QSY7) and λ′μ on the vertical shifts. The pressure is
+  PKY5, PEY5, QBZ6, QDZ10, QDZ11, RBX3, RBY4, QSX4–QSX11, QSY5–QSY7) and λ′μ on the vertical shifts. The
+  rolling-resistance moment is eq. 4.E70, −R0 Fz0 (…)(Fz/Fz0)^QSY7 (p/p0)^QSY8: MF 5.2's R0 Fz lead is QSY7 = 1
+  (the value a file without QSY7 gets). The pressure is
   the setup's `tyre.pressure_kPa` (empty: the file's INFLPRES, else NOMPRES; outside PRESMIN–PRESMAX a warning says
   the terms are extrapolated). Turn slip is off (ζ = 1; the file's turn-slip coefficients are reported as unused).
   Relaxation lengths as for 5.2 (PTX*, PTY*), or K/C from LONGITUDINAL_STIFFNESS and LATERAL_STIFFNESS for a file
@@ -125,8 +127,9 @@ beam) are not in the dynamics yet.
   integrated exactly per step; a piecewise-linear grip curve s(T) multiplies LMUX and LMUY of that tyre (peak force,
   not slip stiffness). Every value is a generic assumed default (heat capacity 3000 J/K, η 0.6, h0 4 W/K, h1 1.2 W/K
   per m/s, grip 0.90 at 30 °C, 1.0 at 80 °C, 0.88 at 130 °C). Channels `tyre_temp_*` (°C), `tyre_grip_scale_*`,
-  `tyre_slip_power_*` (W). The GG-V speed target uses the grip at 80 °C (scale 1), so a cold tyre makes the driver
-  run wide and lift.
+  `tyre_slip_power_*` (W). The GG-V speed target and the QSS report use the grip at the start of the run (LMUX,
+  LMUY × s(`initial_C`), 0.883 at the default 25 °C; summary `qss_tyre_grip_scale`), and traction control's
+  feed-forward cap follows each tyre's current grip; as the tyres warm up the driver keeps that starting target.
 
 The reader (`suspkin.tyre.tir`) accepts the MF 5.2 / PAC2002 key sets (missing keys take the neutral MF5.2 values)
 and MF 6.1 through `suspkin.tyre.load_tyre` (a plain `load_tir` still refuses 6.x, since the 5.2 class cannot
@@ -152,7 +155,8 @@ model. Units: meter or mm, newton, radians, second, pascal (or kPa, bar, psi).
 One, two or four motors, each through a reduction G with a gear efficiency η_g. Hub motors sit on the upright (their
 torque reacts there, the outboard anti path, and the rotor's gyroscopic moment acts on the upright); inboard motors
 (`powertrain.motor_location: inboard`) sit on the body and drive through shafts (the torque reacts on the body, the
-rotor's reflected inertia G² J_r adds to the wheel's spin inertia). The chain per motor, wheel to battery (in regen
+rotor's reflected inertia G² J_r adds to the wheel's spin equation only, as `Params.J_body`: the rotor is not on the
+upright, so it adds no gyroscopic momentum there; the same for the one motor of a diff layout). The chain per motor, wheel to battery (in regen
 each efficiency multiplies instead of dividing):
 
 | Stage | Model |
@@ -163,7 +167,7 @@ each efficiency multiplies instead of dividing):
 | Battery | OCV(SOC) per cell (a table) × the series count, a pack resistance R: terminal voltage OCV − I R, the current for a terminal power P is I = (OCV − sqrt(OCV² − 4 R P)) / 2R, SOC −= I dt / Q. Discharge is limited by the rule limit at the accumulator output (FS 80 kW, held 0.4 % below because the wheel speed rises between two torque updates), the discharge current limit and the minimum cell voltage; charge by the charge current limit and the maximum cell voltage (a full pack takes little regen) |
 | Regen | the driver's brake torque per wheel is met first by the motors: a share `regen.front_share` of the regen on the front axle, never more on an axle than that axle's brake demand (so the brake balance is kept), within the motor envelope and the charge limit, faded out between 10 and 4 km/h; the friction brakes supply the rest |
 | Traction control | the feed-forward cap at 95 % of the tyre's peak Fx at the wheel's load times the radius, then per driven wheel a PI controller on the slip ratio above the target (default 0.10): cut = K_p e + K_i ∫e, kept between 0 and the wheel's torque, the integral frozen at those bounds (anti-windup) and unwound when the slip falls below the target |
-| Torque vectoring | a yaw-moment demand M_z = K_tv (r_ref − r) with r_ref = V δ / (L + K_ref V²), the steady-state yaw rate of a car with the reference understeer gradient K_ref (default 0, neutral), limited to a_y,max / V; on each driven axle with a motor per wheel the right and left torques become S/2 ± ΔT with ΔT = M_z R_loaded / t (the axle sum S kept, each wheel within ± its limit). It acts on drive and on regen torques, above 3 m/s; on/off and the gain are setup keys |
+| Torque vectoring | a yaw-moment demand M_z = K_tv (r_ref − r) with r_ref = V δ / (L + K_ref V²), the steady-state yaw rate of a car with the reference understeer gradient K_ref (default 0, neutral), limited to a_y,max / V; on each driven axle with a motor per wheel ΔT = M_z R_loaded / t is added to the right and taken from the left torque of the incoming split (`torque_split`; M_z = 0 leaves it unchanged; the axle sum kept, each wheel within ± its limit). It acts on drive and on regen torques, above 3 m/s; on/off and the gain are setup keys |
 | Energy | every model step the wheel work Σ T ω_rel (the step's midpoint wheel speed relative to the upright: exactly the power of the drive torque in the equations of motion); every 10 ms it is passed down the chain with the efficiencies at the interval's operating point. Logged: the chemical energy ∫ OCV I dt, the energy at the accumulator output, the battery, inverter, motor and gear losses, regen |
 | Thermal | per motor and inverter a lumped mass C dT/dt = P_loss − (T − T_coolant) / R_th (exact exponential update), the losses of the chain above |
 

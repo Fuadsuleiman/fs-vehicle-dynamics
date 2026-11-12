@@ -133,15 +133,16 @@ def build_car(s: Setup, progress: Callable[[float, str], None] | None = None, us
     G_ratio = float(s.get("powertrain.motor.reduction"))
     hub = {"hub4": [1, 1, 1, 1], "rear_hub2": [0, 0, 1, 1]}.get(layout, [0, 0, 0, 0])
     J_r = jrot * np.array(hub, float)
+    J_body = np.zeros(4)
     if s.get("powertrain.motor_location") == "inboard":
-        # motors on the body driving through shafts: the rotor's reflected inertia adds to the wheel spin, no rotor
-        # gyroscopics on the upright (dynamics.powertrain)
-        J_w, J_r = J_w + J_r * G_ratio ** 2, np.zeros(4)
+        # motors on the body driving through shafts: the rotor's reflected inertia adds to the wheel spin equation
+        # only (``Params.J_body``), no rotor gyroscopics on the upright (dynamics.powertrain)
+        J_body, J_r = J_r * G_ratio ** 2, np.zeros(4)
     if layout in ("rear_diff", "front_diff"):
-        # one motor on the body through the diff: its reflected inertia adds to the driven wheels' spin (no rotor
-        # on the upright, so no rotor gyroscopics there)
+        # one motor on the body through the diff: its reflected inertia adds to the driven wheels' spin equation
+        # (no rotor on the upright, so no rotor gyroscopics there)
         d = [1, 1, 0, 0] if layout == "front_diff" else [0, 0, 1, 1]
-        J_w = J_w + 0.5 * jrot * G_ratio ** 2 * np.array(d, float)
+        J_body = J_body + 0.5 * jrot * G_ratio ** 2 * np.array(d, float)
     G_r = np.full(4, G_ratio)
     # ------------------------------------------------ elements
     k = np.array([float(s.get(f"springs.{a}.rate_N_per_mm")) * 1e3 for a in ("front", "front", "rear", "rear")])
@@ -183,6 +184,7 @@ def build_car(s: Setup, progress: Callable[[float, str], None] | None = None, us
                     np.array([x_f, x_r]), pt, br, crr, tau, max_rack, float(s.get("steering.rack_rate_mm_per_s")),
                     rh_mode)
     from suspkin.tyre.thermal import TyreThermal          # lumped tyre temperature (off unless enabled)
+    params.J_body = J_body if np.any(J_body) else None
     params.thermal = TyreThermal.from_setup(s.values.get("tyre", {}).get("thermal"))
     from suspkin.dynamics.ext import attach as _attach_ext
     ext_info = _attach_ext(s, params, maps, use_cache)         # aero map, steering system, compliance (dynamics.ext)

@@ -76,7 +76,7 @@ export function EnergySummary(p: { d: RunData }) {
     {rows.filter((r) => r[1] !== null && r[1] !== undefined).map((r) => <><div class="gc l">{r[0]}</div><div class="gc v num">{fmt(r[1], r[3])}</div><div class="gc u">{r[2]}</div></>)}
     {lapE && lapE.length > 0 && <div class="gc span3 small num" data-testid="sim-lap-energy">Energy per lap: {lapE.map((x) => fmt(x, 3)).join(', ')} kWh; lap times {(t.laps_s ?? []).map((x: number) => fmt(x, 2)).join(', ')} s</div>}
     {s.qss_time_s !== undefined && s.qss_time_s !== null && <div class="gc span3 small" data-testid="sim-qss">
-      QSS prediction {fmt(s.qss_time_s, 3)} s at {Math.round((s.qss_pct_of_limit ?? 0.85) * 100)} % of the limit ({fmt(s.qss_time_full_limit_s, 3)} s at the limit), {s.line === 'optimised' ? 'optimised line' : 'centreline'}
+      QSS prediction {fmt(s.qss_time_s, 3)} s at {Math.round((s.qss_pct_of_limit ?? 0.85) * 100)} % of the limit ({fmt(s.qss_time_full_limit_s, 3)} s at the limit), {s.line === 'optimised' ? 'optimised line' : 'centreline'}{s.qss_tyre_grip_scale !== undefined && s.qss_tyre_grip_scale !== null ? <>, on the starting tyre grip ×{fmt(s.qss_tyre_grip_scale, 3)}</> : null}
       {t.time_s !== undefined && t.time_s !== null ? <>; simulated {fmt(t.time_s, 3)} s ({s.sim_vs_qss_pct >= 0 ? '+' : ''}{fmt(s.sim_vs_qss_pct, 1)} %)</> : null}</div>}
   </>;
 }

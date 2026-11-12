@@ -89,4 +89,19 @@ test('compliance, sweep, road features and the 4-post rig', async ({ page }) => 
     return [a, b];
   });
   expect(Math.abs(z[0] - z[1])).toBeGreaterThan(1e-4);
+
+  // compare the rig run (no distance, no driver channels) with a step-steer run: the overlays load, against time
+  const checks = page.getByTestId('sim-compare-check');
+  for (let i = 0; i < await checks.count(); i++) if (await checks.nth(i).isChecked()) await checks.nth(i).uncheck();
+  await checks.nth(0).check();
+  await checks.nth(1).check();
+  await page.waitForFunction(() => { const s = (window as any).__sim.get(); return s.compare && s.compareIds.length === 2 && s.compareIds.every((i: string) => s.compareData[i]); }, null, { timeout: 60_000 });
+  expect(await page.evaluate(() => (window as any).__sim.get().error)).toBe('');
+  await expect(page.getByTestId('sim-plots')).toContainText('2 runs against time');
+  // a run whose channels cannot be loaded: the comparison says so instead of dropping the overlays silently
+  await page.route('**/api/sim/channels', (r) => r.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'unknown channels' }) }));
+  await checks.nth(1).uncheck();
+  await checks.nth(1).check();
+  await expect(page.getByTestId('sim-error')).toContainText('Could not load the channels');
+  await page.unroute('**/api/sim/channels');
 });
