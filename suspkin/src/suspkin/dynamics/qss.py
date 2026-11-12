@@ -50,12 +50,36 @@ class GGV:
                 "ax_min": self.ax_min.tolist(), "info": self.info}
 
 
+def thermal_grip_scale(params: Any) -> float | None:
+    """The tyre thermal model's grip scaling at the start of a run (the tyres at ``initial_C``; the mean of the
+    four), or None when the thermal model is off."""
+    th = getattr(params, "thermal", None)
+    if th is None:
+        return None
+    return float(np.mean(th.grip(np.full(4, float(th.initial_C)))))
+
+
+def qss_params(params: Any) -> Any:
+    """The parameters the quasi-static envelope uses: with the tyre thermal model on, the tyre's friction scaling
+    LMUX, LMUY times the initial grip scale (``thermal_grip_scale``: the driver's target and the QSS report then
+    describe the car on the tyres it starts with), and no thermal state; otherwise ``params`` itself."""
+    s = thermal_grip_scale(params)
+    if s is None:
+        return params
+    import copy
+    p = copy.copy(params)
+    p.thermal = None
+    if s != 1.0 and hasattr(p.tyre, "with_scaling"):
+        p.tyre = p.tyre.with_scaling(LMUX=float(p.tyre.LMUX) * s, LMUY=float(p.tyre.LMUY) * s)
+    return p
+
+
 class QuasiStatic:
     """Quasi-static solves of one car (warm-started)."""
 
     def __init__(self, car: Any) -> None:
         self.car = car
-        self.p = car.params
+        self.p = qss_params(car.params)
         self.model = Model(self.p)
         self._x: dict[float, Arr] = {}
         self._cap_cache: dict[tuple, tuple[Arr, Arr]] = {}
@@ -198,6 +222,9 @@ def _ggv_key(car: Any) -> str | None:
     try:
         h = hashlib.sha256()
         h.update(json.dumps([GGV_VERSION, s.values], sort_keys=True, default=str).encode())
+        gs = thermal_grip_scale(car.params)
+        if gs is not None:                                # the envelope on the initial tyre grip (qss_params)
+            h.update(f"thermal grip scale {gs!r}".encode())
         for f in (s.front_file, s.rear_file, s.resolve_path(s.get("tyre.file"))):
             h.update(Path(f).read_bytes())
         for ax in ("front", "rear"):

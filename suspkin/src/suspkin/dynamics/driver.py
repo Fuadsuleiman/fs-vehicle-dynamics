@@ -170,6 +170,9 @@ class PathDriver:
         fz = ev["Fz"] if ev is not None else np.full(4, M * G / 4)
         om = st.Om
         slip = ev["kappa"] if ev is not None else np.zeros(4)
+        pt = p.powertrain
+        if hasattr(pt, "observe"):                        # electric powertrain: torque vectoring needs the state
+            pt.observe(st, ev)
         if F > 0:
             lim = float(p.powertrain.wheel_limit(om).sum()) / self.R
             thr = 1.0 if lim <= 0 else min(F / lim, 1.0)
@@ -185,7 +188,10 @@ class PathDriver:
         self.thr_prev = 0.0
         p.powertrain.torques(0.0, om, fz, slip, self._dt)
         self.last_pedals = (0.0, pedal)
-        return Inputs(0.0, np.zeros(4), p.brakes.torques(pedal))
+        drive, brake = np.zeros(4), p.brakes.torques(pedal)
+        if hasattr(pt, "regen"):                          # electric powertrain: the motors brake first
+            drive, brake = pt.regen(brake, om, self._dt)
+        return Inputs(0.0, drive, brake)
 
 
 @dataclass

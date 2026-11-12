@@ -8,7 +8,9 @@ Bodies and generalised speeds u (14):
   kinematic path W_i(s, rack) from the engine's maps (``dynamics.maps``); each is a point mass at the wheel centre;
 * four wheel spins Ω_i (rad/s, about the left-pointing spin axis a_i, relative to the body): the wheel (spin inertia
   J_w) and, for hub motors, the motor rotor (J_r, coaxial, spinning at G Ω through the reduction G), so the spin
-  equation sees J_w + G² J_r while the gyroscopic angular momentum is (J_w + J_r)(a·ω) + (J_w + G J_r) Ω;
+  equation sees J_w + G² J_r while the gyroscopic angular momentum is (J_w + J_r)(a·ω) + (J_w + G J_r) Ω; a motor
+  on the body (inboard motors, a diff) adds its reflected inertia J_body = G² J_rotor to the spin equation only
+  (its rotor is not on the upright, so it carries no gyroscopic momentum there);
 * steering is kinematic: the rack travel (mm) is an input (driver or rig), the corner maps carry its effect.
 
 The absolute velocity of unsprung mass i is v_i = V + ω × ρ_i + W_s,i ṡ_i (ρ_i = W_i − r_cg); its acceleration adds
@@ -126,6 +128,8 @@ class Road:
     dz/dy)."""
 
     profile: Callable[[Arr, Arr], tuple[Arr, Arr, Arr]] | None = None
+    #: vertical velocity of a moving surface (m/s) at (x, y), e.g. a 4-post rig's posts (``dynamics.rig``)
+    rate: Callable[[Arr, Arr], Arr] | None = None
 
     def at(self, x: Arr, y: Arr) -> tuple[Arr, Arr]:
         """(height (4,), unit normal (4, 3))."""
@@ -171,6 +175,12 @@ class Params:
     damping: bool = True
     gravity: float = G
     tyre_damping: bool = True
+    thermal: Any = None            # suspkin.tyre.thermal.TyreThermal (per-tyre grip scaling), or None
+    #: vehicle-model extensions: compliance, steering system (``dynamics.ext.VehicleExt``; None = rigid, as before)
+    ext: Any = None
+    #: reflected inertia of motors on the body (inboard motors, a diff), per wheel at the wheel (kg m²): spin
+    #: equation only, no gyroscopic momentum on the upright (None = none)
+    J_body: Any = None
 
     @property
     def M_total(self) -> float:
@@ -196,10 +206,13 @@ class State:
     vy: Arr
     rack: float = 0.0
     spin_angle: Arr = field(default_factory=lambda: np.zeros(4))
+    #: compliance state of the previous step (``dynamics.ext``; None = none yet)
+    cl: Arr | None = None
 
     def copy(self) -> "State":
         return State(self.t, self.X.copy(), self.R.copy(), self.V.copy(), self.w.copy(), self.s.copy(),
-                     self.sd.copy(), self.Om.copy(), self.ux.copy(), self.vy.copy(), self.rack, self.spin_angle.copy())
+                     self.sd.copy(), self.Om.copy(), self.ux.copy(), self.vy.copy(), self.rack, self.spin_angle.copy(),
+                     None if self.cl is None else self.cl.copy())
 
     @property
     def u(self) -> Arr:
@@ -244,7 +257,10 @@ class Model:
         p = self.p
         hz = p.tyre_horizontal if horizontal is None else horizontal
         R = st.R
-        e = p.maps.evaluate(st.s, st.rack)
+        x_ext = p.ext
+        e = p.maps.evaluate(st.s, st.rack if x_ext is None else x_ext.rack(st))
+        if x_ext is not None:
+            x_ext.apply(e, st)                     # compliance steer and camber, chassis twist (dynamics.ext)
         Wb, Ws, Wss, a_b, Omb = e["W"], e["W_s"], e["W_ss"], e["a"], e["Om"]
         rhoW = Wb - p.r_cg
         Ww = st.X + rhoW @ R.T
@@ -269,6 +285,8 @@ class Model:
         x_w = _norm_rows(_cross(a_w, n))
         y_w = _cross(n, x_w)
         Vcx, Vcy, Vn = _dot(Vc_w, x_w), _dot(Vc_w, y_w), _dot(Vc_w, n)
+        if self.road.rate is not None:
+            Vn = Vn - self.road.rate(Ww[:, 0], Ww[:, 1]) * n[:, 2]          # a moving surface (4-post rig)
         contact = pen > 0.0
         Fz = p.tyre.Cz * pen + (p.tyre.Kz * (-Vn) if p.tyre_damping else 0.0)
         Fz = np.where(contact, np.maximum(Fz, 0.0), 0.0)
@@ -287,7 +305,10 @@ class Model:
             Fx, Fy = (np.asarray(v, float) for v in force_override)
             Mz = Mx = My = np.zeros(4)
         elif hz:
-            Fx, Fy, Mz, Mx, My = p.tyre.forces4(Fz, kappa_e, m * alpha_e, m * gamma, Vcx)
+            if p.thermal is None:
+                Fx, Fy, Mz, Mx, My = p.tyre.forces4(Fz, kappa_e, m * alpha_e, m * gamma, Vcx)
+            else:                                        # tyre thermal model: grip scaling per tyre
+                Fx, Fy, Mz, Mx, My = p.tyre.forces4(Fz, kappa_e, m * alpha_e, m * gamma, Vcx, p.thermal.scale)
             Fy, Mz, Mx = m * Fy, m * Mz, m * Mx
             if p.c_rr is not None:
                 My = -p.c_rr * Fz * dist * np.tanh(om_rel / 0.5)
@@ -322,9 +343,11 @@ class Model:
         stick = (np.abs(om_rel) < STICK_SPEED) & (brake > 0.0)
         T_brake = np.where(stick, 0.0, -brake * np.sign(om_rel))
         Jsum, Jg, Jg2 = p.J_w + p.J_r, p.J_w + p.J_r * p.G_r, p.J_w + p.J_r * p.G_r ** 2
+        if p.J_body is not None:
+            Jg2 = Jg2 + p.J_body
         T_cpl = p.powertrain.coupling(om_rel, Jg2, dt)
         T_wheel = T_drive + T_brake + T_cpl
-        T_out = (T_drive if p.powertrain.layout in ("hub4", "rear_hub2") else 0.0) + \
+        T_out = (T_drive if p.powertrain.outboard else 0.0) + \
             (T_brake if p.brakes.outboard else 0.0)
         # gravity and aero
         g_b = R[2, :] * (-p.gravity)                      # R^T (0, 0, -g)
@@ -334,6 +357,11 @@ class Model:
         pr = np.array([x_r, 0.0, 0.0])
         dh_f = float((st.X + R @ (pf - p.r_cg))[2] - pf[2])
         dh_r = float((st.X + R @ (pr - p.r_cg))[2] - pr[2])
+        if self.road.profile is not None and (p.aero.rh_front is not None or getattr(p.aero, "table", None) is not None):
+            # ride heights above the road under the axle lines (aero maps; rough roads, kerbs, rigs)
+            pa = st.X + np.stack((pf, pr)) @ R.T - R @ p.r_cg
+            za, _ = self.road.at(pa[:, 0], pa[:, 1])
+            dh_f, dh_r = dh_f - float(za[0]), dh_r - float(za[1])
         Df, Dr, Dd = p.aero.forces(vx_b, dh_f, dh_r)
         F_af = np.array([0.0, 0.0, -Df])
         F_ar = np.array([0.0, 0.0, -Dr])
@@ -350,7 +378,7 @@ class Model:
             # prescribed tyre forces (quasi-static): the wheel torque that sustains each Fx is dist·Fx, reacted on
             # the upright when it comes from an outboard brake or a hub motor (the outboard anti path)
             T_eq = dist * Fx
-            hub = p.powertrain.layout in ("hub4", "rear_hub2")
+            hub = p.powertrain.outboard
             T_out = np.where(Fx < 0, T_eq if p.brakes.outboard else 0.0, T_eq if hub else 0.0)
         Q[6:10] = (_dot(P_mat_s, F_b) + _dot(Om_perp, Mt_b) + m_u * (Ws @ g_b) + F_susp * Ls + Q_arb
                    - T_out * Om_par)
@@ -444,6 +472,10 @@ class Model:
         n.t = st.t + dt
         n.spin_angle = st.spin_angle + dt * n.Om
         ev["ud"] = ud
+        if p.thermal is not None and p.tyre_horizontal:
+            p.thermal.step(ev, dt)                       # tyre temperatures over the step (suspkin.tyre.thermal)
+        if p.ext is not None:
+            p.ext.update(p, st, ev, inp, n, dt)    # the compliance state for the next step (dynamics.ext)
         return n, ev
 
     def _hold(self, st: State, ev: dict[str, Any], ud: Arr, dt: float) -> Arr:

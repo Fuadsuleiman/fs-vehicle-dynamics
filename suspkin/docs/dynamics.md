@@ -12,7 +12,11 @@ python -m suspkin dynamics sweep data/examples/generic_fs_car/dynamics/baseline.
     --key arb.front.at_bar_Nm_per_deg --values 0 150 300 --track skidpad
 python -m suspkin dynamics validate          # every verification case, PASS / FAIL with numbers
 python -m suspkin dynamics bench             # µs per step and the real-time factor
-python -m suspkin dynamics tyre my.tir       # model, side, peak μ (never the coefficients)
+python -m suspkin dynamics tyre my.tir       # model, side, peak μ (never the coefficients); --pressure-kPa for MF 6.1
+python -m suspkin dynamics loads RUN_ID --store sim_runs --fea fea.csv --rainflow rainflow.csv   # link loads (§7)
+python -m suspkin dynamics run data/examples/generic_fs_car/dynamics/baseline.yaml --track endurance --laps 3 \
+    --line optimised --set powertrain.torque_vectoring.enabled=true
+python -m suspkin dynamics line endurance    # the minimum-curvature line and its QSS lap time
 python -m suspkin serve --ui desktop/ui/dist # the desktop app: Simulation tab
 ```
 
@@ -105,10 +109,33 @@ beam) are not in the dynamics yet.
 * **Track grip scaling**: LMUX and LMUY (default 1.0) scale the peak friction. A rig (belt) measurement usually
   gives more grip than a track surface; the app shows this note beside the two values.
 
-The reader (`suspkin.tyre.tir`) accepts the MF 5.2 / PAC2002 key sets (missing keys take the neutral MF5.2 values),
-refuses MF 6.x unless `allow_mf6=True` (then it evaluates the 6.x file with the 5.2 equations at the nominal
-pressure and says so), and refuses PAC89, PAC94, Fiala, MF-Swift contact models and FTire with a message naming the
-model. Units: meter or mm, newton, radians, second.
+* **MF 6.1** (`suspkin.tyre.mf61`, Pacejka 2012 §4.3.2): a file with `FITTYP = 61` (or 'MF_61') selects it. It adds
+  the inflation-pressure terms (PPX1–PPX4 on K_xκ and μx, PPY1–PPY5 on K_yα, μy and the camber stiffness, PPZ1–PPZ2
+  on the trail and the residual moment, PPMX1, QSY8 on rolling resistance, PFZ1 on the vertical stiffness), the 6.1
+  camber model (camber stiffness PKY6, PKY7 with the shift (K_yγ0 γ − S_Vyγ)/K_yα instead of 5.2's PHY3; PKY4,
+  PKY5, PEY5, QBZ6, QDZ10, QDZ11, RBX3, RBY4, QSX4–QSX11, QSY5–QSY7) and λ′μ on the vertical shifts. The
+  rolling-resistance moment is eq. 4.E70, −R0 Fz0 (…)(Fz/Fz0)^QSY7 (p/p0)^QSY8: MF 5.2's R0 Fz lead is QSY7 = 1
+  (the value a file without QSY7 gets). The pressure is
+  the setup's `tyre.pressure_kPa` (empty: the file's INFLPRES, else NOMPRES; outside PRESMIN–PRESMAX a warning says
+  the terms are extrapolated). Turn slip is off (ζ = 1; the file's turn-slip coefficients are reported as unused).
+  Relaxation lengths as for 5.2 (PTX*, PTY*), or K/C from LONGITUDINAL_STIFFNESS and LATERAL_STIFFNESS for a file
+  without PTY1. As in the 5.2 implementation, α and γ enter as angles (the TNO equations write tan α and sin γ; under
+  0.4 % apart below 6°), so with the pressure at NOMPRES and the 6.1-only coefficients neutral the model gives the
+  5.2 result to round-off (dynamics_validation.md §12).
+* **Tyre thermal model** (`suspkin.tyre.thermal`, off by default, `tyre.thermal.enabled`): one lumped surface/carcass
+  temperature per tyre, C dT/dt = η P − (h0 + h1 |V|)(T − T_amb) with the slip power P = |Fx κ Vcx| + |Fy tan α Vcx|,
+  integrated exactly per step; a piecewise-linear grip curve s(T) multiplies LMUX and LMUY of that tyre (peak force,
+  not slip stiffness). Every value is a generic assumed default (heat capacity 3000 J/K, η 0.6, h0 4 W/K, h1 1.2 W/K
+  per m/s, grip 0.90 at 30 °C, 1.0 at 80 °C, 0.88 at 130 °C). Channels `tyre_temp_*` (°C), `tyre_grip_scale_*`,
+  `tyre_slip_power_*` (W). The GG-V speed target and the QSS report use the grip at the start of the run (LMUX,
+  LMUY × s(`initial_C`), 0.883 at the default 25 °C; summary `qss_tyre_grip_scale`), and traction control's
+  feed-forward cap follows each tyre's current grip; as the tyres warm up the driver keeps that starting target.
+
+The reader (`suspkin.tyre.tir`) accepts the MF 5.2 / PAC2002 key sets (missing keys take the neutral MF5.2 values)
+and MF 6.1 through `suspkin.tyre.load_tyre` (a plain `load_tir` still refuses 6.x, since the 5.2 class cannot
+evaluate it); MF 6.2 is refused unless `allow_mf6=True` (then it is evaluated with the 5.2 equations at the nominal
+pressure and says so); PAC89, PAC94, Fiala, MF-Swift contact models and FTire are refused with a message naming the
+model. Units: meter or mm, newton, radians, second, pascal (or kPa, bar, psi).
 
 ### Elements and inputs
 
@@ -119,9 +146,33 @@ model. Units: meter or mm, newton, radians, second.
 | Bump stop | elastomer k x (1 + (x/x_p)²) beyond a damper-travel gap; droop stop linear beyond the droop gap |
 | ARB | per axle, optional: K at the bar through the arb package's lever kinematics (above) |
 | Aero | ClA, CdA, front split, air density, drag height, optional ClA scale tables against front and rear ride height |
-| Powertrain | `hub4` (four hub motors), `rear_hub2`, `rear_diff` / `front_diff` (one motor, open diff or a locked one as a stiff viscous coupling); per-motor torque, power and speed limits, efficiency, the total power limit (FS 80 kW); traction control holding the driven wheels near a slip target, with a feed-forward cap at 95 % of the tyre's peak Fx at the wheel's current load times the wheel radius (so a launch does not ring between grip and spin); the driver ramps the torque demand from zero to full over at least 0.15 s; torque split by axle load, equal left/right (or every wheel by its load) |
-| Brakes | total torque capacity, front bias, outboard or inboard; stick-slip: a wheel turning slower than 0.5 rad/s relative to its carrier is held by the torque that stops it (solved through the mass matrix with the other inputs), up to the capacity, so a braked car holds on a grade and does not creep; faster, the torque is Coulomb at the pedal's capacity. Regenerative braking is not modelled: the motors only drive, and every braking torque goes through the friction brakes |
+| Powertrain | the electric powertrain (below): `hub4` (four motors), `rear_hub2` (two rear motors), `rear_diff` / `front_diff` (one motor, open diff or a locked one as a stiff viscous coupling); hub or inboard motors through a reduction; motor envelope, efficiency map, battery with voltage sag, the FS 80 kW limit, regen, traction control, torque vectoring, energy and thermal; the driver ramps the torque demand from zero to full over at least 0.15 s; torque split by axle load, equal left/right (or every wheel by its load) |
+| Brakes | total torque capacity, front bias, outboard or inboard; stick-slip: a wheel turning slower than 0.5 rad/s relative to its carrier is held by the torque that stops it (solved through the mass matrix with the other inputs), up to the capacity, so a braked car holds on a grade and does not creep; faster, the torque is Coulomb at the pedal's capacity. With regen on, the motors supply the brake torque first and the friction brakes the rest (below) |
 | Rolling resistance | the `.tir` QSY1… My, or a coefficient |
+
+### Electric powertrain (`dynamics.powertrain`)
+
+One, two or four motors, each through a reduction G with a gear efficiency η_g. Hub motors sit on the upright (their
+torque reacts there, the outboard anti path, and the rotor's gyroscopic moment acts on the upright); inboard motors
+(`powertrain.motor_location: inboard`) sit on the body and drive through shafts (the torque reacts on the body, the
+rotor's reflected inertia G² J_r adds to the wheel's spin equation only, as `Params.J_body`: the rotor is not on the
+upright, so it adds no gyroscopic momentum there; the same for the one motor of a diff layout). The chain per motor, wheel to battery (in regen
+each efficiency multiplies instead of dividing):
+
+| Stage | Model |
+|---|---|
+| Motor envelope | T ≤ T_avail, T ω ≤ P_avail V_dc / V_rated, n ≤ n_max at the shaft; T_avail, P_avail go from the peak values to the continuous ones as the motor (120 → 150 °C) or the inverter (70 → 85 °C) heats, linearly between the two temperatures. The corner speed of a permanent-magnet motor scales with the DC voltage, so battery sag lowers the power |
+| Motor efficiency | a table η(T, n) (`powertrain.motor.efficiency_map`, torque_Nm × speed_rpm, bilinear), or by default the generic loss model P_loss = c_cu T² + c_fe (n / n_max)^1.5 + c_0 turned into such a table (peak ≈ 96 %); or a constant |
+| Inverter | constant efficiency η_i |
+| Battery | OCV(SOC) per cell (a table) × the series count, a pack resistance R: terminal voltage OCV − I R, the current for a terminal power P is I = (OCV − sqrt(OCV² − 4 R P)) / 2R, SOC −= I dt / Q. Discharge is limited by the rule limit at the accumulator output (FS 80 kW, held 0.4 % below because the wheel speed rises between two torque updates), the discharge current limit and the minimum cell voltage; charge by the charge current limit and the maximum cell voltage (a full pack takes little regen) |
+| Regen | the driver's brake torque per wheel is met first by the motors: a share `regen.front_share` of the regen on the front axle, never more on an axle than that axle's brake demand (so the brake balance is kept), within the motor envelope and the charge limit, faded out between 10 and 4 km/h; the friction brakes supply the rest |
+| Traction control | the feed-forward cap at 95 % of the tyre's peak Fx at the wheel's load times the radius, then per driven wheel a PI controller on the slip ratio above the target (default 0.10): cut = K_p e + K_i ∫e, kept between 0 and the wheel's torque, the integral frozen at those bounds (anti-windup) and unwound when the slip falls below the target |
+| Torque vectoring | a yaw-moment demand M_z = K_tv (r_ref − r) with r_ref = V δ / (L + K_ref V²), the steady-state yaw rate of a car with the reference understeer gradient K_ref (default 0, neutral), limited to a_y,max / V; on each driven axle with a motor per wheel ΔT = M_z R_loaded / t is added to the right and taken from the left torque of the incoming split (`torque_split`; M_z = 0 leaves it unchanged; the axle sum kept, each wheel within ± its limit). It acts on drive and on regen torques, above 3 m/s; on/off and the gain are setup keys |
+| Energy | every model step the wheel work Σ T ω_rel (the step's midpoint wheel speed relative to the upright: exactly the power of the drive torque in the equations of motion); every 10 ms it is passed down the chain with the efficiencies at the interval's operating point. Logged: the chemical energy ∫ OCV I dt, the energy at the accumulator output, the battery, inverter, motor and gear losses, regen |
+| Thermal | per motor and inverter a lumped mass C dT/dt = P_loss − (T − T_coolant) / R_th (exact exponential update), the losses of the chain above |
+
+All the defaults (`library/dynamics_defaults.yaml`) are generic assumed values: 21 / 10 N·m peak / continuous, 35 /
+15 kW, 20 000 rpm, 13:1, a 140-cell 14 Ah pack with 0.30 Ω, 200 A discharge and 60 A charge. No product's data.
 
 ### Integrator
 
@@ -137,6 +188,13 @@ use two cores. Measured through the server (`SimSession`, cached maps and GG-V, 
 per step with the driver, traction control and logging): one run 1.35× real time (16.6 s wall); two runs at once
 1.37× and 1.32× each (17.9 s wall for both), so a second run costs the first nothing on a 2-core machine. The first run of a new geometry builds the corner maps (≈ 7 s, then cached) and the
 GG-V envelope (≈ 8 s, cached per setup).
+
+With the electric powertrain (energy flow every step, the electrical and thermal update every 10 ms, the
+controllers at 200 Hz, the powertrain channels at 100 Hz) the skidpad runs at 1.31× real time and one flying lap of
+the endurance example on the optimised line at 1.29×, measured on the process's CPU time (`perf.realtime_factor_cpu`,
+best of three) because the machine was shared (load average 5 on 2 cores; the wall-clock factors were 1.21× and
+1.25×). The same measurement of the code before the powertrain gives 1.30× on the skidpad: the powertrain costs
+nothing measurable. The racing line takes about 1 s per track (cached), the periodic QSS profile 0.1 s.
 
 A run's simulated time is bounded: `t_max` must be between 0 and 600 s (the server refuses anything else). A body
 roll or pitch beyond 60° stops the run with the status `rollover`. The first run of a new geometry builds the corner maps (≈ 7 s, then cached) and the
@@ -167,6 +225,21 @@ the design pose is static.
   track projection keeps no state between runs: each call searches near the driver's last index and falls back to
   a global search, so a track object reused for a second run starts at its start. **Speed**: feed-forward from the profile plus PI on the error; the demand becomes throttle (through the
   powertrain limits) or brake. Running wide at the limit lowers the target, as a driver lifts.
+* **Racing line** (`dynamics.racing_line`, track option `line: optimised` for drawn, CSV and endurance tracks): the
+  centreline moved sideways, P_i = C_i + α_i n_i, inside the track less half the car's width (wheel-centre track plus
+  half a tyre width) and a margin (default 0.3 m), minimising the discrete bending energy Σ θ_i² / ds̄_i ≈ ∫ κ² ds
+  (θ the turning angle at a point, ds̄ the mean adjoining segment length): a bounded nonlinear least-squares problem
+  in α (scipy `least_squares`, trust-region reflective, sparse tridiagonal Jacobian) on the centreline resampled every
+  ~1 m. On an open course the start stays on the centreline. ∫ κ² ds, not Σ κ² over fixed points, is what makes the
+  problem scale: in a ring the line is the outer circle, a corner is opened out edge to apex to edge. The line is a
+  track of its own (half widths measured to the original edges, the gates and the start moved to the same places), so
+  the driver follows it unchanged and the cone events still use the real edges. The QSS profile on the line is the
+  full model's GG-V envelope as before; a circuit gets the periodic profile (three laps solved, the middle one kept),
+  so the speed at the line is the flying-lap speed. Every run reports the QSS prediction of its timed part at the
+  driver's share of the limit (the profile the driver targets) and at the full limit, against the simulated time.
+* **Endurance**: N laps of a closed course (`--track endurance`, the invented example
+  `data/examples/tracks/endurance_example.csv`, 360 m, 4 m wide, or any closed CSV), flying start at 10 m/s 2 m
+  before the line; per lap the time, the energy at the accumulator output and the SOC at the lap's end.
 * **Rigs**: open-loop rack input (step steer, ramp steer) with a speed hold, single-wheel bump, kerb strike, sine
   road (in or anti phase), constant radius, and an ISO 8608 random road on any straight.
 * **Tracks**: FS acceleration (75 m, standing start 0.30 m behind the line); the FS skidpad from the rules geometry
@@ -199,12 +272,21 @@ other tracks every 3 to 5 m along both edges. "Follow" keeps the car centred, no
 the car and turns with it after a 0.6 s lag. Each wheel is drawn from the engine's corner points at its bump and the
 frame's rack, so the drawn steer equals the engine's toe channel within 0.1° (Playwright test).
 
+In the app the setup panel has a powertrain section (the total wheel force against speed: peak, at the power
+limit and continuous; the pack) and the battery and control fields; the run panel offers the driving line
+(centreline or optimised) for drawn, CSV and endurance tracks, and the replay draws the optimised line on the track
+([racing-line.png](../desktop/docs/screenshots/racing-line.png), [powertrain.png](../desktop/docs/screenshots/powertrain.png)).
+Torque vectoring on against off is two runs ticked for comparison: the setup difference, the energy and the
+yaw-moment overlay.
+
 ## 3. Results
 
 Channels (100 Hz): speed, a_x, a_y, yaw rate, roll, pitch, heave, body slip, rack and road-wheel steer, throttle,
 brake, distance, lateral error, the understeer angle δ − L r/V, downforce, drag; per corner Fz, Fx, Fy, Mz, slip
 angle and ratio, camber to ground, damper travel and velocity, spring, damper, ARB and bump-stop force, bump-stop
-contact, wheel travel and speed, drive and brake torque, toe. Summaries: time and laps (or the skidpad rule), peak
+contact, wheel travel and speed, drive and brake torque, toe; the powertrain's battery voltage, current and power,
+SOC, energy, the torque-vectoring yaw moment, its activity and yaw-rate reference, and per motor torque, speed, DC
+power, motor and inverter temperature, the traction-control cut and the derating. Summaries: time and laps (or the skidpad rule), peak
 accelerations, and the roll and understeer gradients and LLTD from the quasi-steady samples only (|da_y/dt| and
 |dr/dt| small, the car on a constant-curvature part of the path, |a_y| ≥ 0.1 g): the understeer gradient is the
 slope of δ − L r/V (road-wheel steer minus Ackermann) against a_y when the quasi-steady samples span 0.2–0.6 g, and
@@ -218,27 +300,35 @@ the channels against distance. `dynamics.sweep` runs a parameter list in paralle
 
 What the model does not do, all of which MSC Adams Car can:
 
-* **Flexible bodies**: chassis torsion, wishbone and upright compliance (Adams: MNF / modal flex bodies). Here every
-  body is rigid; `suspkin.compliance` computes compliance steer and camber statically but the dynamics do not use
-  it yet.
-* **Bushings and joints**: no bushing stiffness, damping or nonlinearity, no joint friction or lash (Adams: full
-  nonlinear bushings). The corner is the engine's ideal kinematic linkage.
-* **Tyre**: MF 5.2 with first-order relaxation and a rigid-disc contact on a smooth road. No FTire or MF-Swift
-  (belt dynamics, enveloping of short obstacles, high-frequency content), no MF 6.x pressure terms, no tyre
-  temperature or wear. The single-wheel bump and kerb rigs therefore overstate the input of short sharp obstacles.
+* **Flexible bodies**: no modal flex bodies (Adams: MNF). Compliance is quasi-static (§5): compliance steer and
+  camber from the engine's linear compliant corner, the steering column and rack mounting, and the chassis torsion
+  as massless subframe springs. The compliant deflection of the wheel centre itself is not applied (only the wheel's
+  angles), and the compliance coefficients are taken at rack 0 (not against steer).
+* **Bushings and joints**: linear stiffness only (per link rod ends, inboard bearings or bushes, ball joints,
+  brackets, bushes per pickup); no bushing damping, nonlinearity, joint friction or lash (Adams: full nonlinear
+  bushings).
+* **Tyre**: MF 5.2 or MF 6.1 (pressure terms, no turn slip) with first-order relaxation and a rigid-disc contact
+  (the road under it may carry bumps, kerbs and roughness, §5). No FTire or MF-Swift (belt dynamics, enveloping of short obstacles, high-frequency content), no
+  wear; the thermal model is a single lumped temperature with generic assumed values, not a fitted thermal tyre. The single-wheel bump and kerb rigs therefore overstate the input of short sharp obstacles.
 * **Unsprung bodies**: each unsprung mass is a point at the wheel centre moving on the kinematic path (its
   rotational inertia apart from spin is ignored; the links are massless).
-* **Steering**: the rack is a kinematic input (rate-limited); no steering column compliance, friction or the
-  driver's torque feel; steering torque from Mz is not fed back.
-* **Driveline**: no shaft compliance or backlash; a locked differential is a stiff viscous coupling; motor maps are
-  a torque, power and speed limit.
-* **Aero**: point forces at the axle lines with optional ride-height scaling; no pitch or yaw sensitivity maps, no
-  transient aero.
+* **Steering**: the driver commands the rack (position control); the steering-wheel torque (§5) is an output, it does
+  not drive a steering-wheel inertia. Rack friction acts on the torque, not on the rack motion.
+* **Driveline**: no shaft compliance or backlash; a locked differential is a stiff viscous coupling.
+* **Electric powertrain**: the battery is OCV(SOC) plus one resistance (no RC polarisation, no cell temperature or
+  ageing); motor and inverter thermal are one lumped mass each with a constant coolant temperature; the default
+  efficiency map is a generic loss model, not a measured motor; no current-controller dynamics (the torque is set at
+  the driver's 200 Hz). Torque vectoring is a proportional yaw-rate controller, traction control a PI on the slip
+  ratio: no model-predictive control or slip estimation (the slip is the model's own).
+* **Racing line**: minimum curvature, not minimum time (they differ where a straight before a corner is worth more
+  than the corner, and in a ring, where minimum time would take the inner circle); the car width is a fixed margin,
+  not the swept path of a yawing car.
+* **Aero**: maps over front and rear ride height (so pitch) with the centre of pressure (§5); no yaw or roll
+  sensitivity, no transient aero.
 * **Integrator**: fixed-step first order (Adams uses variable-step stiff integrators); the 1 ms step is verified by
   convergence tests, not adaptive error control.
 * **Driver**: curvature feed-forward with preview and a PI speed controller; no driver model of perception delay
   or limit-seeking; the QSS speed target is a quasi-static envelope.
-* **Regenerative braking**: not modelled (the motors only drive).
 * **Tyre stiffness**: the vertical stiffness given in a corner file (front.yaml 95 N/mm in the example) and the one
   in the `.tir` (the synthetic file's) can differ; the dynamics use the setup's `tyre.vertical_stiffness_N_per_mm`
   when it is set and the `.tir` value when it is empty, and the engine's static wheel rate uses the corner file.
@@ -258,9 +348,148 @@ stiffness and rolling resistance from the `.tir`) are tagged "derived". Editing 
 assumed tag. The app names every value ("Front ARB 300 Nm/deg", "Rear spring 35 N/mm"), never a dotted key, and runs
 are named after the event and the setup changes ("Skidpad, front ARB 300 Nm/deg").
 
-## 5. Tyre data policy
+## 5. Elastokinematics, rough roads, the 4-post rig, steering torque and aero maps
+
+All in new modules (`dynamics.ext` and the modules it joins: `elasto`, `steering`, `road`, `rig`, `aeromap`); the
+model, the build and the logging call them through small hooks, and with every extension off (the default) the
+results are bit for bit the earlier ones (`tests/unit/test_dynamics_ext.py`).
+
+```bash
+python -m suspkin dynamics compliance SETUP.yaml        # compliance coefficients, steering stiffness, kingpin
+python -m suspkin dynamics sweep SETUP.yaml --key compliance.enabled --values false true --track skidpad
+python -m suspkin dynamics run SETUP.yaml --track straight --road road.yaml --param speed=15 duration_s=6
+python -m suspkin dynamics run SETUP.yaml --track rig4 --param input=sine_sweep pattern=heave amplitude_mm=3
+```
+
+### Compliance (`compliance:` in the setup; `dynamics.elasto`)
+
+| Key | Default (typical FS, assumed) |
+|---|---|
+| `enabled` | false (the rigid model); the rigid toggle, also in the setup panel and the sweep |
+| `corners`, `steering_system` | true, true: the parts that `enabled` switches on |
+| `chassis_torsion_Nm_per_deg` | 1500 (front axle to rear axle); null = rigid |
+| `steering.column_Nm_per_deg`, `steering.rack_mount_N_per_mm` | 15, 8000 |
+| `<axle>.rod_end_radial_N_per_mm`, `inboard_bearing_radial_N_per_mm`, `ball_joint_radial_N_per_mm`, `bracket_N_per_mm` | 30000, 40000, 50000, 10000 |
+| `<axle>.links.<link>` | per link: `rod_end_radial_N_per_mm`, `inboard_bearing_radial_N_per_mm` (a wishbone leg's chassis bearing or bush), `axial_N_per_mm` (the link's EA/L) |
+| `<axle>.bushings.<pickup>` | the engine's bushes per pickup: `{k: [kx, ky, kz], R}` |
+
+* **Corners**: the engine's compliant corner (`suspkin.compliance`, s09) is solved at bump nodes −40 … 40 mm for
+  unit forces at the wheel centre and unit couples on the upright; the 2 × 6 matrices give the compliance toe and
+  camber of each corner from its upright load: the tyre force at the model's contact point moved to the wheel
+  centre, its couple without the part about the spin axis (a free wheel turns) and with the spin torque an outboard
+  brake or a hub motor reacts on the upright. They turn the spin axis by small rotations about the vertical and the
+  wheel's heading: wheel angles = kinematic map + compliance under the current loads (refreshed every 2 ms).
+* **Steering**: 1/k_s = 1/k_mount + 1/(k_col (2π/C)²); the rack force moves the rack by Q_R / k_s, and the corner maps
+  give both front wheels the exact steer of that travel.
+* **Chassis torsion**: the front and rear suspensions sit on massless subframes rolling against the chassis'
+  segments K_c L/a and K_c L/b (a uniform torsion tube split at the sprung CG); the springs, dampers, stops and ARB
+  see the bump relative to their subframe, so each axle's elastic roll stiffness becomes K_φ K_seg/(K_φ + K_seg) and
+  the lateral load transfer moves toward the axle that carries more of the sprung roll moment.
+* Per-link stiffnesses are an engine extension too: `CompliantSpec.rod_ends_by_link` and `inboard_bearings_by_link`
+  (`rod_ends: {default: …, tie_rod: …}` in a `suspkin.compliance/1` file).
+* The GG-V speed target is computed with the rigid model.
+
+### Road surfaces and the 4-post rig (`dynamics.road`, `dynamics.rig`)
+
+A track spec carries `road:` features in track coordinates (arc length s, lateral l, left +): `profile` (height
+against distance), `camber` (cross slope in %, + left up, with ramps), `bump` (1 − cos, a side or both), `kerb`
+(a step over a ramp between two lateral offsets), `iso8608` (classes A … H, seeded; the standard's harmonic sum
+on a 0.05 m grid, independent left and right wheel tracks). Each wheel reads the surface at its own (s, l), so
+features follow curved tracks; the road normal tilts the contact. The replay draws the surface at true scale,
+shaded by height.
+
+The 4-post rig (`rig4`) stands the car on four posts (brakes held; pads fixed, or floating without horizontal tyre
+force): a logarithmic sine sweep, a single sine, a step or an ISO road passing at a speed (the rear posts see the
+front's road a wheelbase later), in heave, pitch, roll, warp or one corner. The tyre damping sees the post's
+velocity. Outputs: tyre-load variation per corner (RMS, minimum), heave, pitch, roll, the body over each wheel, and
+their frequency responses H1 against the post input (Welch, 4 s Hann segments) with the coherence; the body
+resonance and the wheel hop are picked from them.
+
+### Steering torque (`steering:` keys; `dynamics.steering`)
+
+`c_factor_mm_per_rev` (90), `rack_friction_N` (60), `power_assist` (0), all assumed. The rack force is the
+generalised force of everything on the front uprights along the rack with the bumps held: tyre forces at the contact
+point through W_r + Ω⊥_r × (P − W), the tyre moments, the outboard torque reaction, the spring, damper and stop
+forces through ∂L/∂r, the unsprung weight and inertia, the ARB. Ω_r (the upright's rotation per rack travel) comes
+from Kabsch rotations of the engine's solved upright points between the map's rack lines. In static equilibrium this
+equals the kingpin form: the moment of the tyre loads about the exact kingpin axis k̂ (with its caster and KPI) from
+the scrub radius r_s and the mechanical trail t at the contact point,
+M_kp = k_z (−t F_y − r_s F_x − F_z (r_s tan caster + t tan KPI) + M_z), divided by the steering arm of the tie rod.
+Steering-wheel torque T_sw = (1 − assist) σ (−Q_R + F_f tanh(ṙ/1 mm/s)) C/2π, + to the left. Channels:
+`steering_torque`, `steering_angle`, `rack_force` (and per front corner), `rack_compliance`.
+
+### Aero maps (`aero.map`; `dynamics.aeromap`)
+
+`aero.map` (inline or a YAML file): `design_ride_height_mm` [front, rear], the two axes `front_ride_height_mm`,
+`rear_ride_height_mm` and the tables `ClA`, `CdA` and `balance_front` (or `cop_x_mm` behind the front axle).
+Interpolation: bicubic Hermite with Catmull-Rom slopes, clamped at the edges; the live ride heights are the axle
+lines' heights above the road under them. With no map the constant coefficients act exactly as before. Channels:
+`ride_height_front/rear`, `aero_ClA`, `aero_CdA`, `aero_balance`, `aero_cop_x`, `aero_pitch`.
+
+### Speed
+
+Measured on the 2-core machine while two other builds ran on it (load average about 2, so the absolute numbers vary
+by ±15 %), the 22.5 s skidpad run as the server runs it (`run_one`: driver, traction control, logging), three runs
+each, interleaved: rigid (the default) 1.33, 1.36 and 1.37 × real time (729 to 753 µs per step; the steering-torque
+channels cost about 4 µs per step at the 100 Hz log rate); compliance on 1.23, 1.25 and 1.27 × real time (791 to 815
+µs per step). The compliance state is refreshed every 2 ms (`ext.UPDATE_EVERY`) and applied every step. The bare
+model step, interleaved in one process: rigid 564 µs, compliant 629 µs. Road features cost about 40 µs per road read
+(the projection is reused while the car moves less than 0.25 m).
+
+## 6. Tyre data policy
 
 Real tyre fits (a manufacturer's MF-Tyre file, FSAE TTC data) are confidential. The repository ships only
-`data/tyres/synthetic_generic_fs.tir`, an invented and clearly labelled MF 5.2 file used by the tests, examples and
+`data/tyres/synthetic_generic_fs.tir` and `data/tyres/synthetic_generic_fs_mf61.tir`, invented and clearly labelled
+MF 5.2 and MF 6.1 files (own coefficients, not fitted to or copied from any tyre) used by the tests, examples and
 screenshots; `suspkin/.gitignore` ignores every other `.tir`; the app and the CLI print a tyre's model, side and peak
 friction, never its coefficients. Load your own `.tir` from your disk (setup `tyre.file`, or the app's tyre field).
+
+## 7. Link loads over a run (`dynamics.linkloads`)
+
+Every stored run carries the force in every suspension member and on every chassis pickup at every logged sample
+(100 Hz), computed after the run (a 22 s skidpad: about 1.5 s; the first run of a new geometry adds about 7 s to
+solve the structure grid, then cached). Double-wishbone corners only (the s09 structure); other topologies say so.
+
+**Loads on the upright.** At each sample `LoadRecorder` takes from the model, in body axes: the tyre force F at the
+contact point P and the tyre moments; the outboard drive or brake torque T_out (its stator or caliper reaction on the
+upright); the unsprung mass's gravity and inertia m_u (g − a_W) at the wheel centre W, a_W from the model's own
+accelerations; the gyroscopic moment −h ȧ of the wheel and hub-motor rotor; and the ARB: its drop-link force from the
+bar torque K (θ_L − θ_R) (or, for a bar given only by a motion ratio, the equivalent force along the wheel path). The
+upright then carries F_C = F + m_u (g − a_W) at W and M_C = (P − W) × F + M_t − (a·((P − W) × F + M_t)) a − T_out a
+− h ȧ about W (the bearing passes no spin moment). These are exactly the loads of the model's bump equation, so the
+locked spring member of the s09 structure must come out as the model's spring + damper + stop force: that is checked
+at every sample.
+
+**Solve.** At a fixed pose every link load is linear in the upright load (Φ_qᵀ λ = Q). The engine's structure
+(`forces.structure`, truss wishbones, pushrod bracket, rocker truss with the drop-link node) is solved once per node
+of the corner map's bump × rack grid for nine unit loads (force and moment at W, drop-link force); a sample is the
+bilinear blend of its four nodes. Each member's largest tension and compression, and each pickup's largest force,
+are located on these channels and solved again exactly with `forces.structure.corner_loads` at the sample's own
+pose (placards, transmission angles, joints, CAD frame): the peak table shows the exact values, and the largest
+difference from the channels is reported (0.03 % on the skidpad).
+
+**Outputs.**
+
+* channels `link_<member>_<corner>` (N, tension +: wishbone legs front and rear, tie rod or toe link, push or
+  pullrod, spring and damper, ARB drop link), `pickup_<point>_<corner>` and `rocker_pivot_<corner>` (|F|, N; the
+  vectors are in `loads.npz`);
+* the peak table: per member max tension and max compression, per pickup the largest force, each with its time,
+  distance along the track, x, y and the load case at that instant ("braking 0.62 g", "right turn 1.60 g", "bump,
+  wheel load 3.1 × static");
+* the top-N (8) peak instants as FEA load cases in the loads CSV of docs/loads_format.md (`loads_fea.csv`, one case
+  per instant with all four corners, `pose_source` dynamic): every instant is the peak of at least one member, ranked
+  by how many members peak there, at least 0.1 s apart. These replace guessed 3 g cases with what the car sees;
+* rainflow cycle histograms per member (`loads_rainflow.csv`, ASTM E1049-85 counting in `forces.rainflow`, 20 range
+  bins per member, half cycles count 0.5, with the mean of the cycles in each bin);
+* checks with every run: upright ΣF and ΣM from the recovered joint forces, the spring closure, the exact solves'
+  own equilibrium, the channel-to-exact difference.
+
+In the app the Simulation tab's bottom area switches between Channels and Loads: the peak table of a corner (a
+click on a peak jumps the replay to that instant), the member channels against time with the replay cursor, the
+exports, and "Colour links by force", which draws the replay's links in the kinematics workspace's force ramp
+(purple compression, orange tension, symmetric scale) at the replay time. The server routes are in
+`server/sim_loads.py`; the CLI is `python -m suspkin dynamics loads RUN_ID`.
+
+**Limits.** The links are massless and the upright is the s09 rigid triangle; the wheel's transverse inertia, joint
+friction and compliance are not modelled (as in the dynamics). The load cases are as good as the setup's assumed
+values (dampers, aero, tyre). Truss bracket idealisation: see the BRACKET_TRUSS placard (docs/loads_format.md).

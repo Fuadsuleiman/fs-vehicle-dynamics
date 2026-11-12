@@ -7,7 +7,10 @@ import { Icon } from '../icons';
 import { fmt, useStore } from '../store';
 import { ReplayView } from '../sim/replay3d';
 import { sim, simApi, type Field, type RunData, type SimState } from '../sim/simapi';
+import { EnergySummary, evPlots, LineControls, LineInfo, lineFor, PowertrainBox } from './SimPowertrain';
 import '../sim/sim.css';
+import { BottomViews, LoadsLegend } from './SimLoads';
+import { ExtSummary, LinkStiffness, RIG_DEFAULT, RigParams, RigPlots, RigSummary, RoadEditor, SweepPanel } from './SimVehicle';
 
 export function useSim<T>(sel: (s: SimState) => T): T {
   const [v, setV] = useState(() => sel(sim.get()));
@@ -78,7 +81,7 @@ function FieldInput(p: { f: Field }) {
     setV(null);
     if (raw === shown) return;
     if (f.kind === 'number') {
-      if (raw.trim() === '' && f.key.endsWith('preload_N')) { void simApi.change(f.key, null); return; }
+      if (raw.trim() === '' && (f.key.endsWith('preload_N') || f.key === 'tyre.pressure_kPa')) { void simApi.change(f.key, null); return; }
       const x = parseFloat(raw);
       if (isFinite(x)) void simApi.change(f.key, x);
       return;
@@ -199,11 +202,13 @@ function SetupPanel() {
           <div class="note small">{setup.grip_note}</div>
         </div>}
         {g === 'Dampers' && <><DamperEditor axle="front" fields={fs} /><DamperEditor axle="rear" fields={fs} /></>}
+        {g === 'Powertrain' && <PowertrainBox pt={(setup as any).powertrain} />}
         {fs.filter((f) => f.kind !== 'file' && f.kind !== 'table').map((f) => <>
           <div class="gc l" title={f.key}>{f.label}</div>
           <div class="gc v"><FieldInput f={f} /></div>
           <div class="gc u">{f.unit}<SourceTag src={f.source} /></div>
         </>)}
+        {g === 'Compliance' && <LinkStiffness setup={setup} />}
       </div>)}
     </div>
   </aside>;
@@ -219,7 +224,9 @@ const PARAMS: Record<string, { key: string; label: string; unit: string; def: nu
   kerb: [{ key: 'height_mm', label: 'Kerb height', unit: 'mm', def: 40 }, { key: 'speed', label: 'Speed', unit: 'm/s', def: 12 }],
   sine: [{ key: 'amplitude_mm', label: 'Amplitude', unit: 'mm', def: 10 }, { key: 'wavelength_m', label: 'Wavelength', unit: 'm', def: 5 }, { key: 'speed', label: 'Speed', unit: 'm/s', def: 15 }],
   points: [{ key: 'width_m', label: 'Width', unit: 'm', def: 3 }, { key: 'laps', label: 'Laps (closed)', unit: '', def: 1 }],
+  straight: [{ key: 'speed', label: 'Speed', unit: 'm/s', def: 15 }, { key: 'duration_s', label: 'Duration', unit: 's', def: 6 }],
   csv: [{ key: 'width_m', label: 'Width (no column)', unit: 'm', def: 3 }],
+  endurance: [{ key: 'laps', label: 'Laps', unit: '', def: 2 }],
 };
 
 function DrawPad() {
@@ -254,9 +261,10 @@ function RunPanel() {
   const kinds = setup?.tracks ?? [];
   const params = PARAMS[track.kind] ?? [];
   const setKind = (k: string) => {
-    const spec: any = { kind: k };
+    const spec: any = k === 'rig4' ? { ...RIG_DEFAULT } : { kind: k };
     for (const p of PARAMS[k] ?? []) spec[p.key] = p.def;
     if (k === 'points') spec.xy = sim.get().drawing;
+    if (k !== 'rig4' && track.road?.length) spec.road = track.road;      // road features stay on the next track
     void simApi.track(spec);
   };
   const toggle = (id: string) => {
@@ -282,9 +290,13 @@ function RunPanel() {
             onChange={(e) => { const x = parseFloat((e.target as HTMLInputElement).value); if (isFinite(x)) void simApi.track({ ...track, [p.key]: x }); }} /></div>
           <div class="gc u">{p.unit}</div>
         </>)}
+        <LineControls track={track} />
+        <LineInfo geo={geo} />
         {geo && <div class="gc span3 small muted" data-testid="sim-track-info">{geo.name}: {fmt(geo.length_m, 1)} m{geo.closed ? ', closed' : ''}{geo.info?.rules ? `. ${geo.info.rules}` : ''}</div>}
       </div>
+        {track.kind === 'rig4' && <div class="grid-sim"><RigParams track={track} /></div>}
       {track.kind === 'points' && <DrawPad />}
+      {track.kind !== 'rig4' && <RoadEditor track={track} />}
       <div class="grid-sim">
         <div class="gh">Driver</div>
         <div class="gc l">Share of the limit</div>
@@ -299,6 +311,7 @@ function RunPanel() {
         {job && <span class="small num" data-testid="sim-progress">{Math.round(job.fraction * 100)} % {job.message}</span>}
       </div>
       {err && <div class="err small" data-testid="sim-error">{err}</div>}
+      <SweepPanel />
       {data && <RunSummary d={data} />}
       <div class="grid-runs">
         <div class="gh">Runs<span class="muted small" style={{ fontWeight: 400 }}>tick two or more to compare</span></div>
@@ -325,12 +338,19 @@ function RunSummary(p: { d: RunData }) {
   const grads: [string, any, string, number][] = [['Understeer gradient', s.understeer_gradient_deg_per_g, 'deg/g', 2],
     ['Roll gradient', s.roll_gradient_deg_per_g, 'deg/g', 2], ['LLTD front', s.lltd_front, '', 3]];
   const cones = d.events.filter((e) => e.kind === 'track_limit').length;
+  if (d.meta?.track_kind === 'rig4') return <div class="grid-sim" data-testid="sim-summary">
+    <div class="gh">Result: <span class={'st-' + d.status}>{d.status.replace('_', ' ')}</span></div>
+    <RigSummary s={s} />
+    <div class="gc l">Sim speed</div><div class="gc v num">{fmt(d.perf?.realtime_factor, 2)}</div><div class="gc u">× real time</div>
+  </div>;
   return <div class="grid-sim" data-testid="sim-summary">
     <div class="gh">Result: <span class={'st-' + d.status}>{d.status.replace('_', ' ')}</span></div>
     {rows.filter((r) => r[1] !== null && r[1] !== undefined).map((r) => <><div class="gc l">{r[0]}</div><div class="gc v num">{fmt(r[1], r[3])}</div><div class="gc u">{r[2]}</div></>)}
     {grads.map((r) => <><div class="gc l">{r[0]}</div><div class="gc v num" data-testid={`sim-kpi-${r[0].split(' ')[0].toLowerCase()}`}>{r[1] === null || r[1] === undefined ? 'not available' : fmt(r[1], r[3])}</div><div class="gc u">{r[1] === null || r[1] === undefined ? '' : r[2]}</div></>)}
     {s.gradients_method && <div class="gc span3 small muted" data-testid="sim-gradient-method">Gradients: {s.gradients_method}</div>}
+    <ExtSummary s={s} />
     {d.meta?.track_kind !== 'rig' && <div class="gc span3 small" data-testid="sim-cones">{cones === 0 ? 'No cones hit' : `${cones} track-limit contact${cones > 1 ? 's' : ''} (cones)`}</div>}
+    <EnergySummary d={d} />
     {t.laps_s && <div class="gc span3 small num">Laps: {t.laps_s.map((x: number) => fmt(x, 3)).join(', ')} s{t.kind === 'skidpad' ? ' (timed: 2nd right, 2nd left)' : ''}</div>}
     {d.events.length > 0 && <div class="gc span3 events" data-testid="sim-events">{d.events.slice(0, 8).map((e) =>
       <div class={'ev ' + e.severity}><Icon name={e.severity === 'error' ? 'circle-x' : e.severity === 'info' ? 'info-circle' : 'alert-triangle'} size={13} />
@@ -366,6 +386,7 @@ function ReplayPanel() {
   useEffect(() => { replayApi.view?.setTrack(geo); }, [geo]);
   useEffect(() => { const v = replayApi.view; if (!v) return; v.setReplay(replay); v.show(sim.get().t); }, [replay]);
   useEffect(() => { const v = replayApi.view; if (v) { v.setMode(camera); v.show(sim.get().t); } }, [camera]);
+  useEffect(() => { replayApi.view?.setLine(lineFor(replay, geo)); }, [replay, geo]);
   const T = replay?.t ?? [];
   const t0 = T.length ? T[0] : 0, t1 = T.length ? T[T.length - 1] : 0;
   const ch = data?.channels;
@@ -373,10 +394,13 @@ function ReplayPanel() {
   return <section class="panel replay" aria-label="Replay">
     <div class="viewport simvp" ref={host} data-testid="sim-viewport">
       <div class="vp-info">{replay ? <><div>{data?.name}</div>
-        <div class="sub num" data-testid="sim-hud">{fmt(at('speed'), 1)} km/h, a_y {fmt(at('ay'), 2)} g, roll {fmt(at('roll'), 2)}°, steer {fmt(at('steer'), 1)}°</div></>
+        <div class="sub num" data-testid="sim-hud">{data?.meta?.track_kind === 'rig4'
+          ? `post FL ${fmt(at('post_FL'), 1)} mm, heave ${fmt(at('heave'), 2)} mm, pitch ${fmt(at('pitch'), 3)}°, load FL ${fmt(at('Fz_FL'), 0)} N`
+          : `${fmt(at('speed'), 1)} km/h, a_y ${fmt(at('ay'), 2)} g, roll ${fmt(at('roll'), 2)}°, steer ${fmt(at('steer'), 1)}°`}</div></>
         : <div class="sub">{geo ? `${geo.name}. Run a simulation to replay it here.` : 'Pick a track.'}</div>}</div>
       {replay && <div class="legend"><div><span class="sw" style={{ background: 'var(--link-lower)' }} />Lower wishbone</div><div><span class="sw" style={{ background: 'var(--link-upper)' }} />Upper wishbone</div>
         <div><span class="sw" style={{ background: 'var(--link-tierod)' }} />Tie rod</div><div><span class="sw" style={{ background: 'var(--link-rod)' }} />Pushrod, rocker, damper</div></div>}
+      <LoadsLegend />
     </div>
     <div class="motionbar">
       <button class="play" aria-label={playing ? 'Pause' : 'Play'} data-testid="sim-play" disabled={!T.length} onClick={() => replayApi.play()}>
@@ -405,6 +429,10 @@ const PLOTS: PlotDef[] = [
   { title: 'Damper travel (compression +)', unit: 'mm', ch: ['damper_travel_FL', 'damper_travel_FR', 'damper_travel_RL', 'damper_travel_RR'], colors: ['FL', 'FR', 'RL', 'RR'].map((c) => CORNER_COLORS[c]), d: 1 },
   { title: 'Slip angle', unit: 'deg', ch: ['slip_angle_FL', 'slip_angle_FR', 'slip_angle_RL', 'slip_angle_RR'], colors: ['FL', 'FR', 'RL', 'RR'].map((c) => CORNER_COLORS[c]), d: 2 },
   { title: 'Camber to ground', unit: 'deg', ch: ['camber_ground_FL', 'camber_ground_FR', 'camber_ground_RL', 'camber_ground_RR'], colors: ['FL', 'FR', 'RL', 'RR'].map((c) => CORNER_COLORS[c]), d: 2 },
+  // vehicle-model extensions (dynamics/ext.py)
+  { title: 'Steering-wheel torque (left +)', unit: 'N m', ch: ['steering_torque'], colors: ['--link-tierod'], d: 2 },
+  { title: 'Compliance steer (toe-in +)', unit: 'deg', ch: ['compliance_steer_FL', 'compliance_steer_FR', 'compliance_steer_RL', 'compliance_steer_RR'], colors: ['FL', 'FR', 'RL', 'RR'].map((c) => CORNER_COLORS[c]), d: 3 },
+  { title: 'Ride height change at the axles, above the road', unit: 'mm', ch: ['ride_height_front', 'ride_height_rear'], colors: ['--accent', '--link-upper'], d: 1 },
 ];
 
 function PlotStack() {
@@ -417,9 +445,11 @@ function PlotStack() {
   const hosts = useRef<(HTMLDivElement | null)[]>([]);
   const vals = useRef<(HTMLDivElement | null)[]>([]);
   const plots = useRef<(uPlot | null)[]>([]);
+  const cmpX = useSim((s) => s.compare?.x);
   const comparing = cmpIds.length >= 2 && cmpIds.every((i) => cmp[i]);
-  const xKey = comparing ? 'distance' : plotX;
+  const xKey = comparing ? (cmpX === 'time' ? 'time' : 'distance') : plotX;
   const sources: RunData[] = comparing ? cmpIds.map((i) => cmp[i]) : data ? [data] : [];
+  const defs: PlotDef[] = [...PLOTS, ...evPlots(sources[0])];
   const cursorX = () => {
     const d = data ?? sources[0];
     if (!d) return null;
@@ -443,7 +473,7 @@ function PlotStack() {
         const xs = d.channels[xKey];
         let k = 0;
         if (xs?.length) { let lo = 0, hi = xs.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (xs[m] <= x) lo = m; else hi = m; } k = lo; }
-        el.textContent = PLOTS[i].ch.filter((c) => d.channels[c]).map((c) => fmt(d.channels[c][k], PLOTS[i].d)).join(', ') + ` ${PLOTS[i].unit}`;
+        el.textContent = defs[i].ch.filter((c) => d.channels[c]).map((c) => fmt(d.channels[c][k], defs[i].d)).join(', ') + ` ${defs[i].unit}`;
       }
     });
   };
@@ -452,7 +482,7 @@ function PlotStack() {
     plots.current = [];
     if (!sources.length) return;
     const grid = css('--border-subtle'), axisC = css('--text-2'), acc = css('--accent');
-    PLOTS.forEach((p, i) => {
+    defs.forEach((p, i) => {
       const host = hosts.current[i];
       if (!host) return;
       // one x axis: the first source's; other runs resampled onto it (overlays)
@@ -479,7 +509,7 @@ function PlotStack() {
       const u = new uPlot({
         width: w, height: h, legend: { show: false }, cursor: { show: false }, scales: { x: { time: false } },
         axes: [
-          { stroke: axisC, grid: { stroke: grid, width: 1 }, ticks: { stroke: grid }, size: i === PLOTS.length - 1 ? 30 : 18, font: FONT(), labelFont: FONT(), values: i === PLOTS.length - 1 ? undefined : () => [] },
+          { stroke: axisC, grid: { stroke: grid, width: 1 }, ticks: { stroke: grid }, size: i === defs.length - 1 ? 30 : 18, font: FONT(), labelFont: FONT(), values: i === defs.length - 1 ? undefined : () => [] },
           { stroke: axisC, grid: { stroke: grid, width: 1 }, ticks: { stroke: grid }, size: 44, font: FONT(), labelFont: FONT() },
         ],
         series,
@@ -507,13 +537,13 @@ function PlotStack() {
   }, [data, cmp, cmpIds.join(','), xKey, theme, sysDark]);
   useEffect(() => { replayApi.listeners.add(drawCursor); return () => { replayApi.listeners.delete(drawCursor); }; });
   return <section class="panel simplots" aria-label="Channels" data-testid="sim-plots">
-    <div class="phead">Channels{comparing ? `: ${cmpIds.length} runs against distance` : ''}
+    <div class="phead">Channels{comparing ? `: ${cmpIds.length} runs against ${xKey}` : ''}
       {!comparing && <span class="muted small" style={{ fontWeight: 400 }}>x <select value={plotX} aria-label="Plot x axis" onChange={(e) => sim.set({ plotX: (e.target as HTMLSelectElement).value as any })}>
         <option value="time">time (s)</option><option value="distance">distance (m)</option></select></span>}</div>
     {!sources.length && <div class="empty">No run selected.</div>}
     {comparing && <div class="cmpkey small">{cmpIds.map((id, i) => <span><span class="sw" style={{ background: `var(${RUN_COLORS[i % RUN_COLORS.length]})` }} />{cmp[id]?.name}</span>)}</div>}
     <div class="plotstack">
-      {PLOTS.map((p, i) => <div class="splot">
+      {defs.map((p, i) => <div class="splot">
         <div class="pt">{p.title}{!comparing && p.ch.length === 4 ? ': FL FR RL RR' : comparing && p.ch.length === 4 ? ': FL solid, FR dashed' : ''}</div>
         <div class="pv num" ref={(el) => { vals.current[i] = el; }} />
         <div class="host" ref={(el) => { hosts.current[i] = el; }} />
@@ -551,6 +581,14 @@ function DeltaTable() {
   </section>;
 }
 
+/** The rig's frequency responses for a 4-post run, else the channel plots. */
+function RigOrPlots() {
+  const data = useSim((s) => s.data);
+  const cmpIds = useSim((s) => s.compareIds);
+  if (data?.meta?.track_kind === 'rig4' && cmpIds.length < 2) return <RigPlots d={data} />;
+  return <PlotStack />;
+}
+
 export function Simulation() {
   const carKey = useStore((s) => (s.model ? `${s.model.path}|${s.model.name}` : ''));
   // the setup follows the car opened in the kinematics workspace (the engine decides which setup that is)
@@ -565,7 +603,7 @@ export function Simulation() {
     <div class="center">
       <ReplayPanel />
       <div class="simbottom">
-        <PlotStack />
+        <BottomViews plots={<RigOrPlots />} />
         {cmp && <DeltaTable />}
       </div>
     </div>

@@ -2,7 +2,7 @@
 // corner point tables (interpolated at the frame's bump and rack), wheels spinning. World frame: x, y on the
 // ground, z up (m); the body frame is ISO 8855 (x forward, y left, z up) with the engine's origin.
 import * as THREE from 'three';
-import type { Replay, TrackGeo } from './simapi';
+import type { Replay, RoadSurface, TrackGeo } from './simapi';
 
 const FAMILY_VAR: Record<string, string> = {
   lower: '--link-lower', upper: '--link-upper', tierod: '--link-tierod', rod: '--link-rod', rocker: '--link-rod',
@@ -18,7 +18,7 @@ function css(name: string): THREE.Color {
   return new THREE.Color(v.slice(0, 7));
 }
 
-type CornerVis = { links: { mesh: THREE.Mesh; a: number; b: number }[]; wheel: THREE.Group; spin: THREE.Group };
+type CornerVis = { links: { mesh: THREE.Mesh; a: number; b: number; na: string; nb: string }[]; wheel: THREE.Group; spin: THREE.Group };
 export type CameraMode = 'track' | 'follow' | 'chase';
 
 /** Cone positions (x, y, m) of a track: the FS skidpad from the rules layout (16 cones inside each inner circle, 13
@@ -77,6 +77,10 @@ export class ReplayView {
   camera = new THREE.PerspectiveCamera(40, 1, 0.05, 3000);
   world = new THREE.Group();
   trackG = new THREE.Group();
+  roadG = new THREE.Group();
+  postsG = new THREE.Group();
+  posts: THREE.Mesh[] = [];
+  postXY: number[][] | null = null;
   car = new THREE.Group();
   body = new THREE.Group();
   corners: CornerVis[] = [];
@@ -104,7 +108,7 @@ export class ReplayView {
     this.renderer.domElement.setAttribute('aria-label', '3D replay of the run');
     this.camera.up.set(0, 0, 1);
     this.scene.add(this.world);
-    this.world.add(this.trackG, this.car);
+    this.world.add(this.trackG, this.roadG, this.postsG, this.car);
     this.car.add(this.body);
     const hemi = new THREE.HemisphereLight(0xffffff, 0x8a8f96, 1.6);
     hemi.position.set(0, 0, 1);
@@ -164,7 +168,8 @@ export class ReplayView {
       if (dashed) l.computeLineDistances();
       this.trackG.add(l);
     };
-    // surface strip between the edges
+    this.setSurface(t.surface ?? null);
+    // surface strip between the edges (below a road surface, which carries the bumps, kerbs and roughness)
     const n = Math.min(t.left.length, t.right.length);
     const pos: number[] = [];
     for (let i = 0; i + 1 < n; i++) {
@@ -172,6 +177,7 @@ export class ReplayView {
       pos.push(a[0], a[1], 0, b[0], b[1], 0, c[0], c[1], 0, b[0], b[1], 0, d[0], d[1], 0, c[0], c[1], 0);
     }
     const sg = new THREE.BufferGeometry();
+    if (t.surface) for (let k = 2; k < pos.length; k += 3) pos[k] = -0.004;
     sg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     sg.computeVertexNormals();
     const sm = new THREE.MeshStandardMaterial({ color: css('--chassis-fill'), roughness: 1, side: THREE.DoubleSide });
@@ -179,7 +185,8 @@ export class ReplayView {
     this.trackG.add(new THREE.Mesh(sg, sm));
     poly(t.left, '--ground-line');
     poly(t.right, '--ground-line');
-    poly(t.x.map((x, i) => [x, t.y[i]]), '--ground-hatch', true);
+    // the centreline, dashed (an optimised track's x, y are its racing line, drawn by setLine)
+    poly(t.centreline ?? t.x.map((x, i) => [x, t.y[i]]), '--ground-hatch', true);
     // ground grid
     let xmin = Infinity, xmax = -Infinity, ymin = Infinity, ymax = -Infinity;
     t.x.forEach((x, i) => { xmin = Math.min(xmin, x); xmax = Math.max(xmax, x); ymin = Math.min(ymin, t.y[i]); ymax = Math.max(ymax, t.y[i]); });
@@ -223,6 +230,77 @@ export class ReplayView {
     this.dirty = true;
   }
 
+  lineG = new THREE.Group();
+  /** Points of the drawn racing line (0 when none). */
+  lineN = 0;
+
+  /** The optimised driving line on the track: a 0.32 m ribbon in the accent colour (null: none). */
+  setLine(pts: number[][] | null) {
+    this.lineG.clear();
+    if (!this.lineG.parent) this.world.add(this.lineG);
+    this.lineN = 0;
+    if (pts && pts.length >= 2) {
+      const pos: number[] = [];
+      const w = 0.16;
+      const side = (i: number) => {
+        const a = pts[Math.max(i - 1, 0)], b = pts[Math.min(i + 1, pts.length - 1)];
+        const dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1;
+        return [-dy / l * w, dx / l * w];
+      };
+      for (let i = 0; i + 1 < pts.length; i++) {
+        const [nx, ny] = side(i), [mx, my] = side(i + 1), p = pts[i], q = pts[i + 1];
+        pos.push(p[0] + nx, p[1] + ny, 0.006, p[0] - nx, p[1] - ny, 0.006, q[0] + mx, q[1] + my, 0.006,
+          p[0] - nx, p[1] - ny, 0.006, q[0] - mx, q[1] - my, 0.006, q[0] + mx, q[1] + my, 0.006);
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      const m = new THREE.MeshBasicMaterial({ color: css('--accent'), side: THREE.DoubleSide });
+      (m as any).userData.v = '--accent';
+      const mesh = new THREE.Mesh(g, m);
+      mesh.name = 'racing-line';
+      this.lineG.add(mesh);
+      this.lineN = pts.length;
+    }
+    this.dirty = true;
+  }
+
+  /** The road surface (bumps, kerbs, camber, roughness) as a mesh at true scale, shaded from the track colour (low)
+   *  to the darker ground-line colour (high), so a 30 mm bump reads in the follow and chase cameras. */
+  setSurface(surf: RoadSurface | null) {
+    this.roadG.children.forEach((c: any) => { c.geometry?.dispose(); c.material?.dispose(); });
+    this.roadG.clear();
+    if (!surf || !surf.x?.length) { this.dirty = true; return; }
+    const ns = surf.x.length, nl = surf.x[0].length;
+    const pos = new Float32Array(ns * nl * 3), col = new Float32Array(ns * nl * 3);
+    let zmin = Infinity, zmax = -Infinity;
+    for (const row of surf.z_mm) for (const z of row) { zmin = Math.min(zmin, z); zmax = Math.max(zmax, z); }
+    const span = Math.max(zmax - zmin, 1);
+    const lo = css('--chassis-fill'), hi = css('--ground-line');
+    const c = new THREE.Color();
+    for (let i = 0; i < ns; i++) for (let j = 0; j < nl; j++) {
+      const k = (i * nl + j) * 3;
+      const z = surf.z_mm[i][j];
+      pos[k] = surf.x[i][j]; pos[k + 1] = surf.y[i][j]; pos[k + 2] = z / 1000 + 0.001;
+      c.copy(lo).lerp(hi, Math.min(Math.max((z - zmin) / span, 0), 1) * 0.85);
+      col[k] = c.r; col[k + 1] = c.g; col[k + 2] = c.b;
+    }
+    const idx: number[] = [];
+    for (let i = 0; i + 1 < ns; i++) for (let j = 0; j + 1 < nl; j++) {
+      const a = i * nl + j, b = a + 1, d = a + nl, e = d + 1;
+      idx.push(a, d, b, b, d, e);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, side: THREE.DoubleSide });
+    const mesh = new THREE.Mesh(g, m);
+    mesh.name = 'road-surface';
+    this.roadG.add(mesh);
+    this.dirty = true;
+  }
+
   private nearestS(t: TrackGeo, s: number): number {
     let acc = 0;
     for (let i = 1; i < t.x.length; i++) {
@@ -241,7 +319,24 @@ export class ReplayView {
     this.trail = [];
     if (this.marker) { this.world.remove(this.marker); this.marker.geometry.dispose(); (this.marker.material as THREE.Material).dispose(); this.marker = null; }
     this.camYaw = null; this.lastT = null;
+    this.postsG.children.forEach((c: any) => { c.geometry?.dispose(); });
+    this.postsG.clear();
+    this.posts = [];
+    this.postXY = null;
+    if (r?.surface) this.setSurface(r.surface);
     if (!r || !r.geometry?.x_axle_m) { this.dirty = true; return; }
+    if (r.posts_mm?.length) {
+      // the 4-post rig: a post under each wheel, its top at the post height
+      const pg = new THREE.BoxGeometry(0.5, 0.38, 0.4);
+      for (let k = 0; k < 4; k++) {
+        const m = new THREE.Mesh(pg, this.mat('--rocker-fill'));
+        const ed = new THREE.LineSegments(new THREE.EdgesGeometry(pg), new THREE.LineBasicMaterial({ color: css('--chassis-edge') }));
+        m.add(ed);
+        m.name = `post-${CORNERS[k]}`;
+        this.postsG.add(m);
+        this.posts.push(m);
+      }
+    }
     const g = r.geometry;
     // the car's path: a 0.35 m ribbon in three segments that fade with age (last 1.5 s, 1.5 to 5 s, older)
     const nX = r.X.length;
@@ -272,7 +367,7 @@ export class ReplayView {
     const mk = new THREE.Mesh(new THREE.RingGeometry(1.0, 1.25, 40), new THREE.MeshBasicMaterial({ color: css('--accent'), transparent: true, opacity: 0.8, side: THREE.DoubleSide }));
     (mk.material as any).userData.v = '--accent';
     this.marker = mk;
-    this.world.add(mk);
+    if (!r.posts_mm?.length) this.world.add(mk);           // no ring on the 4-post rig: the posts carry the car
     const xf = g.x_axle_m[0], xr = g.x_axle_m[1];
     // body: a tapered tub between the axles (drawn in the body frame, relative to the CG)
     const cg = g.r_cg_m;
@@ -295,7 +390,7 @@ export class ReplayView {
         const m = new THREE.Mesh(this.cyl, this.mat(FAMILY_VAR[l.family] ?? '--upright'));
         (m as any).userData.r = RADIUS[l.family] ?? 0.008;
         this.car.add(m);
-        return { mesh: m, a: idx(l.a), b: idx(l.b) };
+        return { mesh: m, a: idx(l.a), b: idx(l.b), na: l.a, nb: l.b };   // names: force colouring (sim/linkforce.ts)
       });
       const wheel = new THREE.Group();
       const spin = new THREE.Group();
@@ -399,6 +494,17 @@ export class ReplayView {
         vis.spin.rotation.y = right ? -ang : ang;
       }
     });
+    if (this.posts.length === 4 && r.posts_mm) {
+      if (!this.postXY) {
+        // the posts stand where the wheels stand (the car does not travel on the rig)
+        this.car.updateMatrixWorld(true);
+        this.postXY = this.corners.map((v) => { const w = v.wheel.getWorldPosition(new THREE.Vector3()); return [w.x, w.y]; });
+      }
+      this.posts.forEach((m, k) => {
+        const z = lerp(r.posts_mm![i][k], r.posts_mm![j][k]) / 1000;
+        m.position.set(this.postXY![k][0], this.postXY![k][1], z - 0.2);
+      });
+    }
     this.dirty = true;
   }
 

@@ -2,6 +2,98 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
+## Unreleased (2026-11-12): fixes from the independent review of the dynamics integration
+
+The default rigid and compliant results are unchanged (every channel of the skidpad and acceleration runs identical
+bit for bit). Regression tests: `tests/unit/test_integration_review.py`.
+
+- Link loads with inboard motors: the drive torque no longer reacts on the upright (the recorder follows the
+  model's `powertrain.outboard`, as does the steering-torque hand calculation). Changes the link loads of inboard
+  cars (up to about 270 N·m per upright with the default motor).
+- Body-mounted rotors (inboard motors, a diff): their reflected inertia G² J_rotor enters the wheel-spin equation only
+  (`Params.J_body`), no longer the gyroscopic momentum on the upright (about 30 % less gyroscopic steer and camber
+  moment for an inboard car; the diff layouts change the same way).
+- Torque vectoring adds its left/right difference on top of the incoming split: with `torque_split: load` a zero yaw
+  demand keeps the load split. Changes runs with TV on and the load split only.
+- MF 6.1 rolling-resistance moment: led by Fz0 with (Fz/Fz0)^QSY7 (Pacejka 2012 eq. 4.E70) instead of Fz; QSY7 = 1
+  is the MF 5.2 form. A 6.1 file without QSY7 reads it as 1; the synthetic 6.1 file now has QSY7 = 1 (it had 0, the
+  5.2 form under the old equation), so its results are unchanged. **[output definition]** M_y of MF 6.1 files with
+  QSY7 ≠ 1 changes by the factor (Fz0/Fz).
+- ISO 8608 roads: at most 20 km per feature, the rig's speed × duration at most 20 km (speed ≤ 100 m/s, duration ≤
+  600 s); beyond, a RoadError or RigError (HTTP 400) instead of exhausting the memory; the record is kept as compact
+  float arrays.
+- Comparing runs: the overlays fetch the plot channels as optional, so runs stored by an earlier version and 4-post
+  rig runs compare (against time when a run has no distance); a run whose channels cannot be loaded is reported in
+  the Simulation tab instead of the overlays vanishing.
+- Tyre thermal model on (still off by default): the GG-V envelope the driver targets and the QSS report use the tyre
+  grip at the start of the run (LMUX, LMUY × the grip scale at `initial_C`; summary `qss_tyre_grip_scale`, shown
+  beside the QSS prediction), and traction control's feed-forward cap follows the tyres' current grip. Thermal
+  skidpad (thermal runs only): QSS 4.832 → 5.145 s, simulated 5.017 s with a track-limit event → 5.140 s with none
+  (−0.1 % against the QSS).
+- MF 6.1 files: the wheel radius in the powertrain panel and the tyre width of the racing line's half width are read
+  (they fell back to 0.23 m and the default width).
+- Tyre files: an unlisted [UNITS] PRESSURE refuses only an MF 6.x file (MF 5.2 warns: it has no pressure terms);
+  'N/m2' is accepted.
+- Server: channel lists that are not lists of names, and a non-numeric step, are a 400 (were a 500).
+- Link loads: the recorder uses the compliant rack (`ext.rack`) with a compliant steering system; the docstring
+  states that the compliance toe and camber are not part of the solved pose. The influence cache writes a temporary
+  file of its own per process and thread (parallel sweep workers raced on one name).
+- Per-run state: `simulate.run_params` gives each run (and each rig run) its own powertrain, tyre temperatures,
+  steering-rate memory and aero operating point; the rig's ISO post velocity includes the fade-in term z ġ.
+- Validation (docs/dynamics_validation.md): MF 6.1 combined slip and every moment against an independent
+  transcription with the 6.1 terms the synthetic file leaves at zero (§13a); the thermal model against an
+  independent RK4 integration and its heating input and grip scaling inside the model (§14); the aero map against a
+  hand calculation with a non-constant map, heave and pitch (§27); the battery power at fixed operating points
+  against T ω / (η_g η_m η_inv) (§17); §22 to §27 name `validation_vehicle`.
+
+## Unreleased (2026-11-12): vehicle model, compliance, rough roads and rigs, steering torque, aero maps
+
+All in new modules (`dynamics.ext`, `elasto`, `steering`, `road`, `rig`, `aeromap`, `validation_vehicle`), with small
+hooks in the model, the build, the logging, the sweep and the server; with the extensions off (the default) the
+results are unchanged. docs/dynamics.md §5, docs/dynamics_validation.md cases 22 to 27.
+
+- Elastokinematics: compliance steer and camber per corner from the engine's compliant corner (rod ends and inboard
+  bearings or bushes per link, ball joints, brackets, bushes per pickup), the steering column and rack mounting,
+  the chassis torsion between the axles; a rigid toggle (`compliance.enabled`) in the setup panel and the sweep.
+  Engine: `CompliantSpec.rod_ends_by_link` and `inboard_bearings_by_link`.
+- Road features on any track (profile, cambered road, bumps, kerbs, ISO 8608 classes A to H), drawn in the replay;
+  the 4-post rig (sine sweep, sine, step, ISO road; heave, pitch, roll, warp or one corner) with the tyre-load
+  variation, heave, pitch, roll and their frequency responses.
+- Steering: rack force through the exact kingpin geometry, steering-wheel torque through the C-factor, rack
+  friction, power assist; channels `steering_torque`, `steering_angle`, `rack_force`.
+- Aero maps over front and rear ride height (ClA, CdA, balance or centre of pressure) at the live ride heights.
+- The app: compliance and steering groups and a per-link editor, road features, the 4-post rig, a sweep panel that
+  compares its runs, the rig's frequency responses, new plots.
+
+## Unreleased (2026-11-12): link loads over a run, MF 6.1 tyre, tyre thermal model
+
+- Link loads over a simulation run (`dynamics.linkloads`): every member and pickup load at every sample from the
+  dynamic upright loads with the engine's s09 solver (structure grid, exact solves at the peaks), the peak table with
+  time, track position and load case, the top-N peak instants as FEA load cases in the loads CSV, rainflow
+  histograms (`forces.rainflow`, ASTM E1049), the checks (upright equilibrium, spring closure). CLI
+  `dynamics loads`, routes `/api/sim/loads*`, the Loads view and force-coloured links in the Simulation tab.
+- MF 6.1 (`tyre.mf61`): pressure terms, 6.1 camber terms, combined slip, turn slip off, relaxation as 5.2; selected by
+  FITTYP 61; setup `tyre.pressure_kPa`; synthetic file `data/tyres/synthetic_generic_fs_mf61.tir`.
+- Tyre thermal model (`tyre.thermal`, off by default): lumped temperature per tyre, grip scaling against temperature.
+- Validation: docs/dynamics_validation.md §11 to §15.
+## Unreleased (2026-11-12): electric powertrain and the fastest-line driver
+
+- Electric powertrain (`dynamics.powertrain`): 1, 2 or 4 motors, hub or inboard, through a reduction; peak and
+  continuous torque-speed envelopes with thermal derating, an efficiency map (or the generic loss model), the
+  battery as OCV(SOC) plus a resistance with voltage sag, the FS 80 kW limit at the accumulator output, regen with a
+  front share and the charge limits, PI traction control, torque vectoring (yaw-rate reference, gain, on/off),
+  energy and lumped motor and inverter thermal. Channels for every motor and the battery; energy and SOC KPIs.
+  Generic assumed defaults only. **[output definition]** the drive torque now follows this model (the generic car's
+  accel and skidpad results move by under 1 %).
+- Endurance: N laps of a closed course (`--track endurance`, an invented 360 m example), energy and SOC per lap.
+- Racing line (`dynamics.racing_line`): minimum-curvature line inside the cones less half the car width and a margin,
+  the QSS profile on it (periodic on a circuit), the QSS prediction against the simulated time in every run; the
+  replay draws the line. `python -m suspkin dynamics line`.
+- The app: a powertrain section in the setup panel (wheel-force envelope, pack), a driving-line choice, energy and
+  QSS rows in the result, powertrain plots; TV on against off through the existing run comparison.
+- Validation (docs/dynamics_validation.md §16-21): acceleration against the envelope integration, the energy balance,
+  torque vectoring against the bicycle model with the controller, the ring, the 90° corner and the lap against QSS.
+
 ## Unreleased (2026-11-12): saving, compare and report, independent-review fixes
 
 The review is in `theory/notes/review_save_compare_report.md`; each finding has a regression test in

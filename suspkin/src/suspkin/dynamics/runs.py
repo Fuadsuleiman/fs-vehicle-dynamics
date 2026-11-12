@@ -21,7 +21,14 @@ KPIS = (("time_s", "s", "time"), ("v_max_kmh", "km/h", "max speed"), ("ay_peak_g
         ("ax_peak_g", "g", "peak a_x"), ("ax_min_g", "g", "min a_x"), ("roll_max_deg", "deg", "max |roll|"),
         ("pitch_max_deg", "deg", "max |pitch|"), ("roll_gradient_deg_per_g", "deg/g", "roll gradient"),
         ("understeer_gradient_deg_per_g", "deg/g", "understeer gradient"), ("lltd_front", "-", "LLTD front"),
-        ("Fz_min_N", "N", "min tyre load"), ("bump_stop_time_s", "s", "time on bump stops"))
+        ("Fz_min_N", "N", "min tyre load"), ("bump_stop_time_s", "s", "time on bump stops"),
+        # electric powertrain and the QSS prediction (dynamics.powertrain, dynamics.racing_line)
+        ("energy_kWh", "kWh", "energy used"), ("soc_end_pct", "%", "SOC at the end"),
+        ("motor_temp_max_C", "°C", "max motor temperature"), ("tv_active_share", "-", "torque vectoring active"),
+        ("qss_time_s", "s", "QSS predicted time"), ("sim_vs_qss_pct", "%", "simulated vs QSS"))
+from suspkin.dynamics.ext import EXT_KPIS  # noqa: E402  (steering torque, compliance, aero, rig)
+
+KPIS = KPIS + EXT_KPIS
 
 
 def _flat(d: Any, prefix: str = "") -> dict[str, Any]:
@@ -158,6 +165,12 @@ def compare(store: str | Path, ids: Sequence[str], channels: Sequence[str] = ("s
     loaded = [load_run(store, i) for i in ids]
     runs = [r for r, _ in loaded]
     docs = [d for _, d in loaded]
+    if any(not len(r.channels.get(x, [])) for r in runs):
+        # a run without this x channel (a 4-post rig run has no distance): compare against time instead
+        if all(len(r.channels.get("time", [])) for r in runs):
+            x = "time"
+        else:
+            raise ValueError(f"every run needs the channel '{x}' to be compared")
     xmax = min(float(np.nanmax(r.channels[x])) for r in runs if len(r.channels.get(x, [])))
     xmin = max(float(np.nanmin(r.channels[x])) for r in runs if len(r.channels.get(x, [])))
     grid = np.linspace(xmin, xmax, n)

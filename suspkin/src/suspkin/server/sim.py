@@ -13,11 +13,13 @@ POST /api/sim/run            ``{track: spec, driver?, name?, t_max?}`` -> ``{job
 POST /api/sim/cancel         ``{job}``
 GET  /api/sim/jobs           running and finished jobs
 GET  /api/sim/runs           stored runs
-POST /api/sim/channels       ``{id, channels?, step?}`` -> channel arrays, units, summary, timing, events
+POST /api/sim/channels       ``{id, channels?, optional?, step?}`` -> channel arrays (``optional``: when present), units,
+                             summary, timing, events
 POST /api/sim/replay         ``{id, fps?}`` -> frames (CG, attitude, bumps, rack, spin) and the corner point tables
 POST /api/sim/compare        ``{ids, channels?, x?}`` -> overlays, KPI and setup deltas
 POST /api/sim/sweep          ``{key, values, track}`` -> ``{job}`` (parallel runs, each stored)
 POST /api/sim/delete         ``{id}``
+POST /api/sim/loads*         link loads over a run (``server.sim_loads``)
 ==========================  ==========================================================================================
 """
 from __future__ import annotations
@@ -33,6 +35,7 @@ from typing import Any, Callable
 import numpy as np
 
 from suspkin.dynamics.labels import label as field_label, run_label, value_text
+from suspkin.server import sim_powertrain as _pt
 from suspkin.server.session import FAMILY, LINKS, SessionError, data_dir, finite
 
 #: editor fields: (group, dotted key, label, unit, kind, options)
@@ -61,25 +64,52 @@ FIELDS: list[tuple[str, str, str, str, str, Any]] = [
     ("Aero", "aero.ClA_m2", "ClA", "m²", "number", None),
     ("Aero", "aero.CdA_m2", "CdA", "m²", "number", None),
     ("Aero", "aero.front_split", "Downforce on the front axle", "-", "number", None),
-    ("Tyre", "tyre.file", "Tyre file (.tir, MF 5.2)", "", "file", None),
+    ("Tyre", "tyre.file", "Tyre file (.tir, MF 5.2 or MF 6.1)", "", "file", None),
     ("Tyre", "tyre.LMUX", "Track grip scaling LMUX", "-", "number", None),
     ("Tyre", "tyre.LMUY", "Track grip scaling LMUY", "-", "number", None),
-    ("Powertrain", "powertrain.layout", "Layout", "", "select", ["hub4", "rear_hub2", "rear_diff", "front_diff"]),
-    ("Powertrain", "powertrain.motor.peak_torque_Nm", "Motor peak torque", "Nm", "number", None),
-    ("Powertrain", "powertrain.motor.reduction", "Reduction", "-", "number", None),
-    ("Powertrain", "powertrain.motor.max_power_kW", "Motor power", "kW", "number", None),
-    ("Powertrain", "powertrain.total_power_limit_kW", "Power limit", "kW", "number", None),
-    ("Powertrain", "powertrain.diff", "Differential", "", "select", ["open", "locked"]),
-    ("Powertrain", "powertrain.traction_control.enabled", "Traction control", "", "bool", None),
+    # MF 6.1 tyres only (describe() leaves it out for an MF 5.2 tyre)
+    ("Tyre", "tyre.pressure_kPa", "Inflation pressure (blank: the file's)", "kPa", "number", None),
+    # the tyre thermal model: the switch always, its values while it is on
+    ("Tyre", "tyre.thermal.enabled", "Tyre thermal model", "", "bool", None),
+    ("Tyre", "tyre.thermal.heat_capacity_J_per_K", "Heat capacity", "J/K", "number", None),
+    ("Tyre", "tyre.thermal.heating_share", "Share of slip power heating the tyre", "-", "number", None),
+    ("Tyre", "tyre.thermal.cooling_W_per_K", "Cooling at rest", "W/K", "number", None),
+    ("Tyre", "tyre.thermal.cooling_W_per_K_per_mps", "Cooling per m/s", "W/K", "number", None),
+    ("Tyre", "tyre.thermal.ambient_C", "Ambient temperature", "°C", "number", None),
+    ("Tyre", "tyre.thermal.initial_C", "Tyre start temperature", "°C", "number", None),
+    *_pt.FIELDS,                                   # motors, battery, regen, traction control, torque vectoring
     ("Brakes", "brakes.max_total_torque_Nm", "Brake torque, all wheels", "Nm", "number", None),
     ("Brakes", "brakes.bias_front", "Brake bias front", "-", "number", None),
+]
+# vehicle-model extensions (dynamics.ext): compliance, steering system, aero map
+FIELDS += [
+    ("Compliance", "compliance.enabled", "Compliance (off: rigid kinematics)", "", "bool", None),
+    ("Compliance", "compliance.corners", "Corner compliance (links, rod ends, bearings)", "", "bool", None),
+    ("Compliance", "compliance.steering_system", "Steering column and rack mounting", "", "bool", None),
+    ("Compliance", "compliance.chassis_torsion_Nm_per_deg", "Chassis torsion (blank: rigid)", "Nm/deg", "number", None),
+    ("Compliance", "compliance.steering.column_Nm_per_deg", "Steering column", "Nm/deg", "number", None),
+    ("Compliance", "compliance.steering.rack_mount_N_per_mm", "Rack mounting", "N/mm", "number", None),
+    ("Compliance", "compliance.front.rod_end_radial_N_per_mm", "Front rod ends, radial", "N/mm", "number", None),
+    ("Compliance", "compliance.front.inboard_bearing_radial_N_per_mm", "Front inboard bearings", "N/mm", "number", None),
+    ("Compliance", "compliance.front.ball_joint_radial_N_per_mm", "Front ball joints", "N/mm", "number", None),
+    ("Compliance", "compliance.front.bracket_N_per_mm", "Front chassis brackets", "N/mm", "number", None),
+    ("Compliance", "compliance.rear.rod_end_radial_N_per_mm", "Rear rod ends, radial", "N/mm", "number", None),
+    ("Compliance", "compliance.rear.inboard_bearing_radial_N_per_mm", "Rear inboard bearings", "N/mm", "number", None),
+    ("Compliance", "compliance.rear.ball_joint_radial_N_per_mm", "Rear ball joints", "N/mm", "number", None),
+    ("Compliance", "compliance.rear.bracket_N_per_mm", "Rear chassis brackets", "N/mm", "number", None),
+    ("Steering", "steering.c_factor_mm_per_rev", "C-factor (rack per wheel turn)", "mm/rev", "number", None),
+    ("Steering", "steering.rack_friction_N", "Rack friction", "N", "number", None),
+    ("Steering", "steering.power_assist", "Power assist share", "-", "number", None),
+    ("Aero", "aero.map", "Aero map file (blank: constant)", "", "text", None),
 ]
 
 TRACKS = [{"kind": "accel", "label": "FS acceleration (75 m)"}, {"kind": "skidpad", "label": "FS skidpad"},
           {"kind": "points", "label": "Autocross (drawn or CSV)"}, {"kind": "csv", "label": "Centreline CSV file"},
+          {"kind": "endurance", "label": "Endurance (closed course, laps)"},
           {"kind": "step_steer", "label": "Step steer"}, {"kind": "ramp_steer", "label": "Ramp steer"},
           {"kind": "circle", "label": "Constant radius"}, {"kind": "bump", "label": "Single-wheel bump"},
-          {"kind": "kerb", "label": "Kerb strike"}, {"kind": "sine", "label": "Sine road"}]
+          {"kind": "kerb", "label": "Kerb strike"}, {"kind": "sine", "label": "Sine road"},
+          {"kind": "straight", "label": "Straight (road features)"}, {"kind": "rig4", "label": "4-post rig"}]
 
 
 def example_setups() -> dict[str, str]:
@@ -368,7 +398,13 @@ class SimSession:
     def describe(self, s: Any = None) -> dict[str, Any]:
         s = s or self.setup()
         fields = []
+        tyre = self.tyre_info(s)
+        thermal_on = bool((s.values.get("tyre", {}).get("thermal") or {}).get("enabled"))
         for group, key, label, unit, kind, opts in FIELDS:
+            if key == "tyre.pressure_kPa" and tyre.get("model") != "MF61":
+                continue                                   # pressure terms: MF 6.1 only
+            if key.startswith("tyre.thermal.") and key != "tyre.thermal.enabled" and not thermal_on:
+                continue
             base = key.rsplit(".", 1)[0] if key.split(".")[-1].isdigit() else key
             try:
                 v = s.get(key)
@@ -377,13 +413,72 @@ class SimSession:
             src = s.sources.get(base, "setup")
             fields.append({"group": group, "key": key, "label": label, "unit": unit, "kind": kind, "options": opts,
                            "value": v, "source": src})
+        for f in fields:
+            if f["key"] == "aero.map" and isinstance(f["value"], dict):
+                f["value"] = "(inline map in the setup file)"
         return _clean({"name": s.name, "source": self.source, "fields": fields, "assumed": s.assumed,
+                       "links": self._links(s), "aero": self._aero_info(s),
                        "assumed_labels": [f"{field_label(k)} ({value_text(k, s.get(k))})" for k in s.assumed],
                        "car": {"front": str(s.front_file), "rear": str(s.rear_file), "name": self._car_name(s),
-                               **self.car_status}, "tyre": self.tyre_info(s),
-                       "examples": example_setups(), "tracks": TRACKS,
+                               **self.car_status}, "tyre": tyre,
+                       "examples": example_setups(), "tracks": TRACKS, "powertrain": self._powertrain(s),
                        "grip_note": "Rig (belt) grip is usually higher than a track surface's: LMUX and LMUY scale "
                                     "the tyre's peak friction to the track (1.0 = as measured)."})
+
+    def _powertrain(self, s: Any) -> dict[str, Any]:
+        """The powertrain at a glance (envelope, pack) for the setup panel (sim_powertrain)."""
+        from suspkin.server.sim_powertrain import powertrain_view
+        return powertrain_view(s)
+
+    def _links(self, s: Any) -> dict[str, Any]:
+        """Per axle, the corner's two-force links and what their ends are (rod ends or inboard bearings), with the
+        per-link stiffness overrides of the setup (``compliance.<axle>.links``), for the per-link editor."""
+        key = (str(s.front_file), str(s.rear_file))
+        cache = getattr(self, "_links_cache", None)
+        if cache is None or cache[0] != key:
+            from suspkin.dynamics.elasto import _corner_model
+            out: dict[str, Any] = {}
+            for ax, path in (("front", s.front_file), ("rear", s.rear_file)):
+                try:
+                    m = _corner_model(Path(path))
+                    from suspkin.compliance.generic import compliant_corner
+                    from suspkin.outputs.pose import solve_pose
+                    cc = compliant_corner(m, solve_pose(m).q, __import__("suspkin.compliance.model", fromlist=["x"])
+                                          .CompliantSpec(), hold="wheel_centre_z", spring_rate=1.0)
+                    rows = []
+                    for e in cc.elements:
+                        if e.kind != "member" or e.name in ("spring_damper",):
+                            continue
+                        kinds = [nm for nm, _ in e.parts]
+                        end = "inboard bearing" if any("inboard bearing" in k for k in kinds) else (
+                            "rod ends" if any("rod end" in k for k in kinds) else "link")
+                        rows.append({"name": e.name, "label": e.name.replace("_", " ").capitalize(), "end": end})
+                    out[ax] = rows
+                except Exception:  # noqa: BLE001 - a topology the editor cannot list: no per-link rows
+                    out[ax] = []
+            cache = (key, out)
+            self._links_cache = cache
+        res = {}
+        for ax, rows in cache[1].items():
+            try:
+                ov = s.get(f"compliance.{ax}.links") or {}
+            except KeyError:
+                ov = {}
+            res[ax] = [{**r, "values": dict(ov.get(r["name"], {}) or {})} for r in rows]
+        return res
+
+    def _aero_info(self, s: Any) -> dict[str, Any]:
+        from suspkin.dynamics.aeromap import AeroMapError, load_map_doc, parse_map
+        try:
+            doc, src = load_map_doc(s.get("aero.map"), Path(s.base_dir))
+            if doc is None:
+                return {"kind": "constant"}
+            m = parse_map(doc, 1.53)
+            return {"kind": "map", "source": src, "points": [len(m["u"]), len(m["w"])],
+                    "front_mm": [float(m["u"][0]), float(m["u"][-1])], "rear_mm": [float(m["w"][0]), float(m["w"][-1])],
+                    "ClA": m["z"][:, :, 0].tolist(), "front_axis": m["u"].tolist(), "rear_axis": m["w"].tolist()}
+        except (AeroMapError, KeyError) as exc:
+            return {"kind": "error", "error": str(exc)}
 
     def _car_name(self, s: Any) -> str:
         """The name of the car the setup simulates (its project's name, or its hardpoint files')."""
@@ -405,11 +500,13 @@ class SimSession:
         s = s or self.setup()
         path = s.resolve_path(s.get("tyre.file"))
         try:
-            t = load_tyre(path, {"LMUX": float(s.get("tyre.LMUX")), "LMUY": float(s.get("tyre.LMUY"))})
+            pk = s.values.get("tyre", {}).get("pressure_kPa")
+            t = load_tyre(path, {"LMUX": float(s.get("tyre.LMUX")), "LMUY": float(s.get("tyre.LMUY"))},
+                          pressure_Pa=None if pk in (None, "") else float(pk) * 1e3)
             info = t.summary()
             info["file"] = str(path)
             info["synthetic"] = "synthetic" in Path(str(path)).name.lower()
-        except (TyreFileError, OSError) as exc:
+        except (TyreFileError, OSError, ValueError) as exc:
             info = {"error": str(exc), "file": str(path)}
         self._tyre_info = _clean(info)
         return self._tyre_info
@@ -417,7 +514,7 @@ class SimSession:
     def load_tyre(self, path: str, lmux: float | None = None, lmuy: float | None = None) -> dict[str, Any]:
         from suspkin.tyre import load_tir
         p = Path(path).expanduser().resolve()
-        load_tir(p)                                         # raises a clear error for a bad or unsupported file
+        load_tir(p, accept_mf61=True)                       # raises a clear error for a bad or unsupported file
         ch: dict[str, Any] = {"tyre.file": str(p)}
         if lmux is not None:
             ch["tyre.LMUX"] = float(lmux)
@@ -427,13 +524,8 @@ class SimSession:
 
     # ------------------------------------------------------------------ tracks
     def track(self, spec: dict[str, Any]) -> dict[str, Any]:
-        from suspkin.dynamics.sweep import track_from_spec
-        try:
-            t = track_from_spec(spec)
-        except (KeyError, ValueError, OSError) as exc:
-            raise SessionError(f"track: {exc}") from exc
-        step = max(1, len(t.x) // 1500)
-        return _clean(t.to_dict(step), 4)
+        from suspkin.server.sim_powertrain import track_view
+        return track_view(self, spec)
 
     # ------------------------------------------------------------------ runs (each in its own process)
     def _spawn(self, job: Job, raw: dict[str, Any], base: str, spec: dict[str, Any], driver: Any, t_max: float,
@@ -579,13 +671,16 @@ class SimSession:
         from suspkin.dynamics.runs import list_runs
         return _clean(list_runs(store_dir()))
 
-    def channels(self, run_id: str, names: list[str] | None = None, step: int = 1) -> dict[str, Any]:
+    def channels(self, run_id: str, names: list[str] | None = None, step: int = 1,
+                 optional: list[str] | None = None) -> dict[str, Any]:
         from suspkin.dynamics.runs import load_run
         try:
             run, doc = load_run(store_dir(), run_id)
         except KeyError as exc:
             raise SessionError(str(exc)) from exc
+        names, optional = _names(names, "channels"), _names(optional, "optional")
         keys = names or list(run.channels)
+        keys = list(keys) + [k for k in (optional or []) if k in run.channels and k not in keys]
         bad = [k for k in keys if k not in run.channels]
         if bad:
             raise SessionError(f"unknown channels {bad}")
@@ -643,14 +738,26 @@ class SimSession:
             geo = {"r_cg_m": p.r_cg.tolist(), "x_axle_m": p.x_axle.tolist(), "tyre_R0_m": float(p.tyre.R0),
                    "tyre_width_m": float(getattr(p.tyre, "width", 0.2) or 0.2),
                    "track_front_m": car.info["track_front_m"], "track_rear_m": car.info["track_rear_m"]}
+        extra: dict[str, Any] = {}
+        if "posts" in fr:
+            extra["posts_mm"] = fr["posts"][sl]                       # the 4-post rig's post heights
+        spec = (run.meta or {}).get("track_spec")
+        if isinstance(spec, dict) and spec.get("road"):
+            try:
+                from suspkin.dynamics.sweep import track_from_spec
+                tt = track_from_spec(spec)
+                extra["surface"] = tt.surface.grid()
+            except Exception:  # noqa: BLE001 - the replay works without the drawn road
+                pass
         return _clean({"id": run_id, "name": run.name, "t": t[sl], "X": fr["X"][sl], "q": fr["q"][sl],
                        "s_mm": fr["s"][sl], "rack_mm": fr["rack"][sl], "spin": fr["spin"][sl], "tables": tables,
-                       "links": links, "families": FAMILY, "geometry": geo, "meta": run.meta}, 5)
+                       "links": links, "families": FAMILY, "geometry": geo, "meta": run.meta, **extra}, 5)
 
     def compare(self, ids: list[str], channels: list[str] | None = None, x: str = "distance") -> dict[str, Any]:
         from suspkin.dynamics.runs import compare
-        if not isinstance(ids, list) or len(ids) < 2:
+        if not isinstance(ids, list) or len(ids) < 2 or not all(isinstance(i, str) for i in ids):
             raise SessionError("compare needs two or more run ids")
+        channels = _names(channels, "channels")
         try:
             return _clean(compare(store_dir(), ids, channels or ["speed", "ay", "roll", "steer"], x))
         except KeyError as exc:
@@ -666,6 +773,22 @@ class _NoRoute(LookupError):
     pass
 
 
+def _names(v: Any, what: str) -> list[str] | None:
+    """A list of channel names from a request (None stays None); anything else is a SessionError (a 400)."""
+    if v is None:
+        return None
+    if not isinstance(v, list) or not all(isinstance(k, str) for k in v):
+        raise SessionError(f"{what} must be a list of channel names")
+    return v
+
+
+def _step(v: Any) -> int:
+    try:
+        return max(int(v), 1)
+    except (TypeError, ValueError) as exc:
+        raise SessionError("step must be a whole number") from exc
+
+
 def route(sim: SimSession, method: str, path: str, body: dict[str, Any]) -> Any:
     """Dispatch a /api/sim/* request (LookupError for an unknown route; a missing key is a 400, not a 404)."""
     try:
@@ -677,6 +800,12 @@ def route(sim: SimSession, method: str, path: str, body: dict[str, Any]) -> Any:
 
 
 def _route(sim: SimSession, method: str, path: str, body: dict[str, Any]) -> Any:
+    if method == "POST" and path.startswith("/api/sim/loads"):     # link loads over a run (server.sim_loads)
+        from suspkin.server.sim_loads import route_loads
+        try:
+            return route_loads(sim, method, path, body)
+        except LookupError as exc:
+            raise _NoRoute(path) from exc
     if method == "GET":
         if path == "/api/sim/setup":
             return sim.describe()
@@ -709,7 +838,8 @@ def _route(sim: SimSession, method: str, path: str, body: dict[str, Any]) -> Any
     if path == "/api/sim/cancel":
         return sim.cancel(str(body.get("job", "")))
     if path == "/api/sim/channels":
-        return sim.channels(str(body.get("id", "")), body.get("channels"), int(body.get("step", 1)))
+        return sim.channels(str(body.get("id", "")), body.get("channels"), _step(body.get("step", 1)),
+                            body.get("optional"))
     if path == "/api/sim/replay":
         return sim.replay(str(body.get("id", "")), float(body.get("fps", 50.0)))
     if path == "/api/sim/compare":

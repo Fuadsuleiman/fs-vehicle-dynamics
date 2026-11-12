@@ -9,14 +9,18 @@ What is accepted (``tyre_model`` names it):
   'PAC2002' or 'MF-TYRE', or ``FITTYP`` 5, 6 or 52. Keys missing from the file take the MF5.2 defaults: scaling
   factors 1, every other coefficient 0 (so a PAC2002 file without PHY3, or an MF 5.2 file without the PAC2002 extras,
   both load).
-* **MF 6.1 / 6.2** (``FITTYP`` 61 / 62, 'MF_61' …) are *refused* by default, because their equations differ (the
-  inflation-pressure terms, the PKY4–PKY7 cornering stiffness, the turn-slip set); ``allow_mf6=True`` evaluates such
-  a file with the 5.2 equations at its nominal pressure and records that approximation in ``warnings``.
+* **MF 6.1** (``FITTYP`` 61, 'MF_61' …) with ``accept_mf61=True`` (what ``suspkin.tyre.load_tyre`` passes): the file is
+  read as ``tyre_model`` 'MF61' and evaluated by ``suspkin.tyre.mf61`` (pressure terms, the 6.1 camber terms). A
+  plain ``parse_tir`` / ``load_tir`` still refuses it, because the MF 5.2 class cannot evaluate its equations.
+* **MF 6.2** (``FITTYP`` 62), and MF 6.1 without ``accept_mf61``, are *refused* by default; ``allow_mf6=True``
+  evaluates such a file with the 5.2 equations at its nominal pressure and records that approximation in
+  ``warnings``.
 * Everything else (PAC89, PAC94, Fiala, the 5.0-era 'MF_04', MF-Swift with a contact model, FTire, user models) is
   refused with ``UnsupportedTyreModel`` naming what was found.
 
 Units: the ``[UNITS]`` block must give LENGTH meter (or mm, converted), FORCE newton, ANGLE radians (or degrees,
-converted for the range keys only) and TIME second; anything else is refused. Values are returned in SI (m, N, rad).
+converted for the range keys only), TIME second and PRESSURE pascal (or kPa, bar, psi: converted); anything else is
+refused. Values are returned in SI (m, N, rad, Pa).
 
 This module never ships coefficient values: a user's file is read from the user's disk.
 """
@@ -34,11 +38,15 @@ LENGTH_KEYS = {"UNLOADED_RADIUS", "WIDTH", "RIM_RADIUS", "RIM_WIDTH", "LONGVL", 
 PER_LENGTH_KEYS = {"VERTICAL_STIFFNESS", "VERTICAL_DAMPING"}
 #: range keys in angle units
 ANGLE_KEYS = {"ALPMIN", "ALPMAX", "CAMMIN", "CAMMAX"}
+#: pressure keys (Pa), converted from the [UNITS] PRESSURE unit
+PRESSURE_KEYS = {"NOMPRES", "INFLPRES", "PRESMIN", "PRESMAX"}
+PRESSURE_UNITS = {"pascal": 1.0, "pa": 1.0, "n/m2": 1.0, "n/m^2": 1.0, "n/m**2": 1.0, "n/m²": 1.0, "kpa": 1e3, "kilopascal": 1e3, "bar": 1e5, "psi": 6894.757293168}
 
 MF52_FORMATS = {"MF_05", "MF_52", "MF5.2", "MF52", "PAC2002", "MF-TYRE", "MF_TYRE", "MFTYRE", "PAC_2002"}
 MF6_FORMATS = {"MF_61", "MF_62", "MF6.1", "MF6.2", "MF61", "MF62", "PAC_MF61", "MF-SWIFT_61"}
 MF52_FITTYP = {5, 6, 52}
 MF6_FITTYP = {61, 62}
+MF61_FORMATS = {"MF_61", "MF6.1", "MF61", "PAC_MF61", "MF-SWIFT_61"}
 
 
 class TyreFileError(ValueError):
@@ -114,7 +122,7 @@ def _value(raw: str) -> Any:
         return raw
 
 
-def parse_tir(text: str, source: str = "<text>", allow_mf6: bool = False) -> TirFile:
+def parse_tir(text: str, source: str = "<text>", allow_mf6: bool = False, accept_mf61: bool = False) -> TirFile:
     """Parse ``.tir`` text. Raises ``TyreFileError`` / ``UnsupportedTyreModel`` (see the module docstring)."""
     params: dict[str, Any] = {}
     sections: dict[str, list[str]] = {}
@@ -155,19 +163,20 @@ def parse_tir(text: str, source: str = "<text>", allow_mf6: bool = False) -> Tir
         tables.setdefault(sec, []).append(row)
     tf = TirFile(params, sections, tables, source=source, header_comments=comments)
     _check_units(tf)
-    tf.tyre_model = _detect_model(tf, allow_mf6)
+    tf.tyre_model = _detect_model(tf, allow_mf6, accept_mf61)
+    _check_pressure_unit(tf)
     _check_essentials(tf)
     return tf
 
 
-def load_tir(path: str | Path, allow_mf6: bool = False) -> TirFile:
+def load_tir(path: str | Path, allow_mf6: bool = False, accept_mf61: bool = False) -> TirFile:
     """Read a ``.tir`` file from disk (see ``parse_tir``)."""
     p = Path(path)
     try:
         text = p.read_text(errors="replace")
     except OSError as exc:
         raise TyreFileError(f"{p}: {exc}") from exc
-    return parse_tir(text, str(p), allow_mf6)
+    return parse_tir(text, str(p), allow_mf6, accept_mf61)
 
 
 def _unit(tf: TirFile, key: str, default: str) -> str:
@@ -199,11 +208,29 @@ def _check_units(tf: TirFile) -> None:
         raise TyreFileError(f"{tf.source}: [UNITS] ANGLE is not supported (radians or degrees)")
 
 
-def _detect_model(tf: TirFile, allow_mf6: bool) -> str:
+def _check_pressure_unit(tf: TirFile) -> None:
+    """Convert the pressures to Pa. Only MF 6.x evaluates pressure, so an unlisted [UNITS] PRESSURE is an error
+    there and a warning (pressures left as written, unused) in an MF 5.2 file."""
+    pres = _unit(tf, "PRESSURE", "pascal")
+    if pres not in PRESSURE_UNITS:
+        if tf.tyre_model in ("MF61", "MF6_AS_MF52"):
+            raise TyreFileError(f"{tf.source}: [UNITS] PRESSURE is not supported (pascal, N/m2, kPa, bar or psi)")
+        tf.warnings.append(f"[UNITS] PRESSURE '{pres}' is not a known unit: the file's pressures are not used "
+                           f"(MF 5.2 has no pressure terms)")
+        return
+    for k in PRESSURE_KEYS:
+        if isinstance(tf.params.get(k), float):
+            tf.params[k] *= PRESSURE_UNITS[pres]
+
+
+def _detect_model(tf: TirFile, allow_mf6: bool, accept_mf61: bool = False) -> str:
     fmt = re.sub(r"[^A-Z0-9_.\-]", "", str(tf.params.get("PROPERTY_FILE_FORMAT", "")).strip().upper())[:16]
     fit = tf.params.get("FITTYP")
     fit_i = int(fit) if isinstance(fit, float) and math.isfinite(fit) else None
     is6 = fmt in MF6_FORMATS or fit_i in MF6_FITTYP
+    is61 = fit_i == 61 or (fit_i != 62 and fmt in MF61_FORMATS)
+    if is6 and is61 and accept_mf61:
+        return "MF61"
     is52 = fmt in MF52_FORMATS or (fit_i in MF52_FITTYP and not fmt) or (fit_i in MF52_FITTYP and fmt in MF52_FORMATS)
     if is6:
         if not allow_mf6:

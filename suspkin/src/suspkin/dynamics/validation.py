@@ -360,5 +360,22 @@ CASES = {"understeer": understeer_case, "roll_lltd": roll_lltd_case, "frequencie
          "energy": energy_case, "gyro": gyro_case, "anti": anti_case, "driver": driver_case, "kpi_sign": kpi_sign_case, "step_steer": step_steer_case, "events": event_times_case}
 
 
+def all_cases() -> dict[str, Callable[[], list[dict]]]:
+    """These cases, the electric powertrain and racing-line cases (``validation_pt``) and the vehicle-model cases:
+    compliance, chassis twist, steering torque, 4-post rig, road PSD, aero map (``validation_vehicle``)."""
+    from suspkin.dynamics.validation_pt import CASES as PT
+    from suspkin.dynamics.validation_vehicle import CASES as VEH
+    return {**CASES, **PT, **VEH}
+
+
 def run_all(only: list[str] | None = None) -> dict[str, list[dict]]:
-    return {k: f() for k, f in CASES.items() if not only or k in only}
+    return {k: f() for k, f in all_cases().items() if not only or k in only}
+
+
+def _register_extra() -> None:
+    """The link-load, MF 6.1 and tyre-thermal cases (``dynamics.validation_ext``)."""
+    from suspkin.dynamics.validation_ext import EXTRA_CASES
+    CASES.update(EXTRA_CASES)
+
+
+_register_extra()

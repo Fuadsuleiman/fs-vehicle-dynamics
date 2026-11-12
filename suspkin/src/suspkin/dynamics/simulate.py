@@ -47,6 +47,9 @@ CHANNELS: dict[str, tuple[str, str]] = {
     "drive_torque": ("N m", "drive torque at the wheel"), "brake_torque": ("N m", "brake torque at the wheel"),
     "toe": ("deg", "toe (toe-in +, includes steer)"), "spin_angle": ("rad", "wheel spin angle"),
 }
+from suspkin.dynamics.ext import EXTRA_CHANNELS, log_hook as _ext_log, summary as _ext_summary  # noqa: E402
+
+CHANNELS.update(EXTRA_CHANNELS)
 PER_CORNER = ("Fz", "Fx", "Fy", "Mz", "slip_angle", "slip_ratio", "camber_ground", "damper_travel", "damper_velocity",
               "spring_force", "damper_force", "arb_force", "bumpstop_force", "bumpstop_contact", "wheel_travel",
               "wheel_speed", "drive_torque", "brake_torque", "toe", "spin_angle")
@@ -240,21 +243,33 @@ def simulate(car: Any, track: Any, driver: Any = None, t_max: float = 120.0, dt:
              progress: Callable[[float, str], None] | None = None, cancel: Callable[[], bool] | None = None,
              stop_on: tuple[str, ...] = ("off_track", "spin", "numerical_failure"), name: str = "",
              driver_options: DriverOptions | None = None, after_finish_s: float = 1.5,
-             driver_hz: float = 200.0) -> Run:
+             driver_hz: float = 200.0, samplers: Any = ()) -> Run:
     """Run ``car`` on ``track`` (see the module docstring). ``driver`` None: the closed-loop path driver at the QSS
     speed profile (``driver_options.pct_of_limit`` of the GG-V envelope); else a callable ``driver(state, ev, dt) ->
     Inputs`` (``PathDriver``, ``OpenLoop``), sampled at ``driver_hz`` (inputs held between samples, as a controller
-    would)."""
+    would). ``samplers``: callables ``f(state, ev, inputs)`` called at every log sample with the state the
+    evaluation ``ev`` belongs to (``dynamics.linkloads.LoadRecorder`` records the link-load inputs this way); a
+    sampler with a ``channels()`` method adds its channels to the run."""
     from suspkin.dynamics.qss import ggv_for, speed_profile
     if not (0.0 < float(t_max) <= T_MAX_LIMIT):
         raise ValueError(f"t_max must be in (0, {T_MAX_LIMIT:g}] s, got {t_max}")
-    p = copy.copy(car.params)
-    p.powertrain = copy.deepcopy(car.params.powertrain)
+    p = run_params(car.params)
+    samplers = list(samplers)
+    if getattr(p, "thermal", None) is not None:          # tyre thermal model: logged
+        from suspkin.tyre.thermal import ThermalLog
+        samplers.append(ThermalLog(p.thermal))
     car_run = copy.copy(car)
     car_run.params = p
+    for d_ in (driver, getattr(driver, "_pd", None)):
+        if d_ is not None and getattr(d_, "p", None) is car.params:
+            d_.p = p                                   # a given driver commands this run's powertrain copy
+    pt_acc = getattr(p.powertrain, "accumulate", None)    # electric powertrain: energy flow, logging, KPIs
+    pt_log = getattr(p.powertrain, "channels_now", None)
+    pt_ch: dict[str, list[float]] = {}
     model = Model(p, _road_for(track))
     t_wall = time.perf_counter()
     profile = None
+    g = None
     if driver is None:
         opts = driver_options or DriverOptions()
         if opts.v_target is None:
@@ -263,6 +278,9 @@ def simulate(car: Any, track: Any, driver: Any = None, t_max: float = 120.0, dt:
             g = ggv_for(car, None)
             v0 = float(track.start.get("speed", 0.0))
             profile = speed_profile(track, g, opts.pct_of_limit, v_start=v0 if v0 > 0 else 0.0)
+            if track.closed:                           # a circuit: the periodic profile (dynamics.racing_line)
+                from suspkin.dynamics.racing_line import periodic_profile
+                profile = periodic_profile(track, g, opts.pct_of_limit)
         driver = PathDriver(car_run, track, profile, opts)
     t_setup = time.perf_counter() - t_wall
     st = place_car(model, track)
@@ -284,6 +302,7 @@ def simulate(car: Any, track: Any, driver: Any = None, t_max: float = 120.0, dt:
     L = float(p.x_axle[0] - p.x_axle[1])
     n_steps = int(math.ceil(t_max / dt))
     t_loop = time.perf_counter()
+    c_loop = time.process_time()
     for k in range(n_steps):
         if cancel is not None and k % 200 == 0 and cancel():
             status = "cancelled"
@@ -301,6 +320,8 @@ def simulate(car: Any, track: Any, driver: Any = None, t_max: float = 120.0, dt:
                                                          "large for this setup, or an input is unphysical", "error"))
             status = "numerical_failure"
             break
+        if pt_acc is not None:
+            pt_acc(ev, st_new, inp.drive, dt)
         st_prev, st = st, st_new
         if k % log_every:
             continue
@@ -412,12 +433,18 @@ def simulate(car: Any, track: Any, driver: Any = None, t_max: float = 120.0, dt:
         cl["brake_torque"].append(np.abs(np.asarray(ev.get("T_brake", inp.brake), float)))
         cl["toe"].append(np.degrees(e["toe"]))
         cl["spin_angle"].append(st.spin_angle.copy())
+        _ext_log(logged, model, st_prev, ev, inp)         # steering torque, compliance, aero, road (dynamics.ext)
         frames["t"].append(st.t)
         frames["X"].append(st.X.copy())
         frames["q"].append(_quat(R))
         frames["s"].append(st.s * 1e3)
         frames["rack"].append(st.rack)
         frames["spin"].append(st.spin_angle.copy())
+        for f_s in samplers:                             # link-load recorder, tyre temperatures
+            f_s(st_prev, ev, inp)
+        if pt_log is not None:
+            for kk, vv in pt_log().items():
+                pt_ch.setdefault(kk, []).append(vv)
         if progress is not None and len(logged["time"]) % 50 == 0:
             frac = min(st.t / t_max, 0.99)
             if timer.gates and track.timing.get("kind") in ("gates", "skidpad"):
@@ -435,6 +462,7 @@ def simulate(car: Any, track: Any, driver: Any = None, t_max: float = 120.0, dt:
     else:
         status = "completed" if (timer.done() or track.timing.get("kind") == "none") else "time_limit"
     wall = time.perf_counter() - t_loop
+    cpu = time.process_time() - c_loop
     ch = {k: np.asarray(v, float) for k, v in logged.items()}
     for k, v in corner_log.items():
         a = np.asarray(v, float).reshape(-1, 4)
@@ -444,18 +472,57 @@ def simulate(car: Any, track: Any, driver: Any = None, t_max: float = 120.0, dt:
     for k in corner_log:
         for nme in CORNER_NAMES:
             units[f"{k}_{nme}"] = CHANNELS[k][0]
+    for f_s in samplers:
+        if hasattr(f_s, "channels"):
+            for k, (u, v) in f_s.channels().items():
+                ch[k], units[k] = np.asarray(v, float), u
     fr = {k: np.asarray(v, float) for k, v in frames.items()}
+    if pt_log is not None:
+        n_log = len(ch["time"])
+        for kk, u in p.powertrain.channel_units().items():
+            ch[kk] = np.asarray(pt_ch.get(kk, []), float)[:n_log]
+            units[kk] = u
     timing = timer.result()
     sim_t = float(st.t)
     perf = {"wall_s": wall, "setup_s": t_setup, "sim_s": sim_t, "realtime_factor": sim_t / wall if wall > 0 else 0.0,
-            "steps": int(round(sim_t / dt)), "dt_s": dt, "us_per_step": wall / max(sim_t / dt, 1) * 1e6}
+            "steps": int(round(sim_t / dt)), "dt_s": dt, "us_per_step": wall / max(sim_t / dt, 1) * 1e6,
+            "cpu_s": cpu, "realtime_factor_cpu": sim_t / cpu if cpu > 0 else 0.0}
     run = Run(name or f"{car.setup.name} on {track.name}", status, ch, units, events, timing, {}, frames=fr,
               perf=perf, meta={"setup": car.setup.name, "track": track.name, "track_kind": track.kind,
                                "dt_s": dt, "log_hz": log_hz, "assumed": car.info.get("assumed", []),
                                "tyre": car.info.get("tyre", {}), "pct_of_limit": getattr(getattr(driver, "o", None),
                                                                                          "pct_of_limit", None)})
     run.summary = summarise(run, car)
+    if hasattr(p.powertrain, "summarise"):
+        run.summary.update(p.powertrain.summarise(run))
+    if profile is not None:                            # the QSS prediction of the timed part (dynamics.racing_line)
+        from suspkin.dynamics.racing_line import qss_report
+        run.summary.update(qss_report(track, profile, run, g))
+        from suspkin.dynamics.qss import thermal_grip_scale
+        gs = thermal_grip_scale(car.params)
+        if gs is not None and "qss_time_s" in run.summary:
+            # the envelope the driver targets and the QSS times assume the tyres' grip at the start of the run
+            run.summary["qss_tyre_grip_scale"] = gs
     return run
+
+
+def run_params(params: Any) -> Any:
+    """The parameters of one run: a shallow copy of the car's with its own state where a run keeps state (the
+    powertrain, the tyre temperatures, the steering-rate memory of the vehicle extensions, the aero map's last
+    operating point), so runs of the same car (sweeps, the rig) do not see each other."""
+    p = copy.copy(params)
+    p.powertrain = copy.deepcopy(params.powertrain)
+    if getattr(p, "thermal", None) is not None:
+        p.thermal = p.thermal.fresh()
+        if hasattr(p.powertrain, "tyre_thermal"):     # traction control's feed-forward cap at the current grip
+            p.powertrain.tyre_thermal = p.thermal
+    if getattr(p, "ext", None) is not None:
+        p.ext = copy.copy(p.ext)
+        p.ext._last = (-1.0, 0.0)
+    if hasattr(p.aero, "last"):
+        p.aero = copy.copy(p.aero)
+        p.aero.last = {}
+    return p
 
 
 def steady_mask(c: dict[str, Arr], log_hz: float = 100.0) -> Arr:
@@ -538,6 +605,7 @@ def summarise(run: Run, car: Any) -> dict[str, Any]:
                                           / run.meta.get("log_hz", 100.0) / 4.0),
                 "kpi_window": "timed part" if len(cr) >= 2 else "whole run"})
     out.update(gradients(c, run.meta.get("log_hz", 100.0)))
+    out.update(_ext_summary(c, w))                     # steering torque, compliance, aero (dynamics.ext)
     if run.timing.get("laps_s"):
         out["laps_s"] = run.timing["laps_s"]
     out["events"] = len(run.events)

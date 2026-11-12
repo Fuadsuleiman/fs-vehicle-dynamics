@@ -197,4 +197,4 @@ def test_only_the_synthetic_tyre_is_in_git():
                              text=True, check=True).stdout.split()
     except (OSError, subprocess.CalledProcessError):
         pytest.skip("not a git checkout")
-    assert set(out) <= {"data/tyres/synthetic_generic_fs.tir"}
+    assert set(out) <= {"data/tyres/synthetic_generic_fs.tir", "data/tyres/synthetic_generic_fs_mf61.tir"}

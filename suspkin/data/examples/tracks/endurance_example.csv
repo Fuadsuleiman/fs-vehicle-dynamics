@@ -1,0 +1,27 @@
+# Made-up closed course for the endurance examples (not any event's layout): x, y in m, width in m.
+# The ends join, so it is a circuit timed by laps.
+x,y,width
+0,0,4.0
+20,0,4.0
+40,0,4.0
+60,0,4.0
+76,3,4.0
+86,14,4.0
+86,28,4.0
+76,38,4.0
+62,41,4.0
+52,49,4.0
+53,62,4.0
+63,72,4.0
+64,86,4.0
+52,96,4.0
+34,97,4.0
+20,90,4.0
+14,76,4.0
+18,62,4.0
+10,48,4.0
+-6,42,4.0
+-16,30,4.0
+-17,17,4.0
+-13,7,4.0
+-7,1.6,4.0

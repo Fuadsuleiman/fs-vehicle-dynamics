@@ -30,6 +30,8 @@ import yaml
 SCHEMA = "suspkin.dynsetup/1"
 DEFAULTS_PATH = Path(__file__).resolve().parents[1] / "library" / "dynamics_defaults.yaml"
 SECTIONS = ("mass", "springs", "dampers", "arb", "stops", "aero", "powertrain", "brakes", "steering", "tyre")
+#: sections added by the vehicle-model extensions (dynamics.ext: compliance)
+SECTIONS = SECTIONS + ("compliance",)
 AXLES = ("front", "rear")
 LAYOUTS = ("hub4", "rear_diff", "front_diff", "rear_hub2")
 
@@ -37,7 +39,7 @@ LAYOUTS = ("hub4", "rear_diff", "front_diff", "rear_hub2")
 #: keys whose empty value means "derive it" (not an assumption): the spring preload in ride-height mode, the tyre's
 #: vertical stiffness and rolling resistance from the .tir
 DERIVED_WHEN_EMPTY = ("springs.front.preload_N", "springs.rear.preload_N", "tyre.vertical_stiffness_N_per_mm",
-                      "tyre.rolling_resistance")
+                      "tyre.rolling_resistance", "tyre.pressure_kPa")
 
 
 class SetupError(ValueError):
@@ -317,9 +319,14 @@ def setup_from_dict(doc: Mapping[str, Any], base_dir: str | Path = ".", source: 
     for k in ("arb.front.rate_deg_per_mm", "arb.rear.rate_deg_per_mm"):
         if k in sources and get_value(values, k) in (None, ""):
             sources[k] = "unused"
-    if k_ := "aero.ride_height_map":
+    for k_ in ("aero.ride_height_map", "aero.map"):
         if sources.get(k_) == "assumed" and not get_value(values, k_):
             sources[k_] = "unused"
+    # --- tyre thermal model (suspkin.tyre.thermal): its values are unused while it is off
+    if not _get_or(values, "tyre.thermal.enabled", False):
+        for k in [k for k in sources if k.startswith("tyre.thermal.")]:
+            if sources[k] == "assumed":
+                sources[k] = "unused"
     # values the setup's author declares assumed (a list of dotted keys or prefixes)
     declared = doc.get("assumed") or []
     if not isinstance(declared, list):
@@ -332,6 +339,13 @@ def setup_from_dict(doc: Mapping[str, Any], base_dir: str | Path = ".", source: 
               rear, base, source, copy.deepcopy(dict(doc)))
     validate(s)
     return s
+
+
+def _get_or(d: Mapping[str, Any], key: str, default: Any) -> Any:
+    try:
+        return get_value(d, key)
+    except KeyError:
+        return default
 
 
 def _pos(s: Setup, key: str, allow_zero: bool = False) -> float:
@@ -378,7 +392,47 @@ def validate(s: Setup) -> None:
     if s.get("brakes.location") not in ("outboard", "inboard"):
         raise SetupError(f"{s.source}: brakes.location must be outboard or inboard")
     if not s.get("tyre.file"):
-        raise SetupError(f"{s.source}: tyre.file must name a .tir file (MF 5.2)")
+        raise SetupError(f"{s.source}: tyre.file must name a .tir file (MF 5.2 or MF 6.1)")
+    if _get_or(s.values, "tyre.pressure_kPa", None) not in (None, ""):
+        _pos(s, "tyre.pressure_kPa")
+    if _get_or(s.values, "tyre.thermal.enabled", False):
+        from suspkin.tyre.thermal import TyreThermal
+        try:
+            TyreThermal.from_setup(s.get("tyre.thermal"))
+        except (TypeError, ValueError, KeyError) as exc:
+            raise SetupError(f"{s.source}: {exc}") from exc
+    from suspkin.dynamics import powertrain as _ev        # electric powertrain keys (dynamics.powertrain)
+    _ev.validate(s)
+    validate_ext(s)
+
+
+def validate_ext(s: Setup) -> None:
+    """Range checks of the extension keys (compliance, steering system, aero map)."""
+    _pos(s, "steering.c_factor_mm_per_rev")
+    _pos(s, "steering.rack_friction_N", allow_zero=True)
+    a = float(s.get("steering.power_assist"))
+    if not 0.0 <= a < 1.0:
+        raise SetupError(f"{s.source}: steering.power_assist must be in [0, 1)")
+    for k in ("compliance.enabled", "compliance.corners", "compliance.steering_system"):
+        if not isinstance(s.get(k), bool):
+            raise SetupError(f"{s.source}: {k} must be true or false")
+    if s.get("compliance.chassis_torsion_Nm_per_deg") not in (None, ""):
+        _pos(s, "compliance.chassis_torsion_Nm_per_deg")
+    for k in ("compliance.steering.column_Nm_per_deg", "compliance.steering.rack_mount_N_per_mm"):
+        _pos(s, k)
+    for ax in AXLES:
+        for k in ("rod_end_radial_N_per_mm", "inboard_bearing_radial_N_per_mm", "ball_joint_radial_N_per_mm",
+                  "bracket_N_per_mm"):
+            _pos(s, f"compliance.{ax}.{k}")
+        links = s.get(f"compliance.{ax}.links") or {}
+        if not isinstance(links, Mapping):
+            raise SetupError(f"{s.source}: compliance.{ax}.links must map link names to stiffnesses")
+        for ln, lv in links.items():
+            if not isinstance(lv, Mapping):
+                raise SetupError(f"{s.source}: compliance.{ax}.links.{ln} must be a mapping of stiffnesses (N/mm)")
+            for kk, vv in lv.items():
+                if vv not in (None, ""):
+                    _pos(s, f"compliance.{ax}.links.{ln}.{kk}")
 
 
 def inertia_estimate(s: Setup, sprung_kg: float, wheelbase_m: float, track_m: float) -> dict[str, float]:

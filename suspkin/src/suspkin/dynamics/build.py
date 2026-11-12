@@ -10,11 +10,11 @@ from typing import Any, Callable
 import numpy as np
 import yaml
 
-from suspkin.dynamics.elements import Aero, Brakes, DamperTable, Powertrain, Stops
+from suspkin.dynamics.elements import Aero, Brakes, DamperTable, Stops
 from suspkin.dynamics.maps import CH, CarMaps, cached_axle_map
 from suspkin.dynamics.model import G, Model, Params, Road, initial_state, static_equilibrium
 from suspkin.dynamics.setup import Setup, SetupError, inertia_estimate
-from suspkin.tyre import MF52Tyre, load_tir
+from suspkin.tyre import MF52Tyre, load_tir, tyre_from_tir
 
 S_RANGE_MM = (-45.0, 45.0, 2.5)
 RACK_STEP_MM = 2.5
@@ -98,8 +98,12 @@ def build_car(s: Setup, progress: Callable[[float, str], None] | None = None, us
         tpath = s.resolve_path(s.get("tyre.file"))
         assert tpath is not None
         kz = s.get("tyre.vertical_stiffness_N_per_mm")
-        tyre = MF52Tyre(load_tir(tpath), {"LMUX": float(s.get("tyre.LMUX")), "LMUY": float(s.get("tyre.LMUY"))},
-                        None if kz in (None, "") else float(kz) * 1e3)
+        pk = s.values.get("tyre", {}).get("pressure_kPa")
+        # MF 5.2 or MF 6.1 by the file's FITTYP (the pressure is used by MF 6.1 only)
+        tyre = tyre_from_tir(load_tir(tpath, accept_mf61=True), {"LMUX": float(s.get("tyre.LMUX")),
+                                                                 "LMUY": float(s.get("tyre.LMUY"))},
+                             None if kz in (None, "") else float(kz) * 1e3,
+                             None if pk in (None, "") else float(pk) * 1e3)
     if tyre.Cz <= 0:
         raise SetupError("the tyre has no vertical stiffness: give tyre.vertical_stiffness_N_per_mm")
     side = tyre.side if tyre.side in ("LEFT", "RIGHT") else "LEFT"
@@ -129,11 +133,16 @@ def build_car(s: Setup, progress: Callable[[float, str], None] | None = None, us
     G_ratio = float(s.get("powertrain.motor.reduction"))
     hub = {"hub4": [1, 1, 1, 1], "rear_hub2": [0, 0, 1, 1]}.get(layout, [0, 0, 0, 0])
     J_r = jrot * np.array(hub, float)
+    J_body = np.zeros(4)
+    if s.get("powertrain.motor_location") == "inboard":
+        # motors on the body driving through shafts: the rotor's reflected inertia adds to the wheel spin equation
+        # only (``Params.J_body``), no rotor gyroscopics on the upright (dynamics.powertrain)
+        J_body, J_r = J_r * G_ratio ** 2, np.zeros(4)
     if layout in ("rear_diff", "front_diff"):
-        # one motor on the body through the diff: its reflected inertia adds to the driven wheels' spin (no rotor
-        # on the upright, so no rotor gyroscopics there)
+        # one motor on the body through the diff: its reflected inertia adds to the driven wheels' spin equation
+        # (no rotor on the upright, so no rotor gyroscopics there)
         d = [1, 1, 0, 0] if layout == "front_diff" else [0, 0, 1, 1]
-        J_w = J_w + 0.5 * jrot * G_ratio ** 2 * np.array(d, float)
+        J_body = J_body + 0.5 * jrot * G_ratio ** 2 * np.array(d, float)
     G_r = np.full(4, G_ratio)
     # ------------------------------------------------ elements
     k = np.array([float(s.get(f"springs.{a}.rate_N_per_mm")) * 1e3 for a in ("front", "front", "rear", "rear")])
@@ -159,19 +168,10 @@ def build_car(s: Setup, progress: Callable[[float, str], None] | None = None, us
                 float(s.get("aero.air_density_kg_m3")), float(s.get("aero.drag_height_mm")) * 1e-3,
                 *(None if not rhm.get(k_) else np.asarray(rhm[k_], float) * (1e-3 if k_.endswith("_mm") else 1.0)
                   for k_ in ("front_mm", "ClA_scale_front", "rear_mm", "ClA_scale_rear")))
-    mot = s.get("powertrain.motor")
-    pt = Powertrain(str(s.get("powertrain.layout")), float(mot["peak_torque_Nm"]), float(mot["reduction"]),
-                    float(mot["max_power_kW"]) * 1e3, float(mot["max_speed_rpm"]), float(mot["efficiency"]),
-                    float(s.get("powertrain.total_power_limit_kW") or 0.0) * 1e3, str(s.get("powertrain.diff")),
-                    bool(s.get("powertrain.traction_control.enabled")),
-                    float(s.get("powertrain.traction_control.slip_target")),
-                    split=str(s.get("powertrain.torque_split")))
-    if hasattr(tyre, "fx0"):
-        fzg = np.linspace(0.0, 4.0 * float(getattr(tyre, "Fz0", 1000.0)), 41)
-        kk = np.linspace(0.0, 0.5, 101)
-        pk = [float(np.max(np.abs(tyre.fx0(np.full(101, f), kk, np.zeros(101))[0]))) if f > 0 else 0.0 for f in fzg]
-        pt.fx_peak_table = (fzg, np.asarray(pk))
-        pt.wheel_radius = float(tyre.R0)
+    # the electric powertrain: motors, battery, regen, traction control, torque vectoring (dynamics.powertrain)
+    from suspkin.dynamics.powertrain import build_powertrain
+    pt = build_powertrain(s, tyre, maps, np.array([x_f, x_r]),
+                          (float(W0[0, 1] - W0[1, 1]), float(W0[2, 1] - W0[3, 1])))
     br = Brakes(float(s.get("brakes.max_total_torque_Nm")), float(s.get("brakes.bias_front")),
                 s.get("brakes.location") == "outboard")
     crr = s.get("tyre.rolling_resistance")
@@ -183,10 +183,16 @@ def build_car(s: Setup, progress: Callable[[float, str], None] | None = None, us
     params = Params(maps, tyre, mirror, m_u, Ms, I_s, r_cg, J_w, J_r, G_r, k, F_pre, e0["L"].copy(), dampers, K_arb, stops, aero,
                     np.array([x_f, x_r]), pt, br, crr, tau, max_rack, float(s.get("steering.rack_rate_mm_per_s")),
                     rh_mode)
+    from suspkin.tyre.thermal import TyreThermal          # lumped tyre temperature (off unless enabled)
+    params.J_body = J_body if np.any(J_body) else None
+    params.thermal = TyreThermal.from_setup(s.values.get("tyre", {}).get("thermal"))
+    from suspkin.dynamics.ext import attach as _attach_ext
+    ext_info = _attach_ext(s, params, maps, use_cache)         # aero map, steering system, compliance (dynamics.ext)
     model = Model(params)
     st = static_equilibrium(model, initial_state(model, 0.0))
     params.ride_height_mode = np.zeros(4, bool)
     info = car_info(s, params, maps, st, inert, track, L, r_tot)
+    info.update(ext_info)
     if rack_note:
         info["notes"] = list(info.get("notes", [])) + [rack_note]
     car = Car(s, params, maps, st, info)
