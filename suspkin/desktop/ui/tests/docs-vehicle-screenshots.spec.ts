@@ -9,7 +9,7 @@ const DOCS = path.resolve(__dirname, '../../docs/screenshots');
 
 async function open(page: any) {
   await page.goto('/#token=e2e');
-  await page.waitForFunction(() => { const s = (window as any).__store.get(); return s.openDialog || s.model; }, null, { timeout: 120_000 });
+  await page.waitForFunction(() => { const s = (window as any).__store.get(); return s.openDialog || s.start || s.model; }, null, { timeout: 120_000 });
   page.on('dialog', (d) => void d.accept());
   if (await page.evaluate(() => (window as any).__store.get().model?.name !== 'generic FS car')) {
     if (!(await page.evaluate(() => (window as any).__store.get().openDialog))) await page.evaluate(() => (window as any).__store.set({ openDialog: true }));

@@ -18,6 +18,9 @@ import { Simulation } from './components/Simulation';
 import { ClearancePanel, ForcesPanel, MeasurePanel } from './components/Analysis';
 import { CompareDialog, ComparePanel, ReportDialog } from './components/Compare';
 import { useCmp } from './compare';
+import { StartScreen, useStartShown } from './components/Start';
+import { runTour, Tour, TourOffer } from './components/Tour';
+import { offerTourOnce, refreshCadAvailable } from './welcome';
 
 function applyTheme() {
   const s = store.get();
@@ -65,6 +68,7 @@ function EngineBanner() {
 
 function App() {
   const tab = useStore((s) => s.tab);
+  const covered = useStartShown();
   useStore((s) => s.theme);
   useEffect(() => {
     applyTheme();
@@ -82,15 +86,24 @@ function App() {
       }
       kin.connect();
       watchEngine((why) => { if (!store.get().engineDown) store.set({ engineDown: true, message: why }); });
-      api<any>('/api/examples').then((r) => store.set({ examples: r.examples })).catch(() => null);
-      api<any>('/api/model').then(async (m) => { await kin.open({ path: m.path }); })
-        .catch((e) => { if (!(e instanceof EngineDown)) store.set({ openDialog: true }); });
+      api<any>('/api/examples').then((r) => store.set({ examples: r.examples, examplesError: null }))
+        .catch((e) => store.set({ examplesError: `The example cars could not be listed: ${e.message}` }));
+      void refreshCadAvailable();
+      // after the first car opens, offer the guided tour once
+      kin.openListeners.add(() => setTimeout(offerTourOnce, 0));
+      // a car already open on the server is reopened; otherwise the start screen
+      api<any>('/api/model').then(async (m) => {
+        try { await kin.open({ path: m.path }); } catch (e: any) {
+          if (!(e instanceof EngineDown)) store.set({ start: true, notice: `The last car could not be reopened: ${e.message}` });
+        }
+      }).catch((e) => { if (!(e instanceof EngineDown)) store.set({ start: true }); });
     })();
     return () => { un(); mq.removeEventListener('change', onOs); };
   }, []);
   return <div class="shell">
     <TitleBar />
-    <Ribbon />
+    <Ribbon covered={covered} />
+    <div class="covered" inert={covered} aria-hidden={covered || undefined}>
     <div class="work" style={{ display: tab === 'checks' || tab === 'simulation' ? 'none' : 'flex' }}>
       <ModelTree />
       <div class="center">
@@ -102,14 +115,20 @@ function App() {
     {tab === 'checks' && <Checker />}
     {tab === 'simulation' && <Simulation />}
     <StatusBar />
+    </div>
+    <StartScreen />
     <OpenDialog />
     <FileMenu />
     <CompareDialog />
     <ReportDialog />
     <PathDialog />
+    <TourOffer />
+    <Tour />
     <EngineBanner />
   </div>;
 }
 
 installFileKeys();
+// F1: the guided tour, from anywhere
+window.addEventListener('keydown', (e) => { if (e.key === 'F1') { e.preventDefault(); runTour(); } });
 render(<App />, document.getElementById('app')!);

@@ -2,6 +2,27 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
+## Unreleased (2026-11-12): desktop start screen and guided tour
+
+- Start screen at launch when no car is open (it replaces the bare "Open a car" dialog, which stays in File and the
+  title bar): New car from hardpoints (a front and rear hardpoint pair, or a copy of the generic FS car template
+  written to a project file the user names), Open project (the native Open dialog in the desktop app, a path field in
+  a browser), Import from STEP (the parts load around the template car or the user's own hardpoint pair; when the
+  engine has no OpenCascade it says so and points to the hardpoint route), Recent projects (kept in the page's
+  localStorage, newest first, moved or deleted files flagged and removable), a smaller "Examples to explore" section
+  and a "What you can do" strip. File, Start screen brings it back over an open car.
+- Guided tour of 8 steps over the real workspace (File menu, Kinematics ribbon, Checks and Simulation tabs, model
+  tree, 3D view, Properties, results, status bar): spotlight, Next / Back / Skip, arrow keys and Escape, focus kept
+  in the card and returned afterwards. Offered once after the first car opens; File, Help, Guided tour, the title
+  bar's help button and F1 start it (with no car open, the generic example is opened first). Works at 1024 x 640 in
+  both themes.
+- The File menu takes the keyboard (arrow keys, Home, End, Escape); the open dialog closes with Escape. Failures to
+  list the examples, reopen the last car or start the tour are shown instead of ignored.
+- Server: `POST /api/new_from_template` (`server.welcome`; copies a bundled car with Save as's writer, refuses
+  relative paths, folders, existing files without `overwrite` and the bundled data folder) and `POST /api/exists`
+  (at most 50 paths); `/api/health` reports `cad` (STEP files can be read). Tests: `tests/unit/test_welcome.py`,
+  `desktop/ui/tests/welcome.spec.ts`.
+
 ## Unreleased (2026-11-12): fixes from the independent review of the dynamics integration
 
 The default rigid and compliant results are unchanged (every channel of the skidpad and acceleration runs identical

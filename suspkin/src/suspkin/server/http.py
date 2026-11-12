@@ -16,7 +16,10 @@
 Routes (POST bodies and answers are JSON; errors are ``{"error": message}`` with status 400 / 401 / 404 / 500):
 
 ====================  ==========================================================================================
-GET  /api/health      ``{"ok": true, "version"}``
+GET  /api/health      ``{"ok": true, "version", "cad"}`` (``cad``: STEP files can be read)
+POST /api/new_from_template  ``{path, template?, overwrite?}`` -> a copy of a bundled car at ``path``
+                      (``server.welcome``; the start screen's "New car from hardpoints")
+POST /api/exists      ``{paths}`` -> ``{exists: [bool]}`` (the start screen's recent projects)
 GET  /api/examples    bundled example cars
 POST /api/open        ``{path}`` | ``{front, rear}`` | ``{example}`` -> the model description
 GET  /api/model       the model description of the open car
@@ -203,7 +206,8 @@ class App:
             from suspkin.server.sim import route as sim_route
             return sim_route(self.sim, method, path, body)
         if method == "GET" and path == "/api/health":
-            return {"ok": True, "version": __version__}
+            from suspkin.server.welcome import cad_available
+            return {"ok": True, "version": __version__, "cad": cad_available()}
         if method == "GET" and path == "/api/examples":
             return {"examples": examples()}
         if method == "GET" and path == "/api/model":
@@ -233,6 +237,13 @@ class App:
             return {"cases": visuals.force_cases()}
         if method != "POST":
             raise LookupError(path)
+        if path == "/api/new_from_template":
+            from suspkin.server import welcome
+            return self._task("Copying the template car", lambda p: welcome.new_from_template(
+                body.get("path"), body.get("template"), body.get("overwrite", False)))
+        if path == "/api/exists":
+            from suspkin.server import welcome
+            return welcome.existing(body.get("paths"))
         if path == "/api/open":
             def _open(p: Any) -> Any:
                 out = s.open(body.get("path"), body.get("front"), body.get("rear"), body.get("example"))

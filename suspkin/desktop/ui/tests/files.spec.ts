@@ -12,7 +12,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
 
 async function openExample(page: Page, example = 'generic_fs_car') {
   await page.goto('/#token=e2e');
-  await page.waitForFunction(() => { const s = (window as any).__store.get(); return s.openDialog || s.model; }, null, { timeout: 120_000 });
+  await page.waitForFunction(() => { const s = (window as any).__store.get(); return s.openDialog || s.start || s.model; }, null, { timeout: 120_000 });
   if (!(await page.evaluate(() => (window as any).__store.get().openDialog))) await page.evaluate(() => (window as any).__store.set({ openDialog: true }));
   const discard = (d: any) => void d.accept();         // a leftover unsaved state of an earlier test: discard
   page.on('dialog', discard);

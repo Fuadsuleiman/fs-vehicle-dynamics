@@ -8,8 +8,8 @@ const DOCS = path.resolve(__dirname, '../../docs/screenshots');
 
 async function ready(page: Page) {
   await page.goto('/#token=e2e');
-  await page.waitForFunction(() => { const s = (window as any).__store.get(); return s.openDialog || s.model; });
-  if (await page.evaluate(() => (window as any).__store.get().openDialog)) await page.getByTestId('example-ulm019').click();
+  await page.waitForFunction(() => { const s = (window as any).__store.get(); return s.openDialog || s.start || s.model; });
+  if (await page.evaluate(() => { const s = (window as any).__store.get(); return s.openDialog || s.start; })) await page.getByTestId('example-ulm019').click();
   await expect(page.getByTestId('readout-source')).toHaveText('exact');
   // every precompute done, so plots and status bar are settled
   await page.waitForFunction(() => { const s = (window as any).__store.get(); return s.tablesReady['bump:front:0'] && s.tablesReady['rack:front:0'] && s.progress === null; }, null, { timeout: 120_000 });

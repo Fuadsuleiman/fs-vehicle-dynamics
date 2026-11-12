@@ -69,7 +69,7 @@ export async function confirmDiscard(what: string): Promise<boolean> {
   return askDiscard(what);
 }
 
-async function ask(msg: string, title: string): Promise<boolean> {
+export async function ask(msg: string, title: string): Promise<boolean> {
   if (inTauri()) {
     try { return !!(await window.__TAURI_INTERNALS__!.invoke('plugin:dialog|ask', { message: msg, title, kind: 'warning' })); } catch { /* */ }
   }

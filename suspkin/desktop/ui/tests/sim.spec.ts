@@ -10,7 +10,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
 
 async function openSim(page: Page, example = 'generic_fs_car') {
   await page.goto('/#token=e2e');
-  await page.waitForFunction(() => { const s = (window as any).__store.get(); return s.openDialog || s.model; }, null, { timeout: 120_000 });
+  await page.waitForFunction(() => { const s = (window as any).__store.get(); return s.openDialog || s.start || s.model; }, null, { timeout: 120_000 });
   // an earlier test may have left unsaved changes on the shared engine: discard them when asked
   page.on('dialog', (d) => void d.accept());
   const want = example === 'ulm019' ? 'ULM019' : 'generic FS car';

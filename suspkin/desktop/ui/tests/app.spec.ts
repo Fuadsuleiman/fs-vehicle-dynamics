@@ -27,8 +27,8 @@ async function openCar(page: Page, example = 'ulm019') {
   const ex = page.getByTestId(`example-${example}`);
   // a car already open on the server is reopened by the app (fresh pose, no edits); otherwise the dialog shows
   await page.waitForFunction(() => { const s = (window as any).__store.get();
-    return s.openDialog || (s.model && s.readoutSource[s.active] === 'exact' && s.message.startsWith('Opened')); }, null, { timeout: 120_000 });
-  const fresh = await page.evaluate(() => (window as any).__store.get().openDialog);
+    return s.openDialog || s.start || (s.model && s.readoutSource[s.active] === 'exact' && s.message.startsWith('Opened')); }, null, { timeout: 120_000 });
+  const fresh = await page.evaluate(() => { const s = (window as any).__store.get(); return s.openDialog || s.start; });
   if (fresh) await ex.click();
   else expect(await page.evaluate(() => (window as any).__store.get().model.name)).toBe('ULM019');
   await expect(page.getByTestId('prop-camber_deg')).not.toHaveText('-');
