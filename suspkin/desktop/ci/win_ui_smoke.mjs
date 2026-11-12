@@ -28,7 +28,8 @@ let page = ctx.pages()[0];
 for (let i = 0; i < 30 && !page; i++) { await new Promise((r) => setTimeout(r, 1000)); page = ctx.pages()[0]; }
 const errors = [];
 page.on('console', (m) => { if (['error', 'warning'].includes(m.type())) errors.push(`console.${m.type()}: ${m.text()}`); });
-page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
+const stacks = [];
+page.on('pageerror', (e) => { errors.push(`pageerror: ${e.message}`); stacks.push(e.stack || ''); });
 page.on('requestfailed', (r) => errors.push(`requestfailed: ${r.url()} ${r.failure()?.errorText}`));
 page.on('response', (r) => { if (r.status() >= 400) errors.push(`HTTP ${r.status()}: ${r.url()}`); });
 const cdp = await ctx.newCDPSession(page);
@@ -66,6 +67,19 @@ log.push('tabs: ' + JSON.stringify(tabs));
 for (const t of tabs.slice(0, 8)) {
   if (t === 'File') continue;
   if (await tryClick(`tab ${t}`, `[role="tab"]:has-text("${t}")`)) await shot(page, `tab ${t}`);
+}
+// the minified source around each page error's top frames (annotations cannot carry a source map)
+for (const st of stacks.slice(0, 3)) {
+  const frames = [...st.matchAll(/(https?:\/\/[^\s)]+?):(\d+):(\d+)/g)].slice(0, 4);
+  const out = [st.split('\n').slice(0, 6).join('\n')];
+  for (const [, url, line, col] of frames) {
+    try {
+      const src = await page.evaluate(async (u) => (await fetch(u)).text(), url);
+      const l = src.split('\n')[Number(line) - 1] ?? '';
+      out.push(`--- ${url.split('/').pop()}:${line}:${col}\n` + l.slice(Math.max(0, Number(col) - 350), Number(col) + 150));
+    } catch (e) { out.push(`could not fetch ${url}: ${e}`); }
+  }
+  note('warning', 'page error source', out.join('\n').slice(0, 4000));
 }
 note(errors.length ? 'error' : 'notice', 'UI smoke errors', errors.length ? errors.slice(0, 80).join('\n') : 'none');
 for (let k = 0; k < log.length; k += 12) note('notice', `UI smoke log ${k / 12 + 1}`, log.slice(k, k + 12).join('\n'));
