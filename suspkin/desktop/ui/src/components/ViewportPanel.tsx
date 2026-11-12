@@ -1,9 +1,32 @@
 import * as THREE from 'three';
 import { useEffect, useRef } from 'preact/hooks';
 import { Icon } from '../icons';
+import { cmp, ghostPoints, onCompareModel } from '../compare';
 import { kin } from '../kin';
-import { CORNER_NAME, store, useStore, fmt } from '../store';
+import { CORNER_NAME, persist, store, useStore, fmt } from '../store';
 import { Viewport, type ViewName } from '../viewport/scene';
+import { visuals } from '../visuals';
+import { Views2D } from './Views2D';
+import { ForceLegend } from './Analysis';
+
+/** Readout box position beside the tyre that never covers the view toolbar (cube and buttons): the box moves to
+ *  the left of the toolbar, or below it when there is no room. All rectangles in host pixels. */
+export function placeReadout(want: { x: number; y: number }, box: { w: number; h: number }, host: { w: number; h: number },
+  tool: { x: number; y: number; w: number; h: number } | null): { x: number; y: number } {
+  let { x, y } = want;
+  x = Math.max(4, Math.min(host.w - box.w - 4, x));
+  y = Math.max(4, Math.min(host.h - box.h - 4, y));
+  if (tool) {
+    const gap = 6;
+    const hit = x < tool.x + tool.w + gap && x + box.w > tool.x - gap && y < tool.y + tool.h + gap && y + box.h > tool.y - gap;
+    if (hit) {
+      const left = tool.x - gap - box.w;
+      if (left >= 4) x = left;
+      else y = Math.min(host.h - box.h - 4, tool.y + tool.h + gap);
+    }
+  }
+  return { x, y };
+}
 
 /** Imperative handle on the viewport for the ribbon and keyboard. */
 export const viewApi = {
@@ -38,6 +61,10 @@ export function ViewportPanel() {
   const cube = useRef<HTMLDivElement>(null);
   const ro = useRef<HTMLDivElement>(null);
   const lbl = useRef<HTMLDivElement>(null);
+  const tools = useRef<HTMLDivElement>(null);
+  const views2d = useStore((s) => s.views2d);
+  const colourBy = useStore((s) => s.colourBy);
+  const section = useStore((s) => s.section);
   const model = useStore((s) => s.model);
   const nav = useStore((s) => s.nav);
   const ortho = useStore((s) => s.ortho);
@@ -57,6 +84,13 @@ export function ViewportPanel() {
     viewApi.vp = vp;
     (window as any).__vp = vp;
     kin.attach(vp);
+    visuals.attach(vp, host.current!);
+    // the compared design (File, Compare with…) as a ghost at its design pose
+    const ghost = (m: any) => vp.setCompare(m ? (['FL', 'FR', 'RL', 'RR'] as const).map((c) => ({ pts: ghostPoints(m, c), links: m.axles[c[0] === 'F' ? 'front' : 'rear'].links })) : null);
+    const offGhost = onCompareModel(ghost);
+    ghost(cmp.get().model);
+    const basePick = vp.onPick;
+    vp.onPick = (h, e) => (visuals.measureClick(h) ? false : basePick ? basePick(h, e) : false);
     const place = () => {
       // view cube follows the camera; readout box and point label follow their 3D anchors
       const q = vp.camera.quaternion.clone().invert();
@@ -73,10 +107,13 @@ export function ViewportPanel() {
           const r = s.model.axles[s.active === 'FL' || s.active === 'FR' ? 'front' : 'rear'].wheel.radius_mm;
           const top = vp.toScreen(wc.clone().setZ(wc.z + r));
           const rpx = Math.hypot(top.x - p.x, top.y - p.y);
-          const right = p.x + rpx + 16, left = p.x - rpx - 16 - 200;
-          const x = Math.max(4, Math.min(w - 200, right + 200 <= w ? right : left >= 4 ? left : p.x + 30));
-          const y = Math.min(h - 150, Math.max(4, p.y - 70));
-          ro.current.style.transform = `translate(${x}px, ${y}px)`;
+          const bw = ro.current.offsetWidth || 200, bh = ro.current.offsetHeight || 150;
+          const right = p.x + rpx + 16, left = p.x - rpx - 16 - bw;
+          const want = { x: right + bw <= w ? right : left >= 4 ? left : p.x + 30, y: p.y - 70 };
+          const hr = host.current!.getBoundingClientRect(), tr = tools.current?.getBoundingClientRect();
+          const tool = tr ? { x: tr.left - hr.left, y: tr.top - hr.top, w: tr.width, h: tr.height } : null;
+          const at = placeReadout(want, { w: bw, h: bh }, { w, h }, tool);
+          ro.current.style.transform = `translate(${at.x}px, ${at.y}px)`;
           ro.current.style.visibility = 'visible';
         } else ro.current.style.visibility = 'hidden';
       }
@@ -86,6 +123,7 @@ export function ViewportPanel() {
         if (p) { const q2 = vp.toScreen(p); lbl.current.style.transform = `translate(${q2.x + 8}px, ${q2.y + 4}px)`; lbl.current.style.visibility = 'visible'; }
         else lbl.current.style.visibility = 'hidden';
       }
+      visuals.onFrame();
     };
     vp.onFrame = place;
     const onKey = (e: KeyboardEvent) => {
@@ -93,11 +131,12 @@ export function ViewportPanel() {
       if (t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA')) return;
       if (e.key === 'f' || e.key === 'F') { vp.view('fit'); e.preventDefault(); }
       if (e.key === 'Escape' && store.get().playing) kin.stop();
+      if (e.key === 'Escape' && store.get().measureMode) visuals.setMeasureMode(null);
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); void kin.undo(); }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); void kin.redo(); }
     };
     window.addEventListener('keydown', onKey);
-    return () => { window.removeEventListener('keydown', onKey); vp.dispose(); };
+    return () => { offGhost(); window.removeEventListener('keydown', onKey); vp.dispose(); };
   }, []);
 
   useEffect(() => { if (viewApi.vp) viewApi.vp.nav = nav; }, [nav]);
@@ -113,20 +152,24 @@ export function ViewportPanel() {
   }, [sel, model]);
 
   const ax = model ? model.axles[active === 'FL' || active === 'FR' ? 'front' : 'rear'] : null;
-  const wheelNote = model && (model.axles.front.wheel.default || model.axles.rear.wheel.default)
-    ? 'Tyres: default visual size (no wheel spec in the file)' : model ? `Tyres: ${model.axles.front.wheel.source}` : '';
+  const wf = model?.axles.front.wheel;
+  const wheelNote = !wf ? '' : wf.tyre?.default ? 'Tyres and rims: default visual size (no wheel spec in the file)'
+    : `Tyres ${fmt(wf.tyre.section_width_mm, 0)}/${fmt(wf.tyre.aspect_ratio * 100, 0)} R${fmt(wf.tyre.rim_diameter_mm / 25.4, 0)}, ${wf.rim.spokes} spokes (${wf.tyre.source.replace(/^wheel spec: /, '')})`;
   return <section class="panel" style={{ flex: 1, minHeight: 0 }} aria-label="Graphics">
-    <div class="ptabs" role="tablist" aria-label="Views"><button role="tab" aria-selected={true}>Full car, 3D</button></div>
+    <div class="ptabs" role="tablist" aria-label="Views"><button role="tab" aria-selected={true}>Full car, 3D</button>
+      <button role="tab" aria-selected={views2d} data-testid="toggle-2d" onClick={() => { store.set({ views2d: !views2d }); persist('views2d', !views2d); }}>Front and side views</button></div>
+    <div class="vrow">
     <div class="viewport" ref={host} data-testid="viewport">
       {model && <div class="vp-info num">
         <div>Bump <b data-testid="info-bump">{fmt(bump[active], 2)}</b> mm at {CORNER_NAME[active].toLowerCase()}, rack {fmt(rack, 1)} mm, roll {fmt(roll, 2)} deg</div>
         <div class="sub">{dragging ? 'Dragging: values interpolated from the precomputed sweep' : source === 'exact' ? 'Exact solve' : source === 'interpolated' ? 'Interpolated from the precomputed sweep' : 'Solving'}</div>
       </div>}
-      {model && <div class="legend">
+      {model && colourBy === 'force' && <ForceLegend />}
+      {model && colourBy !== 'force' && <div class="legend">
         {LEGEND.map((l) => <div><span class="sw" style={{ background: `var(${l.v})` }} />{l.t}</div>)}
         <div class="note">{wheelNote}</div>
       </div>}
-      <div class="vtools">
+      <div class="vtools" ref={tools} data-testid="vtools">
         <div class="cube-wrap"><div class="cube" ref={cube}>
           {FACES.map((f) => <div class={`face ${f.name}`} style={{ transform: faceCss(f) }} onClick={() => viewApi.view(f.view)} title={`${f.label} view`}>{f.label}</div>)}
         </div></div>
@@ -151,6 +194,9 @@ export function ViewportPanel() {
       <div class="ptlabel" ref={lbl} style={{ left: 0, top: 0, visibility: 'hidden' }}>{sel?.type === 'point' ? sel.key : ''}</div>
       {limit && <div class="limit" role="status" data-testid="limit"><Icon name="alert-triangle" />{limit}</div>}
       {!model && <div class="start"><div class="muted">Open a car to start.</div></div>}
+      {model && section.on && <SectionBar />}
+    </div>
+    {model && views2d && <Views2D />}
     </div>
     {model && <MotionBar hasRack={!!ax && model.axles.front.has_rack} />}
   </section>;
@@ -184,5 +230,20 @@ function MotionBar(p: { hasRack: boolean }) {
     <input class="val num" aria-label={`${label} in ${unit}`} value={fmt(val, motion === 'roll' ? 2 : 2)} data-testid="slider-value"
       onKeyDown={(e) => { if (e.key === 'Enter') { const v = parseFloat((e.target as HTMLInputElement).value); if (isFinite(v)) set(v, false); } }} />
     <span class="hint">{hint}</span>
+  </div>;
+}
+
+function SectionBar() {
+  const sec = useStore((s) => s.section);
+  const [lo, hi] = visuals.sectionRange(sec.axis);
+  return <div class="sectionbar" data-testid="section-bar">
+    <span>Section</span>
+    <select aria-label="Section plane normal" value={sec.axis} data-testid="section-axis" onChange={(e) => visuals.setSection(true, (e.target as HTMLSelectElement).value as any)}>
+      <option value="x">Normal to x (cut across)</option><option value="y">Normal to y (cut along)</option><option value="z">Normal to z (cut level)</option>
+    </select>
+    <input type="range" aria-label="Section offset in mm" data-testid="section-offset" min={lo} max={hi} step={1} value={sec.offset}
+      onInput={(e) => visuals.setSection(true, sec.axis, parseFloat((e.target as HTMLInputElement).value))} />
+    <span class="num" style={{ width: '70px', textAlign: 'right' }}>{fmt(sec.offset, 0)} mm</span>
+    <button class="iconbtn" aria-label="Close the section" onClick={() => visuals.setSection(false)}><Icon name="x" size={13} /></button>
   </div>;
 }

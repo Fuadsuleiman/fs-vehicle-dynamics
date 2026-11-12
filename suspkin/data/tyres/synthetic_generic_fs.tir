@@ -1,0 +1,194 @@
+!:FILE_TYPE: TIR
+!:FILE_VERSION: 3
+!:TIRE_VERSION: MF-Tyre 5.2 (synthetic)
+!:COMMENT: SYNTHETIC GENERIC FS TYRE - NOT A REAL TYRE.
+!:COMMENT: Every coefficient below was invented by hand for suspkin's tests, examples and screenshots, chosen
+!:COMMENT: only to look like a plausible Formula Student 13 in slick on a track surface (peak mu about 1.7 at
+!:COMMENT: FNOMIN, peak slip angle about 8 deg, peak slip ratio about 0.11). It is not fitted to any measurement
+!:COMMENT: and must not be used for design decisions. Load your own .tir from your own disk for real work.
+!:COMMENT: The lateral curve is symmetric (no PHY1/PVY1 offsets) so the odd-symmetry tests are exact.
+$-----------------------------------------------------------------------------------------------------------------
+[MDI_HEADER]
+FILE_TYPE                 = 'tir'
+FILE_VERSION              = 3.0
+FILE_FORMAT               = 'ASCII'
+$-----------------------------------------------------------------------------------------------------------------
+[UNITS]
+LENGTH                    = 'meter'
+FORCE                     = 'newton'
+ANGLE                     = 'radians'
+MASS                      = 'kg'
+TIME                      = 'second'
+$-----------------------------------------------------------------------------------------------------------------
+[MODEL]
+TYRESIDE                  = 'LEFT'
+PROPERTY_FILE_FORMAT      = 'MF_05'
+TYPE                      = 'TIR'
+FITTYP                    = 5
+USE_MODE                  = 14          $ combined Fx, Fy, Mx, Mz with relaxation
+VXLOW                     = 1.0
+LONGVL                    = 15.0
+$-----------------------------------------------------------------------------------------------------------------
+[DIMENSION]
+UNLOADED_RADIUS           = 0.240
+WIDTH                     = 0.190
+ASPECT_RATIO              = 0.35
+RIM_RADIUS                = 0.165
+RIM_WIDTH                 = 0.178
+$-----------------------------------------------------------------------------------------------------------------
+[VERTICAL]
+VERTICAL_STIFFNESS        = 105000.0
+VERTICAL_DAMPING          = 50.0
+BREFF                     = 9.0
+DREFF                     = 0.23
+FREFF                     = 0.06
+FNOMIN                    = 1000.0
+$-----------------------------------------------------------------------------------------------------------------
+[LONG_SLIP_RANGE]
+KPUMIN                    = -0.30
+KPUMAX                    = 0.30
+[SLIP_ANGLE_RANGE]
+ALPMIN                    = -0.30
+ALPMAX                    = 0.30
+[INCLINATION_ANGLE_RANGE]
+CAMMIN                    = -0.10
+CAMMAX                    = 0.10
+[VERTICAL_FORCE_RANGE]
+FZMIN                     = 100.0
+FZMAX                     = 3000.0
+$-----------------------------------------------------------------------------------------------------------------
+[SCALING_COEFFICIENTS]
+LFZO                      = 1.0
+LCX                       = 1.0
+LMUX                      = 1.0
+LEX                       = 1.0
+LKX                       = 1.0
+LHX                       = 1.0
+LVX                       = 1.0
+LGAX                      = 1.0
+LCY                       = 1.0
+LMUY                      = 1.0
+LEY                       = 1.0
+LKY                       = 1.0
+LHY                       = 1.0
+LVY                       = 1.0
+LGAY                      = 1.0
+LTR                       = 1.0
+LRES                      = 1.0
+LGAZ                      = 1.0
+LXAL                      = 1.0
+LYKA                      = 1.0
+LVYKA                     = 1.0
+LS                        = 1.0
+LSGKP                     = 1.0
+LSGAL                     = 1.0
+LGYR                      = 1.0
+LMX                       = 1.0
+LVMX                      = 1.0
+LMY                       = 1.0
+$-----------------------------------------------------------------------------------------------------------------
+[LONGITUDINAL_COEFFICIENTS]
+PCX1                      = 1.60
+PDX1                      = 1.70
+PDX2                      = -0.10
+PDX3                      = 0.0
+PEX1                      = 0.20
+PEX2                      = 0.0
+PEX3                      = 0.0
+PEX4                      = 0.0
+PKX1                      = 40.0
+PKX2                      = 0.0
+PKX3                      = 0.20
+PHX1                      = 0.0
+PHX2                      = 0.0
+PVX1                      = 0.0
+PVX2                      = 0.0
+RBX1                      = 18.0
+RBX2                      = 14.0
+RCX1                      = 1.0
+REX1                      = 0.0
+REX2                      = 0.0
+RHX1                      = 0.0
+PTX1                      = 0.60
+PTX2                      = 0.0
+PTX3                      = 0.0
+$-----------------------------------------------------------------------------------------------------------------
+[OVERTURNING_COEFFICIENTS]
+QSX1                      = 0.0
+QSX2                      = 0.0
+QSX3                      = 0.05
+$-----------------------------------------------------------------------------------------------------------------
+[LATERAL_COEFFICIENTS]
+PCY1                      = 1.45
+PDY1                      = 1.70
+PDY2                      = -0.12
+PDY3                      = 2.0
+PEY1                      = -0.80
+PEY2                      = -0.10
+PEY3                      = 0.0
+PEY4                      = 0.0
+PKY1                      = -28.0
+PKY2                      = 1.80
+PKY3                      = 0.50
+PHY1                      = 0.0
+PHY2                      = 0.0
+PHY3                      = 0.06
+PVY1                      = 0.0
+PVY2                      = 0.0
+PVY3                      = -0.60
+PVY4                      = 0.0
+RBY1                      = 16.0
+RBY2                      = 14.0
+RBY3                      = 0.0
+RCY1                      = 1.0
+REY1                      = 0.0
+REY2                      = 0.0
+RHY1                      = 0.0
+RHY2                      = 0.0
+RVY1                      = 0.0
+RVY2                      = 0.0
+RVY3                      = 0.0
+RVY4                      = 0.0
+RVY5                      = 0.0
+RVY6                      = 0.0
+PTY1                      = 0.90
+PTY2                      = 2.00
+$-----------------------------------------------------------------------------------------------------------------
+[ROLLING_COEFFICIENTS]
+QSY1                      = 0.012
+QSY2                      = 0.0
+QSY3                      = 0.0
+QSY4                      = 0.0
+$-----------------------------------------------------------------------------------------------------------------
+[ALIGNING_COEFFICIENTS]
+QBZ1                      = 13.0
+QBZ2                      = -1.0
+QBZ3                      = 0.0
+QBZ4                      = 0.0
+QBZ5                      = 0.0
+QBZ9                      = 10.0
+QBZ10                     = 0.0
+QCZ1                      = 1.20
+QDZ1                      = 0.10
+QDZ2                      = -0.01
+QDZ3                      = 0.0
+QDZ4                      = 0.0
+QDZ6                      = 0.0
+QDZ7                      = 0.0
+QDZ8                      = -0.05
+QDZ9                      = 0.0
+QEZ1                      = -2.0
+QEZ2                      = 0.0
+QEZ3                      = 0.0
+QEZ4                      = 0.0
+QEZ5                      = 0.0
+QHZ1                      = 0.0
+QHZ2                      = 0.0
+QHZ3                      = 0.0
+QHZ4                      = 0.0
+SSZ1                      = 0.0
+SSZ2                      = 0.0
+SSZ3                      = 0.0
+SSZ4                      = 0.0
+QTZ1                      = 0.0
+MBELT                     = 0.0

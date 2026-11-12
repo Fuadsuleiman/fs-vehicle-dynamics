@@ -4,6 +4,9 @@ import { kin } from '../kin';
 import { persist, store, useStore, fmt, type State } from '../store';
 import { NAV_HELP, NAV_LABELS, type NavPreset } from '../viewport/nav';
 import { viewApi } from './ViewportPanel';
+import { SimRibbon } from './SimRibbon';
+import { visuals } from '../visuals';
+import { confirmDiscard, files, openPath, save, saveAs, useFiles } from '../files';
 
 function RB(p: { icon: string; label: string; onClick?: () => void; pressed?: boolean; disabled?: boolean; cls?: string; title?: string; testid?: string }) {
   return <button class="rb" aria-pressed={p.pressed} onClick={p.onClick} disabled={p.disabled}
@@ -21,19 +24,21 @@ export function TitleBar() {
   const model = useStore((s) => s.model);
   const undo = useStore((s) => s.undo.length);
   const redo = useStore((s) => s.redo.length);
+  const dirty = useFiles((f) => f.dirty.any);
   return <div class="titlebar">
     <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="1" y="1" width="14" height="14" rx="2" fill="var(--icon)" /><path d="M4 11.5L8 4.5L12 11.5" fill="none" stroke="var(--surface)" stroke-width="1.5" /><circle cx="8" cy="4.5" r="1.6" fill="#E07B00" /></svg>
     <div class="qa">
       <button class="iconbtn" aria-label="Open a car" title="Open a car" onClick={() => store.set({ openDialog: true })}><Icon name="folder-open" size={15} /></button>
+      <button class="iconbtn" aria-label="Save (Ctrl+S)" title="Save (Ctrl+S)" disabled={!model} onClick={() => void save()} data-testid="qa-save"><Icon name="device-floppy" size={15} /></button>
       <button class="iconbtn" aria-label="Undo (Ctrl+Z)" title="Undo (Ctrl+Z)" disabled={!undo} onClick={() => kin.undo()} data-testid="undo"><Icon name="arrow-back-up" size={15} /></button>
       <button class="iconbtn" aria-label="Redo (Ctrl+Y)" title="Redo (Ctrl+Y)" disabled={!redo} onClick={() => kin.redo()} data-testid="redo"><Icon name="arrow-forward-up" size={15} /></button>
     </div>
-    <span class="title">{model ? `${model.name}${model.edited ? ' (edited)' : ''} - suspkin` : 'suspkin'}</span>
+    <span class="title" data-testid="window-title" title={dirty ? 'Unsaved changes' : ''}>{model ? `${model.name}${dirty ? '*' : ''} - suspkin` : 'suspkin'}</span>
     <span class="right" />
   </div>;
 }
 
-const TABS: { id: State['tab']; label: string }[] = [{ id: 'kinematics', label: 'Kinematics' }, { id: 'checks', label: 'Checks' }, { id: 'view', label: 'View' }];
+const TABS: { id: State['tab']; label: string }[] = [{ id: 'kinematics', label: 'Kinematics' }, { id: 'checks', label: 'Checks' }, { id: 'simulation', label: 'Simulation' }, { id: 'view', label: 'View' }];
 
 export function Ribbon() {
   const s = useStore((x) => x);
@@ -43,7 +48,7 @@ export function Ribbon() {
   const setTheme = (t: State['theme']) => { store.set({ theme: t }); persist('theme', t); };
   return <>
     <div class="tabs" role="tablist" aria-label="Ribbon">
-      <button role="tab" class="file" aria-selected={false} onClick={() => store.set({ openDialog: true })}>File</button>
+      <button role="tab" class="file" aria-selected={false} aria-haspopup="menu" data-testid="file-menu" onClick={() => files.set({ menu: !files.get().menu })}>File</button>
       {TABS.map((t) => <button role="tab" aria-selected={(s.tab === t.id)} onClick={() => store.set({ tab: t.id })} data-testid={`tab-${t.id}`}>{t.label}</button>)}
     </div>
     <div class="ribbon">
@@ -52,6 +57,9 @@ export function Ribbon() {
           <RB icon="folder-open" label="Open car" onClick={() => store.set({ openDialog: true })} />
           <RB icon="file-import" label="Import STEP" disabled title="Hardpoint picking from a STEP file comes in v2" />
           <RB icon="list-check" label="Check setup" disabled={!has} onClick={() => { store.set({ tab: 'checks' }); void kin.check(); }} />
+          <RB icon="box-multiple" label={s.cadLoading ? 'Loading CAD' : 'CAD parts'} disabled={!has || s.cadLoading} pressed={!!s.cad && s.showCad}
+            title={s.cad ? 'Show or hide the CAD parts' : 'Load the CAD parts of a STEP file'} testid="cad-parts"
+            onClick={() => { if (s.cad) store.set({ showCad: !s.showCad }); else store.set({ openDialog: true }); }} />
         </Group>
         <Group cap="Motion">
           <RB icon="arrows-vertical" label="Bump" cls="motion" pressed={s.motion === 'bump'} disabled={!has} onClick={() => { if (s.roll) kin.setRoll(0, false); store.set({ motion: 'bump' }); }} testid="motion-bump" />
@@ -63,6 +71,13 @@ export function Ribbon() {
           <RB icon="maximize" label="Fit" disabled={!has} onClick={() => viewApi.view('fit')} title="Fit (F)" />
           <RB icon="cube" label="Isometric" disabled={!has} onClick={() => viewApi.view('iso')} />
           <RB icon="perspective" label={s.ortho ? 'Orthographic' : 'Perspective'} pressed={s.ortho} onClick={() => { store.set({ ortho: !s.ortho }); persist('ortho', !s.ortho); }} testid="projection" />
+        </Group>
+        <Group cap="Analysis">
+          <RB icon="layout-columns" label="2D views" pressed={s.views2d} disabled={!has} testid="rb-2d" onClick={() => { store.set({ views2d: !s.views2d }); persist('views2d', !s.views2d); }} />
+          <RB icon="ruler-2" label="Clearance" pressed={s.bottom === 'clearance'} disabled={!has} testid="rb-clearance" onClick={() => store.set({ bottom: 'clearance' })} />
+          <RB icon="weight" label="Forces" pressed={s.colourBy === 'force'} disabled={!has} testid="rb-forces" onClick={() => { store.set({ bottom: 'forces' }); visuals.setColourBy(s.colourBy === 'force' ? 'family' : 'force'); }} />
+          <RB icon="ruler-measure" label="Measure" pressed={!!s.measureMode} disabled={!has} testid="rb-measure" onClick={() => { store.set({ bottom: 'measure' }); visuals.setMeasureMode(s.measureMode ? null : 'p2p'); }} />
+          <RB icon="scissors" label="Section" pressed={s.section.on} disabled={!has} testid="rb-section" onClick={() => visuals.setSection(!s.section.on)} />
         </Group>
         <Group cap="Results">
           <RB icon="chart-line" label="Curves" pressed={s.bottom === 'curves'} onClick={() => store.set({ bottom: 'curves' })} />
@@ -83,6 +98,7 @@ export function Ribbon() {
           <RB icon="circle-check" label={passed !== null ? `${passed} passed` : 'Passed'} cls="sev-ok" disabled testid="passed" />
         </Group>
       </>}
+      {s.tab === 'simulation' && <SimRibbon RB={RB} Group={Group} />}
       {s.tab === 'view' && <>
         <Group cap="Theme">
           <RB icon="sun" label="Light" pressed={s.theme === 'light'} onClick={() => setTheme('light')} testid="theme-light" />
@@ -100,6 +116,15 @@ export function Ribbon() {
           <RB icon="maximize" label="Fit" onClick={() => viewApi.view('fit')} />
           <RB icon="cube" label="Isometric" onClick={() => viewApi.view('iso')} />
           <RB icon="perspective" label={s.ortho ? 'Orthographic' : 'Perspective'} pressed={s.ortho} onClick={() => { store.set({ ortho: !s.ortho }); persist('ortho', !s.ortho); }} />
+          <RB icon="layout-columns" label="2D views" pressed={s.views2d} disabled={!has} onClick={() => { store.set({ views2d: !s.views2d }); persist('views2d', !s.views2d); }} />
+          <RB icon="scissors" label="Section" pressed={s.section.on} disabled={!has} testid="view-section" onClick={() => visuals.setSection(!s.section.on)} />
+        </Group>
+        <Group cap="Export">
+          <RB icon="video" label="Bump video" disabled={!has || (!!s.recording && s.recording !== 'bump')} pressed={s.recording === 'bump'} testid="rec-bump" onClick={() => visuals.record('bump')} />
+          <RB icon="video" label="Roll video" disabled={!has || (!!s.recording && s.recording !== 'roll')} pressed={s.recording === 'roll'} testid="rec-roll" onClick={() => visuals.record('roll')} />
+          <RB icon="video" label="Steer video" disabled={!has || !s.model?.axles.front.has_rack || (!!s.recording && s.recording !== 'steer')} pressed={s.recording === 'steer'} testid="rec-steer" onClick={() => visuals.record('steer')} />
+          <RB icon={s.recording === 'animation' ? 'player-stop' : 'player-record'} label={s.recording === 'animation' ? 'Stop recording' : 'Record view'} disabled={!has || (!!s.recording && s.recording !== 'animation')} pressed={s.recording === 'animation'} testid="rec-anim" onClick={() => visuals.record('animation')} />
+          <RB icon="camera" label="PNG at 2x" disabled={!has || !!s.recording} testid="snapshot" onClick={() => visuals.snapshot()} />
         </Group>
       </>}
     </div>
@@ -131,9 +156,12 @@ export function OpenDialog() {
   const [front, setFront] = useState('');
   const [rear, setRear] = useState('');
   const [err, setErr] = useState('');
+  const [step, setStep] = useState('');
+  const [frame, setFrame] = useState('');
   const [busy, setBusy] = useState(false);
   if (!open) return null;
   const go = async (req: any) => {
+    if (has && !(await confirmDiscard('Open another car'))) return;
     setBusy(true); setErr('');
     try { await kin.open(req); } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
   };
@@ -147,9 +175,67 @@ export function OpenDialog() {
         <label>Front hardpoints<input class="field" value={front} placeholder="front.yaml" onInput={(e) => setFront((e.target as HTMLInputElement).value)} /></label>
         <label>Rear hardpoints<input class="field" value={rear} placeholder="rear.yaml" onInput={(e) => setRear((e.target as HTMLInputElement).value)} /></label>
         <div class="row" style={{ padding: 0, border: 0 }}><button class="btn" disabled={busy || !front || !rear} onClick={() => go({ front, rear })}>Open pair</button></div>
+        {has && <>
+          <label>CAD parts (STEP)<input class="field" value={step} placeholder="/path/to/assembly.step" data-testid="cad-step" onInput={(e) => setStep((e.target as HTMLInputElement).value)} /></label>
+          <label>STEP frame<select value={frame} onChange={(e) => setFrame((e.target as HTMLSelectElement).value)}>
+            <option value="">ISO 8855 (x forward, y left, z up)</option><option value="Z_FORWARD_Y_UP">z forward, y up, x left</option>
+            <option value="SAE">SAE (x forward, y right, z down)</option></select></label>
+          <div class="row" style={{ padding: 0, border: 0 }}><button class="btn" disabled={busy || !step} data-testid="cad-load"
+            onClick={() => { store.set({ openDialog: false }); void visuals.loadCad(step, frame || undefined); }}>Load CAD parts</button></div>
+        </>}
         {busy && <div class="muted">Opening and solving the design pose…</div>}
         {err && <div class="err">{err}</div>}
       </div>
+    </div>
+  </div>;
+}
+
+/** The File menu: open, save, save as, compare, report, recent files. */
+export function FileMenu() {
+  const open = useFiles((f) => f.menu);
+  const recent = useFiles((f) => f.recent);
+  const has = useStore((s) => !!s.model);
+  if (!open) return null;
+  const close = () => files.set({ menu: false });
+  const item = (icon: string, label: string, keys: string, fn: () => void, testid: string, disabled = false) =>
+    <button role="menuitem" class="mitem" disabled={disabled} data-testid={testid} onClick={() => { close(); fn(); }}>
+      <Icon name={icon} size={16} /><span>{label}</span><span class="keys">{keys}</span></button>;
+  return <div class="menuback" onClick={(e) => { if (e.target === e.currentTarget) close(); }}>
+    <div class="filemenu" role="menu" aria-label="File">
+      {item('folder-open', 'Open car…', '', () => store.set({ openDialog: true }), 'fm-open')}
+      {item('device-floppy', 'Save', 'Ctrl+S', () => void save(), 'fm-save', !has)}
+      {item('device-floppy', 'Save as…', 'Ctrl+Shift+S', () => void saveAs(), 'fm-saveas', !has)}
+      <div class="msep" />
+      {item('git-compare', 'Compare with…', '', () => store.set({ compareDialog: true }), 'fm-compare', !has)}
+      {item('report-analytics', 'Export report…', '', () => store.set({ reportDialog: true }), 'fm-report', !has)}
+      <div class="msep" />
+      <div class="mhead"><Icon name="history" size={14} />Recent files</div>
+      {recent.length ? recent.map((r) => <button role="menuitem" class="mitem recent" title={r.path} data-testid="fm-recent"
+        onClick={async () => { close(); if (r.kind === 'setup') { if (await confirmDiscard('Load another simulation setup')) { const m = await import('./../sim/simapi'); await m.simApi.loadSetup({ path: r.path }); } } else void openPath(r.path); }}>
+        <span class="rname">{r.name}</span><span class="rpath">{r.path}</span></button>)
+        : <div class="muted mempty">Nothing yet: files you open or save are listed here.</div>}
+    </div>
+  </div>;
+}
+
+/** The path field the browser uses where the desktop app shows its native file dialog. */
+export function PathDialog() {
+  const d = useFiles((f) => f.pathDialog);
+  const [v, setV] = useState('');
+  const [shown, setShown] = useState<any>(null);
+  if (!d) return null;
+  if (shown !== d) { setShown(d); setV(d.value); }
+  const done = (p: string | null) => { files.set({ pathDialog: null }); d.resolve(p); };
+  return <div class="backdrop" onClick={(e) => { if (e.target === e.currentTarget) done(null); }}>
+    <div class="dialog" role="dialog" aria-label={d.title}>
+      <div class="phead">{d.title}<button class="iconbtn" aria-label="Close" onClick={() => done(null)}><Icon name="x" size={14} /></button></div>
+      <div class="body">
+        <label>{d.label}<input class="field" value={v} data-testid="path-field" autoFocus
+          onInput={(e) => setV((e.target as HTMLInputElement).value)} onKeyDown={(e) => { if (e.key === 'Enter' && v) done(v); }} /></label>
+        <div class="muted small">A full path on this computer. The bundled examples are never overwritten.</div>
+      </div>
+      <div class="row"><button class="btn" onClick={() => done(null)}>Cancel</button>
+        <button class="btn primary" disabled={!v} data-testid="path-ok" onClick={() => done(v)}>{d.action}</button></div>
     </div>
   </div>;
 }

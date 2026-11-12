@@ -1,0 +1,146 @@
+// Simulation workspace: state and engine calls (/api/sim/*, see suspkin/server/sim.py). The workspace keeps its own
+// small store so the kinematics workspace is untouched.
+import { api } from '../api';
+
+export type Field = { group: string; key: string; label: string; unit: string; kind: 'number' | 'text' | 'select' | 'table' | 'file' | 'bool';
+  options: string[] | null; value: any; source: 'setup' | 'car file' | 'assumed' | 'default' };
+export type SetupDesc = { name: string; source: string; fields: Field[]; assumed: string[]; car: { front: string; rear: string };
+  tyre: any; examples: Record<string, string>; tracks: { kind: string; label: string }[]; grip_note: string };
+export type RunRow = { id: string; name: string; status: string; time_s: number | null; setup: string; track: string; saved: string };
+export type RunData = { id: string; name: string; status: string; units: Record<string, string>; channels: Record<string, number[]>;
+  summary: any; timing: any; events: { t: number; kind: string; message: string; severity: string }[]; perf: any; meta: any;
+  setup: { name: string; assumed: string[] }; all_channels: string[] };
+export type Replay = { id: string; t: number[]; X: number[][]; q: number[][]; s_mm: number[][]; rack_mm: number[]; spin: number[][];
+  tables: Record<'front' | 'rear', { s_mm: number[]; rack_mm: number[]; names: string[]; points_mm: number[][][][]; loaded_radius_mm: number }>;
+  links: { a: string; b: string; family: string }[]; geometry: any; meta: any };
+export type TrackGeo = { name: string; kind: string; closed: boolean; length_m: number; x: number[]; y: number[];
+  left: number[][]; right: number[][]; timing: any; start: any; info: any };
+export type Compare = { ids: string[]; names: string[]; x: string; grid: number[]; channels: Record<string, (number[] | null)[]>;
+  kpis: { key: string; label: string; unit: string; values: any[]; deltas: (number | null)[] | null }[];
+  setup_deltas: { key: string; label: string; values: any[]; texts: string[] }[]; status: string[]; units: Record<string, string> };
+
+export type SimState = {
+  setup: SetupDesc | null;
+  error: string;
+  track: any;
+  trackGeo: TrackGeo | null;
+  pct: number;
+  job: { id: string; name: string; fraction: number; message: string } | null;
+  runs: RunRow[];
+  selected: string | null;
+  data: RunData | null;
+  replay: Replay | null;
+  compareIds: string[];
+  compare: Compare | null;
+  compareData: Record<string, RunData>;
+  t: number;
+  playing: boolean;
+  speed: number;
+  camera: 'track' | 'follow' | 'chase';
+  drawing: number[][];
+  plotX: 'time' | 'distance';
+};
+
+export const simInitial: SimState = {
+  setup: null, error: '', track: { kind: 'skidpad' }, trackGeo: null, pct: 0.85, job: null, runs: [], selected: null, data: null,
+  replay: null, compareIds: [], compare: null, compareData: {}, t: 0, playing: false, speed: 1, camera: 'track', drawing: [], plotX: 'time',
+};
+
+type L = () => void;
+class SimStore {
+  s: SimState = simInitial;
+  private ls = new Set<L>();
+  get() { return this.s; }
+  set(p: Partial<SimState>) { this.s = { ...this.s, ...p }; this.ls.forEach((l) => l()); }
+  sub(l: L) { this.ls.add(l); return () => { this.ls.delete(l); }; }
+}
+export const sim = new SimStore();
+(window as any).__sim = sim;
+
+/** Channels the plot stack and the replay need. */
+export const PLOT_CHANNELS = ['time', 'distance', 'speed', 'v_target', 'ay', 'ax', 'roll', 'pitch', 'steer', 'yaw_rate', 'beta',
+  'Fz_FL', 'Fz_FR', 'Fz_RL', 'Fz_RR', 'damper_travel_FL', 'damper_travel_FR', 'damper_travel_RL', 'damper_travel_RR',
+  'slip_angle_FL', 'slip_angle_FR', 'slip_angle_RL', 'slip_angle_RR', 'camber_ground_FL', 'camber_ground_FR', 'camber_ground_RL',
+  'camber_ground_RR', 'bumpstop_contact_FL', 'bumpstop_contact_FR', 'bumpstop_contact_RL', 'bumpstop_contact_RR', 'throttle', 'brake'];
+
+export const simApi = {
+  async loadSetup(body?: any) {
+    try {
+      const d = body ? await api<SetupDesc>('/api/sim/setup', body) : await api<SetupDesc>('/api/sim/setup');
+      sim.set({ setup: d, error: '' });
+    } catch (e: any) { sim.set({ error: e.message }); }
+  },
+  async useCar(which: 'generic' | 'opened') {
+    try { sim.set({ setup: await api<SetupDesc>('/api/sim/car', { use: which }), error: '' }); }
+    catch (e: any) { sim.set({ error: e.message }); }
+  },
+  async change(key: string, value: any) {
+    try { sim.set({ setup: await api<SetupDesc>('/api/sim/setup', { changes: { [key]: value } }), error: '' }); }
+    catch (e: any) { sim.set({ error: e.message }); }
+  },
+  async tyre(path: string) {
+    try { sim.set({ setup: await api<SetupDesc>('/api/sim/tyre', { path }), error: '' }); }
+    catch (e: any) { sim.set({ error: e.message }); }
+  },
+  async track(spec: any) {
+    sim.set({ track: spec });
+    if (spec.kind === 'points' && !(spec.xy?.length >= 3)) { sim.set({ trackGeo: null }); return; }
+    if (spec.kind === 'csv' && !spec.path) { sim.set({ trackGeo: null }); return; }
+    try { sim.set({ trackGeo: await api<TrackGeo>('/api/sim/track', { track: spec }), error: '' }); }
+    catch (e: any) { sim.set({ error: e.message, trackGeo: null }); }
+  },
+  async runs() { try { sim.set({ runs: (await api<any>('/api/sim/runs')).runs }); } catch { /* engine down handled elsewhere */ } },
+  async run(name?: string) {
+    const s = sim.get();
+    try {
+      const j = await api<any>('/api/sim/run', { track: s.track, driver: { pct_of_limit: s.pct }, name: name ?? '' });
+      sim.set({ job: { id: j.job, name: j.name, fraction: 0, message: 'started' }, error: '' });
+    } catch (e: any) { sim.set({ error: e.message }); }
+  },
+  async cancel() { const j = sim.get().job; if (j) await api('/api/sim/cancel', { job: j.id }).catch(() => null); },
+  async select(id: string) {
+    sim.set({ selected: id, playing: false });
+    try {
+      const [data, replay] = await Promise.all([
+        api<RunData>('/api/sim/channels', { id, channels: null }),
+        api<Replay>('/api/sim/replay', { id, fps: 50 }),
+      ]);
+      sim.set({ data, replay, t: replay.t.length ? replay.t[0] : 0, error: '' });
+    } catch (e: any) { sim.set({ error: e.message }); }
+  },
+  async compare(ids: string[], order = false) {
+    if (order) {
+      // the oldest ticked run is the reference (the runs list is newest first)
+      const runs = sim.get().runs.map((r) => r.id);
+      ids = [...ids].sort((a, b) => runs.indexOf(b) - runs.indexOf(a));
+    }
+    sim.set({ compareIds: ids });
+    if (ids.length < 2) { sim.set({ compare: null, compareData: {} }); return; }
+    try {
+      const cmp = await api<Compare>('/api/sim/compare', { ids, channels: ['speed', 'ay', 'roll', 'steer'], x: 'distance' });
+      const datas: Record<string, RunData> = {};
+      for (const id of ids) datas[id] = await api<RunData>('/api/sim/channels', { id, channels: PLOT_CHANNELS.filter((c) => true) }).catch(() => null as any);
+      sim.set({ compare: cmp, compareData: datas, plotX: 'distance', error: '' });
+    } catch (e: any) { sim.set({ error: e.message }); }
+  },
+  async remove(id: string) {
+    await api('/api/sim/delete', { id }).catch(() => null);
+    const s = sim.get();
+    sim.set({ selected: s.selected === id ? null : s.selected, data: s.selected === id ? null : s.data,
+      replay: s.selected === id ? null : s.replay, compareIds: s.compareIds.filter((x) => x !== id) });
+    await simApi.runs();
+  },
+};
+
+/** Progress and completion events of the engine's simulation jobs. */
+export function onSimEvent(e: any): boolean {
+  if (!e?.job) return false;
+  const j = sim.get().job;
+  if (!j || j.id !== e.job) return true;
+  if (e.type === 'progress') sim.set({ job: { ...j, fraction: e.fraction ?? 0, message: e.message ?? '' } });
+  if (e.type === 'done') {
+    sim.set({ job: null, error: e.ok ? '' : (e.state === 'cancelled' ? 'Run cancelled.' : e.message || 'The run failed.') });
+    void simApi.runs().then(() => { if (e.run) void simApi.select(e.run); });
+  }
+  return true;
+}

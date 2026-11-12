@@ -1,0 +1,34 @@
+# Dynamics setup of the generic FS car (suspkin.dynsetup/1): the baseline the examples, tests and screenshots use.
+# The car geometry, total mass, CG height, weight split, unsprung masses, spring rates, damper travel and rack travel
+# come from the car's hardpoint files (data/examples/generic_fs_car). Every other value below is a TYPICAL FS VALUE,
+# ASSUMED, not measured: the app marks it "assumed". The tyre is the invented synthetic tyre (not a real tyre).
+schema: suspkin.dynsetup/1
+name: baseline
+# the values below that are typical FS values, not measured: the app marks them "assumed"
+assumed: [mass.wheel_inertia_kgm2, dampers, aero, powertrain, brakes]
+car: {project: ../project.yaml}
+tyre:
+  file: ../../../tyres/synthetic_generic_fs.tir     # SYNTHETIC: load your own .tir from your disk for real work
+  LMUX: 1.0                                         # track grip scaling (rig belt grip is usually higher)
+  LMUY: 1.0
+mass:
+  inertia: {}                                       # empty: scaled estimate from the wheelbase and track (assumed)
+  wheel_inertia_kgm2: [0.15, 0.15]                  # assumed: tyre, rim and hub (motor rotor below)
+dampers:                                            # assumed: digressive, at the damper (m/s, N)
+  front:
+    bump: [[0.0, 0.0], [0.05, 150.0], [0.30, 350.0], [1.0, 900.0]]
+    rebound: [[0.0, 0.0], [0.05, 225.0], [0.30, 525.0], [1.0, 1300.0]]
+  rear:
+    bump: [[0.0, 0.0], [0.05, 150.0], [0.30, 350.0], [1.0, 900.0]]
+    rebound: [[0.0, 0.0], [0.05, 225.0], [0.30, 525.0], [1.0, 1300.0]]
+arb:
+  front: {at_bar_Nm_per_deg: 0.0, geometry: arb_front.yaml}
+  rear: {at_bar_Nm_per_deg: 0.0, geometry: arb_rear.yaml}
+aero: {ClA_m2: 3.0, CdA_m2: 1.2, front_split: 0.45}  # assumed typical FS aero package
+powertrain:                                         # assumed: four hub motors (AMK-class), 13:1 reduction
+  layout: hub4
+  motor: {peak_torque_Nm: 21.0, reduction: 13.0, max_power_kW: 35.0, max_speed_rpm: 20000.0, efficiency: 0.92,
+          rotor_inertia_kgm2: 0.00027}
+  total_power_limit_kW: 80.0
+  traction_control: {enabled: true, slip_target: 0.10}
+brakes: {max_total_torque_Nm: 2400.0, bias_front: 0.65, location: outboard}   # assumed

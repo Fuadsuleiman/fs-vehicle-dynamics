@@ -7,25 +7,29 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // Runs against the production build (`npm run build`) served by the real engine server:
 //   python -m suspkin serve --port 8777 --token e2e --ui desktop/ui/dist
 const SUSPKIN = path.resolve(__dirname, '../..');
+// another checkout may hold the default port: SUSPKIN_E2E_PORT picks a free one
+const PORT = process.env.SUSPKIN_E2E_PORT ?? '8777';
 export default defineConfig({
   testDir: './tests',
   // the docs screenshots are regenerated only on purpose: `npm run screenshots`
-  testIgnore: process.env.SUSPKIN_DOCS ? [] : ['**/docs-screenshots.spec.ts'],
+  testIgnore: process.env.SUSPKIN_DOCS ? [] : ['**/docs-*.spec.ts'],
   timeout: 180_000,
   expect: { timeout: 60_000 },
   workers: 1,
   reporter: [['list']],
   use: {
-    baseURL: 'http://127.0.0.1:8777/',
+    baseURL: `http://127.0.0.1:${PORT}/`,
     viewport: { width: 1440, height: 900 },
     deviceScaleFactor: 2,
     launchOptions: { args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] },
   },
   webServer: {
-    command: `python -m suspkin serve --port 8777 --token e2e --ui ${path.join(SUSPKIN, 'desktop/ui/dist')}`,
+    command: `python -m suspkin serve --port ${PORT} --token e2e --ui ${path.join(SUSPKIN, 'desktop/ui/dist')}`,
     cwd: SUSPKIN,
-    env: { PYTHONPATH: path.join(SUSPKIN, 'src') },
-    url: 'http://127.0.0.1:8777/',
+    // simulation runs and CAD tessellations go to ignored folders inside the UI folder
+    env: { PYTHONPATH: path.join(SUSPKIN, 'src'), SUSPKIN_SIM_STORE: path.join(__dirname, 'test-results', `sim-store-${Date.now()}`), SUSPKIN_CACHE: path.join(__dirname, '.cad-cache'),
+      SUSPKIN_RECENT: path.join(__dirname, 'test-results', `recent-${Date.now()}.json`) },
+    url: `http://127.0.0.1:${PORT}/`,
     reuseExistingServer: false,
     timeout: 60_000,
   },

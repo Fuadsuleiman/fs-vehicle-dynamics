@@ -1,6 +1,7 @@
 import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
 import { useEffect, useRef } from 'preact/hooks';
+import { useCmp } from '../compare';
 import { kin, type Table } from '../kin';
 import { AXLE_OF, store, useStore, fmt } from '../store';
 
@@ -27,6 +28,7 @@ export function Plots() {
   const ready = useStore((s) => s.tablesReady);
   const theme = useStore((s) => s.theme);
   const systemDark = useStore((s) => s.systemDark);
+  const cmpDiff = useCmp((s) => s.diff);
 
   const tables = (): { t: Table | undefined; rc: Table | undefined } => {
     if (!model) return { t: undefined, rc: undefined };
@@ -60,6 +62,17 @@ export function Plots() {
       const src = p.key === 'krc_z_mm' ? rc : t;
       const ys = src ? Array.from(src.cols[p.key] ?? [], (v) => (isFinite(v) ? v : null)) : xs.map(() => null);
       const xx = src ? Array.from(src.x) : xs;
+      // the compared design (B): its engine bump sweep at rack 0, on A's x grid (linear between its rows)
+      const cb = cmpDiff?.curves.b[AXLE_OF[active]];
+      const bx = cb?.bump_mm ?? [], by = cb?.[p.key] ?? [];
+      const yb = cb ? xx.map((x) => {
+        for (let k = 0; k + 1 < bx.length; k++) {
+          const x0 = bx[k], x1 = bx[k + 1], y0 = by[k], y1 = by[k + 1];
+          if (x0 === null || x1 === null || y0 === null || y1 === null || y0 === undefined || y1 === undefined) continue;
+          if (x >= x0 - 1e-9 && x <= x1 + 1e-9) return y0 + (y1 - y0) * (x - x0) / ((x1 - x0) || 1);
+        }
+        return null;
+      }) : null;
       const w = Math.max(120, host.clientWidth), h = Math.max(90, host.clientHeight);
       const u = new uPlot({
         width: w, height: h, legend: { show: false }, cursor: { show: false },
@@ -68,7 +81,8 @@ export function Plots() {
           { stroke: axisC, grid: { stroke: grid, width: 1 }, ticks: { stroke: grid }, splits: (u: uPlot) => { const a = u.scales.x.min ?? -30, b = u.scales.x.max ?? 30; return [a, a / 2, 0, b / 2, b]; }, label: 'Bump (mm)', labelSize: 14, size: 34, font: FONT(), labelFont: FONT() },
           { stroke: axisC, grid: { stroke: grid, width: 1 }, ticks: { stroke: grid }, label: p.unit === '-' ? '' : p.unit, labelSize: 14, size: 48, font: FONT(), labelFont: FONT() },
         ],
-        series: [{}, { stroke: css(p.color), width: 1.8, spanGaps: false, points: { show: false } }],
+        series: [{}, { stroke: css(p.color), width: 1.8, spanGaps: false, points: { show: false } },
+          ...(yb ? [{ stroke: css('--compare'), width: 1.6, dash: [6, 4], spanGaps: false, points: { show: false } }] : [])],
         hooks: {
           draw: [(u) => {
             const c = (u as any)._cur as { x: number; y: number | null } | undefined;
@@ -86,14 +100,14 @@ export function Plots() {
             ctx.restore();
           }],
         },
-      }, [xx, ys], host);
+      }, (yb ? [xx, ys, yb] : [xx, ys]) as any, host);
       plots.current[i] = u;
     });
     cursor();
     const ro = new ResizeObserver(() => plots.current.forEach((u, i) => { const hst = hosts.current[i]; if (u && hst) u.setSize({ width: Math.max(120, hst.clientWidth), height: Math.max(90, hst.clientHeight) }); }));
     hosts.current.forEach((h) => h && ro.observe(h));
     return () => ro.disconnect();
-  }, [model, active, rack, ready, theme, systemDark]);
+  }, [model, active, rack, ready, theme, systemDark, cmpDiff]);
 
   useEffect(() => {
     kin.cursorListeners.add(cursor);
@@ -104,7 +118,8 @@ export function Plots() {
   const { t, rc } = tables();
   return <div class="plots" data-testid="plots">
     {PLOTS.map((p, i) => <div class="plot">
-      <div class="pt">{p.title}{p.key === 'krc_z_mm' && rack !== 0 ? ', at rack 0' : ''}</div>
+      <div class="pt">{p.title}{p.key === 'krc_z_mm' && rack !== 0 ? ', at rack 0' : ''}
+        {cmpDiff && <span class="cmplegend" data-testid={`plot-legend-${p.key}`}><span class="sw a" />A {cmpDiff.a.name}<span class="sw b" />B {cmpDiff.b.name}{rack !== 0 ? ', at rack 0' : ''}</span>}</div>
       <div class="pv num" ref={(el) => { vals.current[i] = el; }} data-testid={`plot-value-${p.key}`} />
       <div class="host" ref={(el) => { hosts.current[i] = el; }} />
       {!t && i === 0 && <div class="empty" style={{ position: 'absolute', top: '30px' }}>{model ? 'Precomputing the bump sweep…' : ''}</div>}

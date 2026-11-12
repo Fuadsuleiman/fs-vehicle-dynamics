@@ -1,0 +1,66 @@
+# Generic defaults of the full-vehicle simulator (suspkin.dynamics.setup). Not any team's car: typical Formula
+# Student values. Every value the simulator takes from this file (because the setup and the car's hardpoint files do
+# not give it) is listed in the run's "assumed" list and shown as "assumed" in the app.
+schema: suspkin.dynsetup_defaults/1
+mass:
+  total_kg: 280.0                # car with driver
+  cg_height_mm: 280.0            # whole car, above ground
+  front_weight_fraction: 0.47
+  cg_y_mm: 0.0
+  unsprung_kg: [14.0, 14.0]      # per corner, front and rear (wheel, tyre, upright, hub motor, half the links)
+  # sprung-mass radii of gyration as fractions of the mean track (roll), the wheelbase (pitch, yaw): the scaled
+  # estimate used when no inertia is given
+  gyration_roll_of_track: 0.25
+  gyration_pitch_of_wheelbase: 0.37
+  gyration_yaw_of_wheelbase: 0.40
+  wheel_inertia_kgm2: [0.15, 0.15]   # spin inertia per wheel: tyre, rim, hub (the motor rotor is separate)
+springs:
+  front: {rate_N_per_mm: 45.0, preload_N: null}   # preload null = ride-height mode (design pose is static)
+  rear: {rate_N_per_mm: 45.0, preload_N: null}
+dampers:
+  # force at the damper (N, compression +) against damper velocity (m/s, compression +); piecewise linear
+  front:
+    bump: [[0.0, 0.0], [0.05, 150.0], [0.30, 350.0], [1.0, 900.0]]
+    rebound: [[0.0, 0.0], [0.05, 225.0], [0.30, 525.0], [1.0, 1300.0]]
+  rear:
+    bump: [[0.0, 0.0], [0.05, 150.0], [0.30, 350.0], [1.0, 900.0]]
+    rebound: [[0.0, 0.0], [0.05, 225.0], [0.30, 525.0], [1.0, 1300.0]]
+arb:
+  front: {at_bar_Nm_per_deg: 0.0, geometry: null, rate_deg_per_mm: null}
+  rear: {at_bar_Nm_per_deg: 0.0, geometry: null, rate_deg_per_mm: null}
+stops:
+  # bump stop: contact at bump_gap_mm of damper compression from the design pose, force rate × x × (1 + (x/x_p)²)
+  # (an elastomer that stiffens), x_p = progression_mm; droop stop: at droop_gap_mm of damper extension, linear
+  front: {bump_gap_mm: 20.0, bump_rate_N_per_mm: 150.0, progression_mm: 5.0, droop_gap_mm: 25.0,
+          droop_rate_N_per_mm: 2000.0}
+  rear: {bump_gap_mm: 20.0, bump_rate_N_per_mm: 150.0, progression_mm: 5.0, droop_gap_mm: 25.0,
+         droop_rate_N_per_mm: 2000.0}
+aero:
+  ClA_m2: 3.0
+  CdA_m2: 1.2
+  front_split: 0.45              # share of the downforce on the front axle
+  air_density_kg_m3: 1.20
+  drag_height_mm: 300.0          # height of the drag force
+  ride_height_map: null          # optional: {front_mm: [...], ClA_scale_front: [...], rear_mm: [...], ClA_scale_rear: [...]}
+powertrain:
+  layout: hub4                   # hub4 | rear_diff | front_diff | rear_hub2
+  motor: {peak_torque_Nm: 21.0, reduction: 13.0, max_power_kW: 35.0, max_speed_rpm: 20000.0, efficiency: 0.92,
+          rotor_inertia_kgm2: 0.00027}   # rotor inertia at the motor (reflected to the wheel × reduction²)
+  total_power_limit_kW: 80.0     # the FS rules limit
+  diff: open                     # open | locked (diff layouts only)
+  torque_split: axle_load        # hub motors: axle_load (axles by load, equal left/right) | load (each wheel by load)
+  traction_control: {enabled: true, slip_target: 0.10}
+brakes:
+  max_total_torque_Nm: 2400.0    # at the wheels, all four
+  bias_front: 0.65
+  location: outboard             # outboard | inboard (anti-dive uses the torque reaction path)
+steering:
+  max_rack_mm: 25.0
+  rack_rate_mm_per_s: 300.0
+tyre:
+  file: null
+  LMUX: 1.0                      # track grip scaling (rig belts usually give more grip than a track surface)
+  LMUY: 1.0
+  vertical_stiffness_N_per_mm: null   # null: the .tir VERTICAL_STIFFNESS
+  rolling_resistance: null            # null: the .tir QSY1 when present, else 0.015
+  low_speed_damping_s: [0.005, 0.02]  # slip-state damping time constants below VXLOW (longitudinal, lateral)

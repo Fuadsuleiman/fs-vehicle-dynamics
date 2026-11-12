@@ -23,6 +23,7 @@
     python -m suspkin project new DIR --wizard [--defaults]
     python -m suspkin check PROJECT-OR-FILE [--preset fs|club_race|road] [--thresholds T.yaml] [--markdown R.md]
     python -m suspkin serve [--port 0] [--token T] [--ui desktop/ui/dist] [--open project.yaml]   (desktop app)
+    python -m suspkin dynamics run | sweep | validate | bench | tyre ...   (full-vehicle dynamics, dynamics/cli.py)
     python -m suspkin topologies | template TOPOLOGY --out F | convert IN --out OUT | library list | axle A.yaml
     (suspkin/cli_general.py)
 
@@ -188,6 +189,8 @@ def _parser() -> argparse.ArgumentParser:
     add_serve_arguments(sv)
     from suspkin.cad.pick.cli import add_parser as add_cad_pick
     add_cad_pick(sub)
+    from suspkin.dynamics.cli import add_parser as add_dynamics
+    add_dynamics(sub)
     return ap
 
 
@@ -612,6 +615,8 @@ def main(argv: list[str] | None = None) -> int:
     cmds["cad-pick"] = cad_pick
     from suspkin.server.http import run as serve
     cmds["serve"] = serve
+    from suspkin.dynamics.cli import run as dynamics
+    cmds["dynamics"] = dynamics
     from suspkin.app.project import ProjectError
     try:
         return cmds[a.cmd](a)

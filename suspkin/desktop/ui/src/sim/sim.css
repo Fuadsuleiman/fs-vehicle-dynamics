@@ -1,0 +1,92 @@
+/* Simulation workspace (desktop/DESIGN.md tokens only; the kinematics workspace styles are untouched). */
+:root, [data-theme="light"] { --cone: #E07020; }
+[data-theme="dark"] { --cone: #F08A3C; }
+.simside .carline { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.simside .carnote { color: var(--text-2); }
+.simside .carwarn { padding: 3px 6px; background: var(--warning-wash); color: var(--warning-text); }
+.work.sim .simside { flex: 0 0 316px; }
+.work.sim .simside.right { flex: 0 0 300px; }
+.simscroll { flex: 1; min-height: 0; overflow: auto; }
+.simside .who { padding: 6px 8px; border-bottom: 1px solid var(--border-subtle); display: flex; flex-direction: column; gap: 4px; }
+.small { font-size: 11.5px; }
+.row2 { display: flex; gap: 6px; align-items: center; }
+.row2 .gin { flex: 1; min-width: 0; }
+.grid-sim { display: grid; grid-template-columns: minmax(0, 1fr) 96px 92px; }
+.grid-sim .gc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.grid-sim .gc.l { white-space: normal; }
+.grid-sim .span2 { grid-column: span 2; }
+.grid-sim .span3 { grid-column: 1 / -1; white-space: normal; }
+.grid-sim .gin { width: 100%; box-sizing: border-box; border: 1px solid var(--border); border-radius: 2px; background: var(--surface);
+  color: var(--text); padding: 1px 4px; font: inherit; }
+.grid-sim .gin.num { text-align: right; }
+.grid-sim .gin.assumed { background: var(--warning-wash); }
+.grid-sim select.gin { padding: 1px 2px; }
+.grid-sim input[type=range] { width: 100%; accent-color: var(--accent); }
+.grid-sim .gh { display: flex; justify-content: space-between; gap: 6px; }
+.srctag { margin-left: 4px; font-size: 11px; color: var(--text-muted); }
+.srctag.assumed { color: var(--warning-text); }
+.tyrebox { grid-column: 1 / -1; padding: 4px 8px 6px; display: flex; flex-direction: column; gap: 4px; border-bottom: 1px solid var(--border-faint); }
+.note { color: var(--text-muted); }
+.warnnote { color: var(--warning-text); }
+.assumedlist { color: var(--warning-text); line-height: 1.35; }
+.linkbtn { border: 0; background: none; padding: 0; color: var(--accent); text-align: left; cursor: pointer; font: inherit; }
+.linkbtn:hover { color: var(--accent-strong); }
+.err { color: var(--error-text); padding: 4px 8px; }
+.runrow { display: flex; align-items: center; gap: 6px; padding: 8px; border-bottom: 1px solid var(--border-subtle); }
+.btn.primary { display: inline-flex; align-items: center; gap: 4px; }
+.btn.primary svg { stroke: var(--run); }
+.grid-runs .gh { display: flex; justify-content: space-between; }
+.runitem { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto 22px; align-items: center; gap: 4px; padding: 2px 4px 2px 8px;
+  border-bottom: 1px solid var(--border-faint); }
+.runitem.sel { background: var(--accent-selected); }
+.runitem .rn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.st-completed { color: var(--ok); }
+.st-off_track, .st-spun, .st-numerical_failure { color: var(--error-text); }
+.st-cancelled, .st-time_limit, .st-end_of_track { color: var(--warning-text); }
+.events { display: flex; flex-direction: column; gap: 2px; padding-top: 4px; }
+.ev { display: flex; gap: 5px; align-items: flex-start; font-size: 11.5px; }
+.ev svg { flex: none; margin-top: 1px; }
+.ev.error svg { stroke: var(--error); }
+.ev.warning svg { stroke: var(--warning); }
+.ev.info svg { stroke: var(--text-muted); }
+.drawpad { padding: 6px 8px; border-bottom: 1px solid var(--border-subtle); display: flex; flex-direction: column; gap: 4px; }
+.drawpad svg { background: var(--ribbon); border: 1px solid var(--border); cursor: crosshair; }
+.padgrid { stroke: var(--border-subtle); stroke-width: 1; }
+.padline { fill: none; stroke: var(--accent); stroke-width: 1.6; }
+.padpt { fill: var(--surface); stroke: var(--accent); stroke-width: 1.4; }
+.replay { flex: 1 1 50%; min-height: 220px; }
+.simvp { background: linear-gradient(var(--viewport-top), var(--viewport-bottom) 70%); }
+.simbottom { flex: 1 1 50%; min-height: 0; display: flex; gap: 3px; }
+.simplots { flex: 1 1 55%; min-width: 0; }
+.plotstack { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
+.splot { position: relative; height: 112px; flex: none; border-bottom: 1px solid var(--border-subtle); padding: 1px 6px; display: flex; flex-direction: column; }
+.splot .pt { font-weight: 600; font-size: 12px; }
+.splot .pv { position: absolute; right: 10px; top: 2px; background: var(--surface); border: 1px solid var(--border-menu); padding: 0 5px; font-size: 11px; pointer-events: none; }
+.splot .host { flex: 1; min-height: 0; }
+.cmpkey { display: flex; gap: 12px; padding: 3px 8px; border-bottom: 1px solid var(--border-subtle); flex-wrap: wrap; }
+.cmpkey span { display: inline-flex; align-items: center; gap: 5px; }
+.sw { display: inline-block; width: 16px; height: 3px; margin-right: 4px; vertical-align: middle; }
+.deltas { flex: 1 1 45%; min-width: 360px; }
+.deltas .simscroll { overflow: auto; }
+.dtable td:first-child { white-space: normal; min-width: 140px; }
+.dtable { border-collapse: collapse; width: 100%; }
+.dtable th, .dtable td { padding: 3px 8px; border-bottom: 1px solid var(--border-faint); text-align: left; white-space: nowrap; }
+.dtable th { font-weight: 600; background: var(--section); white-space: normal; vertical-align: bottom; max-width: 140px; }
+.dtable { table-layout: fixed; }
+.dtable th:first-child, .dtable td:first-child { width: 42%; }
+.dtable th, .dtable td { overflow: hidden; text-overflow: ellipsis; }
+.dtable td:first-child { max-width: 170px; overflow: hidden; text-overflow: ellipsis; }
+.dtable td.num { text-align: right; }
+.dtable tr.sec td { background: var(--section); font-weight: 600; border-top: 1px solid var(--border-subtle); }
+.dlt { color: var(--text-muted); font-size: 11px; }
+.damper { grid-column: 1 / -1; padding: 4px 8px 6px; border-bottom: 1px solid var(--border-faint); display: flex; flex-direction: column; gap: 4px; }
+.damper .dhead { font-weight: 600; }
+.damper .dbody { display: flex; flex-direction: column; gap: 4px; }
+.dtab { border-collapse: collapse; flex: 1; min-width: 0; }
+.dtab th { font-weight: 400; color: var(--text-muted); font-size: 11px; text-align: right; padding: 0 2px; }
+.dtab td { padding: 1px 2px; }
+.dtab .dcell { width: 100%; box-sizing: border-box; border: 1px solid var(--border); border-radius: 2px; background: var(--surface);
+  color: var(--text); padding: 0 3px; font: inherit; font-size: 11.5px; text-align: right; }
+.dplot { flex: none; background: var(--ribbon); border: 1px solid var(--border); }
+.dlbl { font-size: 10px; fill: var(--text-muted); }
+.work.sim .simside { flex: 0 0 360px; }

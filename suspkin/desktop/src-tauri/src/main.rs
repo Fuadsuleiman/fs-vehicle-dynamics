@@ -7,10 +7,16 @@
 // a served page. If the sidecar exits (crash, killed, failed start), `engine_info` reports it, the page shows its
 // "Engine stopped" dialog, and its Restart button calls `restart_engine`, which spawns a new sidecar. The sidecar is
 // killed when the app exits.
+//
+// Files: the native save / open / ask dialogs come from tauri-plugin-dialog (the page calls them for Save as, Compare
+// with and Export report). Closing the window with unsaved changes: the close is held, the page is told
+// (`suspkin://close-requested`), asks, and calls `confirm_close` to close for real.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
-use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_shell::{process::CommandChild, process::CommandEvent, ShellExt};
 
 #[derive(Default)]
@@ -133,11 +139,56 @@ fn restart_engine(app: AppHandle) {
     spawn_engine(&app);
 }
 
+/// Set by the page once the user agreed to close (or nothing was unsaved).
+static CLOSE_OK: AtomicBool = AtomicBool::new(false);
+/// Set by the page once it listens for close requests; until then the window closes at once.
+static GUARD: AtomicBool = AtomicBool::new(false);
+/// When the last close request was handed to the page and not yet answered: a page that does not answer within
+/// HUNG_AFTER (hung or crashed) cannot keep the window open, the next close goes through.
+static ASKED: Mutex<Option<Instant>> = Mutex::new(None);
+const HUNG_AFTER: Duration = Duration::from_secs(5);
+
+#[tauri::command]
+fn close_answered() {
+    *ASKED.lock().unwrap() = None;
+}
+
+#[tauri::command]
+fn close_guard(on: bool) {
+    GUARD.store(on, Ordering::SeqCst);
+}
+
+#[tauri::command]
+fn confirm_close(app: AppHandle) {
+    CLOSE_OK.store(true, Ordering::SeqCst);
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.close();
+    }
+}
+
 fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_dialog::init())
         .manage(EngineState(Mutex::new(Engine::default())))
-        .invoke_handler(tauri::generate_handler![engine_info, restart_engine])
+        .invoke_handler(tauri::generate_handler![engine_info, restart_engine, confirm_close, close_guard, close_answered])
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                if GUARD.load(Ordering::SeqCst) && !CLOSE_OK.load(Ordering::SeqCst) {
+                    let mut asked = ASKED.lock().unwrap();
+                    let hung = matches!(*asked, Some(t) if t.elapsed() > HUNG_AFTER);
+                    if !hung {
+                        // the page decides: it asks when there are unsaved changes, then calls confirm_close (or
+                        // close_answered when the user keeps the window)
+                        api.prevent_close();
+                        if asked.is_none() {
+                            *asked = Some(Instant::now());
+                        }
+                        let _ = window.emit("suspkin://close-requested", ());
+                    }
+                }
+            }
+        })
         .setup(|app| {
             spawn_engine(app.handle());
             WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))

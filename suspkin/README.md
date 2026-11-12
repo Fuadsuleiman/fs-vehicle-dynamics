@@ -48,6 +48,21 @@ It is made for the user who brings a car, picks options, and wants to be told wh
   (`python -m suspkin convert`, `suspkin.io.convert`). The ULM019 workbook importer is one example adapter; ULM019 is
   the test car, not a dependency.
 
+### Full-vehicle dynamics
+
+`suspkin.dynamics` drives the car around FS events, drawn tracks and test rigs on the engine's exact corner
+kinematics with an MF 5.2 tyre, and compares setups run against run (desktop Simulation tab, or
+`python -m suspkin dynamics run data/examples/generic_fs_car/dynamics/baseline.yaml --track skidpad`). Equations,
+assumptions and limits: [docs/dynamics.md](docs/dynamics.md); verification: [docs/dynamics_validation.md](docs/dynamics_validation.md).
+Tyre files are never committed: load your own `.tir`; the repository ships only an invented synthetic tyre.
+
+### Saving, comparing designs, design report
+
+The desktop app saves hardpoint edits back into the YAML files (comments and style kept), the CAD part assignment and
+the simulation setup (`suspkin.app.saving`), compares the open car with another design or a saved version
+(`suspkin.app.compare`: hardpoint, result and checker differences, A − B) and exports a design report as PDF and Excel
+(`suspkin.app.report`; `pip install -e ".[report]"`). See [desktop/README.md](desktop/README.md).
+
 ### Any car in five steps
 
 ```bash
@@ -141,6 +156,7 @@ pip install -e .            # numpy, scipy, pyyaml, openpyxl
 pip install -e ".[test]"    # adds pytest
 pip install -e ".[cad]"     # optional: OpenCascade (cadquery-ocp) for the STEP import and export
 pip install -e ".[check]"   # optional: python-fcl and trimesh, extra cross-checks of the clearance distances
+pip install -e ".[report]"  # optional: reportlab (BSD) and openpyxl (MIT) for the PDF / Excel design report
 ```
 
 The tests that need OpenCascade or python-fcl skip cleanly when they are missing.

@@ -12,4 +12,6 @@ if getattr(sys, "frozen", False):
 from suspkin.__main__ import main  # noqa: E402
 
 if __name__ == "__main__":
+    import multiprocessing
+    multiprocessing.freeze_support()     # simulation runs (server.sim) and the CAD tessellation worker (server/visuals.py) are child processes
     sys.exit(main())

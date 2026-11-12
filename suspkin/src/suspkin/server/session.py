@@ -37,7 +37,11 @@ CORNERS = {"FL": ("front", "left"), "FR": ("front", "right"), "RL": ("rear", "le
 #: readout columns carried by every corner table and exact solve (sweep column names, s12 1d units)
 READOUTS = ("bump_mm", "rack_mm", "camber_deg", "toe_deg", "caster_deg", "kpi_deg", "scrub_radius_mm", "trail_mm",
             "motion_ratio", "damper_length_mm", "krc_y_mm", "krc_z_mm", "bump_camber_deg_per_m",
-            "bump_steer_deg_per_m", "half_track_change_mm", "residual_inf_mm", "cond_scaled", "iterations")
+            "bump_steer_deg_per_m", "half_track_change_mm", "residual_inf_mm", "cond_scaled", "iterations",
+            # front / side view geometry for the 2D views (template frame; the client adds the axle offset)
+            "wc_x_mm", "wc_y_mm", "wc_z_mm", "cp_x_mm", "cp_y_mm", "cp_z_mm", "fvic_y_mm", "fvic_z_mm",
+            "fvic_at_infinity", "svic_x_mm", "svic_z_mm", "svic_at_infinity", "swing_arm_slope", "pitch_arm_slope",
+            "anti_braking_pct", "anti_driving_pct", "anti_braking_full_share_pct", "anti_driving_full_share_pct")
 
 #: chassis-side (inboard) points: drawn as squares; everything else moves with the wheel or rocker (circles)
 INBOARD = {"LF", "LR", "UF", "UR", "TRI", "RA1", "RA2", "DC", "RACK_C"}
@@ -179,6 +183,9 @@ class Session:
         self._table_locks: dict[tuple, threading.Lock] = {}
         self._vm: Any = None
         self.last_solve: dict[str, Any] = {}
+        self.cad: Any = None                     # visuals.CadParts of the open car (None until loaded)
+        self.cad_dirty = False                   # the CAD part-to-body assignment changed since it was loaded or saved
+        self._forces_axles: dict[tuple, Any] = {}
 
     # ------------------------------------------------------------------ open
     def open(self, path: str | None = None, front: str | None = None, rear: str | None = None,
@@ -203,6 +210,8 @@ class Session:
         with self._lock:
             self.project, self.files = proj, files
             self.edits = {"front": {}, "rear": {}}
+            self.cad = None
+            self.cad_dirty = False
             self._rebuild()
         return self.describe()
 
@@ -217,6 +226,9 @@ class Session:
         else:
             self._vm = project_vehicle(self.project)
         self.models = {ax: build_corner(_left(self.edited(ax))) for ax in ("front", "rear")}
+        from suspkin.server.visuals import body_points
+        self.bodies = {ax: body_points(self.models[ax]) for ax in ("front", "rear")}
+        self._design = {ax: self._points_raw(ax, self.models[ax].q0) for ax in ("front", "rear")}
         self.generation += 1
         self._tables.clear()
         self.last_solve = {}
@@ -260,7 +272,8 @@ class Session:
                              "rod": None if top.rod is None else {"kind": top.rod.kind, "attach": top.rod.attach},
                              "damper_on": top.damper_on},
                 "has_rack": "rack_travel" in model.drivers, "points": points, "links": links,
-                "offset": _arr(self._vm.offsets[ax]), "wheel": self._wheel(hp, model),
+                "offset": _arr(self._vm.offsets[ax]), "wheel": self._wheel(hp, model, self.project.corners[ax]),
+                "bodies": self.bodies[ax], "anti": self._anti(hf),
                 "spring_rate_N_per_mm": finite(hf.vehicle_value("spring_rate_N_per_mm")),
                 "max_rack_travel_mm": finite(hf.vehicle_value("max_rack_travel_mm")),
                 "damper_travel_mm": self._damper_travel(hf), "edits": dict(self.edits[ax]),
@@ -268,6 +281,7 @@ class Session:
         from suspkin.diagnostics.thresholds import load_thresholds
         presets = {k: {"label": v, "travel": load_thresholds(k).travel()} for k, v in PRESETS.items()}
         return {"name": self.project.name, "path": str(self.project.path or ""), "axles": axles, "presets": presets,
+                "cad": self.cad_spec(), "cad_loaded": self.cad is not None,
                 "generation": self.generation, "frame": "ISO 8855 body frame: x forward, y left, z up (mm)",
                 "wheelbase_mm": finite(self._vm.wheelbase_mm), "edited": any(self.edits.values())}
 
@@ -278,26 +292,36 @@ class Session:
         return [float(v[0]), float(v[1])] if isinstance(v, (list, tuple)) and len(v) == 2 else None
 
     @staticmethod
-    def _wheel(hp: CornerHardpoints, model: Any) -> dict[str, Any]:
-        """Tyre size for drawing: the wheel spec's tyre (rims.yaml preset) or a labelled default."""
-        spec = dict(hp.wheel_spec or {})
-        tyre = spec.get("tyre") if isinstance(spec.get("tyre"), dict) else None
-        label = ""
-        if tyre is None and spec.get("rim_preset"):
-            from suspkin.library import preset as _preset
-            try:
-                lib = _preset("rims", str(spec["rim_preset"]))
-            except Exception:  # noqa: BLE001 - an unknown preset: draw the default size and say so
-                lib = {}
-            tyre = lib.get("tyre")
-            label = f"wheel spec: preset {spec['rim_preset']}"
-        if tyre and tyre.get("outer_diameter_mm") and tyre.get("width_mm"):
-            return {"radius_mm": float(tyre["outer_diameter_mm"]) / 2.0, "width_mm": float(tyre["width_mm"]),
-                    "default": False, "source": label or "wheel spec: tyre", "loaded_radius_mm": model.loaded_radius}
-        return {"radius_mm": float(model.loaded_radius), "width_mm": DEFAULT_TYRE_WIDTH_MM, "default": True,
-                "source": f"default visual size: loaded radius {model.loaded_radius:.1f} mm, width "
-                          f"{DEFAULT_TYRE_WIDTH_MM:g} mm (no wheel spec in the file)",
-                "loaded_radius_mm": model.loaded_radius}
+    def _wheel(hp: CornerHardpoints, model: Any, file: Any = None) -> dict[str, Any]:
+        """Tyre and rim sizes for drawing (``visuals.wheel_geometry``): the wheel spec's tyre file, tyre block or
+        rims preset, or a labelled default."""
+        from suspkin.server.visuals import wheel_geometry
+        return wheel_geometry(hp, model, Path(file).parent if file else None)
+
+    @staticmethod
+    def _anti(hf: HardpointFile) -> dict[str, Any] | None:
+        """CG height and wheelbase the anti percentages use (the sweep's ``AntiConfig`` from the file's vehicle
+        block), or None when the file has neither."""
+        H, L = hf.vehicle_value("cg_height_mm"), hf.vehicle_value("wheelbase_mm")
+        if H is None or L is None:
+            return None
+        return {"cg_height_mm": finite(H), "wheelbase_mm": finite(L), "brakes": "outboard",
+                "drive": "outboard" if (hf.axle or "front") == "rear" else "none",
+                "note": "brakes outboard, rear drive outboard; brake and drive shares unknown, so the percentages "
+                        "are for this axle taking the whole force (full share)"}
+
+    def cad_spec(self) -> dict[str, Any] | None:
+        """The project's ``cad`` block (STEP file, frame, origin offset, tessellation, assignment rules), paths
+        resolved; None when the project names no STEP file."""
+        if self.project is None:
+            return None
+        c = (self.project.raw or {}).get("cad") if isinstance(getattr(self.project, "raw", None), dict) else None
+        if not isinstance(c, Mapping) or not c.get("step"):
+            return None
+        base = Path(self.project.path).parent if self.project.path else Path(".")
+        return {"step": str((base / str(c["step"])).resolve()), "frame": c.get("frame"),
+                "origin_offset_mm": c.get("origin_offset_mm"), "deflection_mm": c.get("deflection_mm"),
+                "rules": dict(c.get("assign") or {})}
 
     # ------------------------------------------------------------------ corner poses
     def _sweep(self, axle: str, bump: tuple[float, float, float], steer: tuple[float, float, float] | None,
@@ -306,10 +330,20 @@ class Session:
         hf = self.edited(axle)
         return sweep(hf, bump=bump, steer=steer, corner_id=_left(hf).corner_id, progress=progress)
 
-    def _points(self, axle: str, q: Any) -> dict[str, list[float | None]]:
+    def _points_raw(self, axle: str, q: Any) -> dict[str, Any]:
+        """Body-frame points of the left template at coordinates q (axle offset added), as arrays."""
         model = self.models[axle]
         off = np.asarray(self._vm.offsets[axle], float)
-        return {k: _arr(v + off) for k, v in model.system.all_points(q).items()}
+        return {k: np.asarray(v, float) + off for k, v in model.system.all_points(q).items()}
+
+    def _points(self, axle: str, q: Any) -> dict[str, list[float | None]]:
+        return {k: _arr(v) for k, v in self._points_raw(axle, q).items()}
+
+    def transforms(self, axle: str, q: Any) -> dict[str, list[float] | None]:
+        """Rigid transform (row-major 4 x 4) of every body of the left template from the design pose to q
+        (``visuals.body_transforms``); the client mirrors it for a right corner."""
+        from suspkin.server.visuals import body_transforms
+        return body_transforms(self.bodies[axle], self._design[axle], self._points_raw(axle, q))
 
     def _wheel_rate(self, axle: str, mr: float) -> float | None:
         k = self.files[axle].vehicle_value("spring_rate_N_per_mm")
@@ -355,6 +389,7 @@ class Session:
             out["message"] = ""
         if q is not None:
             out["points"] = self._points(axle, q)
+            out["transforms"] = self.transforms(axle, q)
             self.last_solve = {"residual_inf_mm": out["readouts"].get("residual_inf_mm"),
                                "cond_scaled": out["readouts"].get("cond_scaled"),
                                "iterations": out["readouts"].get("iterations"), "corner": corner}
@@ -437,15 +472,20 @@ class Session:
         names = list(self.models[axle].system.all_points(self.models[axle].q0))
         for k in names:
             pts[k] = []
+        trs: dict[str, list[list[float] | None]] = {b: [] for b in self.bodies[axle]}
         for i in order:
             q = t.q[i] if t.q else None
             P = self._points(axle, q) if q is not None else None
             for k in names:
                 pts[k].append(P[k] if P is not None else None)
+            T = self.transforms(axle, q) if q is not None else {}
+            for b in trs:
+                trs[b].append(T.get(b))
         xs = [float(v) for v in np.asarray(x)[order]]
         limits = self._limits(xs, status, plac, kind)
         return {"kind": kind, "axle": axle, "at": at, "x": xs, "columns": cols, "status": status, "placards": plac,
-                "points": pts, "limits": limits, "compute_s": round(secs, 4), "rows": n, "generation": gen}
+                "points": pts, "transforms": trs, "limits": limits, "compute_s": round(secs, 4), "rows": n,
+                "generation": gen}
 
     def _limits(self, xs: list[float], status: list[str], plac: list[str], kind: str, unit: str = "mm") -> dict[str, Any]:
         """Reachable range around 0 and why it ends at each side (status code or the end of the swept range)."""
@@ -545,6 +585,11 @@ class Session:
             if sol.ok:
                 P = vc.model.system.all_points(sol.q)
                 entry["points"] = {k: _arr(vc.to_vehicle(p)) for k, p in P.items()}   # mirrored for a right corner
+                from suspkin.server.visuals import body_transforms, body_points
+                P0 = vc.model.system.all_points(vc.model.q0)
+                entry["transforms"] = body_transforms(body_points(vc.model),
+                                                      {k: vc.to_vehicle(p) for k, p in P0.items()},
+                                                      {k: vc.to_vehicle(p) for k, p in P.items()})
                 o = corner_outputs(vp, name, gradients=False)
                 mr = o.get("motion_ratio", math.nan)
                 entry["readouts"] = {"bump_mm": finite(o.get("bump_wc_mm")), "camber_deg": finite(o.get("camber_deg")),
@@ -556,17 +601,60 @@ class Session:
                                      "wheel_rate_N_per_mm": self._wheel_rate(vc.axle, mr),
                                      "residual_inf_mm": finite(sol.pose.residual_inf),
                                      "cond_scaled": finite(sol.cond_scaled)}
+                entry["readouts"].update(self._roll_geometry(vp, name, o))
             corners[name] = entry
         axles = {}
         for ax in ("front", "rear"):
             try:
                 a = axle_outputs(vp, ax)
-                axles[ax] = {"krc_y_mm": finite(a.get("krc_y_mm")), "krc_z_mm": finite(a.get("krc_z_mm"))}
+                axles[ax] = {"krc_y_mm": finite(a.get("krc_y_mm")), "krc_z_mm": finite(a.get("krc_z_mm")),
+                             "krc_ground_z_mm": finite(a.get("krc_ground_z_mm")),
+                             "krc_at_infinity": finite(a.get("krc_at_infinity"))}
             except Exception:  # noqa: BLE001 - a failed corner leaves no axle outputs
-                axles[ax] = {"krc_y_mm": None, "krc_z_mm": None}
+                axles[ax] = {"krc_y_mm": None, "krc_z_mm": None, "krc_ground_z_mm": None, "krc_at_infinity": None}
+        for name, entry in corners.items():          # the rolled car's roll centre beside each corner's readouts
+            ro = entry.get("readouts")
+            if ro is not None:
+                ax = vm.corners[name].axle
+                ro.update({"krc_y_mm": axles[ax]["krc_y_mm"], "krc_z_mm": axles[ax]["krc_z_mm"],
+                           "krc_ground_z_mm": axles[ax]["krc_ground_z_mm"]})
         return {"roll": vp.motion.roll_deg, "rack": vp.motion.rack_mm, "status": vp.status.value,
                 "ok": bool(vp.ok), "placards": list(vp.placards), "corners": corners, "axles": axles,
                 "transform": [finite(x) for x in T.ravel()]}
+
+    def _roll_geometry(self, vp: Any, name: str, o: Mapping[str, float]) -> dict[str, Any]:
+        """Front / side view outputs of a corner of the rolled car, in the body (vehicle) frame: the instant centres
+        and anti percentages of ``outputs.instant`` from the corner's contact-point twist at the vehicle pose
+        (``vehicle.outputs._contact_kin``), and its wheel centre and contact point. ``ic_frame_vehicle`` 1 tells the
+        client that no axle offset or mirror applies (corner solves are on the left template)."""
+        from suspkin.outputs.instant import AntiConfig, anti_outputs, fvic, svic
+        from suspkin.vehicle.outputs import _contact_kin
+        vm = vp.vehicle
+        sol = vp.corners[name]
+        out: dict[str, Any] = {"ic_frame_vehicle": 1.0}
+        for k in ("wc_x_mm", "wc_y_mm", "wc_z_mm", "cp_x_mm", "cp_y_mm", "cp_z_mm"):
+            out[k] = finite(o.get(k))
+        try:
+            P, vP, om, vC = _contact_kin(vm, sol)
+        except Exception:  # noqa: BLE001 - no twist: the 2D views show '-'
+            return out
+        f, sv = fvic(P, vP, om), svic(P, vP, om)
+        out.update({"fvic_y_mm": finite(f.point[0]) if f.point is not None else None,
+                    "fvic_z_mm": finite(f.point[1]) if f.point is not None else None,
+                    "fvic_at_infinity": float(f.at_infinity),
+                    "svic_x_mm": finite(sv.point[0]) if sv.point is not None else None,
+                    "svic_z_mm": finite(sv.point[1]) if sv.point is not None else None,
+                    "svic_at_infinity": float(sv.at_infinity),
+                    "swing_arm_slope": finite(vP[1] / vP[2]) if vP[2] else None,
+                    "pitch_arm_slope": finite(vP[0] / vP[2]) if vP[2] else None})
+        axle = vm.corners[name].axle
+        a = self._anti(self.edited(axle))
+        if a is not None:
+            ao = anti_outputs(axle, vP, vC, AntiConfig(cg_height_mm=a["cg_height_mm"], wheelbase_mm=a["wheelbase_mm"]))
+            out.update({"anti_braking_full_share_pct": finite(ao.braking_full_share_pct),
+                        "anti_driving_full_share_pct": finite(ao.driving_full_share_pct),
+                        "anti_braking_pct": finite(ao.braking_pct), "anti_driving_pct": finite(ao.driving_pct)})
+        return out
 
     # ------------------------------------------------------------------ edits
     def edit(self, axle: str, key: str, xyz: list[float] | None) -> dict[str, Any]:

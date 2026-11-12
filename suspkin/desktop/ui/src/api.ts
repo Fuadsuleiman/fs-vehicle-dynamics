@@ -7,7 +7,7 @@
 //   never sent over the network), kept in sessionStorage so a reload works;
 // - `npm run dev`: the Vite proxy and the dev token.
 declare global {
-  interface Window { SUSPKIN_SERVER?: { base: string; token: string }; __TAURI_INTERNALS__?: { invoke: (cmd: string, args?: unknown) => Promise<any> } }
+  interface Window { SUSPKIN_SERVER?: { base: string; token: string }; __TAURI_INTERNALS__?: { invoke: (cmd: string, args?: unknown) => Promise<any>; transformCallback?: (cb: (x: any) => void) => number } }
 }
 
 export class ApiError extends Error {}
@@ -57,6 +57,10 @@ export async function restartEngine(): Promise<void> {
 const downListeners = new Set<() => void>();
 export function onEngineDown(l: () => void) { downListeners.add(l); }
 
+const postListeners = new Set<(path: string) => void>();
+/** Called after every successful POST (the file state follows the edits). */
+export function onApiPost(l: (path: string) => void) { postListeners.add(l); }
+
 export async function api<T = any>(path: string, body?: unknown): Promise<T> {
   const c = conf();
   let r: Response;
@@ -72,6 +76,7 @@ export async function api<T = any>(path: string, body?: unknown): Promise<T> {
   }
   const j = await r.json().catch(() => ({ error: `The engine answered HTTP ${r.status}` }));
   if (!r.ok) throw new ApiError(j.error ?? `The engine answered HTTP ${r.status}`);
+  if (body !== undefined) postListeners.forEach((l) => { try { l(path); } catch { /* */ } });
   return j as T;
 }
 

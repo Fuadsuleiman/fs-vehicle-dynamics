@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "The main window. The engine runs as a sidecar; the window talks to it over 127.0.0.1 with a token.",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": ["core:default", "dialog:default"]
 }

@@ -33,6 +33,13 @@ def bundled_data(data: Path) -> list[tuple[Path, str]]:
             f = (proj.parent / r).resolve()
             if f.is_file() and data.resolve() in f.parents:
                 out[f] = str(f.parent.relative_to(data.resolve().parent))
+    # everything else under the examples (dynamics setups, ARB geometry, tracks, CAD) and the synthetic tyre the
+    # simulator uses for a car without a setup of its own (suspkin.dynamics.setup finds it through SUSPKIN_DATA)
+    for sub in ("examples", "tyres"):
+        for f in sorted((data / sub).rglob("*")):
+            private_tyre = f.suffix == ".tir" and f.name != "synthetic_generic_fs.tir"
+            if f.is_file() and "__pycache__" not in f.parts and not private_tyre:
+                out[f.resolve()] = str(f.resolve().parent.relative_to(data.resolve().parent))
     return sorted(out.items())
 
 
