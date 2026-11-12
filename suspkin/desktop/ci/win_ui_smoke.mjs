@@ -53,11 +53,20 @@ async function tryClick(label, sel) {
     return true;
   } catch (e) { log.push(`clicked ${label}: FAILED ${String(e).split('\n')[0]}`); return false; }
 }
-// the start dialog: open the generic example like a user would
+if (!(await page.locator('[data-testid="start-screen"]').count())) failures.push('no start screen at launch');
+// the start screen: open the generic example like a user would
 if (await tryClick('example generic FS car', '[data-testid="example-generic_fs_car"]')) {
   await page.waitForTimeout(8000);
   await shot(page, 'after opening the example');
 }
+// the guided tour from F1
+await page.keyboard.press('F1');
+await page.waitForTimeout(2000);
+const tourText = await page.evaluate(() => document.querySelector('[data-testid="tour-card"]')?.innerText ?? null);
+log.push('tour: ' + String(tourText).slice(0, 300));
+if (!tourText) failures.push('F1 did not open the guided tour');
+await page.keyboard.press('Escape');
+await page.waitForTimeout(800);
 if (await tryClick('File', '[data-testid="file-menu"]')) {
   await shot(page, 'file menu');
   const fm = await page.evaluate(() => document.querySelector('.filemenu')?.innerText ?? null);

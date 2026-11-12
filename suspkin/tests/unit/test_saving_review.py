@@ -323,6 +323,8 @@ def test_rank_falls_back_to_the_qr_iteration_svd_when_the_default_driver_fails(m
         raise np.linalg.LinAlgError("SVD did not converge")
     monkeypatch.setattr(np.linalg, "svd", broken)
     assert rank.numerical_rank(J) == want == 2
+    monkeypatch.setattr(rank.sla, "svd", broken)                     # both SVD drivers fail: pivoted QR
+    assert rank.numerical_rank(J) == 2
     with pytest.raises(np.linalg.LinAlgError):
         rank.singular_values(np.array([[np.nan, 1.0]]))
 

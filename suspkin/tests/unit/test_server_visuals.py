@@ -398,7 +398,8 @@ def test_a_broken_cache_file_is_rebuilt_and_the_cache_is_private(tmp_path, monke
     a = visuals.tessellate(synthetic_step, 0.9)
     files = list((tmp_path / "c").glob("*.npz"))
     assert len(files) == 1 and not a["cached"]
-    assert (os.stat(tmp_path / "c").st_mode & 0o777) == 0o700 and (os.stat(files[0]).st_mode & 0o777) == 0o600
+    if os.name != "nt":                                     # Windows has no POSIX mode bits
+        assert (os.stat(tmp_path / "c").st_mode & 0o777) == 0o700 and (os.stat(files[0]).st_mode & 0o777) == 0o600
     data = files[0].read_bytes()
     files[0].write_bytes(data[: len(data) // 3])                   # truncated, as after a killed first load
     b = visuals.tessellate(synthetic_step, 0.9)

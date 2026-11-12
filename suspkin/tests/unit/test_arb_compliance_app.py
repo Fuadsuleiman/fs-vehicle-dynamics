@@ -2,6 +2,7 @@
 coverage of every emitted channel, input errors as statuses; and the committed ULM019 reports are current."""
 from __future__ import annotations
 
+from reportcmp import assert_same_report
 import importlib.util
 import json
 import os
@@ -92,4 +93,4 @@ def test_ulm019_reports_are_current(script, report, tmp_path):
     spec.loader.exec_module(mod)
     text = mod.main(tmp_path / "r.md")
     with open(os.path.join(ROOT, "reports", report), encoding="utf-8") as fh:
-        assert fh.read() == text
+        assert_same_report(fh.read(), text)

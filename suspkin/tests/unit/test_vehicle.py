@@ -4,6 +4,7 @@ roll centres, Blundell App. A, mirror symmetry, pitch centre and anti, Ackermann
 Every reference value comes from the theory test YAMLs (part1/part2), the PDF-check notes or an independent
 derivation written in the test; none is taken from code output.
 """
+from reportcmp import assert_same_report
 import math
 import os
 
@@ -485,4 +486,4 @@ def test_ulm019_vehicle_report_is_current(tmp_path):
     spec.loader.exec_module(mod)
     text = mod.main(tmp_path / "r.md")
     with open(os.path.join(ROOT, "reports", "ulm019_vehicle.md"), encoding="utf-8") as fh:
-        assert fh.read() == text
+        assert_same_report(fh.read(), text)

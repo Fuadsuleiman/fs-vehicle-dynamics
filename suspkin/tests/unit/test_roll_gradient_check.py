@@ -126,6 +126,5 @@ def test_roll_gradient_check_report_is_current(rgc, tmp_path):
     text = rgc.main(tmp_path / "r.md")
     with open(os.path.join(ROOT, "reports", "ulm019_roll_gradient_check.md"), encoding="utf-8") as fh:
         want = fh.read()
-    if want != text:
-        import difflib
-        raise AssertionError("".join(difflib.unified_diff(want.splitlines(True), text.splitlines(True), n=0))[:4000])
+    from reportcmp import assert_same_report
+    assert_same_report(want, text)
