@@ -6,6 +6,7 @@ terms (``suspkin.tyre.mf61``), a lumped tyre thermal model (``suspkin.tyre.therm
 The repository ships only invented, clearly labelled synthetic tyres (``data/tyres/synthetic_generic_fs.tir``, MF 5.2,
 and ``data/tyres/synthetic_generic_fs_mf61.tir``, MF 6.1); a real tyre fit is read from the user's own disk and never
 committed (``suspkin/.gitignore``)."""
+import os
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -14,7 +15,11 @@ from suspkin.tyre.mf61 import MF61Tyre
 from suspkin.tyre.tir import TirFile, TyreFileError, UnsupportedTyreModel, load_tir, parse_tir
 
 #: the synthetic generic FS tyres (invented coefficients; tests, examples and screenshots only)
-SYNTHETIC_TYRE = Path(__file__).resolve().parents[3] / "data" / "tyres" / "synthetic_generic_fs.tir"
+#: (``SUSPKIN_DATA`` first: in the frozen desktop sidecar the data folder is bundled away from the package)
+_DATA_DIR = Path(os.environ["SUSPKIN_DATA"]) if os.environ.get("SUSPKIN_DATA") and \
+    (Path(os.environ["SUSPKIN_DATA"]) / "tyres" / "synthetic_generic_fs.tir").is_file() \
+    else Path(__file__).resolve().parents[3] / "data"
+SYNTHETIC_TYRE = _DATA_DIR / "tyres" / "synthetic_generic_fs.tir"
 SYNTHETIC_TYRE_MF61 = SYNTHETIC_TYRE.with_name("synthetic_generic_fs_mf61.tir")
 
 

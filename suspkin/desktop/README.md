@@ -201,6 +201,15 @@ end-to-end test, headless Chromium with software WebGL):
 | Same, coarse level of detail (10 mm vertex clustering, drawn while the view moves) | 222 k triangles, 1.7 s to make |
 | Same, one synchronous draw in software WebGL | full detail 1.85 s, coarse 0.26 s |
 
+## Download for Windows
+
+The workflow `.github/workflows/suspkin-windows.yml` builds the Windows installer on a GitHub Windows runner: on
+every push to `suspkin/dyn-integration` (a run artifact, `suspkin-windows-installer`) and, for a tag
+`suspkin-desktop-v*`, as a GitHub Release with the `-setup.exe` (NSIS) and the `.msi`. Before it bundles, the
+workflow runs the engine's unit tests on Windows, freezes the sidecar and smoke-tests it (the server starts; a
+skidpad run with link loads completes from the frozen executable). The installer is not code-signed yet, so
+SmartScreen asks once: More info, then Run anyway. WebView2 is installed by the setup if it is missing.
+
 ## Build installers
 
 Tauri 2 needs Rust, the platform WebView (WebView2 / WebKit / webkit2gtk-4.1) and, for the sidecar, PyInstaller:

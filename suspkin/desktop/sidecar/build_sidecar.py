@@ -37,7 +37,7 @@ def bundled_data(data: Path) -> list[tuple[Path, str]]:
     # simulator uses for a car without a setup of its own (suspkin.dynamics.setup finds it through SUSPKIN_DATA)
     for sub in ("examples", "tyres"):
         for f in sorted((data / sub).rglob("*")):
-            private_tyre = f.suffix == ".tir" and f.name != "synthetic_generic_fs.tir"
+            private_tyre = f.suffix.lower() == ".tir" and not f.name.startswith("synthetic_generic_fs")  # only the synthetic tyres
             if f.is_file() and "__pycache__" not in f.parts and not private_tyre:
                 out[f.resolve()] = str(f.resolve().parent.relative_to(data.resolve().parent))
     return sorted(out.items())
@@ -52,6 +52,11 @@ def main() -> int:
             "--paths", str(ROOT / "src"), "--collect-data", "suspkin", "--collect-submodules", "suspkin",
             "--exclude-module", "matplotlib", "--exclude-module", "OCP", "--exclude-module", "tkinter",
             "--exclude-module", "pkg_resources", "--exclude-module", "setuptools"]
+    # the package's own data (library YAML, report fonts), added explicitly: --collect-data finds nothing when the
+    # build environment's suspkin is an editable install of another checkout
+    for f in sorted((ROOT / "src" / "suspkin").rglob("*")):
+        if f.is_file() and f.suffix not in (".py", ".pyc") and "__pycache__" not in f.parts:
+            args += ["--add-data", f"{f}{sep}{f.parent.relative_to(ROOT / 'src')}"]
     for f, dest in bundled_data(data):
         args += ["--add-data", f"{f}{sep}{dest}"]
     args.append(str(HERE / "suspkin_server.py"))
