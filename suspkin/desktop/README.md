@@ -204,8 +204,8 @@ end-to-end test, headless Chromium with software WebGL):
 ## Download for Windows
 
 The workflow `.github/workflows/suspkin-windows.yml` builds the Windows installer on a GitHub Windows runner: on
-every push to `suspkin/dyn-integration` (a run artifact, `suspkin-windows-installer`) and, for a tag
-`suspkin-desktop-v*`, as a GitHub Release with the `-setup.exe` (NSIS) and the `.msi`. Before it bundles, the
+every push to `suspkin/dyn-integration` (build and smoke test only) and, for a tag `suspkin-desktop-v*`, as a
+GitHub Release with the `-setup.exe` (NSIS) and the `.msi`. Before it bundles, the
 workflow runs the engine's unit tests on Windows, freezes the sidecar and smoke-tests it (the server starts; a
 skidpad run with link loads completes from the frozen executable). The installer is not code-signed yet, so
 SmartScreen asks once: More info, then Run anyway. WebView2 is installed by the setup if it is missing.
