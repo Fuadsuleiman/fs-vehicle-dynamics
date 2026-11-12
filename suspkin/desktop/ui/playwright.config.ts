@@ -21,6 +21,9 @@ export default defineConfig({
     baseURL: `http://127.0.0.1:${PORT}/`,
     viewport: { width: 1440, height: 900 },
     deviceScaleFactor: 2,
+    // the guided tour is offered once on a first launch; the tests that are not about it start as if it was seen
+    // (tests/welcome.spec.ts clears this); 8779 is the engine-restart test's own server
+    storageState: { cookies: [], origins: [PORT, '8779'].map((p) => ({ origin: `http://127.0.0.1:${p}`, localStorage: [{ name: 'suspkin.tourOffered', value: 'true' }] })) },
     launchOptions: { args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] },
   },
   webServer: {

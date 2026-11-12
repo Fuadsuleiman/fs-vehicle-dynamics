@@ -193,7 +193,8 @@ export function ViewportPanel() {
       </div>
       <div class="ptlabel" ref={lbl} style={{ left: 0, top: 0, visibility: 'hidden' }}>{sel?.type === 'point' ? sel.key : ''}</div>
       {limit && <div class="limit" role="status" data-testid="limit"><Icon name="alert-triangle" />{limit}</div>}
-      {!model && <div class="start"><div class="muted">Open a car to start.</div></div>}
+      {!model && <div class="start"><div class="card"><div class="muted">Open a car to start.</div>
+        <button class="btn" data-testid="show-start" onClick={() => store.set({ start: true })}>Start screen</button></div></div>}
       {model && section.on && <SectionBar />}
     </div>
     {model && views2d && <Views2D />}

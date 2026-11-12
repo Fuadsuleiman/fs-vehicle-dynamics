@@ -38,6 +38,10 @@ rebinding); request bodies are limited to 16 MB (413), and a bad `Content-Length
 
 ## Using it
 
+- **Start screen** (at launch with no car open, and File, Start screen): a new car from your front and rear
+  hardpoint files or from a copy of the generic FS car template, Open project, Import from STEP, recent projects
+  (kept in the app's local storage; moved files are flagged) and the examples. **Guided tour**: F1, the help button in
+  the title bar or File, Help; offered once after the first car opens.
 - **Open a car**: File or the folder button. The bundled examples are ULM019 (`data/examples/ulm019/project.yaml`,
   the team's hardpoint pair) and the generic FS car. A project file or a front / rear hardpoint YAML pair can be
   opened by path.

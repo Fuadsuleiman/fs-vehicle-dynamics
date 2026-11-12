@@ -108,9 +108,16 @@ export type State = {
   recording: string | null;
   compareDialog: boolean;
   reportDialog: boolean;
+  // start screen and guided tour (components/Start.tsx, components/Tour.tsx)
+  start: boolean;
+  examplesError: string | null;
+  cadAvailable: boolean | null;
+  tour: number | null;
+  tourOffer: boolean;
+  notice: string | null;
 };
 
-function load<T>(k: string, d: T): T {
+export function load<T>(k: string, d: T): T {
   try { const v = localStorage.getItem('suspkin.' + k); return v === null ? d : (JSON.parse(v) as T); } catch { return d; }
 }
 export function persist(k: string, v: unknown) { try { localStorage.setItem('suspkin.' + k, JSON.stringify(v)); } catch { /* */ } }
@@ -126,6 +133,7 @@ export const initial: State = {
   views2d: load('views2d', false), cad: null, cadLoading: false, cadHidden: {}, cadOpacity: {}, partSel: null, showCad: true,
   colourBy: 'family', forceCases: [], forceCase: null, forceVehicle: {}, forces: null, clearance: null,
   measureMode: null, measurements: [], section: { on: false, axis: 'x', offset: 0 }, recording: null, compareDialog: false, reportDialog: false,
+  start: false, examplesError: null, cadAvailable: null, tour: null, tourOffer: false, notice: null,
   systemDark: typeof matchMedia !== 'undefined' && matchMedia('(prefers-color-scheme: dark)').matches,
 };
 

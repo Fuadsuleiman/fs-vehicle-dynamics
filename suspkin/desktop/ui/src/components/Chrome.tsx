@@ -1,4 +1,4 @@
-import { useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { Icon } from '../icons';
 import { kin } from '../kin';
 import { persist, store, useStore, fmt, type State } from '../store';
@@ -6,6 +6,7 @@ import { NAV_HELP, NAV_LABELS, type NavPreset } from '../viewport/nav';
 import { viewApi } from './ViewportPanel';
 import { SimRibbon } from './SimRibbon';
 import { visuals } from '../visuals';
+import { runTour } from './Tour';
 import { confirmDiscard, files, openPath, save, saveAs, useFiles } from '../files';
 
 function RB(p: { icon: string; label: string; onClick?: () => void; pressed?: boolean; disabled?: boolean; cls?: string; title?: string; testid?: string }) {
@@ -34,13 +35,14 @@ export function TitleBar() {
       <button class="iconbtn" aria-label="Redo (Ctrl+Y)" title="Redo (Ctrl+Y)" disabled={!redo} onClick={() => kin.redo()} data-testid="redo"><Icon name="arrow-forward-up" size={15} /></button>
     </div>
     <span class="title" data-testid="window-title" title={dirty ? 'Unsaved changes' : ''}>{model ? `${model.name}${dirty ? '*' : ''} - suspkin` : 'suspkin'}</span>
-    <span class="right" />
+    <span class="right"><button class="iconbtn" aria-label="Guided tour (F1)" title="Guided tour (F1)" data-testid="help-tour" onClick={runTour}><Icon name="help-circle" size={15} /></button></span>
   </div>;
 }
 
 const TABS: { id: State['tab']; label: string }[] = [{ id: 'kinematics', label: 'Kinematics' }, { id: 'checks', label: 'Checks' }, { id: 'simulation', label: 'Simulation' }, { id: 'view', label: 'View' }];
 
-export function Ribbon() {
+/** ``covered``: the start screen is over the ribbon (the tab strip stays usable; a tab closes the start screen). */
+export function Ribbon(p: { covered?: boolean } = {}) {
   const s = useStore((x) => x);
   const has = !!s.model;
   const counts = s.report?.counts;
@@ -49,9 +51,9 @@ export function Ribbon() {
   return <>
     <div class="tabs" role="tablist" aria-label="Ribbon">
       <button role="tab" class="file" aria-selected={false} aria-haspopup="menu" data-testid="file-menu" onClick={() => files.set({ menu: !files.get().menu })}>File</button>
-      {TABS.map((t) => <button role="tab" aria-selected={(s.tab === t.id)} onClick={() => store.set({ tab: t.id })} data-testid={`tab-${t.id}`}>{t.label}</button>)}
+      {TABS.map((t) => <button role="tab" aria-selected={(s.tab === t.id)} onClick={() => store.set({ tab: t.id, start: false })} data-testid={`tab-${t.id}`}>{t.label}</button>)}
     </div>
-    <div class="ribbon">
+    <div class="ribbon" inert={p.covered} aria-hidden={p.covered || undefined}>
       {s.tab === 'kinematics' && <>
         <Group cap="Model">
           <RB icon="folder-open" label="Open car" onClick={() => store.set({ openDialog: true })} />
@@ -152,6 +154,8 @@ export function OpenDialog() {
   const open = useStore((s) => s.openDialog);
   const ex = useStore((s) => s.examples);
   const has = useStore((s) => !!s.model);
+  const start = useStore((s) => s.start);
+  const closable = has || start;
   const [path, setPath] = useState('');
   const [front, setFront] = useState('');
   const [rear, setRear] = useState('');
@@ -165,9 +169,9 @@ export function OpenDialog() {
     setBusy(true); setErr('');
     try { await kin.open(req); } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
   };
-  return <div class="backdrop" onClick={(e) => { if (e.target === e.currentTarget && has) store.set({ openDialog: false }); }}>
-    <div class="dialog" role="dialog" aria-label="Open a car">
-      <div class="phead">Open a car{has && <button class="iconbtn" aria-label="Close" onClick={() => store.set({ openDialog: false })}><Icon name="x" size={14} /></button>}</div>
+  return <div class="backdrop" onClick={(e) => { if (e.target === e.currentTarget && closable) store.set({ openDialog: false }); }}>
+    <div class="dialog" role="dialog" aria-label="Open a car" onKeyDown={(e) => { if (e.key === 'Escape' && closable) store.set({ openDialog: false }); }}>
+      <div class="phead">Open a car{closable && <button class="iconbtn" aria-label="Close" onClick={() => store.set({ openDialog: false })}><Icon name="x" size={14} /></button>}</div>
       <div class="body">
         <div class="ex">{Object.entries(ex).map(([k, v]) => <button class="btn" disabled={busy} data-testid={`example-${k}`} onClick={() => go({ example: k })}>{v.name}</button>)}</div>
         <label>Project file<input class="field" value={path} placeholder="/path/to/project.yaml" onInput={(e) => setPath((e.target as HTMLInputElement).value)} /></label>
@@ -195,13 +199,30 @@ export function FileMenu() {
   const open = useFiles((f) => f.menu);
   const recent = useFiles((f) => f.recent);
   const has = useStore((s) => !!s.model);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const back = document.activeElement as HTMLElement | null;
+    ref.current?.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)')?.focus();
+    return () => { if (back && document.contains(back) && !document.querySelector('[role="dialog"]')) back.focus(); };
+  }, [open]);
   if (!open) return null;
   const close = () => files.set({ menu: false });
+  // Escape closes; the arrow keys, Home and End move between the items
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); return; }
+    const it = [...(ref.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)') ?? [])];
+    const i = it.indexOf(document.activeElement as HTMLElement);
+    const n = e.key === 'ArrowDown' ? (i + 1) % it.length : e.key === 'ArrowUp' ? (i - 1 + it.length) % it.length
+      : e.key === 'Home' ? 0 : e.key === 'End' ? it.length - 1 : -1;
+    if (n >= 0 && it.length) { e.preventDefault(); it[n].focus(); }
+  };
   const item = (icon: string, label: string, keys: string, fn: () => void, testid: string, disabled = false) =>
     <button role="menuitem" class="mitem" disabled={disabled} data-testid={testid} onClick={() => { close(); fn(); }}>
       <Icon name={icon} size={16} /><span>{label}</span><span class="keys">{keys}</span></button>;
   return <div class="menuback" onClick={(e) => { if (e.target === e.currentTarget) close(); }}>
-    <div class="filemenu" role="menu" aria-label="File">
+    <div class="filemenu" role="menu" aria-label="File" ref={ref} onKeyDown={onKey}>
+      {item('home', 'Start screen', '', () => store.set({ start: true, openDialog: false }), 'fm-start')}
       {item('folder-open', 'Open car…', '', () => store.set({ openDialog: true }), 'fm-open')}
       {item('device-floppy', 'Save', 'Ctrl+S', () => void save(), 'fm-save', !has)}
       {item('device-floppy', 'Save as…', 'Ctrl+Shift+S', () => void saveAs(), 'fm-saveas', !has)}
@@ -214,6 +235,9 @@ export function FileMenu() {
         onClick={async () => { close(); if (r.kind === 'setup') { if (await confirmDiscard('Load another simulation setup')) { const m = await import('./../sim/simapi'); await m.simApi.loadSetup({ path: r.path }); } } else void openPath(r.path); }}>
         <span class="rname">{r.name}</span><span class="rpath">{r.path}</span></button>)
         : <div class="muted mempty">Nothing yet: files you open or save are listed here.</div>}
+      <div class="msep" />
+      <div class="mhead"><Icon name="help-circle" size={14} />Help</div>
+      {item('compass', 'Guided tour', 'F1', runTour, 'fm-tour')}
     </div>
   </div>;
 }

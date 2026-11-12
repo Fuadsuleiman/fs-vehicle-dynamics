@@ -5,6 +5,7 @@
 // readouts. On release the exact solve at that pose replaces the interpolated values. Before a table is ready a
 // drag falls back to exact solves (one request in flight at a time).
 import { onSimEvent } from './sim/simapi';
+import { rememberProject } from './welcome';
 import { api, events, EngineDown, inTauri, onEngineDown, restartEngine, type ServerEvent } from './api';
 
 /** Drag gain in mm of bump per pixel along the screen direction of the wheel's travel: Shift fine, Ctrl coarse. */
@@ -93,7 +94,7 @@ class Kin {
       await this.open({ path: m.path }).catch((e) => store.set({ message: e.message }));
       if (m.edited) store.set({ message: 'Engine restarted. The car was reopened from its files; unsaved point moves were lost.' });
       else store.set({ message: 'Engine restarted and the car reopened.' });
-    } else store.set({ openDialog: true, message: 'Engine restarted.' });
+    } else store.set({ start: true, message: 'Engine restarted.' });
   }
 
   attach(vp: Viewport) {
@@ -115,7 +116,8 @@ class Kin {
     store.set({ message: 'Opening…', error: null });
     const model = await api<Model>('/api/open', req);
     this.reset(model);
-    store.set({ message: `Opened ${model.name}`, openDialog: false, undo: [], redo: [] });
+    store.set({ message: `Opened ${model.name}`, openDialog: false, start: false, undo: [], redo: [] });
+    if (!req.example) rememberProject(req, model);
     await this.exactAll();
     this.precompute();
   }

@@ -10,7 +10,7 @@ const DOCS = path.resolve(__dirname, '../../docs/screenshots');
 test('compare designs docs screenshot', async ({ page }) => {
   test.setTimeout(600_000);
   await page.goto('/#token=e2e');
-  await page.waitForFunction(() => { const s = (window as any).__store.get(); return s.openDialog || s.model; }, null, { timeout: 120_000 });
+  await page.waitForFunction(() => { const s = (window as any).__store.get(); return s.openDialog || s.start || s.model; }, null, { timeout: 120_000 });
   if (!(await page.evaluate(() => (window as any).__store.get().openDialog))) await page.evaluate(() => (window as any).__store.set({ openDialog: true }));
   page.on('dialog', (d) => void d.accept());
   await page.getByTestId('example-generic_fs_car').click();
