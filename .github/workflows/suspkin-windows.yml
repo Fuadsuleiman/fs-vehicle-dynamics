@@ -38,12 +38,12 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          python -m pytest -q -rf --tb=short tests/unit 2>&1 | tee pytest.log || rc=$?
+          python -m pytest -q -rfE --tb=short tests/unit 2>&1 | tee pytest.log || rc=$?
           if [ "${rc:-0}" != "0" ]; then
             python -m pytest -q --lf --tb=long -vv tests/unit > detail.log 2>&1 || true
             python - <<'PY'
           import re
-          fails = [l for l in open("pytest.log", encoding="utf-8", errors="replace") if l.startswith("FAILED ")]
+          fails = [l for l in open("pytest.log", encoding="utf-8", errors="replace") if l.startswith(("FAILED ", "ERROR "))]
           print("::error title=Failed tests::" + "%0A".join(l.strip() for l in fails)[:20000])
           d = open("detail.log", encoding="utf-8", errors="replace").read()
           for k, part in enumerate(re.split(r"\n_{5,} (?=\S)", d)[1:12]):

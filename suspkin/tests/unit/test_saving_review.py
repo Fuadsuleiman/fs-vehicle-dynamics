@@ -177,7 +177,8 @@ def test_metre_files_save_and_crlf_and_permissions_are_kept(tmp_path):
     save_kinematics(s)
     raw = f.read_bytes()
     assert raw.count(b"\r\n") == raw.count(b"\n")                  # every line still ends in CRLF
-    assert stat.S_IMODE(f.stat().st_mode) == 0o664
+    if os.name != "nt":                                          # Windows has no POSIX mode bits
+        assert stat.S_IMODE(f.stat().st_mode) == 0o664
     assert np.allclose(_pts(s, "front")["LBJ"], new, atol=1e-5)
     # a new file gets the umask's default, not 0600
     old = os.umask(0o002)
@@ -185,7 +186,8 @@ def test_metre_files_save_and_crlf_and_permissions_are_kept(tmp_path):
         q = saving.write_atomic(tmp_path / "new.yaml", "x: 1\n")
     finally:
         os.umask(old)
-    assert stat.S_IMODE(q.stat().st_mode) == 0o664
+    if os.name != "nt":
+        assert stat.S_IMODE(q.stat().st_mode) == 0o664
 
 
 # 6 ------------------------------------------------------------------------------------------------------------------

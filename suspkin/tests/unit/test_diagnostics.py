@@ -229,7 +229,8 @@ def test_redundant_multilink_triggers_topology_mobility():
     d = yaml.safe_load(open(os.path.join(EX, "multilink_knapczyk_five_rod.yaml"), encoding="utf-8"))
     P(d)["L2I"], P(d)["L2O"] = list(P(d)["L1I"]), list(P(d)["L1O"])
     rep = diagnose_file(load_hardpoints_dict(d), only=["topology.mobility"])
-    assert {f.severity for f in rep.findings if f.id == "topology.mobility"} == {"critical"}
+    assert {f.severity for f in rep.findings if f.id == "topology.mobility"} == {"critical"}, \
+        [(f.severity, f.title, f.why) for f in rep.findings]
     assert any("redundant" in f.title for f in rep.findings)
     ok = diagnose_file(load_hardpoints_dict(yaml.safe_load(open(os.path.join(EX, "multilink_knapczyk_five_rod.yaml"), encoding="utf-8"))),
                        only=["topology.mobility"])

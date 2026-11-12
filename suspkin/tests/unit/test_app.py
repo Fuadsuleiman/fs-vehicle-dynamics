@@ -21,6 +21,14 @@ F_YAML = os.path.join(ROOT, "data", "ulm019_front.yaml")
 R_YAML = os.path.join(ROOT, "data", "ulm019_rear.yaml")
 
 
+
+def _rel_or_abs(path, base):
+    """A relative path where one exists; absolute across Windows drives (the temp folder may be on another drive)."""
+    try:
+        return os.path.relpath(path, base)
+    except ValueError:
+        return os.path.abspath(path)
+
 def _small_files(tmp):
     """A two-case load file, a 2-variable Blundell design problem, a small tolerance spec and the envelope."""
     cases = {"schema": "suspkin.loadcases/1", "vehicle": {"mass_kg": 380.0, "cg_height_mm": 250.0,
@@ -28,7 +36,7 @@ def _small_files(tmp):
              "defaults": {"pose": "ride"},
              "cases": [{"name": "static_1g"}, {"name": "cornering", "ay_g": 1.2}]}
     (tmp / "cases.yaml").write_text(yaml.safe_dump(cases), encoding="utf-8")
-    prob = {"schema": "suspkin.design/1", "name": "small", "hardpoints": os.path.relpath(BLUNDELL_YAML, tmp),
+    prob = {"schema": "suspkin.design/1", "name": "small", "hardpoints": _rel_or_abs(BLUNDELL_YAML, tmp),
             "variables": {"TRI": {"z": [-5, 5]}},
             "targets": [{"name": "toe", "output": "toe_deg", "travel": {"wheel_centre_z": [-20.0, 20.0]},
                          "values": [0.3, -0.3], "tolerance": 0.01}],
