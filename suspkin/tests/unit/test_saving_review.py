@@ -253,7 +253,7 @@ def test_the_sidecar_bundles_the_tyre_and_the_dynamics_examples():
     spec = importlib.util.spec_from_file_location("build_sidecar", ROOT / "desktop" / "sidecar" / "build_sidecar.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    files = {str(f.relative_to(DATA.resolve())): dest for f, dest in mod.bundled_data(DATA)}
+    files = {f.relative_to(DATA.resolve()).as_posix(): dest.replace("\\", "/") for f, dest in mod.bundled_data(DATA)}
     assert files["tyres/synthetic_generic_fs.tir"] == "data/tyres"
     assert "examples/generic_fs_car/dynamics/baseline.yaml" in files
     assert "examples/tracks/autocross_example.csv" in files
@@ -295,7 +295,7 @@ def test_paths_that_would_climb_out_of_the_project_tree_are_absolute(tmp_path):
     base = tmp_path / "proj" / "sub"
     assert saving._rel(tmp_path / "proj" / "tyres" / "t.tir", base) == "../tyres/t.tir"
     far = Path("/usr/share/x.tir")
-    assert saving._rel(far, base) == str(far)
+    assert saving._rel(far, base) == str(far.resolve())            # Windows adds the drive
     assert saving._rel(base / "a.yaml", base) == "a.yaml"
 
 
@@ -310,3 +310,18 @@ def test_a_layout_the_saver_cannot_edit_line_by_line_is_reported(tmp_path):
     s.edit("front", "LBJ", (p["LBJ"] + [1, 0, 0]).tolist())
     out = save_kinematics(s)
     assert out["notes"] and "comments" in out["notes"][0]
+
+
+# Windows ------------------------------------------------------------------------------------------------------------
+def test_rank_falls_back_to_the_qr_iteration_svd_when_the_default_driver_fails(monkeypatch):
+    """Windows OpenBLAS: gesdd reported "SVD did not converge" on a duplicated link; gesvd gives the same rank."""
+    from suspkin.solver import rank
+    J = np.array([[1.0, 2.0, 3.0], [1.0, 2.0, 3.0], [0.0, 1.0, 0.0]])
+    want = rank.numerical_rank(J)
+
+    def broken(*a, **k):
+        raise np.linalg.LinAlgError("SVD did not converge")
+    monkeypatch.setattr(np.linalg, "svd", broken)
+    assert rank.numerical_rank(J) == want == 2
+    with pytest.raises(np.linalg.LinAlgError):
+        rank.singular_values(np.array([[np.nan, 1.0]]))

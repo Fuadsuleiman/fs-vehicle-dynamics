@@ -7,12 +7,25 @@ import scipy.linalg as sla
 from numpy.typing import ArrayLike
 
 
+def singular_values(J: ArrayLike) -> np.ndarray:
+    """Singular values, largest first. LAPACK's default divide-and-conquer driver (gesdd) can report "SVD did not
+    converge" on an exactly rank-deficient matrix with some BLAS builds (seen with Windows OpenBLAS on a duplicated
+    link); the slower QR-iteration driver (gesvd) is then used. A non-finite matrix still raises."""
+    J = np.atleast_2d(np.asarray(J, dtype=float))
+    try:
+        return np.linalg.svd(J, compute_uv=False)
+    except np.linalg.LinAlgError:
+        if not np.all(np.isfinite(J)):
+            raise
+        return sla.svd(J, compute_uv=False, lapack_driver="gesvd")
+
+
 def numerical_rank(J: ArrayLike, rtol: float = 1e-9) -> int:
     """Rank of J: number of singular values above rtol · σ_max (scale-aware; scale rows first)."""
     J = np.atleast_2d(np.asarray(J, dtype=float))
     if J.size == 0:
         return 0
-    s = np.linalg.svd(J, compute_uv=False)
+    s = singular_values(J)
     return int(np.sum(s > rtol * s[0])) if s[0] > 0 else 0
 
 

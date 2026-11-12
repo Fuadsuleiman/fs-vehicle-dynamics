@@ -111,7 +111,8 @@ def _diagnostics(J: Arr, D: Arr) -> tuple[float, float, float]:
     Js = D[:, None] * J
     if not np.all(np.isfinite(Js)) or Js.size == 0:
         return float("inf"), 0.0, 0.0
-    s = np.linalg.svd(Js, compute_uv=False)
+    from suspkin.solver.rank import singular_values
+    s = singular_values(Js)
     cond = float(s[0] / s[-1]) if s[-1] > 0 else float("inf")
     piv = 0.0
     if Js.shape[0] == Js.shape[1]:

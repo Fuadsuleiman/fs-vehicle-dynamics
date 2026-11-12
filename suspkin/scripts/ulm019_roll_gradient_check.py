@@ -165,7 +165,8 @@ def main(out_path: Path | None = None) -> str:
     w("|---|---|---|---|")
     for key, val in (("KrollF_Nmdeg", kser[0]), ("KrollR_Nmdeg", kser[1]), ("RollGrad_degpg", tm.roll_deg_per_g),
                      ("FrontLT_pct", tm.lltd_front_pct)):
-        w(f"| {key} | {ref[key]:.6f} | {val:.6f} | {val - ref[key]:+.1e} |")
+        d = val - ref[key]                     # round-off below 1e-12 relative differs between platforms' libm/BLAS
+        w(f"| {key} | {ref[key]:.6f} | {val:.6f} | {'< 1e-12' if abs(d) <= 1e-12 * max(1.0, abs(ref[key])) else f'{d:+.1e}'} |")
     w("")
     w(f"Inputs (team): sprung mass {ti['ms']:.0f} kg; sprung CG {ti['hs_mm']:.1f} mm above the team's K&C ground "
       f"(which is {ti['ground_above_tyre_bottom_mm']:.2f} mm above the CAD tyre bottom, phase-1 review); RCs "

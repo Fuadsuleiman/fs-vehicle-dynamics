@@ -255,5 +255,6 @@ class ConstraintSystem:
         J = (self.row_scale(p)[:, None] * self.jacobian(q, p))[: self.m_kinematic]
         if J.size == 0:
             return 0
-        s = np.linalg.svd(J, compute_uv=False)
+        from suspkin.solver.rank import singular_values
+        s = singular_values(J)
         return int(np.sum(s > rtol * s[0]))
