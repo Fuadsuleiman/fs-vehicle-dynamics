@@ -30,7 +30,7 @@ BLU = ROOT / "data" / "reference" / "blundell_4_10_front_left.yaml"
 GER = ROOT / "data" / "reference" / "gerrard_matched_corner.yaml"
 ULM = {"ULM019 front": (ROOT / "data" / "ulm019_front.yaml", "FL"), "ULM019 rear": (ROOT / "data" / "ulm019_rear.yaml",
                                                                                     "RL")}
-ADAMS = yaml.safe_load((ROOT / "tests" / "reference" / "blundell_4_10_adams_loads.yaml").read_text())
+ADAMS = yaml.safe_load((ROOT / "tests" / "reference" / "blundell_4_10_adams_loads.yaml").read_text(encoding="utf-8"))
 
 
 def blundell_gate() -> None:

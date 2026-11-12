@@ -71,7 +71,7 @@ def test_wheel_sizes_from_the_preset_and_a_labelled_default(server):
 def test_tyre_file_and_tyre_block(tmp_path):
     tir = tmp_path / "t.tir"
     tir.write_text("[UNITS]\nLENGTH = 'meter'\n[DIMENSION]\nUNLOADED_RADIUS = 0.2605\nWIDTH = 0.19\n"
-                   "RIM_RADIUS = 0.1651\nRIM_WIDTH = 0.178\n")
+                   "RIM_RADIUS = 0.1651\nRIM_WIDTH = 0.178\n", encoding="utf-8")
     assert visuals.read_tyre_file(tir) == pytest.approx({"unloaded_radius_mm": 260.5, "width_mm": 190.0,
                                                          "rim_radius_mm": 165.1, "rim_width_mm": 178.0})
 

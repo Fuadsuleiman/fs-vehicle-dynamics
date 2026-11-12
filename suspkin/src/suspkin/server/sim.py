@@ -117,7 +117,7 @@ def example_setups() -> dict[str, str]:
     for p in sorted((data_dir() / "examples").glob("*/dynamics/*.yaml")):
         try:
             import yaml
-            doc = yaml.safe_load(p.read_text()) or {}
+            doc = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
         except Exception:  # noqa: BLE001
             continue
         if isinstance(doc, dict) and doc.get("schema") == "suspkin.dynsetup/1":
@@ -344,7 +344,7 @@ class SimSession:
         p = Path(path).expanduser().resolve()
         s = load_setup(p)                                   # validates
         with self._lock:
-            self.raw = yaml.safe_load(p.read_text())
+            self.raw = yaml.safe_load(p.read_text(encoding="utf-8"))
             self.raw0 = copy.deepcopy(self.raw)
             self.base_dir = p.parent
             self.source = str(p)

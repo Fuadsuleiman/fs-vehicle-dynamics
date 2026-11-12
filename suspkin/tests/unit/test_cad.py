@@ -102,8 +102,8 @@ def test_gate_round_trip_workbook_both_axles(tmp_path):
         assert set(a) == set(b)
         err = max(float(np.linalg.norm(a[k] - b[k])) for k in a)
         assert err < 0.01 and err < 1e-8         # STEP keeps 13 significant digits
-        new = yaml.safe_load(open(rep.written[ax]))
-        old = yaml.safe_load(open(ref))
+        new = yaml.safe_load(open(rep.written[ax], encoding="utf-8"))
+        old = yaml.safe_load(open(ref, encoding="utf-8"))
         assert np.allclose(new["conventions"].pop("origin_offset"), old["conventions"].pop("origin_offset"),
                            atol=1e-8)                    # the ground through F03 / R03, as read back
         tn, to = new["corners"][0]["topology"], old["corners"][0]["topology"]
@@ -135,7 +135,7 @@ def test_gate_round_trip_template_blundell(tmp_path):
     t0, t1 = sweep(BLUNDELL_YAML, bump=(-40, 40, 10)), sweep(str(tmp_path / "b.yaml"), bump=(-40, 40, 10))
     for col in t0.columns:
         assert np.allclose(t0[col], t1[col], rtol=1e-9, atol=1e-8, equal_nan=True), col
-    head = (tmp_path / "b.csv").read_text().splitlines()
+    head = (tmp_path / "b.csv").read_text(encoding="utf-8").splitlines()
     assert head[3] == "name,sheet_id,key,corner,side,x,y,z" and any(ln.startswith("HP_LBJ,") for ln in head)
 
 
@@ -261,10 +261,10 @@ def test_cli_cad_export_and_import(tmp_path):
     from suspkin.__main__ import main
 
     assert main(["cad-export", FRONT, "--out", str(tmp_path / "p.step"), "--csv", str(tmp_path / "p.csv")]) == 0
-    (tmp_path / "map.yaml").write_text(f"schema: {MAP_SCHEMA}\nworkbook: {XLSX}\n")
+    (tmp_path / "map.yaml").write_text(f"schema: {MAP_SCHEMA}\nworkbook: {XLSX}\n", encoding="utf-8")
     assert main(["cad-import", str(tmp_path / "p.step"), "--map", str(tmp_path / "map.yaml"), "--out",
                  str(tmp_path / "c.yaml"), "--report", str(tmp_path / "r.md")]) == 0
-    assert "CAD import report" in (tmp_path / "r.md").read_text()
-    (tmp_path / "badmap.yaml").write_text("schema: nope\n")
+    assert "CAD import report" in (tmp_path / "r.md").read_text(encoding="utf-8")
+    (tmp_path / "badmap.yaml").write_text("schema: nope\n", encoding="utf-8")
     assert main(["cad-import", str(tmp_path / "p.step"), "--map", str(tmp_path / "badmap.yaml"), "--out",
                  str(tmp_path / "c2.yaml")]) == 1

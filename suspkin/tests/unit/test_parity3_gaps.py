@@ -54,7 +54,7 @@ def test_axle_tolerance_monte_carlo_agrees_with_rss_and_worst_case_bounds_it(tmp
     # the CLI / app path: run_tolerance dispatches on the axle schema; shares sum to one
     tol = tmp_path / "tol.yaml"
     tol.write_text(yaml.safe_dump({**doc, "points": {"P3": 0.5}, "allowed": [
-        {"output": "roll_centre_z_mm", "travel": {"heave": [20.0], "roll": [1.5]}, "band": 1.0}]}))
+        {"output": "roll_centre_z_mm", "travel": {"heave": [20.0], "roll": [1.5]}, "band": 1.0}]}), encoding="utf-8")
     st2, m2, al = run_tolerance(path, tol, mc=0)
     assert m2 is None and al is not None and al.scale > 0
     i = st2.spec.outputs.index("roll_centre_z_mm")
@@ -157,7 +157,7 @@ def test_steered_solid_axle_mirror_and_named_errors():
     del d["topology"]["steering"]["drag_link"]
     with pytest.raises(AxleError, match="drag_link"):
         axle_from_dict(d)
-    tb = yaml.safe_load(open(os.path.join(EX, "twist_beam.yaml")))
+    tb = yaml.safe_load(open(os.path.join(EX, "twist_beam.yaml"), encoding="utf-8"))
     tb["topology"]["steering"] = _steered()["topology"]["steering"]
     with pytest.raises(AxleError, match="only a solid axle"):
         axle_from_dict(tb)
@@ -173,7 +173,7 @@ def _axle_rep(doc):
 
 def test_axle_clearance_in_the_checker_bad_car_and_no_wheel_spec():
     SEVERITY_RANK = {"info": 0, "warning": 1, "critical": 2}
-    four = yaml.safe_load(open(os.path.join(EX, "solid_axle_dixon_four_link.yaml")))
+    four = yaml.safe_load(open(os.path.join(EX, "solid_axle_dixon_four_link.yaml"), encoding="utf-8"))
     rep = _axle_rep(four)                              # no wheel spec: the named "not checked" warning only
     assert [(f.id, f.severity) for f in rep.findings] == [("axle.clearance", "warning")]
     assert "not checked" in rep.findings[0].title and rep.findings[0].data["rim"] == "missing"
@@ -244,7 +244,7 @@ def test_pitch_centre_of_a_car_with_an_axle_end_from_the_hand_four_link_svic(tmp
     from suspkin.vehicle.solve import solve_motion
     doc, (xe, ze) = _four_link_rear()
     rear = tmp_path / "rear.yaml"
-    rear.write_text(yaml.safe_dump(doc))
+    rear.write_text(yaml.safe_dump(doc), encoding="utf-8")
     wb = 2600.0
     vm = build_vehicle(os.path.join(EX, "double_wishbone_pullrod.yaml"), str(rear), offsets={"rear": (-wb, 0.0, 0.0)},
                        ref_point=(-wb / 2, 0.0, 0.0), ground_fit=False)

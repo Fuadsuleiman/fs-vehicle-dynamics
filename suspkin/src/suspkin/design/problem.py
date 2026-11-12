@@ -342,7 +342,7 @@ def load_problem(path: str | Path) -> DesignProblem:
     message naming the bad entry; never starts a solve."""
     path = Path(path)
     try:
-        doc = yaml.safe_load(path.read_text())
+        doc = yaml.safe_load(path.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
         raise DesignInputError(f"{path}: cannot read the problem file: {exc}") from exc
     return problem_from_dict(doc, base_dir=path.parent, source=str(path))

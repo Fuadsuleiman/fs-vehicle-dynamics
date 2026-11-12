@@ -129,7 +129,7 @@ def check_c():
     H = 1e-2
     for axle, cid in (("front", "FL"), ("rear", "RL")):
         hp = load_hardpoints(R + f"data/ulm019_{axle}.yaml").corners[cid]
-        tol = yaml.safe_load(open(R + f"studies/ulm019_C_tolerance_{axle}.yaml"))
+        tol = yaml.safe_load(open(R + f"studies/ulm019_C_tolerance_{axle}.yaml", encoding="utf-8"))
         pts = [k for k in hp.points if k not in ("SP", "CP")]
         t = {p: tol["classes"][tol["points"][p]] if p in tol["points"] else tol["default"] for p in pts}
         probes = [("toe_deg", -25.0), ("toe_deg", 25.0), ("bump_camber_deg_per_m", 0.0), ("bump_steer_deg_per_m", 0.0),
@@ -198,7 +198,7 @@ from suspkin.design.run import _fill_hold
 
 def check_j():
 
-    doc = yaml.safe_load(open(R + "studies/ulm019_A_toggle.yaml"))
+    doc = yaml.safe_load(open(R + "studies/ulm019_A_toggle.yaml", encoding="utf-8"))
     doc["constraints"][0].update(rack=30, min_angle_deg=10)   # the A0 problem (its design is evaluated)
     doc["targets"].append({"output": "ackermann_pct", "rack": 10, "value": 50.0, "tolerance": 1.0,
                            "wheelbase_mm": 1549.8})
@@ -208,7 +208,7 @@ def check_j():
     ev = DesignEvaluator(prob, rho=0.0)
     _fill_hold(prob)
     ev = DesignEvaluator(prob, rho=0.0)
-    a1 = yaml.safe_load(open(R + "reports/ulm019_design_studies/A0_toggle_mu10_at_30.yaml"))
+    a1 = yaml.safe_load(open(R + "reports/ulm019_design_studies/A0_toggle_mu10_at_30.yaml", encoding="utf-8"))
     moved = a1["corners"][0]["provenance"]["design"]["moved"]
     x1 = np.array([v.base + moved[v.label] for v in prob.variables])
 
@@ -295,7 +295,7 @@ from suspkin.sensitivity import OUTPUTS, with_coordinates
 
 def check_mc():
     hp = load_hardpoints(R + "data/ulm019_front.yaml").corners["FL"]
-    tol = yaml.safe_load(open(R + "studies/ulm019_C_tolerance_front.yaml"))
+    tol = yaml.safe_load(open(R + "studies/ulm019_C_tolerance_front.yaml", encoding="utf-8"))
     pts = [k for k in hp.points if k not in ("SP", "CP")]
     coords = [(p, a) for p in pts for a in range(3)]
     t = np.array([tol["classes"][tol["points"][p]] for p, _ in coords])
@@ -317,7 +317,7 @@ from suspkin.design import problem_from_dict, run_design
 
 
 def check_m():
-    doc = yaml.safe_load(open(R + "studies/ulm019_A_toggle.yaml"))
+    doc = yaml.safe_load(open(R + "studies/ulm019_A_toggle.yaml", encoding="utf-8"))
     out = {}
     for mu in (9.5, 10.0, 10.5):
         d = copy.deepcopy(doc)

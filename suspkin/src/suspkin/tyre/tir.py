@@ -173,7 +173,7 @@ def load_tir(path: str | Path, allow_mf6: bool = False, accept_mf61: bool = Fals
     """Read a ``.tir`` file from disk (see ``parse_tir``)."""
     p = Path(path)
     try:
-        text = p.read_text(errors="replace")
+        text = p.read_text(errors="replace", encoding="utf-8")
     except OSError as exc:
         raise TyreFileError(f"{p}: {exc}") from exc
     return parse_tir(text, str(p), allow_mf6, accept_mf61)

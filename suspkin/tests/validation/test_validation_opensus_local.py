@@ -38,7 +38,7 @@ ROLE = {"UB": "UBJ", "LB": "LBJ", "OT": "TRO", "IT": "TRI", "UIF": "UF", "UIR": 
 
 def _points() -> dict[str, dict[str, list[float]]]:
     out: dict[str, dict[str, list[float]]] = {"front": {}, "rear": {}}
-    for line in FILE.read_text().splitlines():
+    for line in FILE.read_text(encoding="utf-8").splitlines():
         m = LINE.match(line.strip())
         if m and m.group(2) in ROLE:
             x, y, z = (float(v) for v in m.group(3, 4, 5))

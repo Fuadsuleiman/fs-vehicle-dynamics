@@ -42,19 +42,19 @@ def test_cli_never_raises_on_bad_values(tmp_path, capsys):
     folder = tmp_path / "cli"
     assert main(["project", "new", str(folder), "--front", F_YAML, "--rear", R_YAML]) == 0
     pf = str(folder / "project.yaml")
-    (tmp_path / "req_list.yaml").write_text("- 1\n- 2\n")
-    (tmp_path / "req_int.yaml").write_text("5\n")
+    (tmp_path / "req_list.yaml").write_text("- 1\n- 2\n", encoding="utf-8")
+    (tmp_path / "req_int.yaml").write_text("5\n", encoding="utf-8")
     for argv in (["project", "run", pf, "vehicle_motion", "--set", "axes=1"],
                  ["project", "run", pf, "vehicle_motion", "--set", "base=3"],
                  ["project", "run", pf, "sweep", "--request", str(tmp_path / "req_list.yaml")],
                  ["project", "run", pf, "sweep", "--request", str(tmp_path / "req_int.yaml")]):
         assert main(argv) == 1, argv
     bad = tmp_path / "null_version.yaml"
-    bad.write_text("schema: suspkin.project/1\nschema_version: null\nname: x\n")
+    bad.write_text("schema: suspkin.project/1\nschema_version: null\nname: x\n", encoding="utf-8")
     assert main(["project", "list", str(bad)]) == 1
     # a damaged record in the results folder does not break the listing
-    (folder / "runs" / "broken.json").write_text('{"schema": "suspkin.run/1"}')
-    (folder / "runs" / "list.json").write_text('[1, 2]')
+    (folder / "runs" / "broken.json").write_text('{"schema": "suspkin.run/1"}', encoding="utf-8")
+    (folder / "runs" / "list.json").write_text('[1, 2]', encoding="utf-8")
     assert main(["project", "list", pf]) == 0
     assert "input error" in capsys.readouterr().out
 
@@ -79,7 +79,7 @@ def test_report_explains_the_rear_migration_by_dixons_factor_not_by_parallel_lin
     import re
     from test_vehicle import _e0_e1
     from suspkin.vehicle import build_vehicle
-    text = open(os.path.join(ROOT, "reports", "ulm019_vehicle.md")).read()
+    text = open(os.path.join(ROOT, "reports", "ulm019_vehicle.md"), encoding="utf-8").read()
     assert "close to parallel (sin of their angle is small)" not in text
     m = re.search(r"\(1 \+ ½Tε1\)/ε0 = ([-+0-9.]+) \(front\), ([-+0-9.]+) \(rear\)", text)
     assert m, "Dixon factor missing from the report"

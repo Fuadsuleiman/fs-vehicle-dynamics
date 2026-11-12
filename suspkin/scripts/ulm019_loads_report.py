@@ -66,7 +66,7 @@ def main() -> None:  # noqa: C901 - a linear report script
         runs[ax] = run
         (CSV_DIR / f"{ax}_loads.csv").write_text(loads_csv(run, False, {**meta, "corner file":
                                                                        f"data/ulm019_{ax}.yaml",
-                                                                       "cases file": "studies/ulm019_loads.yaml"}))
+                                                                       "cases file": "studies/ulm019_loads.yaml"}), encoding="utf-8")
     v = runs["front"].vehicle
     L: list[str] = []
     w = L.append
@@ -372,7 +372,7 @@ def main() -> None:  # noqa: C901 - a linear report script
         w(f"The outer wheel at the same lock (template rack +27.9 mm, cornering outer load) carries "
           f"{ro.member('tie_rod').axial_N:+.0f} N in its tie rod, no toggle on that side (status {ro.status.value}).")
         w("")
-    OUT.write_text("\n".join(L) + "\n")
+    OUT.write_text("\n".join(L) + "\n", encoding="utf-8")
     print(f"-> {OUT}")
 
 

@@ -148,7 +148,7 @@ class Project:
         self.path = p.resolve()
         doc = self.to_document()
         text = json.dumps(doc, indent=2) if p.suffix == ".json" else yaml.safe_dump(doc, sort_keys=False)
-        p.write_text(text)
+        p.write_text(text, encoding="utf-8")
         return p
 
 
@@ -284,7 +284,7 @@ def load_project(path: str | Path) -> Project:
     """Read a project file (YAML or JSON), migrate and validate it. Raises ``ProjectError``."""
     p = Path(path).resolve()
     try:
-        text = p.read_text()
+        text = p.read_text(encoding="utf-8")
         doc = json.loads(text) if p.suffix == ".json" else yaml.safe_load(text)
     except (OSError, yaml.YAMLError, json.JSONDecodeError) as exc:
         raise ProjectError(str(p), [f"cannot read the project file: {exc}"]) from exc

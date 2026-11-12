@@ -39,7 +39,7 @@ DEG = 180.0 / math.pi
 def team_inputs(path: Path = REF) -> dict[str, Any]:
     """The team model's P struct (ulm019_roll_baseline.m section 1) in tool units (N, mm, N·mm/rad), derived from
     the reference YAML exactly as ``ulm019_build_vehicle.m`` section 9 does."""
-    d = yaml.safe_load(open(path))["inputs"]
+    d = yaml.safe_load(open(path, encoding="utf-8"))["inputs"]
     M, cw, mu = d["mass_kg"], d["corner_weights_kg"], d["unsprung_kg"]
     L = d["wheelbase_m"]
     fracF = (cw[0] + cw[1]) / sum(cw)
@@ -74,7 +74,7 @@ def team_model(ti: dict[str, Any]):  # noqa: ANN201
 def suspkin_inputs() -> tuple[Any, dict[str, Any]]:
     """suspkin's roll_stiffness on the committed ULM019 files and the same quantities as ``team_inputs``."""
     vm = build_vehicle(ROOT / "data" / "ulm019_front.yaml", ROOT / "data" / "ulm019_rear.yaml")
-    veh = yaml.safe_load(open(ROOT / "studies" / "ulm019_loads.yaml"))["vehicle"]
+    veh = yaml.safe_load(open(ROOT / "studies" / "ulm019_loads.yaml", encoding="utf-8"))["vehicle"]
     rs = roll_stiffness(vm, veh)
     from suspkin.vehicle.outputs import axle_outputs
     from suspkin.vehicle.solve import solve_motion
@@ -113,7 +113,7 @@ def chain(si: dict[str, Any], ti: dict[str, Any]) -> list[tuple[str, Any]]:
 
 
 def main(out_path: Path | None = None) -> str:
-    ref = yaml.safe_load(open(REF))["expected"]
+    ref = yaml.safe_load(open(REF, encoding="utf-8"))["expected"]
     ti = team_inputs()
     tm = team_model(ti)
     rs, si = suspkin_inputs()
@@ -255,7 +255,7 @@ def main(out_path: Path | None = None) -> str:
     w("- s05 prints the gradient with K_φf + K_φr and the series form for tyres. The rigid-chassis form is more "
       "complete: the roll-centre transfer also compresses the tyres. This is logged as deviation D42.")
     text = "\n".join(out) + "\n"
-    (out_path or OUT).write_text(text)
+    (out_path or OUT).write_text(text, encoding="utf-8")
     return text
 
 

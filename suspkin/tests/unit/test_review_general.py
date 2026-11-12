@@ -65,7 +65,7 @@ def test_cli_loads_and_clearance_name_the_topology(tmp_path, capsys):
     cases.write_text(yaml.safe_dump({"schema": "suspkin.loadcases/1",
                                      "vehicle": {"mass_kg": 1200.0, "cg_height_mm": 500.0,
                                                  "front_weight_fraction": 0.6, "mu": 1.0},
-                                     "cases": [{"name": "static_1g"}]}))
+                                     "cases": [{"name": "static_1g"}]}), encoding="utf-8")
     f = os.path.join(EX, "macpherson_blundell_2_3_2.yaml")
     rc = main(["loads", f, "--cases", str(cases), "--out", str(tmp_path / "l.csv")])
     out = capsys.readouterr().out
@@ -125,7 +125,7 @@ def test_design_toggle_constraint_runs_on_a_macpherson(tmp_path):
         "targets": [{"name": "bs", "output": "toe_deg", "travel": {"wheel_centre_z": {"range": [-20, 20], "n": 3}},
                      "values": "hold", "tolerance": 0.05}],
         "constraints": [{"type": "toggle", "rack": 10, "min_angle_deg": 2}],
-        "options": {"multistart": 0, "method": "slsqp"}}))
+        "options": {"multistart": 0, "method": "slsqp"}}), encoding="utf-8")
     res = run_design(load_problem(p))
     from suspkin.design.run import DesignStatus
     assert res.status is DesignStatus.CONVERGED, res.message
@@ -167,10 +167,10 @@ def test_check_with_an_unknown_check_id_is_an_input_error(name, capsys):
 def test_axle_file_category_selects_the_preset(tmp_path):
     """An axle file's vehicle.category picks the threshold preset like a hardpoint file's (it was always fs)."""
     from suspkin.diagnostics import diagnose_path
-    d = yaml.safe_load(open(os.path.join(EX, "solid_axle_dixon_panhard.yaml")))
+    d = yaml.safe_load(open(os.path.join(EX, "solid_axle_dixon_panhard.yaml"), encoding="utf-8"))
     d.setdefault("vehicle", {})["category"] = "road"
     p = tmp_path / "a.yaml"
-    p.write_text(yaml.safe_dump(d))
+    p.write_text(yaml.safe_dump(d), encoding="utf-8")
     assert diagnose_path(p).meta["preset"] == "road"
     assert diagnose_path(p, preset="club_race").meta["preset"] == "club_race"
 
@@ -195,7 +195,7 @@ def test_clearance_check_uses_the_cars_own_rim(rim, monkeypatch):
         seen["assumptions"] = list(res.envelope.assumptions)
         return res
     monkeypatch.setattr(cl, "clearance_sweep", spy)
-    d = yaml.safe_load(open(os.path.join(EX, "generic_fs_car", "front.yaml")))
+    d = yaml.safe_load(open(os.path.join(EX, "generic_fs_car", "front.yaml"), encoding="utf-8"))
     d["corners"][0]["wheel"]["rim_preset"] = rim
     diagnose_file(load_hardpoints_dict(d), preset="road", only=["clearance.clash"])
     want = {k: float(v) for k, v in lib_preset("rims", rim)["rim"].items()}
@@ -205,7 +205,7 @@ def test_clearance_check_uses_the_cars_own_rim(rim, monkeypatch):
 def test_clearance_without_a_wheel_spec_says_the_rim_is_not_checked():
     from suspkin.diagnostics import diagnose_file
     from suspkin.model import load_hardpoints_dict
-    d = yaml.safe_load(open(os.path.join(EX, "generic_fs_car", "front.yaml")))
+    d = yaml.safe_load(open(os.path.join(EX, "generic_fs_car", "front.yaml"), encoding="utf-8"))
     d["corners"][0]["wheel"].pop("rim_preset")
     rep = diagnose_file(load_hardpoints_dict(d), only=["clearance.clash"])
     f = [x for x in rep.findings if "cannot be checked" in x.title]
@@ -218,7 +218,7 @@ def test_clearance_check_includes_the_rim():
     in the rim' only fired through a link-link pair. A rim pair now fires, and the clean car stays clean."""
     from suspkin.diagnostics import diagnose_file
     from suspkin.model import load_hardpoints_dict
-    d = yaml.safe_load(open(os.path.join(EX, "generic_fs_car", "front.yaml")))
+    d = yaml.safe_load(open(os.path.join(EX, "generic_fs_car", "front.yaml"), encoding="utf-8"))
     clean = diagnose_file(load_hardpoints_dict(d), only=["clearance.clash"])
     assert not clean.findings
     d["corners"][0]["points"]["TRO"][2] = 400.0          # the BAD_FRONT 'steering arm into the rim' car
@@ -235,12 +235,12 @@ def test_axle_roll_steer_finding_states_the_handling_effect_by_sign_and_axle(axl
     effect from the sign and the axle: Dixon's Panhard axle (-0.26 deg/deg: steers right in a left turn) is roll
     oversteer as a rear axle and roll understeer as a front axle."""
     from suspkin.diagnostics import diagnose_path
-    d = yaml.safe_load(open(os.path.join(EX, "solid_axle_dixon_panhard.yaml")))
+    d = yaml.safe_load(open(os.path.join(EX, "solid_axle_dixon_panhard.yaml"), encoding="utf-8"))
     d["axle"] = axle
     import tempfile
     with tempfile.TemporaryDirectory() as td:
         p = os.path.join(td, "a.yaml")
-        with open(p, "w") as fh:
+        with open(p, "w", encoding="utf-8") as fh:
             yaml.safe_dump(d, fh)
         rep = diagnose_path(p, preset="road", only=["axle.roll_steer"])
     (f,) = rep.findings
@@ -292,7 +292,7 @@ def test_options_library_yaml_has_no_ulm019_specific_constants():
     from test_library import ULM019_NUMBERS
     bad = []
     for p in sorted((pathlib.Path(ROOT) / "src" / "suspkin").rglob("*.yaml")):
-        for i, line in enumerate(p.read_text().splitlines(), 1):
+        for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
             code = line.split("#")[0]
             if "ulm" in code.lower():
                 bad.append(f"{p.name}:{i} {code.strip()}")

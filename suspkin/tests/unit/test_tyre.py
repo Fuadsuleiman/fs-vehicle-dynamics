@@ -19,7 +19,7 @@ def tyre():
 
 
 def _text():
-    return SYNTHETIC_TYRE.read_text()
+    return SYNTHETIC_TYRE.read_text(encoding="utf-8")
 
 
 # ------------------------------------------------------------------ reader
@@ -194,7 +194,7 @@ def test_vectorised_over_four_tyres(tyre):
 def test_only_the_synthetic_tyre_is_in_git():
     try:
         out = subprocess.run(["git", "ls-files", "*.tir", "*.TIR", "**/*.tir"], cwd=ROOT, capture_output=True,
-                             text=True, check=True).stdout.split()
+                             text=True, check=True, encoding="utf-8").stdout.split()
     except (OSError, subprocess.CalledProcessError):
         pytest.skip("not a git checkout")
     assert set(out) <= {"data/tyres/synthetic_generic_fs.tir", "data/tyres/synthetic_generic_fs_mf61.tir"}

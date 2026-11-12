@@ -16,7 +16,7 @@ sys.path[:0] = [os.path.join(REF, "testcases"), os.path.join(REF, "readers", "tc
 
 
 def load_yaml(path):
-    with open(path) as fh:
+    with open(path, encoding="utf-8") as fh:
         return yaml.safe_load(fh)
 
 

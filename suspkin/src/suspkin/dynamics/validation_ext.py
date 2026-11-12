@@ -154,7 +154,7 @@ def mf61_reduction_case() -> list[dict]:
     MF 5.2 of the same coefficients: at zero camber for the synthetic 5.2 file, and at any camber for it with PHY3 = PVY3 = 0 (the 5.2
     camber terms 6.1 replaced by PKY6, PKY7)."""
     from suspkin.tyre import SYNTHETIC_TYRE, parse_tir, tyre_from_tir
-    txt = SYNTHETIC_TYRE.read_text()
+    txt = SYNTHETIC_TYRE.read_text(encoding="utf-8")
     to61 = (lambda s: s.replace("'MF_05'", "'MF_61'").replace("FITTYP                    = 5",
                                                                 "FITTYP                    = 61"))
     nocam = txt.replace("PHY3                      = 0.06", "PHY3                      = 0.0") \
@@ -283,7 +283,7 @@ def mf61_with(values: Mapping[str, float]) -> Any:
     """The synthetic MF 6.1 file with some coefficients changed (``values``), parsed (a test coefficient set)."""
     import re
     from suspkin.tyre import SYNTHETIC_TYRE_MF61, parse_tir
-    txt = SYNTHETIC_TYRE_MF61.read_text()
+    txt = SYNTHETIC_TYRE_MF61.read_text(encoding="utf-8")
     for k, v in values.items():
         txt, n = re.subn(rf"^{k}(\s*)=\s*\S+", lambda m: f"{k}{m.group(1)}= {v!r}", txt, count=1, flags=re.M)
         if not n:

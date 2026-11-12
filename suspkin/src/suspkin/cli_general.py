@@ -73,9 +73,9 @@ def _check(a: argparse.Namespace) -> int:
     rep = diagnose_path(a.path, a.preset, a.thresholds, a.only)
     print(rep.table())
     if a.markdown:
-        Path(a.markdown).write_text(rep.to_markdown())
+        Path(a.markdown).write_text(rep.to_markdown(), encoding="utf-8")
     if a.json:
-        Path(a.json).write_text(json.dumps(rep.to_dict(), indent=1, allow_nan=False, default=str))
+        Path(a.json).write_text(json.dumps(rep.to_dict(), indent=1, allow_nan=False, default=str), encoding="utf-8")
     if any(f.id == "input.load" for f in rep.findings):
         return 1
     return 2 if rep.by_severity("critical") else 0
@@ -97,7 +97,7 @@ def _template(a: argparse.Namespace) -> int:
             raise ValueError("template import needs the filled .csv or .xlsx")
         doc = read_template(a.source)
         load_hardpoints_dict(doc, a.source)              # validate (HardpointError -> exit 1)
-        Path(a.out).write_text(yaml.safe_dump(doc, sort_keys=False, default_flow_style=None))
+        Path(a.out).write_text(yaml.safe_dump(doc, sort_keys=False, default_flow_style=None), encoding="utf-8")
         print(f"wrote {a.out}")
         return 0
     write_template(a.out, a.topology, a.axle, a.side, a.units, a.forward, a.up, a.origin, category=a.category)
@@ -169,7 +169,7 @@ def wizard(folder: str | Path, use_defaults: bool = False, name: str = "") -> Pa
     for axle, topo, dx in (("front", ft, 0.0), ("rear", rt, -wb)):
         p = folder / f"{axle}.yaml"
         write_template(p, topo, axle, "left", units, fwd, up, origin, dx, category=cat)
-        doc = yaml.safe_load(p.read_text())
+        doc = yaml.safe_load(p.read_text(encoding="utf-8"))
         doc["vehicle"]["category"] = cat
         doc["vehicle"]["wheelbase_mm"] = wb
         note = ("# vehicle.category " + cat + " is the wizard's DEFAULT answer (--defaults), not a choice: check it.\n"
@@ -178,9 +178,9 @@ def wizard(folder: str | Path, use_defaults: bool = False, name: str = "") -> Pa
             top = doc["corners"][0]["topology"]
             if top.get("suspension") in ("double_wishbone", "macpherson", "multilink"):
                 top["steering"] = {"type": "fixed_toe_link"}
-        text = p.read_text().split("schema:")[0] + note + yaml.safe_dump(doc, sort_keys=False,
+        text = p.read_text(encoding="utf-8").split("schema:")[0] + note + yaml.safe_dump(doc, sort_keys=False,
                                                                           default_flow_style=None, width=120)
-        p.write_text(text)
+        p.write_text(text, encoding="utf-8")
         files[axle] = p.name
         if fmt != "yaml":
             write_template(folder / f"{axle}.{fmt}", topo, axle, "left", units, fwd, up, origin, dx)
@@ -188,7 +188,7 @@ def wizard(folder: str | Path, use_defaults: bool = False, name: str = "") -> Pa
             "vehicle": {"category": cat, "wheelbase_mm": wb}, "results_dir": "runs"}
     pp = folder / "project.yaml"
     pp.write_text("# written by python -m suspkin project new --wizard; edit front/rear with your hardpoints, then\n"
-                  "#   python -m suspkin check project.yaml\n" + yaml.safe_dump(proj, sort_keys=False))
+                  "#   python -m suspkin check project.yaml\n" + yaml.safe_dump(proj, sort_keys=False), encoding="utf-8")
     (folder / "runs").mkdir(exist_ok=True)
     return pp
 

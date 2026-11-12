@@ -123,7 +123,7 @@ def test_report_csv_is_current(rows):
     """Regeneration check only, not evidence: the saved reports/ulm019_crosscheck.csv must equal what the
     code computes now (rerun scripts/ulm019_crosscheck.py when it fails). The checks against the team MATLAB
     and Simscape are the other tests in this file."""
-    with open(os.path.join(ROOT, "reports", "ulm019_crosscheck.csv")) as fh:
+    with open(os.path.join(ROOT, "reports", "ulm019_crosscheck.csv"), encoding="utf-8") as fh:
         saved = list(csv.DictReader(fh))
     assert len(saved) == len(rows)
     for s, r in zip(saved, rows):

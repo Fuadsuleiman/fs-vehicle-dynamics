@@ -178,21 +178,21 @@ def test_loads_cli(tmp_path):
     out = tmp_path / "loads.csv"
     js = tmp_path / "run.json"
     assert main(["loads", ULM_F, "--cases", CASES, "--out", str(out), "--json", str(js)]) == 0
-    text = out.read_text()
+    text = out.read_text(encoding="utf-8")
     assert "static_1g" in text and "bump_3g" in text and "pickup" in text
     assert js.exists()
     run, meta = run_loads_file(ULM_R, CASES)
     assert meta["axle"] == "rear" and not run.failed
     # input errors: exit 1, no traceback
     bad = tmp_path / "bad.yaml"
-    bad.write_text("schema: nope\n")
+    bad.write_text("schema: nope\n", encoding="utf-8")
     assert main(["loads", ULM_F, "--cases", str(bad), "--out", str(out)]) == 1
     assert main(["loads", ULM_F, "--cases", str(tmp_path / "missing.yaml"), "--out", str(out)]) == 1
-    doc = yaml.safe_load(open(CASES))
+    doc = yaml.safe_load(open(CASES, encoding="utf-8"))
     d2 = copy.deepcopy(doc)
     d2.pop("axles")
     one = tmp_path / "one_axle.yaml"
-    one.write_text(yaml.safe_dump(d2))
+    one.write_text(yaml.safe_dump(d2), encoding="utf-8")
     assert main(["loads", ULM_F, "--cases", str(one), "--out", str(out)]) == 1     # the rear axle's data missing
     # a failed pose is exit 2 with the failure in the CSV
     d3 = copy.deepcopy(doc)
@@ -200,14 +200,14 @@ def test_loads_cli(tmp_path):
     d3["cases"] = [{"name": "far", "bump_mm": 200.0}]
     d3["envelope"] = {}
     far = tmp_path / "far.yaml"
-    far.write_text(yaml.safe_dump(d3))
+    far.write_text(yaml.safe_dump(d3), encoding="utf-8")
     assert main(["loads", ULM_F, "--cases", str(far), "--out", str(out)]) == 2
-    assert ",status," in out.read_text()
+    assert ",status," in out.read_text(encoding="utf-8")
 
 
 def test_committed_fea_csv_is_current():
     """Regeneration check (not evidence): reports/ulm019_loads/front_loads.csv equals a fresh run."""
     run, meta = run_loads_file(ULM_F, CASES)
     meta = {**meta, "corner file": "data/ulm019_front.yaml", "cases file": "studies/ulm019_loads.yaml"}
-    committed = open(os.path.join(ROOT, "reports", "ulm019_loads", "front_loads.csv")).read()
+    committed = open(os.path.join(ROOT, "reports", "ulm019_loads", "front_loads.csv"), encoding="utf-8").read()
     assert loads_csv(run, False, meta) == committed

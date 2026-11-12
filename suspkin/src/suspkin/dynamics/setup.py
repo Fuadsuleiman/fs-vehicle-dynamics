@@ -47,7 +47,7 @@ class SetupError(ValueError):
 
 
 def load_defaults() -> dict[str, Any]:
-    doc = yaml.safe_load(DEFAULTS_PATH.read_text())
+    doc = yaml.safe_load(DEFAULTS_PATH.read_text(encoding="utf-8"))
     doc.pop("schema", None)
     return doc
 
@@ -155,7 +155,7 @@ def load_setup(path: str | Path) -> Setup:
     """Read a ``suspkin.dynsetup/1`` YAML file (relative paths are relative to it)."""
     p = Path(path).resolve()
     try:
-        doc = yaml.safe_load(p.read_text())
+        doc = yaml.safe_load(p.read_text(encoding="utf-8"))
     except OSError as exc:
         raise SetupError(f"{p}: {exc}") from exc
     if not isinstance(doc, dict):

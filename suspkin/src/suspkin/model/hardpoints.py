@@ -537,7 +537,7 @@ def load_hardpoints(path: str | Path) -> HardpointFile:
     """
     path = Path(path)
     try:
-        doc = yaml.safe_load(path.read_text())
+        doc = yaml.safe_load(path.read_text(encoding="utf-8"))
     except yaml.YAMLError as exc:
         raise HardpointError(str(path), [Issue(Status.INPUT_OUT_OF_RANGE, f"YAML syntax error: {exc}")]) from exc
     return load_hardpoints_dict(doc, str(path))

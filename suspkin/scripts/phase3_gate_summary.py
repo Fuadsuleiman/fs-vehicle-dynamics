@@ -43,7 +43,7 @@ def states(model, bumps, racks):  # noqa: ANN001, ANN201
 
 
 def gate_clearance() -> None:
-    d = yaml.safe_load((ROOT / "data" / "reference" / "illustrative_pushrod_corner.yaml").read_text())
+    d = yaml.safe_load((ROOT / "data" / "reference" / "illustrative_pushrod_corner.yaml").read_text(encoding="utf-8"))
     d["corners"][0]["points"]["PI"][0] += 56.0
     m = build_corner(load_hardpoints_dict(d).corners["FL"])
     env = envelope_from_dict({"schema": S, "rim": None, "rod_ends": None, "pairs": [["upper_front", "pushrod"]]})

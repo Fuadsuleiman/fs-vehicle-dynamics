@@ -312,7 +312,7 @@ def is_axle_file(path: str | Path) -> bool:
     if p.suffix.lower() not in (".yaml", ".yml") or not p.exists():
         return False
     try:
-        doc = _yaml.safe_load(p.read_text())
+        doc = _yaml.safe_load(p.read_text(encoding="utf-8"))
     except (OSError, _yaml.YAMLError):
         return False
     return isinstance(doc, Mapping) and doc.get("schema") == AXLE_SCHEMA

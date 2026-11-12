@@ -1,5 +1,5 @@
 import numpy as np
-import os; src=open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'static_geom.py')).read()
+import os; src=open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'static_geom.py'), encoding="utf-8").read()
 src="mov="+src.split("n=0")[0].split("mov=",1)[1]
 P_={'A':(103,350,142),'B':(-127,350,128),'C':(-12,491,104),'D':(-12,589,127),'E':(122,345,-80),
 'F':(-108,345,-80),'G':(7,620,-89),'H':(-156,545,178),'I':(-15,500,540),'J':(-156,317,186),

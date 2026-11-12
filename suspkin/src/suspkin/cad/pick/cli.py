@@ -100,7 +100,7 @@ def _list(a: argparse.Namespace) -> int:
     if a.json:
         Path(a.json).write_text(json.dumps({"faces": rows, "csys": [
             {"name": c.name, "instance": c.instance, "occurrence": c.occurrence, "origin": c.origin.tolist(),
-             "axes": c.axes.tolist()} for c in asm.csys], "units": asm.units}, indent=1, default=float))
+             "axes": c.axes.tolist()} for c in asm.csys], "units": asm.units}, indent=1, default=float), encoding="utf-8")
         print(f"faces -> {a.json}")
     if a.mesh:
         import numpy as np
@@ -220,7 +220,7 @@ def _relocate(a: argparse.Namespace) -> int:
         print(f"{k}: {r['message'] if r['status'] in ('unchanged', 'moved') else r['status'] + ': ' + r['message']}")
     print(", ".join(f"{v} {k}" for k, v in sorted(rep["summary"].items())))
     if a.report:
-        Path(a.report).write_text(relocation_markdown(rep))
+        Path(a.report).write_text(relocation_markdown(rep), encoding="utf-8")
         print(f"report -> {a.report}")
     if a.out:
         save_picks(rep["session"], a.out)

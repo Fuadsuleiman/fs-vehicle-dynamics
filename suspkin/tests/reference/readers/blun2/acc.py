@@ -1,5 +1,5 @@
 import numpy as np
-import os; exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'vel.py')).read().split("np.save")[0].replace("print(","(lambda *a,**k:None)("))
+import os; exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'vel.py'), encoding="utf-8").read().split("np.save")[0].replace("print(","(lambda *a,**k:None)("))
 w6=y[:3]; fvs=y[3]
 # accel: A_X = alpha x r + w x (w x r). Unknowns g2,g3,al4,al5,APx,APy
 def cen(w,r): return np.cross(w,np.cross(w,r))

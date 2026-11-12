@@ -19,7 +19,7 @@ from suspkin.model.corner import build_corner
 from suspkin.outputs.pose import solve_pose
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-KD = yaml.safe_load(open(os.path.join(ROOT, "tests", "reference", "knapczyk_2006.yaml")))
+KD = yaml.safe_load(open(os.path.join(ROOT, "tests", "reference", "knapczyk_2006.yaml"), encoding="utf-8"))
 
 
 # ------------------------------------------------------------------------------------------------- Knapczyk gates

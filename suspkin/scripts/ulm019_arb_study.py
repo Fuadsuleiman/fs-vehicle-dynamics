@@ -29,14 +29,14 @@ def _team_rows() -> dict[tuple[float, float, float, float], dict[str, float]]:
     out: dict[tuple[float, float, float, float], dict[str, float]] = {}
     p = TEAM / "arb_decision_table.csv"
     if p.exists():
-        for r in csv.DictReader(open(p)):
+        for r in csv.DictReader(open(p, encoding="utf-8")):
             out[(float(r["SpringF_lbin"]), float(r["SpringR_lbin"]), float(r["BarF_Nmdeg"]), float(r["BarR_Nmdeg"]))] = \
                 {"roll": float(r["Roll_degpg"]), "lt": float(r["FrontLT_pct"]), "src": "arb_decision_table.csv"}
     p = TEAM / "skidpad_limit_round2_summary.csv"
     if p.exists():
         names = {"Today (no bars)": (0, 0), "Front 400 (old pick)": (400, 0), "Rear 300": (0, 300),
                  "Rear 600": (0, 600), "Rear 1000": (0, 1000), "Rear 1500": (0, 1500)}
-        for r in csv.DictReader(open(p)):
+        for r in csv.DictReader(open(p, encoding="utf-8")):
             if r["Setup"] in names:
                 f, rr = names[r["Setup"]]
                 out.setdefault((350.0, 350.0, float(f), float(rr)),
@@ -52,7 +52,7 @@ def f(x: float, n: int = 1) -> str:
 def main(out_path: Path | None = None) -> str:
     st = load_arb_study(STUDY)
     rows = run_arb_study(st)
-    doc = yaml.safe_load(open(STUDY))
+    doc = yaml.safe_load(open(STUDY, encoding="utf-8"))
     team = _team_rows()
     out: list[str] = []
     w = out.append
@@ -171,7 +171,7 @@ def main(out_path: Path | None = None) -> str:
             w(f"- {ax}: {a}")
     w("- options and their sources: " + "; ".join(f"{o['name']} ({o.get('source', '')})" for o in st.options))
     text = "\n".join(x for x in out) + "\n"
-    (out_path or OUT).write_text(text)
+    (out_path or OUT).write_text(text, encoding="utf-8")
     return text
 
 

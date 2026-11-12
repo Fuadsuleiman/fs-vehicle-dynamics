@@ -29,7 +29,7 @@ def test_rim_presets_are_generic_envelopes_that_build_profiles():
         assert "generic envelope" in p["label"]
         prof = rim_profile(p["rim"])
         assert prof.shape == (6, 2) and p["tyre"]["loaded_radius_mm"] > p["rim"]["flange_radius"]
-    text = library.library_path("rims").read_text()
+    text = library.library_path("rims").read_text(encoding="utf-8")
     assert "YOUR OWN MEASUREMENTS TAKE PRIORITY" in text
     assert DEFAULT_RIM == library.preset("rims", library.default("clearance.rim_preset"))["rim"]
     assert {"fs_10in", "fs_13in", "road_15in", "road_16in", "race_17in", "race_18in"} <= set(library.presets("rims"))
@@ -81,7 +81,7 @@ def test_code_defaults_come_from_the_library():
 def test_user_library_directory_overrides_a_file(tmp_path, monkeypatch):
     doc = library.load_library("thresholds")
     doc["presets"]["fs"]["kpi_deg"] = [1.0, 2.0]
-    (tmp_path / "thresholds.yaml").write_text(yaml.safe_dump(doc))
+    (tmp_path / "thresholds.yaml").write_text(yaml.safe_dump(doc), encoding="utf-8")
     monkeypatch.setenv("SUSPKIN_LIBRARY", str(tmp_path))
     from suspkin.diagnostics import load_thresholds
     assert load_thresholds("fs").range("kpi_deg") == (1.0, 2.0)
@@ -100,7 +100,7 @@ ULM019_NUMBERS = {61.29, 88.37, 82.0, 217.9, 1549.8, 0.453, 235.325, 224.35, 224
 
 
 def _constants(path: pathlib.Path):
-    tree = ast.parse(path.read_text())
+    tree = ast.parse(path.read_text(encoding="utf-8"))
     docs = set()
     for node in ast.walk(tree):
         if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and node.body and \

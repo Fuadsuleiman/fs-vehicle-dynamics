@@ -194,7 +194,7 @@ def test_high3_rear_corner_origin_on_front_axle(tmp_path):
     """A rear corner may not take its own WC as the axle line, and a rear export whose WC sits on x = 0 fails."""
     from suspkin.__main__ import main
 
-    doc = yaml.safe_load(open(DW_YAML))
+    doc = yaml.safe_load(open(DW_YAML, encoding="utf-8"))
     c = doc["corners"][0]
     pts = {k: np.asarray(v, float) - [1550.0, 0, 0] for k, v in c["points"].items()}  # ISO, a rear corner
     nodes = [Node(f"P_{k}", F.placement(None, v), shape=F.sphere([0, 0, 0], 4.0)) for k, v in pts.items()]
@@ -291,7 +291,7 @@ def test_medium3_one_picks_file_one_step(picks, tmp_path):
     d = picks["s"].to_picks()
     d["step"]["file"] = str(tmp_path / "r0_copy.step")
     (tmp_path / "r0_copy.step").write_bytes(open(tmp_path / "other.step", "rb").read())     # content changed
-    (tmp_path / "q.yaml").write_text(yaml.safe_dump(d, sort_keys=False))
+    (tmp_path / "q.yaml").write_text(yaml.safe_dump(d, sort_keys=False), encoding="utf-8")
     assert main(["cad-pick", "apply", str(tmp_path / "q.yaml"), "--out", str(tmp_path / "o.yaml"), "--preset",
                  "iso8855", "--origin", "0", "0", "0"]) == 1
     assert not (tmp_path / "o.yaml").exists()

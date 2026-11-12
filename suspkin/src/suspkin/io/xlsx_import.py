@@ -572,6 +572,6 @@ def import_xlsx(path: str | Path, out_dir: str | Path | None = None, stem: str =
     out.mkdir(parents=True, exist_ok=True)
     for axle, doc in rep.documents.items():
         f = out / f"{stem}_{axle}.yaml"
-        f.write_text(dump_document(doc))
+        f.write_text(dump_document(doc), encoding="utf-8")
         rep.written[axle] = str(f)
     return rep

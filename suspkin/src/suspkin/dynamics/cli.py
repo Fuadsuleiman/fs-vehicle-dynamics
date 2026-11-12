@@ -96,7 +96,7 @@ def _spec(t: str, a: Any = None) -> dict[str, Any]:
         k, v = x.split("=", 1)
         out[k] = yaml.safe_load(v)
     if getattr(a, "road", None):                         # road features (dynamics.road)
-        doc = yaml.safe_load(Path(a.road).read_text())
+        doc = yaml.safe_load(Path(a.road).read_text(encoding="utf-8"))
         out["road"] = doc.get("road", doc) if isinstance(doc, dict) else doc
     return out
 
@@ -126,7 +126,7 @@ def run(a: Any) -> int:
                 print(f"  {'PASS' if r['pass'] else 'FAIL'}  {r['name']}: {sim}{ref} {r.get('unit', '')} "
                       f"(tolerance {r['tolerance']})")
         if a.json:
-            Path(a.json).write_text(json.dumps(res, indent=1, default=str))
+            Path(a.json).write_text(json.dumps(res, indent=1, default=str), encoding="utf-8")
         return 0 if ok else 2
     if a.dcmd == "loads":
         return _loads(a)
@@ -178,7 +178,7 @@ def _loads(a: Any) -> int:
         print(f"  {ins['name']}: {ins['load_case']} at {ins['distance_m']:.1f} m")
     for kind, out in (("fea", a.fea), ("rainflow", a.rainflow)):
         if out:
-            Path(out).write_text(LL.export_text(a.store, a.run_id, kind))
+            Path(out).write_text(LL.export_text(a.store, a.run_id, kind), encoding="utf-8")
             print(f"wrote {out}")
     return 0
 

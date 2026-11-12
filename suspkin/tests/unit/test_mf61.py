@@ -26,14 +26,14 @@ def test_fittyp_selects_the_model_and_the_file_is_synthetic(t61):
     # plain parse_tir still refuses it (the 5.2 class cannot evaluate it); 6.2 stays refused
     with pytest.raises(UnsupportedTyreModel):
         load_tir(SYNTHETIC_TYRE_MF61)
-    txt = SYNTHETIC_TYRE_MF61.read_text().replace("FITTYP                    = 61", "FITTYP                    = 62") \
+    txt = SYNTHETIC_TYRE_MF61.read_text(encoding="utf-8").replace("FITTYP                    = 61", "FITTYP                    = 62") \
         .replace("'MF_61'", "'MF_62'")
     with pytest.raises(UnsupportedTyreModel):
         parse_tir(txt, accept_mf61=True)
 
 
 def test_reduces_to_mf52_at_nominal_pressure_with_the_61_terms_neutral():
-    txt = SYNTHETIC_TYRE.read_text()
+    txt = SYNTHETIC_TYRE.read_text(encoding="utf-8")
     to61 = lambda s: s.replace("'MF_05'", "'MF_61'").replace("FITTYP                    = 5", "FITTYP                    = 61")  # noqa: E731
     Fz, k, a, g, v = _grid()
     t5, t6 = tyre_from_tir(parse_tir(txt)), tyre_from_tir(parse_tir(to61(txt), accept_mf61=True))
@@ -83,7 +83,7 @@ def test_scalar_fast_path_and_mu_scale_agree_with_numpy(t61):
 
 
 def test_kpa_units_and_the_relaxation_lengths(t61):
-    txt = SYNTHETIC_TYRE_MF61.read_text().replace("PRESSURE                  = 'pascal'",
+    txt = SYNTHETIC_TYRE_MF61.read_text(encoding="utf-8").replace("PRESSURE                  = 'pascal'",
                                                   "PRESSURE                  = 'kPa'") \
         .replace("INFLPRES                  = 83000.0", "INFLPRES                  = 83.0") \
         .replace("NOMPRES                   = 83000.0", "NOMPRES                   = 83.0") \

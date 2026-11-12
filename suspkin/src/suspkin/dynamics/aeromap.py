@@ -179,7 +179,7 @@ def load_map_doc(value: Any, base_dir: Path) -> tuple[Mapping[str, Any] | None, 
     p = Path(str(value)).expanduser()
     p = p if p.is_absolute() else (base_dir / p).resolve()
     try:
-        doc = yaml.safe_load(p.read_text())
+        doc = yaml.safe_load(p.read_text(encoding="utf-8"))
     except OSError as exc:
         raise AeroMapError(f"aero.map: cannot read {p} ({exc})") from exc
     if isinstance(doc, Mapping) and "map" in doc and isinstance(doc["map"], Mapping):

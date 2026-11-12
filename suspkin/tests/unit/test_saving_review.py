@@ -40,10 +40,10 @@ def test_front_and_rear_in_one_file_never_lose_or_swap_edits(tmp_path):
     fv, rv = (p0["LBJ"] + [2, 0, 0]).tolist(), (p0["UBJ"] + [0, 0, 3]).tolist()
     s.edit("front", "LBJ", fv)
     s.edit("rear", "UBJ", rv)
-    before = f.read_text()
+    before = f.read_text(encoding="utf-8")
     with pytest.raises(SaveError, match="same hardpoint file"):
         save_kinematics(s)                               # one file cannot hold two different edit sets
-    assert f.read_text() == before and s.edits["front"] and s.edits["rear"]
+    assert f.read_text(encoding="utf-8") == before and s.edits["front"] and s.edits["rear"]
     save_kinematics(s, tmp_path / "out" / "car.yaml")   # Save as: a file per axle, each with its own edits
     fr, rr = _pts(s, "front"), _pts(s, "rear")
     assert np.allclose(fr["LBJ"], fv) and np.allclose(fr["UBJ"], p0["UBJ"])
@@ -92,7 +92,7 @@ def _trailing_arm_project(d: Path) -> Path:
     shutil.copy(src, d / "f.yaml")
     shutil.copy(src, d / "r.yaml")
     (d / "car.yaml").write_text("schema: suspkin.project/1\nschema_version: 1\nname: mine\n"
-                                "corners: {front: f.yaml, rear: r.yaml}\n")
+                                "corners: {front: f.yaml, rear: r.yaml}\n", encoding="utf-8")
     return d / "car.yaml"
 
 
@@ -114,7 +114,7 @@ def test_a_saved_fallback_setup_round_trips_and_save_as_keeps_the_generic_car(tm
     assert d2["car"]["mode"] == "generic" and "car.dynsetup.yaml" in d2["car"]["message"]
     # Save as: the setup still names the generic car, so it builds, and its values are not given to this car
     out = app2.save(str(tmp_path / "copy" / "car2.yaml"))
-    doc = yaml.safe_load((tmp_path / "copy" / "car2.dynsetup.yaml").read_text())
+    doc = yaml.safe_load((tmp_path / "copy" / "car2.dynsetup.yaml").read_text(encoding="utf-8"))
     assert "project" in doc["car"] and Path(doc["car"]["project"]).name == "project.yaml"
     assert "generic_fs_car" in str(doc["car"]["project"])
     app3 = App("t")
@@ -131,13 +131,13 @@ def test_save_as_points_a_setup_of_the_car_itself_at_the_saved_copy(tmp_path):
     app.sim.describe()
     app.sim.change({"aero.ClA_m2": 2.2})
     app.save(str(tmp_path / "u.yaml"))
-    doc = yaml.safe_load((tmp_path / "u.dynsetup.yaml").read_text())
+    doc = yaml.safe_load((tmp_path / "u.dynsetup.yaml").read_text(encoding="utf-8"))
     assert doc["car"] == {"project": "u.yaml"}
     # the generic car picked by the user stays the generic car on Save as
     app.sim.use_car("generic")
     app.sim.change({"aero.ClA_m2": 2.4})
     app.save(str(tmp_path / "v.yaml"), overwrite=True)
-    doc = yaml.safe_load((tmp_path / "v.dynsetup.yaml").read_text())
+    doc = yaml.safe_load((tmp_path / "v.dynsetup.yaml").read_text(encoding="utf-8"))
     assert "generic_fs_car" in str(doc["car"].get("project", ""))
 
 
@@ -195,7 +195,7 @@ def test_a_json_project_is_written_back_as_json(tmp_path):
     shutil.copy(GEN / "rear.yaml", tmp_path / "rear.yaml")
     (tmp_path / "car.json").write_text(json.dumps({"schema": "suspkin.project/1", "schema_version": 1, "name": "j",
                                                    "corners": {"front": "front.yaml", "rear": "rear.yaml"},
-                                                   "vehicle": {}}))
+                                                   "vehicle": {}}), encoding="utf-8")
     s = Session()
     s.open(path=str(tmp_path / "car.json"))
 
@@ -205,7 +205,7 @@ def test_a_json_project_is_written_back_as_json(tmp_path):
         source = {"step": str(DATA / "examples" / "generic_fs_car_cad" / "car.step")}
     s.cad, s.cad_dirty = Cad(), True
     save_kinematics(s)
-    doc = json.loads((tmp_path / "car.json").read_text())
+    doc = json.loads((tmp_path / "car.json").read_text(encoding="utf-8"))
     assert doc["cad"]["assign"] == {"asm/arm[[]1[]]": "FL:lower_wishbone"}
     load_project(tmp_path / "car.json")
 
@@ -255,7 +255,8 @@ def test_the_sidecar_bundles_the_tyre_and_the_dynamics_examples():
     assert files["tyres/synthetic_generic_fs.tir"] == "data/tyres"
     assert "examples/generic_fs_car/dynamics/baseline.yaml" in files
     assert "examples/tracks/autocross_example.csv" in files
-    assert not [k for k in files if k.endswith(".tir") and not k.endswith("synthetic_generic_fs.tir")]
+    assert files["tyres/synthetic_generic_fs_mf61.tir"] == "data/tyres"
+    assert not [k for k in files if k.endswith(".tir") and not k.split("/")[-1].startswith("synthetic_generic_fs")]
 
 
 # 11 -----------------------------------------------------------------------------------------------------------------
@@ -297,9 +298,9 @@ def test_paths_that_would_climb_out_of_the_project_tree_are_absolute(tmp_path):
 
 
 def test_a_layout_the_saver_cannot_edit_line_by_line_is_reported(tmp_path):
-    text = (GEN / "front.yaml").read_text().replace("- id: FL\n  side: left", "- side: left\n  id: FL")
+    text = (GEN / "front.yaml").read_text(encoding="utf-8").replace("- id: FL\n  side: left", "- side: left\n  id: FL")
     f = tmp_path / "front.yaml"
-    f.write_text(text)
+    f.write_text(text, encoding="utf-8")
     shutil.copy(GEN / "rear.yaml", tmp_path / "rear.yaml")
     s = Session()
     s.open(front=str(f), rear=str(tmp_path / "rear.yaml"))

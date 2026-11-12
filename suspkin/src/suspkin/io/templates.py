@@ -96,7 +96,7 @@ def write_template(path: str | Path, topology: str, axle: str = "front", side: s
     doc, names = template_document(topology, axle, side, units, forward, up, origin, x_offset_mm, category)
     ext = p.suffix.lower()
     if ext in (".yaml", ".yml"):
-        p.write_text(_yaml_with_comments(doc, names))
+        p.write_text(_yaml_with_comments(doc, names), encoding="utf-8")
         return p
     blk = doc["corners"][0]
     setup = {"topology": yaml.safe_dump(blk["topology"], default_flow_style=True, width=1000).strip(),
@@ -105,7 +105,7 @@ def write_template(path: str | Path, topology: str, axle: str = "front", side: s
              "name": doc["name"]}
     rows = [(k, names.get(k, ""), *v) for k, v in blk["points"].items()]
     if ext == ".csv":
-        with p.open("w", newline="") as fh:
+        with p.open("w", newline="", encoding="utf-8") as fh:
             for k, v in setup.items():
                 fh.write(f"# {k}: {v}\n")
             w = csv.writer(fh)
@@ -138,10 +138,10 @@ def _axle_template(p: Path, topology: str) -> Path:
     src = here / ("solid_axle_dixon_four_link.yaml" if topology == "solid_axle" else "twist_beam.yaml")
     if p.suffix.lower() not in (".yaml", ".yml"):
         raise ConvertError("axle templates are YAML (suspkin.axle/1)")
-    doc = yaml.safe_load(src.read_text())
+    doc = yaml.safe_load(src.read_text(encoding="utf-8"))
     doc["name"] = f"new {topology.replace('_', ' ')}"
     p.write_text("# suspkin axle template (suspkin.axle/1, docs/TOPOLOGIES.md): a working example axle; replace the "
-                 "points.\n" + yaml.safe_dump(doc, sort_keys=False, default_flow_style=None, width=120))
+                 "points.\n" + yaml.safe_dump(doc, sort_keys=False, default_flow_style=None, width=120), encoding="utf-8")
     return p
 
 
@@ -151,7 +151,7 @@ def read_template(path: str | Path) -> dict[str, Any]:
     setup: dict[str, str] = {}
     rows: list[tuple[str, list[float]]] = []
     if p.suffix.lower() == ".csv":
-        lines = p.read_text().splitlines()
+        lines = p.read_text(encoding="utf-8").splitlines()
         body = []
         for ln in lines:
             if ln.startswith("#"):

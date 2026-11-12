@@ -188,7 +188,7 @@ def add_csys(path, part_name, csys, unit_scale=1.0):
     ``unit_scale`` converts to the file unit)."""
     import re
 
-    txt = open(path).read()
+    txt = open(path, encoding="utf-8").read()
     pid = re.search(r"#(\d+) = PRODUCT\('" + re.escape(part_name) + r"'", txt).group(1)
     pdf = re.search(r"#(\d+) = PRODUCT_DEFINITION_FORMATION\('[^']*','[^']*',#" + pid + r"\)", txt).group(1)
     pd = re.search(r"#(\d+) = PRODUCT_DEFINITION\('[^']*','[^']*',#" + pdf + r",", txt).group(1)
@@ -209,7 +209,7 @@ def add_csys(path, part_name, csys, unit_scale=1.0):
     items = m.group(3) + "," + ",".join(f"#{i}" for i in ids)
     txt = txt[:m.start(3)] + items + txt[m.end(3):]
     txt = txt.replace("ENDSEC;\nEND-ISO", "\n".join(new) + "\nENDSEC;\nEND-ISO", 1)
-    open(path, "w").write(txt)
+    open(path, "w", encoding="utf-8").write(txt)
     return path
 
 

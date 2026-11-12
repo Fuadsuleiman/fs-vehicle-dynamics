@@ -683,7 +683,7 @@ class PickSession:
                 if pdoc is None:
                     out["not_run"]["wheelbase"] = "partner incomplete: " + "; ".join(pwhy)
             else:
-                pdoc = yaml.safe_load(Path(partner).read_text())
+                pdoc = yaml.safe_load(Path(partner).read_text(encoding="utf-8"))
             if pdoc is not None:
                 pax = str(pdoc.get("axle") or ("rear" if self.axle == "front" else "front"))
                 if pax == self.axle:
@@ -903,10 +903,10 @@ def save_picks(session: PickSession, path: str | Path) -> Path:
     """Write the session as a ``suspkin.picks/1`` YAML file."""
     path = Path(path)
     path.write_text("# suspkin.picks/1: hardpoints picked on a STEP assembly (suspkin.cad.pick)\n"
-                    + yaml.safe_dump(session.to_picks(), sort_keys=False, width=120))
+                    + yaml.safe_dump(session.to_picks(), sort_keys=False, width=120), encoding="utf-8")
     return path
 
 
 def load_picks(path: str | Path) -> PickSession:
     """Read a ``suspkin.picks/1`` file into a session. Raises ``ValueError`` for a file that is not one."""
-    return PickSession.from_picks(yaml.safe_load(Path(path).read_text()))
+    return PickSession.from_picks(yaml.safe_load(Path(path).read_text(encoding="utf-8")))

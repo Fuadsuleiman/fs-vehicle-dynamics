@@ -502,7 +502,7 @@ def recent_path() -> Path:
 def recent(limit: int = 10) -> list[dict[str, Any]]:
     """Recently opened or saved files that still exist, newest first."""
     try:
-        rows = json.loads(recent_path().read_text())
+        rows = json.loads(recent_path().read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return []
     return [r for r in rows if isinstance(r, dict) and Path(str(r.get("path", ""))).is_file()][:limit]

@@ -152,7 +152,7 @@ def test_centreline_csv_and_closed_circuit(tmp_path):
     th = np.linspace(0, 2 * math.pi, 40, endpoint=False)
     rows = ["x,y,width"] + [f"{30 * math.cos(a):.4f},{20 * math.sin(a):.4f},4" for a in th]
     f = tmp_path / "oval.csv"
-    f.write_text("\n".join(rows))
+    f.write_text("\n".join(rows), encoding="utf-8")
     t = tracks.from_csv(f)
     assert t.closed and t.timing["kind"] == "laps"
     assert 2 * math.pi * 20 < t.length < 2 * math.pi * 30
@@ -229,15 +229,15 @@ def test_run_ids_cannot_leave_the_store(tmp_path):
     store.mkdir()
     victim = tmp_path / "victim"
     victim.mkdir()
-    (victim / "run.json").write_text("{}")
-    (victim / "precious.txt").write_text("keep")
+    (victim / "run.json").write_text("{}", encoding="utf-8")
+    (victim / "precious.txt").write_text("keep", encoding="utf-8")
     (store / "link").symlink_to(victim)
     for bad in ("../victim", str(victim), "/etc", "link", "a/b", "", ".", "..", "x" * 65, None):
         with pytest.raises(RunIdError):
             delete_run(store, bad)
         with pytest.raises(RunIdError):
             load_run(store, bad)
-    assert (victim / "precious.txt").read_text() == "keep"
+    assert (victim / "precious.txt").read_text(encoding="utf-8") == "keep"
 
 
 def test_track_has_no_shared_cursor():
@@ -292,11 +292,11 @@ def test_t_max_is_bounded(car):
 def test_tyre_errors_do_not_echo_file_contents(tmp_path):
     from suspkin.tyre import TyreFileError, load_tir
     f = tmp_path / "secret.tir"
-    f.write_text("[MODEL]\nsecret-token-content-xyz\n")
+    f.write_text("[MODEL]\nsecret-token-content-xyz\n", encoding="utf-8")
     with pytest.raises(TyreFileError) as e:
         load_tir(f)
     assert "secret-token" not in str(e.value) and "line 2" in str(e.value)
-    f.write_text("[UNITS]\nFORCE = 'secret-unit'\n")
+    f.write_text("[UNITS]\nFORCE = 'secret-unit'\n", encoding="utf-8")
     with pytest.raises(TyreFileError) as e:
         load_tir(f)
     assert "secret" not in str(e.value).replace(str(f), "")
@@ -305,7 +305,7 @@ def test_tyre_errors_do_not_echo_file_contents(tmp_path):
 def test_missing_longitudinal_relaxation_is_warned():
     from suspkin.tyre import SYNTHETIC_TYRE, parse_tir
     from suspkin.tyre.mf52 import MF52Tyre
-    txt = SYNTHETIC_TYRE.read_text().replace("PTX1                      = 0.60", "PTX1                      = 0.0")
+    txt = SYNTHETIC_TYRE.read_text(encoding="utf-8").replace("PTX1                      = 0.60", "PTX1                      = 0.0")
     t = MF52Tyre(parse_tir(txt))
     assert any("longitudinal relaxation" in w for w in t.tir.warnings)
     sk, sa = t.relaxation_lengths(1000.0)

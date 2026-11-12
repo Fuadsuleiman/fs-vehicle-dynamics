@@ -31,7 +31,7 @@ AXLES = ("solid_axle_dixon_four_link.yaml", "solid_axle_dixon_panhard.yaml", "so
 
 
 def _doc(name):
-    with open(os.path.join(EX, name)) as fh:
+    with open(os.path.join(EX, name), encoding="utf-8") as fh:
         return yaml.safe_load(fh)
 
 
@@ -214,7 +214,7 @@ def test_axle_load_cases_and_csv(tmp_path):
     d = _doc("solid_axle_dixon_panhard.yaml")
     d["vehicle"] = {"spring_rate_N_per_mm": 40.0, "drive": {"type": "live_axle", "final_drive_ratio": 3.7}}
     p = tmp_path / "axle.yaml"
-    p.write_text(yaml.safe_dump(d))
+    p.write_text(yaml.safe_dump(d), encoding="utf-8")
     a = axle_from_axle_file(str(p))
     assert a.name == "rear" and a.corners == {"RL": "left", "RR": "right"}
     assert a.roll_stiffness_Nmm_per_rad > 0 and np.isfinite(a.krc_height_mm)

@@ -48,7 +48,7 @@ def _quiet() -> Iterator[None]:
         yield
         return
     try:
-        with open(os.devnull, "w") as nul:
+        with open(os.devnull, "w", encoding="utf-8") as nul:
             os.dup2(nul.fileno(), 1)
             yield
     finally:
@@ -64,7 +64,7 @@ _SI_PREFIX = {"$": 1000.0, ".MILLI.": 1.0, ".CENTI.": 10.0, ".DECI.": 100.0, ".K
 def step_length_unit(path: str | Path) -> tuple[str, float | None]:
     """The STEP file's length unit as (label, mm per unit), read from its LENGTH_UNIT entity; ('unknown', None)
     when it cannot be found. Conversion-based inch and foot units are recognised by name."""
-    txt = Path(path).read_text(errors="ignore")
+    txt = Path(path).read_text(errors="ignore", encoding="utf-8")
     flat = re.sub(r"\s+", " ", txt)
     m = re.search(r"CONVERSION_BASED_UNIT\s*\(\s*'([^']+)'[^;]*LENGTH_UNIT", flat)
     if m:

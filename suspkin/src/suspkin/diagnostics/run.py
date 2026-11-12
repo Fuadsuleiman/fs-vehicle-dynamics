@@ -148,7 +148,7 @@ def diagnose_path(path: str | Path, preset: str | None = None, thresholds: Any =
     or an axle file (suspkin.axle/1). Input errors become a critical ``input.load`` finding, never an exception."""
     p = Path(path)
     try:
-        doc = yaml.safe_load(p.read_text())
+        doc = yaml.safe_load(p.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
         return _load_error(str(p), f"cannot read {p}: {exc}")
     schema = doc.get("schema") if isinstance(doc, dict) else None

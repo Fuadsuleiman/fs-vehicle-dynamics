@@ -27,16 +27,16 @@ def _small_files(tmp):
                                                            "front_weight_fraction": 0.453, "mu": 1.7},
              "defaults": {"pose": "ride"},
              "cases": [{"name": "static_1g"}, {"name": "cornering", "ay_g": 1.2}]}
-    (tmp / "cases.yaml").write_text(yaml.safe_dump(cases))
+    (tmp / "cases.yaml").write_text(yaml.safe_dump(cases), encoding="utf-8")
     prob = {"schema": "suspkin.design/1", "name": "small", "hardpoints": os.path.relpath(BLUNDELL_YAML, tmp),
             "variables": {"TRI": {"z": [-5, 5]}},
             "targets": [{"name": "toe", "output": "toe_deg", "travel": {"wheel_centre_z": [-20.0, 20.0]},
                          "values": [0.3, -0.3], "tolerance": 0.01}],
             "options": {"multistart": 0}}
-    (tmp / "design.yaml").write_text(yaml.safe_dump(prob))
+    (tmp / "design.yaml").write_text(yaml.safe_dump(prob), encoding="utf-8")
     tol = {"schema": "suspkin.tolerance/1", "default": 0.5, "points": {},
            "outputs": ["toe_deg", "camber_deg"], "travel": {"wheel_centre_z": [0.0, 20.0]}, "monte_carlo": {"n": 4}}
-    (tmp / "tol.yaml").write_text(yaml.safe_dump(tol))
+    (tmp / "tol.yaml").write_text(yaml.safe_dump(tol), encoding="utf-8")
     return {"load_cases": {"small": tmp / "cases.yaml"}, "design_problems": {"small": tmp / "design.yaml"},
             "tolerance_specs": {"front": {"file": tmp / "tol.yaml", "axle": "front"}},
             "clearance_envelopes": {"ulm": os.path.join(ROOT, "studies", "ulm019_envelope.yaml")}}
@@ -71,7 +71,7 @@ def test_project_round_trip_and_validation(proj, tmp_path):
     p = load_project(proj.path)
     assert p.name == "ULM019 test" and set(p.corners) == {"front", "rear"} and p.migrations == []
     assert p.corners["front"] == proj.corners["front"]
-    doc = yaml.safe_load(open(proj.path))
+    doc = yaml.safe_load(open(proj.path, encoding="utf-8"))
     bad = copy.deepcopy(doc)
     bad["corners"] = {"front": doc["corners"]["front"]}
     bad["vehicle"] = {"mass_kg": "heavy", "colour": "red"}
@@ -87,13 +87,13 @@ def test_project_round_trip_and_validation(proj, tmp_path):
         project_from_dict({**doc, "schema": "other/1"}, proj.base_dir)
     # JSON project files work too
     jp = proj.base_dir / "p.json"
-    jp.write_text(json.dumps(doc))
+    jp.write_text(json.dumps(doc), encoding="utf-8")
     assert load_project(jp).name == p.name
 
 
 def test_project_migration_hook(proj):
     """A schema_version 0 document (corner files under 'hardpoints') is migrated to version 1."""
-    doc = yaml.safe_load(open(proj.path))
+    doc = yaml.safe_load(open(proj.path, encoding="utf-8"))
     v0 = {k: v for k, v in doc.items() if k not in ("schema_version", "corners")}
     v0["hardpoints"] = doc["corners"]
     p = project_from_dict(v0, proj.base_dir)
@@ -145,10 +145,10 @@ def test_inputs_hash_is_stable(proj, tmp_path):
     assert p2.corners["front"] != p1.corners["front"]
     assert f(p2, req).inputs_hash == f(p1, req).inputs_hash == a.inputs_hash
     # a changed corner file changes the hash
-    d = yaml.safe_load(open(F_YAML))
+    d = yaml.safe_load(open(F_YAML, encoding="utf-8"))
     d["corners"][0]["points"]["TRO"][0] += 0.5
     fp = tmp_path / "front_moved.yaml"
-    fp.write_text(yaml.safe_dump(d))
+    fp.write_text(yaml.safe_dump(d), encoding="utf-8")
     p3 = new_project(tmp_path / "moved", "ULM019 test", fp, R_YAML, vehicle=proj.vehicle)
     assert f(p3, req).inputs_hash != a.inputs_hash
 
@@ -188,10 +188,10 @@ def test_results_store_list_load_and_compare_before_after(proj, tmp_path):
     store = ResultsStore(proj)
     req = VehicleMotionRequest({"roll": [0.0, 2.0], "rack": [0.0, 10.0]})
     before = run_vehicle_motion(proj, req)
-    d = yaml.safe_load(open(F_YAML))
+    d = yaml.safe_load(open(F_YAML, encoding="utf-8"))
     d["corners"][0]["points"]["TRO"][0] += 2.0                      # F11 (TRO), CAD X: 2 mm (lateral, Creo +X left)
     fp = tmp_path / "front_after.yaml"
-    fp.write_text(yaml.safe_dump(d))
+    fp.write_text(yaml.safe_dump(d), encoding="utf-8")
     p_after = new_project(tmp_path / "after", proj.name, fp, R_YAML, vehicle=proj.vehicle)
     after = run_vehicle_motion(p_after, req)
     pa, pb = store.save(before), store.save(after)
@@ -244,7 +244,7 @@ def test_channel_registry_covers_the_library_output_tables():
 
 def test_channels_md_is_current():
     """docs/CHANNELS.md is generated from the registry (regeneration check, not evidence)."""
-    with open(os.path.join(ROOT, "docs", "CHANNELS.md")) as fh:
+    with open(os.path.join(ROOT, "docs", "CHANNELS.md"), encoding="utf-8") as fh:
         assert fh.read() == channels_markdown()
 
 

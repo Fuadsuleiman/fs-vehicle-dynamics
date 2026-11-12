@@ -22,7 +22,7 @@ def test_arb_command_sizes_the_bars_and_writes_strict_json(tmp_path, capsys):
     assert main(["arb", ARB, "--option", "Front 300", "--option", "Rear 1000", "--no-loads", "--json", str(out)]) == 0
     text = capsys.readouterr().out
     assert "Front 300" in text and "13.9 mm" in text and "19.9 mm" in text      # the report's bar sizes
-    rows = json.loads(out.read_text(), parse_constant=lambda c: pytest.fail(f"non-strict JSON {c}"))
+    rows = json.loads(out.read_text(encoding="utf-8"), parse_constant=lambda c: pytest.fail(f"non-strict JSON {c}"))
     assert [r["name"] for r in rows] == ["Front 300", "Rear 1000"]
     assert rows[0]["axle"]["front"]["k_phi_arb_Nm_per_deg"] == pytest.approx(300.0, rel=1e-9)
 
@@ -33,7 +33,7 @@ def test_compliance_command_prints_the_coefficients_and_the_steer_sense(tmp_path
     text = capsys.readouterr().out
     assert "compliance steer, Fy inboard (deg/kN, + toe-in): 0.0950" in text
     assert "lateral-force compliance oversteer" in text and "fx_braking exceeds" in text
-    d = json.loads(out.read_text(), parse_constant=lambda c: pytest.fail(f"non-strict JSON {c}"))
+    d = json.loads(out.read_text(encoding="utf-8"), parse_constant=lambda c: pytest.fail(f"non-strict JSON {c}"))
     assert set(d) == {"front"} and d["front"]["coefficients"]["steer_fx_braking_deg_per_kN"] < -0.1
 
 
@@ -52,17 +52,17 @@ def test_bad_study_inputs_are_exit_code_1(argv, capsys):
 def test_broken_study_files_are_exit_code_1(tmp_path, capsys):
     import yaml
     bad_yaml = tmp_path / "bad.yaml"
-    bad_yaml.write_text("schema: [unclosed\n")
-    doc = yaml.safe_load(open(ARB))
+    bad_yaml.write_text("schema: [unclosed\n", encoding="utf-8")
+    doc = yaml.safe_load(open(ARB, encoding="utf-8"))
     doc["axles"] = {"front": F_YAML, "rear": R_YAML}
     doc["options"][2]["front"] = "abc"
     opt = tmp_path / "opt.yaml"
-    opt.write_text(yaml.safe_dump(doc))
-    doc = yaml.safe_load(open(COMP))
+    opt.write_text(yaml.safe_dump(doc), encoding="utf-8")
+    doc = yaml.safe_load(open(COMP, encoding="utf-8"))
     doc["axles"] = {"front": F_YAML, "rear": R_YAML}
     doc["elements"]["nope"] = 1
     els = tmp_path / "els.yaml"
-    els.write_text(yaml.safe_dump(doc))
+    els.write_text(yaml.safe_dump(doc), encoding="utf-8")
     for argv, msg in ((["arb", str(bad_yaml)], "cannot read"), (["compliance", str(bad_yaml)], "cannot read"),
                       (["arb", str(opt)], "option Front 300"), (["compliance", str(els)], "nope")):
         assert main(argv) == 1, argv

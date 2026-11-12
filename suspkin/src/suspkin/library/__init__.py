@@ -46,7 +46,7 @@ def library_path(name: str) -> Path:
 
 @lru_cache(maxsize=None)
 def _read(path: str) -> dict[str, Any]:
-    doc = yaml.safe_load(Path(path).read_text())
+    doc = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
     if not isinstance(doc, dict) or doc.get("schema") != SCHEMA:
         raise LibraryError(f"{path}: not a {SCHEMA} file")
     return doc

@@ -12,7 +12,7 @@ HERE = Path(__file__).resolve().parent
 
 
 def triple() -> str:
-    out = subprocess.run(["rustc", "-vV"], capture_output=True, text=True, check=True).stdout
+    out = subprocess.run(["rustc", "-vV"], capture_output=True, text=True, check=True, encoding="utf-8").stdout
     return next(line.split(": ")[1] for line in out.splitlines() if line.startswith("host: "))
 
 
@@ -24,7 +24,7 @@ def bundled_data(data: Path) -> list[tuple[Path, str]]:
     out: dict[Path, str] = {}
     for proj in sorted((data / "examples").glob("*/project.yaml")):
         out[proj] = str(proj.parent.relative_to(data.parent))
-        doc = yaml.safe_load(proj.read_text()) or {}
+        doc = yaml.safe_load(proj.read_text(encoding="utf-8")) or {}
         refs: list[str] = list((doc.get("corners") or {}).values())
         for sec in ("load_cases", "design_problems", "clearance_envelopes", "arb_studies", "compliance_studies", "axles"):
             refs += [v for v in (doc.get(sec) or {}).values() if isinstance(v, str)]

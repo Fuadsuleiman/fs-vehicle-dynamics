@@ -2,7 +2,7 @@
 rocker radius) near +41 mm wheel-centre bump. Natural continuation in z_WC fails there; the kinematic
 Jacobian stays full rank (avoidable singularity of the driver), the augmented one goes singular.
 Path following with the fastest-changing-coordinate corrector (Nocedal & Wright 1st ed. 11.3) passes it."""
-exec(open('dw_pushrod.py').read().split('# quadratic convergence')[0])
+exec(open('dw_pushrod.py', encoding="utf-8").read().split('# quadratic convergence')[0])
 D=kin.scale()
 def tangent(q,tprev=None):
     J=D[:,None]*kin.jac(q,F); u,s,vt=np.linalg.svd(J); t=vt[-1]

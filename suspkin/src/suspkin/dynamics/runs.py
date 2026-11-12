@@ -73,7 +73,7 @@ def save_run(run: Run, store: str | Path, setup: Any = None, run_id: str | None 
         doc["setup"] = {"name": setup.name, "values": setup.values, "sources": setup.sources,
                         "assumed": setup.assumed, "front_file": str(setup.front_file), "rear_file": str(setup.rear_file),
                         "raw": setup.raw, "base_dir": str(setup.base_dir)}
-    (d / "run.json").write_text(json.dumps(_jsonable(doc), indent=1))
+    (d / "run.json").write_text(json.dumps(_jsonable(doc), indent=1), encoding="utf-8")
     arrays = {f"ch__{k}": v for k, v in run.channels.items()}
     arrays.update({f"fr__{k}": v for k, v in run.frames.items()})
     np.savez_compressed(d / "data.npz", **arrays)
@@ -104,7 +104,7 @@ def load_run(store: str | Path, run_id: str) -> tuple[Run, dict[str, Any]]:
     d = run_dir(store, run_id)
     if not (d / "run.json").is_file():
         raise KeyError(f"no run '{run_id}' in {store}")
-    doc = json.loads((d / "run.json").read_text())
+    doc = json.loads((d / "run.json").read_text(encoding="utf-8"))
     with np.load(d / "data.npz") as z:
         ch = {k[4:]: z[k] for k in z.files if k.startswith("ch__")}
         fr = {k[4:]: z[k] for k in z.files if k.startswith("fr__")}
@@ -126,7 +126,7 @@ def list_runs(store: str | Path) -> list[dict[str, Any]]:
         except RunIdError:
             continue
         try:
-            doc = json.loads(f.read_text())
+            doc = json.loads(f.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
         out.append({"id": doc.get("id", f.parent.name), "name": doc.get("name"), "status": doc.get("status"),

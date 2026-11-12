@@ -42,7 +42,7 @@ def test_double_wishbone_remedies_are_unchanged():
 def test_a_macpherson_finding_carries_macpherson_remedies():
     from suspkin.diagnostics import diagnose_file
     from suspkin.model import load_hardpoints_dict
-    d = yaml.safe_load(open(os.path.join(EX, "macpherson_blundell_2_3_2.yaml")))
+    d = yaml.safe_load(open(os.path.join(EX, "macpherson_blundell_2_3_2.yaml"), encoding="utf-8"))
     rep = diagnose_file(load_hardpoints_dict(d), only=["geometry.camber_recovery", "roll_centre.height",
                                                        "geometry.kpi", "geometry.caster", "motion_ratio.level"])
     for f in rep.findings:

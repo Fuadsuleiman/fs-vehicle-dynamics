@@ -77,14 +77,14 @@ def test_cli_check_exit_codes_and_reports(tmp_path, capsys):
     assert main(["check", os.path.join(CAR, "project.yaml"), "--markdown", str(tmp_path / "r.md"),
                  "--json", str(tmp_path / "r.json")]) == 0
     out = capsys.readouterr().out
-    assert "0 critical" in out and (tmp_path / "r.md").read_text().startswith("# Setup check")
-    assert json.loads((tmp_path / "r.json").read_text())["worst"] == "ok"
-    bad = yaml.safe_load(open(os.path.join(CAR, "front.yaml")))
+    assert "0 critical" in out and (tmp_path / "r.md").read_text(encoding="utf-8").startswith("# Setup check")
+    assert json.loads((tmp_path / "r.json").read_text(encoding="utf-8"))["worst"] == "ok"
+    bad = yaml.safe_load(open(os.path.join(CAR, "front.yaml"), encoding="utf-8"))
     bad["corners"][0]["points"]["TRI"][2] = 145.0
-    (tmp_path / "bad.yaml").write_text(yaml.safe_dump(bad))
+    (tmp_path / "bad.yaml").write_text(yaml.safe_dump(bad), encoding="utf-8")
     assert main(["check", str(tmp_path / "bad.yaml"), "--only", "steering.bump_steer"]) == 2
     assert "steering.bump_steer" in capsys.readouterr().out
-    (tmp_path / "broken.yaml").write_text("schema: suspkin.hardpoints/1\ncorners: 3\n")
+    (tmp_path / "broken.yaml").write_text("schema: suspkin.hardpoints/1\ncorners: 3\n", encoding="utf-8")
     assert main(["check", str(tmp_path / "broken.yaml")]) == 1
     assert main(["check", os.path.join(EX, "solid_axle_dixon_panhard.yaml"), "--preset", "road"]) == 0
     assert main(["check", os.path.join(CAR, "front.yaml"), "--thresholds", str(tmp_path / "missing.yaml")]) == 1
@@ -99,7 +99,7 @@ def test_cli_wizard_writes_a_working_vehicle(tmp_path, monkeypatch, capsys):
     p = load_project(tmp_path / "car" / "project.yaml")
     assert p.name == "my car" and p.vehicle["category"] == "road"
     assert (tmp_path / "car" / "front.xlsx").is_file() and (tmp_path / "car" / "rear.xlsx").is_file()
-    f = yaml.safe_load((tmp_path / "car" / "front.yaml").read_text())
+    f = yaml.safe_load((tmp_path / "car" / "front.yaml").read_text(encoding="utf-8"))
     assert f["conventions"]["cad_axes"] == {"forward": "+Z", "up": "+Y"} and f["conventions"]["units"] == "m"
     assert f["corners"][0]["topology"]["suspension"] == "macpherson"
     from suspkin.diagnostics import diagnose_path
@@ -117,10 +117,10 @@ def test_cli_template_import_convert_library_axle_topologies(tmp_path, capsys):
     assert sweep(str(tmp_path / "ml.yaml"), bump=(-10, 10, 10)).ok
     assert main(["template", "solid_axle", "--out", str(tmp_path / "ax.yaml")]) == 0
     assert main(["axle", str(tmp_path / "ax.yaml"), "--roll", "-2", "2", "2", "--out", str(tmp_path / "a.csv")]) == 0
-    (tmp_path / "p.csv").write_text("name,x,y,z\nA,10,20,30\n")
+    (tmp_path / "p.csv").write_text("name,x,y,z\nA,10,20,30\n", encoding="utf-8")
     assert main(["convert", str(tmp_path / "p.csv"), "--forward", "+Z", "--up", "+Y", "--units", "m",
                  "--out", str(tmp_path / "q.yaml")]) == 0
-    assert yaml.safe_load((tmp_path / "q.yaml").read_text())["A"] == [30000.0, 10000.0, 20000.0]
+    assert yaml.safe_load((tmp_path / "q.yaml").read_text(encoding="utf-8"))["A"] == [30000.0, 10000.0, 20000.0]
     assert main(["library", "show", "rims", "fs_10in"]) == 0 and "generic envelope" in capsys.readouterr().out
     assert main(["library", "list"]) == 0 and main(["topologies"]) == 0
     assert "twist_beam" in capsys.readouterr().out
@@ -143,9 +143,9 @@ def test_converter_rotations_and_round_trip(tmp_path):
     np.testing.assert_allclose(m, [1.0, -2.0, 3.0])
     with pytest.raises(ConvertError, match="parallel"):
         to_iso({"A": [0, 0, 0]}, "+X", "-X")
-    (tmp_path / "bad.csv").write_text("label,a,b\n")
+    (tmp_path / "bad.csv").write_text("label,a,b\n", encoding="utf-8")
     with pytest.raises(ConvertError, match="name,x,y,z"):
         read_points(tmp_path / "bad.csv")
-    (tmp_path / "c.csv").write_text("name,x,y,z\nWC,0,600,230\n")
+    (tmp_path / "c.csv").write_text("name,x,y,z\nWC,0,600,230\n", encoding="utf-8")
     info = convert_file(tmp_path / "c.csv", tmp_path / "c_cad.csv", "+Z", "+Y", inverse=True)
     assert info["points"] == 1 and read_points(tmp_path / "c_cad.csv")["WC"].tolist() == [600.0, 230.0, 0.0]

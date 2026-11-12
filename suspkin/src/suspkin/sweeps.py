@@ -113,7 +113,7 @@ class SweepTable:
                 vals.append("NA" if not math.isfinite(x) else f"{x:.{digits}g}")
             vals += [self.status[i].value, '"' + self.placards[i].replace('"', "'") + '"']
             lines.append(",".join(vals))
-        Path(path).write_text("\n".join(lines) + "\n")
+        Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def read_csv(path: str | Path) -> SweepTable:
@@ -122,7 +122,7 @@ def read_csv(path: str | Path) -> SweepTable:
 
     meta: dict[str, Any] = {}
     body: list[str] = []
-    for line in Path(path).read_text().splitlines():
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
         if line.startswith("# "):
             k, _, v = line[2:].partition(": ")
             meta[k] = v

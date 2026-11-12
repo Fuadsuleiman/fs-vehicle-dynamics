@@ -250,7 +250,7 @@ def test_session_without_a_car():
 def test_serve_prints_port_and_token():
     env = dict(os.environ, PYTHONPATH=os.path.join(ROOT, "src") + os.pathsep + os.environ.get("PYTHONPATH", ""))
     p = subprocess.Popen([sys.executable, "-m", "suspkin", "serve", "--port", "0", "--token", "t1"],
-                         stdout=subprocess.PIPE, text=True, env=env, cwd=ROOT)
+                         stdout=subprocess.PIPE, text=True, env=env, cwd=ROOT, encoding="utf-8")
     try:
         line = json.loads(p.stdout.readline())
         assert line["event"] == "listening" and line["token"] == "t1" and line["port"] > 0
@@ -290,7 +290,7 @@ def test_body_limits_and_content_length(server):
 
 
 def test_host_header_is_checked_and_the_page_has_no_token(tmp_path):
-    (tmp_path / "index.html").write_text("<!doctype html><html><head></head><body>app</body></html>")
+    (tmp_path / "index.html").write_text("<!doctype html><html><head></head><body>app</body></html>", encoding="utf-8")
     httpd, _, port = start_in_thread("secret-token-123", ui_dir=tmp_path)
     try:
         for path in (b"/", b"/api/health"):
@@ -309,7 +309,7 @@ def test_host_header_is_checked_and_the_page_has_no_token(tmp_path):
 def test_exit_with_stdin_stops_the_server_when_the_parent_goes():
     env = dict(os.environ, PYTHONPATH=os.path.join(ROOT, "src") + os.pathsep + os.environ.get("PYTHONPATH", ""))
     p = subprocess.Popen([sys.executable, "-m", "suspkin", "serve", "--port", "0", "--exit-with-stdin"],
-                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env, cwd=ROOT)
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env, cwd=ROOT, encoding="utf-8")
     try:
         assert json.loads(p.stdout.readline())["event"] == "listening"
         p.stdin.close()                               # the shell went away

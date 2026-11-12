@@ -97,7 +97,7 @@ def run(doc: dict, name: str):  # noqa: ANN201
     res = run_design(prob)
     OUT.mkdir(parents=True, exist_ok=True)
     res.write_hardpoints(OUT / f"{name}.yaml")
-    (OUT / f"{name}.md").write_text(res.to_markdown())
+    (OUT / f"{name}.md").write_text(res.to_markdown(), encoding="utf-8")
     return res
 
 
@@ -141,7 +141,7 @@ def _rim_section() -> list[str]:
     come from that script, not from this one); it is carried over unchanged when this report is regenerated."""
     if not REPORT.exists():
         return []
-    txt = REPORT.read_text()
+    txt = REPORT.read_text(encoding="utf-8")
     a = txt.find(RIM_HEADING)
     b = txt.find("\n## Reproduce", a)
     return [] if a < 0 or b < 0 else txt[a:b].rstrip("\n").split("\n") + [""]
@@ -172,7 +172,7 @@ def main() -> None:
     # Review phase 2: the margin is a rack travel to toggle beyond the ±30 mm stop (m = MARGINS), imposed as the
     # toggle check at rack ±(30 + m) with a small μ (2°). The phase-2 build's "μ ≥ 10° at ±30 mm" is kept as A0 to
     # show what an angle margin means in rack travel.
-    docA = yaml.safe_load((STUDIES / "ulm019_A_toggle.yaml").read_text())
+    docA = yaml.safe_load((STUDIES / "ulm019_A_toggle.yaml").read_text(encoding="utf-8"))
     m1, m2 = MARGINS
     rack_at = ("constraints", 0, "rack")
     old = _with(_with(docA, rack_at, RACK_STOP), ("constraints", 0, "min_angle_deg"), 10.0)
@@ -251,7 +251,7 @@ def main() -> None:
               "Setup sheet's 28° inner-lock estimate already disagrees with the geometry (phase-1 report).", ""]
 
     # ---------------------------------------------------------------------------------------- study B
-    docB = yaml.safe_load((STUDIES / "ulm019_B_ackermann.yaml").read_text())
+    docB = yaml.safe_load((STUDIES / "ulm019_B_ackermann.yaml").read_text(encoding="utf-8"))
     keep = _with(docB, ("targets", 0, "value"), round(base["ack10"], 1))
     keep["constraints"].append({"type": "toggle", "rack": RACK_STOP + MARGINS[0], "min_angle_deg": 2})
     optsB = [(f"B1: keep ≈85 % pro, rack margin to toggle ≥ {MARGINS[0]:g} mm", "B1_ackermann_keep_toggle", keep),
@@ -306,19 +306,19 @@ def main() -> None:
     for axle, path, cid in (("front", FRONT, "FL"), ("rear", REAR, "RL")):
         hpx = load_hardpoints(path).corners[cid]
         m = build_corner(hpx)
-        spec = tolerance_spec(yaml.safe_load((STUDIES / f"ulm019_C_tolerance_{axle}.yaml").read_text()), hpx,
+        spec = tolerance_spec(yaml.safe_load((STUDIES / f"ulm019_C_tolerance_{axle}.yaml").read_text(encoding="utf-8")), hpx,
                               m.drivers)
         st = stack_up(hpx, spec, m.drivers)
         mc = monte_carlo(st)
         al = allocate(st)
-        (OUT / f"C_tolerance_{axle}.md").write_text(report_markdown(st, mc, al, title=f"ULM019 {axle}"))
+        (OUT / f"C_tolerance_{axle}.md").write_text(report_markdown(st, mc, al, title=f"ULM019 {axle}"), encoding="utf-8")
         lines += _study_c_section(axle, st, mc, al)
     lines += _rim_section()
     lines += ["## Reproduce", "", "```", "python scripts/ulm019_design_studies.py",
               "python scripts/ulm019_clearance_addendum.py",
               "python -m suspkin design studies/ulm019_A_toggle.yaml --out a1.yaml --plot",
               "python -m suspkin tolerance data/ulm019_front.yaml --tol studies/ulm019_C_tolerance_front.yaml", "```", ""]
-    REPORT.write_text("\n".join(lines))
+    REPORT.write_text("\n".join(lines), encoding="utf-8")
     print(f"report -> {REPORT}")
 
 

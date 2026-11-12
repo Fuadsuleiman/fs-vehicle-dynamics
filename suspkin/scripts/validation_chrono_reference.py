@@ -90,7 +90,7 @@ def run_template(template: str, data_dir: Path, out_dir: Path) -> Path:
             cam, toe = spindle_angles(quaternion_y_axis(q.e0, q.e1, q.e2, q.e3))
             rows.append([z, rack, 1000 * pos.x, 1000 * pos.y, 1000 * pos.z, cam, toe])
     path = out_dir / f"{template}_heave.csv"
-    with open(path, "w", newline="") as fh:
+    with open(path, "w", newline="", encoding="utf-8") as fh:
         fh.write(f"# Project Chrono {template} reference, scripts/validation_chrono_reference.py\n")
         w = csv.writer(fh)
         w.writerow(CURVE_COLUMNS)

@@ -65,7 +65,7 @@ def _write(path: Path, header: Sequence[str], cols: dict[str, Arr], units: dict[
     for i in range(n):
         lines.append(",".join("NA" if not math.isfinite(float(cols[k][i])) else f"{float(cols[k][i]):.9g}"
                               for k in names))
-    path.write_text("\n".join(lines) + "\n")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def fit_poly(x: Arr, y: Arr, deg: int, x_name: str, y_name: str) -> PolyFit:

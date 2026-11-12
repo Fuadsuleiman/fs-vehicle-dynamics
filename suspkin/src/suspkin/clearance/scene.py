@@ -304,7 +304,7 @@ def load_envelope(path: str | Path | None) -> Envelope:
         return envelope_from_dict(None)
     path = Path(path)
     try:
-        doc = yaml.safe_load(path.read_text())
+        doc = yaml.safe_load(path.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
         raise EnvelopeError(f"{path}: cannot read the envelope file: {exc}") from exc
     return envelope_from_dict(doc, path.parent, str(path))

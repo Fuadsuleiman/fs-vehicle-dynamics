@@ -179,7 +179,7 @@ class ResultsStore:
         p = self.folder / f"{stamp}_{_safe(result.kind)}_{_safe(result.run_id)}.json"
         if p.resolve().parent != self.folder.resolve():          # never write outside the results folder
             raise ValueError(f"run record name {p.name!r} leaves the results folder")
-        p.write_text(json.dumps(result.to_dict(), allow_nan=False))
+        p.write_text(json.dumps(result.to_dict(), allow_nan=False), encoding="utf-8")
         return p
 
     def _files(self) -> list[Path]:
@@ -190,7 +190,7 @@ class ResultsStore:
         out = []
         for p in self._files():
             try:
-                d = json.loads(p.read_text())
+                d = json.loads(p.read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError):
                 continue
             if not isinstance(d, dict) or d.get("schema") != "suspkin.run/1" or (kind and d.get("kind") != kind):
@@ -212,7 +212,7 @@ class ResultsStore:
 
     def load(self, run_id: str) -> RunResult:
         """The run record with this id (or a unique id prefix)."""
-        return RunResult.from_dict(json.loads(self.path_of(run_id).read_text()))
+        return RunResult.from_dict(json.loads(self.path_of(run_id).read_text(encoding="utf-8")))
 
     def compare(self, run_a: str, run_b: str) -> Comparison:
         return compare(self.load(run_a), self.load(run_b))

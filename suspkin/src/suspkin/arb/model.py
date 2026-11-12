@@ -313,7 +313,7 @@ def load_arb(path: str | Path) -> ARBSpec:
     """Load a ``suspkin.arb/1`` YAML file. Raises ARBError."""
     p = Path(path)
     try:
-        doc = yaml.safe_load(p.read_text())
+        doc = yaml.safe_load(p.read_text(encoding="utf-8"))
     except OSError as exc:
         raise ARBError(f"{p}: {exc}") from exc
     return arb_from_dict(doc, str(p))

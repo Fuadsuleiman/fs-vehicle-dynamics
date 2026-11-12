@@ -88,7 +88,7 @@ def examples() -> dict[str, dict[str, str]]:
     out: dict[str, dict[str, str]] = {}
     for p in sorted((data_dir() / "examples").glob("*/project.yaml")):
         try:
-            name = str((yaml.safe_load(p.read_text()) or {}).get("name") or p.parent.name)
+            name = str((yaml.safe_load(p.read_text(encoding="utf-8")) or {}).get("name") or p.parent.name)
         except (OSError, yaml.YAMLError):
             continue
         out[p.parent.name] = {"name": name, "path": str(p)}

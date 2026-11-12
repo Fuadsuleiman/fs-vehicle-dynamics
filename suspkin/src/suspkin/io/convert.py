@@ -76,7 +76,7 @@ def read_points(path: str | Path) -> dict[str, Arr]:
     if not p.is_file():
         raise ConvertError(f"{p}: file not found")
     if p.suffix.lower() == ".csv":
-        with p.open(newline="") as fh:
+        with p.open(newline="", encoding="utf-8") as fh:
             rd = csv.DictReader(fh)
             need = {"name", "x", "y", "z"}
             if rd.fieldnames is None or not need <= {f.strip().lower() for f in rd.fieldnames}:
@@ -92,7 +92,7 @@ def read_points(path: str | Path) -> dict[str, Arr]:
                     raise ConvertError(f"{p} row {i + 2} ({row['name']}): {exc}") from exc
             return out
     try:
-        doc = yaml.safe_load(p.read_text())
+        doc = yaml.safe_load(p.read_text(encoding="utf-8"))
     except yaml.YAMLError as exc:
         raise ConvertError(f"{p}: YAML error {exc}") from exc
     if isinstance(doc, Mapping) and "corners" in doc:
@@ -106,14 +106,14 @@ def write_points(path: str | Path, points: Mapping[str, Sequence[float]], digits
     """Write a point table (CSV or YAML by extension)."""
     p = Path(path)
     if p.suffix.lower() == ".csv":
-        with p.open("w", newline="") as fh:
+        with p.open("w", newline="", encoding="utf-8") as fh:
             w = csv.writer(fh)
             w.writerow(["name", "x", "y", "z"])
             for k, v in points.items():
                 w.writerow([k] + [f"{float(x):.{digits}f}" for x in v])
     else:
         p.write_text(yaml.safe_dump({k: [round(float(x), digits) for x in v] for k, v in points.items()},
-                                    sort_keys=False, default_flow_style=None))
+                                    sort_keys=False, default_flow_style=None), encoding="utf-8")
     return p
 
 

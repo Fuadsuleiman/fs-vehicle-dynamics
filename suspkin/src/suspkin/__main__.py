@@ -208,7 +208,7 @@ def _clearance(a: argparse.Namespace) -> int:
         res = clearance_sweep(a.file, env, bump=bump, steer=steer, corner_id=a.corner)
     md = res.to_markdown(Path(a.file).name)
     if a.report:
-        Path(a.report).write_text(md)
+        Path(a.report).write_text(md, encoding="utf-8")
         print(f"report -> {a.report}")
     else:
         print(md)
@@ -231,7 +231,7 @@ def _cad_import(a: argparse.Namespace) -> int:
         print(f"error: {exc}")
         return 1
     if a.report:
-        Path(a.report).write_text(rep.to_markdown())
+        Path(a.report).write_text(rep.to_markdown(), encoding="utf-8")
         print(f"report -> {a.report}")
     for w in rep.warnings:
         print(f"warning: {w}")
@@ -275,9 +275,9 @@ def _loads(a: argparse.Namespace) -> int:
     from suspkin.forces.cases import loads_csv, run_loads_file
 
     run, meta = run_loads_file(a.file, a.cases, a.idealisation)
-    Path(a.out).write_text(loads_csv(run, a.envelope_rows, meta))
+    Path(a.out).write_text(loads_csv(run, a.envelope_rows, meta), encoding="utf-8")
     if a.json:
-        Path(a.json).write_text(json.dumps(run.to_dict(), allow_nan=False))
+        Path(a.json).write_text(json.dumps(run.to_dict(), allow_nan=False), encoding="utf-8")
     print(f"{len(run.results)} solved, {len(run.failed)} failed -> {a.out}")
     for r in run.failed:
         print(f"failed: {r.case} {r.corner} bump {r.bump_mm:g} rack {r.rack_mm:g}: {r.loads.status.value} "
@@ -294,12 +294,12 @@ def _design(a: argparse.Namespace) -> int:
     from suspkin.design import load_problem, plot_result, run_design
     from suspkin.design.axle import is_axle_problem, load_axle_problem, run_axle_design
 
-    doc = yaml.safe_load(Path(a.problem).read_text())
+    doc = yaml.safe_load(Path(a.problem).read_text(encoding="utf-8"))
     if isinstance(doc, dict) and is_axle_problem(doc, Path(a.problem).parent):     # an axle file (parity 2)
         ares = run_axle_design(load_axle_problem(a.problem))
         out = ares.write_hardpoints(a.out)
         rep = Path(a.report) if a.report else out.with_suffix(".md")
-        rep.write_text(ares.to_markdown())
+        rep.write_text(ares.to_markdown(), encoding="utf-8")
         print(f"{ares.status.value}: {ares.message}\nhardpoints -> {out}\nreport -> {rep}")
         for w in ares.warnings:
             print(f"warning: {w}")
@@ -307,7 +307,7 @@ def _design(a: argparse.Namespace) -> int:
     res = run_design(load_problem(a.problem), multistart=a.multistart)
     out = res.write_hardpoints(a.out)
     rep = Path(a.report) if a.report else out.with_suffix(".md")
-    rep.write_text(res.to_markdown())
+    rep.write_text(res.to_markdown(), encoding="utf-8")
     print(f"{res.status.value}: {res.message}")
     print(f"hardpoints -> {out}\nreport -> {rep}")
     for w in res.warnings:
@@ -326,13 +326,13 @@ def _tolerance(a: argparse.Namespace) -> int:
     st, mc, al = run_tolerance(a.file, a.tol, a.corner, a.mc)
     md = report_markdown(st, mc, al, title=Path(a.file).name)
     if a.out:
-        Path(a.out).write_text(md)
+        Path(a.out).write_text(md, encoding="utf-8")
         print(f"report -> {a.out}")
     else:
         print(md)
     if a.csv:
         rows = stack_csv_rows(st)
-        with open(a.csv, "w", newline="") as fh:
+        with open(a.csv, "w", newline="", encoding="utf-8") as fh:
             w = csv.DictWriter(fh, fieldnames=list(rows[0]))
             w.writeheader()
             w.writerows(rows)
@@ -429,7 +429,7 @@ def _request(kind: str, a: argparse.Namespace):  # noqa: ANN202
     fields = {f.name for f in dataclasses.fields(cls)}
     d: dict = {}
     if a.request:
-        doc = yaml.safe_load(Path(a.request).read_text()) or {}
+        doc = yaml.safe_load(Path(a.request).read_text(encoding="utf-8")) or {}
         if not isinstance(doc, dict):
             raise ValueError(f"--request {a.request}: must be a mapping of request fields, got {type(doc).__name__}")
         d.update(doc)
@@ -477,7 +477,7 @@ def _arb(a: argparse.Namespace) -> int:
     rows = run_arb_study(st, a.option, loads=not a.no_loads)
     if a.json:
         from suspkin.forces.structure import _jsonable
-        Path(a.json).write_text(json.dumps(_jsonable([r.to_dict() for r in rows]), allow_nan=False, default=str))
+        Path(a.json).write_text(json.dumps(_jsonable([r.to_dict() for r in rows]), allow_nan=False, default=str), encoding="utf-8")
 
     def g(x: float, n: int = 1) -> str:
         return "-" if x is None or not math.isfinite(x) else f"{x:.{n}f}"
@@ -516,7 +516,7 @@ def _compliance(a: argparse.Namespace) -> int:
     if a.json:
         from suspkin.forces.structure import _jsonable
         Path(a.json).write_text(json.dumps(_jsonable({k: r.to_dict() for k, r in res.items()}), allow_nan=False,
-                                           default=str))
+                                           default=str), encoding="utf-8")
     rows = (("steer_fy_inboard_deg_per_kN", "compliance steer, Fy inboard (deg/kN, + toe-in)", 4),
             ("camber_fy_inboard_deg_per_kN", "compliance camber, Fy inboard (deg/kN, + top out)", 4),
             ("steer_fx_braking_deg_per_kN", "compliance steer, braking Fx (deg/kN)", 4),
@@ -592,13 +592,19 @@ def _project(a: argparse.Namespace) -> int:
     cmp = store.compare(a.run_a, a.run_b)
     md = cmp.to_markdown(a.tol)
     if a.out:
-        Path(a.out).write_text(md)
+        Path(a.out).write_text(md, encoding="utf-8")
     print(md)
     return 0
 
 
 def main(argv: list[str] | None = None) -> int:
     """Entry point; returns the exit code."""
+    for stream in (sys.stdout, sys.stderr):     # Windows consoles and pipes default to a legacy code page: ° Δ θ μ
+        if stream is not None and (getattr(stream, "encoding", "") or "").lower().replace("-", "") != "utf8":
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except (AttributeError, ValueError):
+                pass
     from suspkin.cad.link import CadMapError
     from suspkin.clearance.scene import EnvelopeError
     from suspkin.design.problem import DesignInputError

@@ -18,8 +18,8 @@ from suspkin.model import load_hardpoints_dict
 
 CAR = os.path.join(ROOT, "data", "examples", "generic_fs_car")
 EX = os.path.join(ROOT, "data", "examples")
-FRONT = yaml.safe_load(open(os.path.join(CAR, "front.yaml")))
-REAR = yaml.safe_load(open(os.path.join(CAR, "rear.yaml")))
+FRONT = yaml.safe_load(open(os.path.join(CAR, "front.yaml"), encoding="utf-8"))
+REAR = yaml.safe_load(open(os.path.join(CAR, "rear.yaml"), encoding="utf-8"))
 
 
 def P(d):
@@ -208,7 +208,7 @@ def test_bad_inputs_units_side_far_points_and_short_links(tmp_path):
         P(d)[k] = [x / 1000.0 for x in v]
     d["corners"][0]["wheel"]["loaded_radius"] = 0.23
     f = tmp_path / "metres.yaml"
-    f.write_text(yaml.safe_dump(d))
+    f.write_text(yaml.safe_dump(d), encoding="utf-8")
     rep = diagnose_path(f)                         # the loader rejects it; the checker names the likely cause
     assert any(f.id == "input.plausibility" and f.severity == "critical" and "metres" in f.title for f in rep.findings)
     d = copy.deepcopy(FRONT)
@@ -226,12 +226,12 @@ def test_bad_inputs_units_side_far_points_and_short_links(tmp_path):
 
 
 def test_redundant_multilink_triggers_topology_mobility():
-    d = yaml.safe_load(open(os.path.join(EX, "multilink_knapczyk_five_rod.yaml")))
+    d = yaml.safe_load(open(os.path.join(EX, "multilink_knapczyk_five_rod.yaml"), encoding="utf-8"))
     P(d)["L2I"], P(d)["L2O"] = list(P(d)["L1I"]), list(P(d)["L1O"])
     rep = diagnose_file(load_hardpoints_dict(d), only=["topology.mobility"])
     assert {f.severity for f in rep.findings if f.id == "topology.mobility"} == {"critical"}
     assert any("redundant" in f.title for f in rep.findings)
-    ok = diagnose_file(load_hardpoints_dict(yaml.safe_load(open(os.path.join(EX, "multilink_knapczyk_five_rod.yaml")))),
+    ok = diagnose_file(load_hardpoints_dict(yaml.safe_load(open(os.path.join(EX, "multilink_knapczyk_five_rod.yaml"), encoding="utf-8"))),
                        only=["topology.mobility"])
     assert not ok.findings
 
@@ -299,7 +299,7 @@ AXLE_BAD = {
 
 def _four_with_rim():
     """The clean Dixon four-link with a wheel spec (road 16 in rims), so its axle clearance check covers the rims."""
-    four = yaml.safe_load(open(os.path.join(EX, "solid_axle_dixon_four_link.yaml")))
+    four = yaml.safe_load(open(os.path.join(EX, "solid_axle_dixon_four_link.yaml"), encoding="utf-8"))
     four["wheel"]["rim_preset"] = "road_16in"
     return four
 
@@ -323,7 +323,7 @@ def test_axle_checks_panhard_example_and_travel():
     """Axle topologies (road preset): the Panhard axle's inclined roll axis gives roll steer and single-wheel bump
     steer; a huge travel fails to assemble (the only finding)."""
     four = _four_with_rim()
-    pan = yaml.safe_load(open(os.path.join(EX, "solid_axle_dixon_panhard.yaml")))
+    pan = yaml.safe_load(open(os.path.join(EX, "solid_axle_dixon_panhard.yaml"), encoding="utf-8"))
     ids = {f.id for f in _axle_rep(pan).findings}
     assert {"axle.roll_steer", "axle.bump_steer"} <= ids
     rep = _axle_rep(four, thresholds={"travel": {"bump_mm": 400.0, "rebound_mm": 400.0}})
@@ -341,7 +341,7 @@ def test_thresholds_presets_overrides_and_errors(tmp_path):
     fs, road = load_thresholds("fs"), load_thresholds("road")
     assert fs.range("kpi_deg") != road.range("kpi_deg") and fs.sources["kpi_deg"] == "fs"
     p = tmp_path / "t.yaml"
-    p.write_text(yaml.safe_dump({"preset": "club_race", "caster_deg": [0.0, 20.0]}))
+    p.write_text(yaml.safe_dump({"preset": "club_race", "caster_deg": [0.0, 20.0]}), encoding="utf-8")
     t = load_thresholds(None, p)
     assert t.preset == "club_race" and t.range("caster_deg") == (0.0, 20.0) and t.sources["caster_deg"] == str(p)
     with pytest.raises(ThresholdError, match="unknown threshold keys"):
@@ -360,7 +360,7 @@ def test_report_formats_and_load_errors(tmp_path):
     s = json.dumps(rep.to_dict(), allow_nan=False)
     assert "steering.bump_steer" in s and "CRITICAL" in rep.table() and "Usual remedies" in rep.to_markdown()
     bad = tmp_path / "bad.yaml"
-    bad.write_text("schema: suspkin.hardpoints/1\nconventions: {frame: ISO8855, units: mm, origin: g}\ncorners: []\n")
+    bad.write_text("schema: suspkin.hardpoints/1\nconventions: {frame: ISO8855, units: mm, origin: g}\ncorners: []\n", encoding="utf-8")
     r = diagnose_path(bad)
     assert r.worst == "critical" and r.findings[0].id == "input.load"
     r = diagnose_path(tmp_path / "missing.yaml")

@@ -15,7 +15,7 @@ FRONT = os.path.join(ROOT, "data", "ulm019_front.yaml")
 
 def _read(path):
     head, rows = [], []
-    for ln in open(path).read().splitlines():
+    for ln in open(path, encoding="utf-8").read().splitlines():
         (head if ln.startswith("#") else rows).append(ln)
     names = rows[0].split(",")
     data = np.array([[float("nan") if v == "NA" else float(v) for v in r.split(",")] for r in rows[1:]])
@@ -85,6 +85,6 @@ def test_core_works_without_ocp(tmp_path):
         f"    cad_export({BLUNDELL_YAML!r}, {str(tmp_path / 'x.step')!r})\n"
         "except ImportError as e:\n"
         "    assert 'suspkin[cad]' in str(e); print('ok')\n")
-    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=ROOT)
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=ROOT, encoding="utf-8")
     assert out.returncode == 0, out.stderr
     assert out.stdout.strip().endswith("ok")

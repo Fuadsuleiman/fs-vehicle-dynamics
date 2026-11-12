@@ -18,7 +18,7 @@ EX = os.path.join(ROOT, "data", "examples")
 
 
 def _doc(name):
-    with open(os.path.join(EX, name)) as fh:
+    with open(os.path.join(EX, name), encoding="utf-8") as fh:
         return yaml.safe_load(fh)
 
 
@@ -236,9 +236,9 @@ def test_f4_axle_file_arb_enters_the_roll_stiffness_and_the_mixed_roll_split(tmp
     p0 = tmp_path / "plain.yaml"
     d0 = dict(doc)
     d0.pop("arb")
-    p0.write_text(yaml.safe_dump(d0))
+    p0.write_text(yaml.safe_dump(d0), encoding="utf-8")
     p1 = tmp_path / "bar.yaml"
-    p1.write_text(yaml.safe_dump(doc))
+    p1.write_text(yaml.safe_dump(doc), encoding="utf-8")
     a0, a1 = axle_from_axle_file(str(p0)), axle_from_axle_file(str(p1))
     K = 400.0 * NMDEG_TO_NMMRAD
     k_bar = K * (2.0 * D[1] / r) ** 2
@@ -383,7 +383,7 @@ def test_f7_the_rim_comes_from_the_wheel_spec_in_pair_distances():
 
 
 def _fs_front():
-    with open(os.path.join(EX, "generic_fs_car", "front.yaml")) as fh:
+    with open(os.path.join(EX, "generic_fs_car", "front.yaml"), encoding="utf-8") as fh:
         return yaml.safe_load(fh)
 
 
@@ -400,10 +400,10 @@ def test_f7_design_min_clearance_to_the_rim_without_a_wheel_spec_is_a_named_inpu
             "targets": [{"output": "toe_deg", "travel": {"wheel_centre_z": [-10, 0, 10]}, "values": "hold"}],
             "constraints": [{"type": "min_clearance", "pair": "rod_end_TRO~rim", "min": 3.0}]}
     p = tmp_path / "p.yaml"
-    p.write_text(yaml.safe_dump(prob))
+    p.write_text(yaml.safe_dump(prob), encoding="utf-8")
     with pytest.raises(DesignInputError, match="needs a rim: the corner has no wheel spec"):
         load_problem(p)
-    r = subprocess.run([sys.executable, "-m", "suspkin", "design", str(p)], capture_output=True, text=True, cwd=ROOT)
+    r = subprocess.run([sys.executable, "-m", "suspkin", "design", str(p)], capture_output=True, text=True, cwd=ROOT, encoding="utf-8")
     assert r.returncode != 0 and "needs a rim" in (r.stdout + r.stderr)
 
 
@@ -459,7 +459,7 @@ def test_f9_deflected_axle_case_without_spring_rates_names_the_missing_rates(tmp
     from suspkin.forces.axle_loads import axle_from_axle_file
     from suspkin.forces.cases import run_cases, vehicle_from
     p = tmp_path / "a.yaml"
-    p.write_text(yaml.safe_dump(_doc("solid_axle_dixon_panhard.yaml")))
+    p.write_text(yaml.safe_dump(_doc("solid_axle_dixon_panhard.yaml")), encoding="utf-8")
     a = axle_from_axle_file(str(p))
     cf = _cases()
     run = run_cases({"rear": a}, vehicle_from(cf.vehicle, {"rear": a}), cf.cases, None)
@@ -495,7 +495,7 @@ def test_f10_mixed_roll_split_applies_the_s05_stiffness_margin_rule(tmp_path):
     rd = _doc("solid_axle_dixon_panhard.yaml")
     rd["vehicle"] = {"spring_rate_N_per_mm": 35.0}
     p = tmp_path / "rear.yaml"
-    p.write_text(yaml.safe_dump(rd))
+    p.write_text(yaml.safe_dump(rd), encoding="utf-8")
     R = axle_from_axle_file(str(p))
     v = vehicle_from({"mass_kg": 1200.0, "cg_height_mm": 520.0, "front_weight_fraction": 0.6, "wheelbase_mm": 2600.0,
                       "unsprung_mass_front_kg": 40.0, "unsprung_mass_rear_kg": 45.0, "category": "road"},
@@ -565,19 +565,19 @@ def test_f13_template_does_not_set_the_category_silently(tmp_path):
     from suspkin.io.templates import write_template
     from suspkin.model import load_hardpoints
     p = write_template(tmp_path / "t.yaml", "macpherson")
-    txt = p.read_text()
+    txt = p.read_text(encoding="utf-8")
     doc = yaml.safe_load(txt)
     assert doc["vehicle"]["category"] is None and "CHOOSE fs | club_race | road" in txt
     q = write_template(tmp_path / "r.yaml", "macpherson", category="road")
-    assert yaml.safe_load(q.read_text())["vehicle"]["category"] == "road"
+    assert yaml.safe_load(q.read_text(encoding="utf-8"))["vehicle"]["category"] == "road"
     with pytest.raises(ValueError, match="category"):
         write_template(tmp_path / "x.yaml", "macpherson", category="fsae")
     rep = diagnose_file(load_hardpoints(p), only=["geometry.kpi"])
     assert rep.meta["preset"] == "fs" and rep.meta["preset_source"].startswith("default fs")
     assert "default fs" in rep.table() and "default fs" in rep.to_markdown()
     r = subprocess.run([sys.executable, "-m", "suspkin", "template", "macpherson", "--out", str(tmp_path / "c.yaml"),
-                        "--category", "club_race"], capture_output=True, text=True, cwd=ROOT)
-    assert r.returncode == 0 and yaml.safe_load((tmp_path / "c.yaml").read_text())["vehicle"]["category"] == "club_race"
+                        "--category", "club_race"], capture_output=True, text=True, cwd=ROOT, encoding="utf-8")
+    assert r.returncode == 0 and yaml.safe_load((tmp_path / "c.yaml").read_text(encoding="utf-8"))["vehicle"]["category"] == "club_race"
     from suspkin.forces.cases import LoadCaseError, axle_from_file, vehicle_from
     a = axle_from_file(load_hardpoints(p), spring_rate=30.0)
     with pytest.raises(LoadCaseError, match="no tyre friction mu"):

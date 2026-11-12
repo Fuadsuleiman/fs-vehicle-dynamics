@@ -221,7 +221,7 @@ def from_points(xy: Any, width_m: float | Any = 3.0, z: Any = None, name: str = 
 def from_csv(path: str | Path, width_m: float = 3.0, name: str | None = None, laps: int = 1) -> Track:
     """A centreline CSV with a header naming x, y (m) and optionally width (m) and z / elevation (m)."""
     p = Path(path)
-    with p.open(newline="") as fh:
+    with p.open(newline="", encoding="utf-8") as fh:
         rows = list(csv.reader(line for line in fh if line.strip() and not line.lstrip().startswith("#")))
     if not rows:
         raise ValueError(f"{p}: empty file")

@@ -106,7 +106,7 @@ def main() -> None:
     print(f"Gerrard matched: RCM = d(IRCH)/db = {rcm:.5f} (1 + T e1/2 = {1 + 750 * e1:.5f}); CRC y at 1 deg "
           f"model {ym:.3f} vs eq 8 {y8:.3f} mm ({abs(ym / y8 - 1) * 100:.2f} %)")
     # Blundell App A
-    ref = yaml.safe_load((ROOT / "tests/reference/blundell_appA.yaml").read_text())
+    ref = yaml.safe_load((ROOT / "tests/reference/blundell_appA.yaml").read_text(encoding="utf-8"))
     va = build_vehicle(ROOT / "data/reference/blundell_appA_front.yaml", ROOT / "data/reference/blundell_appA_rear.yaml")
     pa = solve_motion(va, VehicleMotion())
     print(f"Blundell App. A: wheelbase {va.wheelbase_mm:.2f}, track {va.track_mm('front'):.2f} / "

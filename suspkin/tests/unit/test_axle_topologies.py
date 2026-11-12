@@ -102,14 +102,14 @@ def test_gillespie_roll_axis_constructions_four_link_panhard_watts_leaf():
     def P(doc, k):
         return np.asarray(doc["points"][k], float)
     cases = {}
-    d = yaml.safe_load(open(os.path.join(EX, "solid_axle_dixon_four_link.yaml")))
+    d = yaml.safe_load(open(os.path.join(EX, "solid_axle_dixon_four_link.yaml"), encoding="utf-8"))
     cases["solid_axle_dixon_four_link.yaml"] = (_intersection_y0(P(d, "P1"), P(d, "P5"), P(d, "P4"), P(d, "P8")),
                                                 _intersection_y0(P(d, "P2"), P(d, "P6"), P(d, "P3"), P(d, "P7")))
-    d = yaml.safe_load(open(os.path.join(EX, "solid_axle_dixon_panhard.yaml")))
+    d = yaml.safe_load(open(os.path.join(EX, "solid_axle_dixon_panhard.yaml"), encoding="utf-8"))
     Kl = _intersection_y0(P(d, "P1"), P(d, "P5"), P(d, "P4"), P(d, "P8"))
     a, b = P(d, "P3"), P(d, "P7")
     cases["solid_axle_dixon_panhard.yaml"] = (Kl, a + (-a[1] / (b[1] - a[1])) * (b - a))
-    d = yaml.safe_load(open(os.path.join(EX, "solid_axle_watts.yaml")))
+    d = yaml.safe_load(open(os.path.join(EX, "solid_axle_watts.yaml"), encoding="utf-8"))
     cases["solid_axle_watts.yaml"] = (Kl, P(d, "WB"))
     for name, (K1, K2) in cases.items():
         o = axle_outputs(solve_axle(_model(name)))
@@ -131,7 +131,7 @@ def test_axle_mirror_asymmetric_panhard():
     """Mirror the Panhard axle in y (the rod changes side, L and R swap): at body roll +φ the mirrored axle's left
     wheel equals the original's right wheel at −φ (camber, toe-in), the roll-centre y flips, the axle steer flips and
     roll steer (yaw per roll, both pseudo-scalars mirrored) keeps its sign."""
-    doc = yaml.safe_load(open(os.path.join(EX, "solid_axle_dixon_panhard.yaml")))
+    doc = yaml.safe_load(open(os.path.join(EX, "solid_axle_dixon_panhard.yaml"), encoding="utf-8"))
     mir = copy.deepcopy(doc)
     sw = {}
     for k, v in doc["points"].items():
@@ -161,7 +161,7 @@ def test_twist_beam_is_a_trailing_arm_in_heave_and_a_semi_trailing_arm_about_bus
     p = solve_axle(m)
     S = m.system
     X = S.state(p.q)
-    doc = yaml.safe_load(open(os.path.join(EX, "twist_beam.yaml")))
+    doc = yaml.safe_load(open(os.path.join(EX, "twist_beam.yaml"), encoding="utf-8"))
     pts = doc["points"]
     BL, Sh, WC, SP = (np.asarray(pts[k], float) for k in ("B_L", "S", "WC_L", "SP_L"))
     BR = BL * np.array([1, -1, 1])
@@ -229,7 +229,7 @@ def test_axle_examples_grubler_rank_sweep_and_virtual_work_of_the_loads(name):
 
 
 def test_axle_input_errors_are_explained():
-    doc = yaml.safe_load(open(os.path.join(EX, "solid_axle_dixon_four_link.yaml")))
+    doc = yaml.safe_load(open(os.path.join(EX, "solid_axle_dixon_four_link.yaml"), encoding="utf-8"))
     bad = copy.deepcopy(doc)
     bad["topology"]["locators"] = bad["topology"]["locators"][:3]
     with pytest.raises(AxleError, match="remove 3 freedoms, 4 needed"):

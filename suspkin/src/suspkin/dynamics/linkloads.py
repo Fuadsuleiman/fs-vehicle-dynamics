@@ -838,13 +838,13 @@ def save_loads(store: str | Path, run_id: str, res: Mapping[str, Any], run_name:
            "member_ends": res["member_ends"], "series": [list(s) for s in res["series"]],
            "rainflow": {k: {kk: vv for kk, vv in v.items()} for k, v in res["rainflow"].items()},
            "units": res["units"], "arb": res["arb"]}
-    (d / "loads.json").write_text(json.dumps(_js(doc), indent=1))
+    (d / "loads.json").write_text(json.dumps(_js(doc), indent=1), encoding="utf-8")
     arrays = {"t": res["t"]}
     arrays.update({f"ch__{k}": v for k, v in res["channels"].items()})
     arrays.update({f"vec__{k}": v for k, v in res["vectors"].items()})
     np.savez_compressed(d / "loads.npz", **arrays)
-    (d / "loads_fea.csv").write_text(fea_csv(res, run_name))
-    (d / "loads_rainflow.csv").write_text(rainflow_csv(res, run_name))
+    (d / "loads_fea.csv").write_text(fea_csv(res, run_name), encoding="utf-8")
+    (d / "loads_rainflow.csv").write_text(rainflow_csv(res, run_name), encoding="utf-8")
 
 
 def has_loads(store: str | Path, run_id: str) -> bool:
@@ -858,7 +858,7 @@ def load_loads(store: str | Path, run_id: str) -> tuple[dict[str, Any], dict[str
     d = run_dir(store, run_id)
     if not (d / "loads.json").is_file():
         raise KeyError(f"run '{run_id}' has no link loads")
-    doc = json.loads((d / "loads.json").read_text())
+    doc = json.loads((d / "loads.json").read_text(encoding="utf-8"))
     with np.load(d / "loads.npz") as z:
         arr = {k[4:]: z[k] for k in z.files if k.startswith("ch__")}
         arr["t"] = z["t"]
@@ -873,7 +873,7 @@ def export_text(store: str | Path, run_id: str, kind: str) -> str:
     f = run_dir(store, run_id) / name
     if not f.is_file():
         raise KeyError(f"run '{run_id}' has no link loads")
-    return f.read_text()
+    return f.read_text(encoding="utf-8")
 
 
 def run_and_store_loads(car: Any, run: Any, rec: Any, store: str | Path, run_id: str, progress: Any = None

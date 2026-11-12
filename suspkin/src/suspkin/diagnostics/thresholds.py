@@ -66,7 +66,7 @@ def load_thresholds(preset: str | None = None, overrides: str | Path | Mapping[s
         else:
             p = Path(overrides)
             try:
-                ov = yaml.safe_load(p.read_text()) or {}
+                ov = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
             except (OSError, yaml.YAMLError) as exc:
                 raise ThresholdError(f"cannot read thresholds {p}: {exc}") from exc
             if not isinstance(ov, Mapping):

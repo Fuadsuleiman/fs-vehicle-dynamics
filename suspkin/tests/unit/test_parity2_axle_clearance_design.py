@@ -27,7 +27,7 @@ EX = os.path.join(ROOT, "data", "examples")
 
 
 def _doc(name):
-    with open(os.path.join(EX, name)) as fh:
+    with open(os.path.join(EX, name), encoding="utf-8") as fh:
         return yaml.safe_load(fh)
 
 
@@ -90,9 +90,9 @@ def test_clearance_cli_and_app_on_an_axle_file(tmp_path):
     out = tmp_path / "c.csv"
     r = subprocess.run([sys.executable, "-m", "suspkin", "clearance", os.path.join(EX, "solid_axle_watts.yaml"),
                         "--bump", "-20", "20", "--step", "20", "--steer", "-2", "2", "--steer-step", "2",
-                        "--out", str(out)], capture_output=True, text=True, cwd=ROOT)
+                        "--out", str(out)], capture_output=True, text=True, cwd=ROOT, encoding="utf-8")
     assert r.returncode in (0, 2), r.stderr
-    assert "axle heave" in out.read_text() and "watts_rod_WC1" in out.read_text()
+    assert "axle heave" in out.read_text(encoding="utf-8") and "watts_rod_WC1" in out.read_text(encoding="utf-8")
     from suspkin.app.project import new_project
     from suspkin.app.runs import ClearanceRequest, run_clearance
     shutil.copy(os.path.join(EX, "solid_axle_watts.yaml"), tmp_path / "rear.yaml")
@@ -110,7 +110,7 @@ def _problem(tmp_path, extra=None):
     doc = {"schema": "suspkin.design/1", "hardpoints": "a.yaml", "variables": {"P7": {"z": [-80, 80]}},
            "targets": [{"output": "roll_centre_z_mm", "value": rc0 + 30.0, "tolerance": 0.2}]}
     doc.update(extra or {})
-    (tmp_path / "p.yaml").write_text(yaml.safe_dump(doc))
+    (tmp_path / "p.yaml").write_text(yaml.safe_dump(doc), encoding="utf-8")
     return tmp_path / "p.yaml", rc0
 
 
@@ -126,9 +126,9 @@ def test_axle_design_moves_the_panhard_rod_to_a_roll_centre_target(tmp_path):
     assert rc1 == pytest.approx(rc0 + 30.0, abs=0.2)
     assert r.moves["P7.z"][1] - r.moves["P7.z"][0] > 10.0
     cli = subprocess.run([sys.executable, "-m", "suspkin", "design", str(p), "--out", str(tmp_path / "cli.yaml")],
-                         capture_output=True, text=True, cwd=ROOT)
+                         capture_output=True, text=True, cwd=ROOT, encoding="utf-8")
     assert cli.returncode == 0, cli.stdout + cli.stderr
-    assert "roll_centre_z_mm" in (tmp_path / "cli.md").read_text()
+    assert "roll_centre_z_mm" in (tmp_path / "cli.md").read_text(encoding="utf-8")
 
 
 def test_axle_design_respects_a_clearance_constraint_and_names_bad_input(tmp_path):

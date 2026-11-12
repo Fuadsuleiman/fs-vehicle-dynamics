@@ -43,7 +43,7 @@ def load_arb_study(path: str | Path) -> ARBStudy:
     """Read a ``suspkin.arbstudy/1`` file. Raises ARBError."""
     p = Path(path)
     try:
-        doc = yaml.safe_load(p.read_text())
+        doc = yaml.safe_load(p.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
         raise ARBError(f"{p}: cannot read ({exc})") from exc
     if not isinstance(doc, Mapping) or doc.get("schema") != SCHEMA:

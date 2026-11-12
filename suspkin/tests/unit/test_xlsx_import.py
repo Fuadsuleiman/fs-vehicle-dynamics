@@ -222,7 +222,7 @@ def test_committed_yaml_files_are_current(report):
     """data/ulm019_*.yaml must equal a fresh import (regenerate with `python -m suspkin import-xlsx`)."""
     for ax in ("front", "rear"):
         path = os.path.join(DATA, f"ulm019_{ax}.yaml")
-        with open(path) as fh:
+        with open(path, encoding="utf-8") as fh:
             assert fh.read() == dump_document(report.documents[ax]), f"{path} is stale"
         hf = load_hardpoints(path)
         assert hf.vehicle_value("wheelbase_mm") == pytest.approx(1549.8)
@@ -231,7 +231,7 @@ def test_committed_yaml_files_are_current(report):
 def test_import_xlsx_writes_files(tmp_path):
     rep = import_xlsx(XLSX, tmp_path, stem="car")
     assert rep.ok and set(rep.written) == {"front", "rear"}
-    doc = yaml.safe_load(open(rep.written["rear"]).read())
+    doc = yaml.safe_load(open(rep.written["rear"], encoding="utf-8").read())
     assert doc["corners"][0]["topology"]["steering"]["type"] == "fixed_toe_link"
 
 

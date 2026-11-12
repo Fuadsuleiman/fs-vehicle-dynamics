@@ -115,7 +115,7 @@ def test_macpherson_equals_an_independent_body_coordinate_solve(travel):
 def test_macpherson_mirror_right_corner_equals_left_template_and_side_rule():
     """The right corner typed as its own mirrored block reproduces the left template exactly; for_side keeps the
     physical signs (camber, toe-in) and flips the yaw-sense steer and the lateral coordinates (s01)."""
-    doc = yaml.safe_load(open(_ex("macpherson_blundell_2_3_2.yaml")))
+    doc = yaml.safe_load(open(_ex("macpherson_blundell_2_3_2.yaml"), encoding="utf-8"))
     hf, left, right = mirrored_pair(doc)
     tl, tr = sweep(left, bump=(-30, 30, 10), steer=(-10, 10, 10)), sweep(right, bump=(-30, 30, 10), steer=(-10, 10, 10))
     for k in ("camber_deg", "toe_deg", "caster_deg", "kpi_deg", "scrub_radius_mm", "trail_mm", "motion_ratio",
@@ -187,7 +187,7 @@ def test_macpherson_grubler_rank_and_bad_inputs():
     assert (g.gross, g.idle, g.mobility) == (4, 2, 2) and m.mobility == 2 and corner_mobility(m).ok
     _, c2 = _corner("macpherson_dixon_strut_2d.yaml")
     assert grubler_of(build_corner(c2)).mobility == 1
-    doc = yaml.safe_load(open(_ex("macpherson_blundell_2_3_2.yaml")))
+    doc = yaml.safe_load(open(_ex("macpherson_blundell_2_3_2.yaml"), encoding="utf-8"))
     bad = copy.deepcopy(doc)
     bad["corners"][0]["points"]["SL"] = bad["corners"][0]["points"]["ST"]
     with pytest.raises(HardpointError, match="zero-length"):
@@ -219,7 +219,7 @@ def test_multilink_knapczyk_five_rod_twist_and_screw_tc_kna_01(part2_cases):
     tw = pose.twist()
     t = np.concatenate([tw.v_ref / 1000.0, tw.omega]) / np.linalg.norm(tw.omega)
     t = t if t[4] > 0 else -t
-    d = yaml.safe_load(open(os.path.join(ROOT, "tests", "reference", "knapczyk_2006.yaml")))
+    d = yaml.safe_load(open(os.path.join(ROOT, "tests", "reference", "knapczyk_2006.yaml"), encoding="utf-8"))
     s = null_twist(jacobian(d))
     s = s / np.linalg.norm(s[3:])
     s = s if s[4] > 0 else -s
@@ -243,9 +243,9 @@ def test_double_wishbone_written_as_multilink_equals_the_double_wishbone():
             "camber_quadratic_deg_per_m2", "svic_x_mm")
     for k in keys:
         np.testing.assert_allclose(two[k], dw[k], atol=1e-7, rtol=1e-9, err_msg=k, equal_nan=True)
-    hf = yaml.safe_load(open(BLUNDELL_YAML))
+    hf = yaml.safe_load(open(BLUNDELL_YAML, encoding="utf-8"))
     P = hf["corners"][0]["points"]
-    five = copy.deepcopy(yaml.safe_load(open(_ex("multilink_blundell_4_10_two_arms.yaml"))))
+    five = copy.deepcopy(yaml.safe_load(open(_ex("multilink_blundell_4_10_two_arms.yaml"), encoding="utf-8")))
     c5 = five["corners"][0]
     c5["topology"] = {"suspension": "multilink", "layout": "five_link", "steering": {"type": "fixed_toe_link"},
                       "damper": "none"}
@@ -285,7 +285,7 @@ def test_multilink_four_link_independent_body_solve_and_mirror():
         X = m.system.state(solve_pose(m, wheel_centre_z=z).q)
         for k in ("A1O", "L1O", "L2O", "TRO", "WC", "SP"):
             assert np.max(np.abs(X.pt(k) - ref[k])) < 1e-7, (z, k)
-    doc = yaml.safe_load(open(_ex("multilink_four_link.yaml")))
+    doc = yaml.safe_load(open(_ex("multilink_four_link.yaml"), encoding="utf-8"))
     _, left, right = mirrored_pair(doc, right_id="RR")
     tl, tr = sweep(left, bump=(-20, 20, 10)), sweep(right, bump=(-20, 20, 10))
     for k in ("camber_deg", "toe_deg", "kpi_deg", "motion_ratio", "krc_z_mm"):
@@ -295,12 +295,12 @@ def test_multilink_four_link_independent_body_solve_and_mirror():
 def test_multilink_constraint_count_and_redundancy_are_reported():
     """Grübler: a carrier needs exactly 5 constraints (the loader says how many to add or remove). A geometric
     redundancy (two identical links) passes the count but the rank check names it and reports the extra mobility."""
-    doc = yaml.safe_load(open(_ex("multilink_four_link.yaml")))
+    doc = yaml.safe_load(open(_ex("multilink_four_link.yaml"), encoding="utf-8"))
     bad = copy.deepcopy(doc)
     bad["corners"][0]["topology"].update(layout="custom", links=["L1", "L2", "L3"], arms=["A1"])
     with pytest.raises(HardpointError, match="exactly 5"):
         load_hardpoints_dict(bad)
-    five = yaml.safe_load(open(_ex("multilink_knapczyk_five_rod.yaml")))
+    five = yaml.safe_load(open(_ex("multilink_knapczyk_five_rod.yaml"), encoding="utf-8"))
     P = five["corners"][0]["points"]
     P["L2I"], P["L2O"] = list(P["L1I"]), list(P["L1O"])         # link 2 typed as a copy of link 1
     m = build_corner(load_hardpoints_dict(five).corners["RL"])
@@ -386,7 +386,7 @@ def test_semi_trailing_arm_fvic_is_where_the_pivot_axis_pierces_the_wheel_plane_
 
 
 def test_trailing_arm_mirror_and_variant_mismatch_note():
-    doc = yaml.safe_load(open(_ex("semi_trailing_arm_dixon.yaml")))
+    doc = yaml.safe_load(open(_ex("semi_trailing_arm_dixon.yaml"), encoding="utf-8"))
     _, left, right = mirrored_pair(doc, right_id="RR")
     tl, tr = sweep(left, bump=(-20, 20, 10)), sweep(right, bump=(-20, 20, 10))
     for k in ("camber_deg", "toe_deg", "krc_z_mm", "half_track_change_mm"):
@@ -414,7 +414,7 @@ def test_double_wishbone_direct_acting_and_pullrod_examples(name):
     cl = corner_loads(m, pose.q, PatchLoad(force=tuple(F), fx_brake=200.0))
     assert abs(g.spring_force_compression_N["s_d"] - cl.spring_force_compression_N) < 1e-7 * abs(cl.spring_force_compression_N)
     assert abs(g.rack_force_N - cl.rack_force_N) < 1e-7 * max(1.0, abs(cl.rack_force_N))
-    doc = yaml.safe_load(open(_ex(name)))
+    doc = yaml.safe_load(open(_ex(name), encoding="utf-8"))
     _, left, right = mirrored_pair(doc)
     np.testing.assert_allclose(sweep(right, bump=(-20, 20, 10))["camber_deg"], sweep(left, bump=(-20, 20, 10))["camber_deg"],
                                atol=1e-10)
@@ -467,12 +467,12 @@ def test_non_double_wishbone_corner_loads_equal_the_generic_link_loads():
 
 def test_topology_examples_are_current():
     r = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "make_topology_examples.py"), "--check"],
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, encoding="utf-8")
     assert r.returncode == 0, r.stdout + r.stderr
 
 
 def test_unknown_topology_and_axle_topology_in_a_corner_file_are_explained():
-    doc = yaml.safe_load(open(_ex("trailing_arm_dixon.yaml")))
+    doc = yaml.safe_load(open(_ex("trailing_arm_dixon.yaml"), encoding="utf-8"))
     doc["corners"][0]["topology"]["suspension"] = "swing_axle"
     with pytest.raises(HardpointError, match="not supported"):
         load_hardpoints_dict(doc)

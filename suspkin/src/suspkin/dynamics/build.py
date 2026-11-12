@@ -45,7 +45,7 @@ def _arb_spec(s: Setup, axle: str) -> tuple[Any, Any]:
         return None, None
     path = s.resolve_path(g)
     assert path is not None
-    doc = yaml.safe_load(path.read_text())
+    doc = yaml.safe_load(path.read_text(encoding="utf-8"))
     geo = {k: v for k, v in doc.items() if k != "stiffness"}
     spec = arb_from_dict({**geo, "stiffness": {"at_bar_Nm_per_deg": 1.0}}, str(path))
     return spec, geo

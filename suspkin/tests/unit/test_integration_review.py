@@ -93,7 +93,7 @@ def test_f2_torque_vectoring_with_zero_demand_keeps_the_load_split(setup):
 
 def _mf61_text(**coeff):
     from suspkin.tyre import SYNTHETIC_TYRE_MF61
-    txt = SYNTHETIC_TYRE_MF61.read_text()
+    txt = SYNTHETIC_TYRE_MF61.read_text(encoding="utf-8")
     for k, v in coeff.items():
         txt, n = re.subn(rf"^{k}(\s*)=\s*\S+", lambda m: f"{k}{m.group(1)}= {v!r}", txt, count=1, flags=re.M)
         assert n == 1, k
@@ -193,7 +193,7 @@ def test_f5_compare_tolerates_runs_without_the_optional_channels(tmp_path, hub, 
     c = compare(tmp_path, [ids[0], ids[2]], ["speed", "Fz_FL"], "distance")
     assert c["x"] == "time" and c["channels"]["speed"][1] is None and c["channels"]["Fz_FL"][1] is not None
     assert compare(tmp_path, ids[:2], ["speed", "steering_torque"], "distance")["channels"]["steering_torque"][1] is None
-    ui = (ROOT / "desktop/ui/src/sim/simapi.ts").read_text()
+    ui = (ROOT / "desktop/ui/src/sim/simapi.ts").read_text(encoding="utf-8")
     assert "catch(() => null as any)" not in ui and "Could not load the channels" in ui
 
 
@@ -292,13 +292,13 @@ def _with_pressure_unit(txt, unit):
 
 def test_f9_mf52_file_with_an_unlisted_pressure_unit_still_loads():
     from suspkin.tyre import SYNTHETIC_TYRE, SYNTHETIC_TYRE_MF61, TyreFileError, parse_tir
-    t5 = parse_tir(_with_pressure_unit(SYNTHETIC_TYRE.read_text(), "furlong"))
+    t5 = parse_tir(_with_pressure_unit(SYNTHETIC_TYRE.read_text(encoding="utf-8"), "furlong"))
     assert any("PRESSURE" in w for w in t5.warnings)
-    parse_tir(_with_pressure_unit(SYNTHETIC_TYRE.read_text(), "N/m2"))
-    t6 = parse_tir(_with_pressure_unit(SYNTHETIC_TYRE_MF61.read_text(), "N/m2"), accept_mf61=True)
+    parse_tir(_with_pressure_unit(SYNTHETIC_TYRE.read_text(encoding="utf-8"), "N/m2"))
+    t6 = parse_tir(_with_pressure_unit(SYNTHETIC_TYRE_MF61.read_text(encoding="utf-8"), "N/m2"), accept_mf61=True)
     assert t6.num("NOMPRES") == pytest.approx(83000.0)
     with pytest.raises(TyreFileError, match="PRESSURE"):
-        parse_tir(_with_pressure_unit(SYNTHETIC_TYRE_MF61.read_text(), "furlong"), accept_mf61=True)
+        parse_tir(_with_pressure_unit(SYNTHETIC_TYRE_MF61.read_text(encoding="utf-8"), "furlong"), accept_mf61=True)
 
 
 # ------------------------------------------------------------------ F10 request validation
@@ -424,7 +424,7 @@ def test_f12_link_load_recorder_uses_the_compliant_rack(setup):
 def test_f13_influence_cache_temporary_file_is_per_process(tmp_path, monkeypatch):
     from suspkin.dynamics import linkloads as LL
     hf = tmp_path / "corner.yaml"
-    hf.write_text("x")
+    hf.write_text("x", encoding="utf-8")
     monkeypatch.setattr(LL, "cache_dir", lambda: tmp_path / "maps", raising=False)
     import suspkin.dynamics.maps as M
     monkeypatch.setattr(M, "cache_dir", lambda: tmp_path / "maps")
@@ -471,7 +471,7 @@ def test_f14_runs_do_not_share_logging_or_thermal_state(setup):
 
 def test_f15_validation_doc_names_existing_case_functions():
     import importlib
-    doc = (ROOT / "docs/dynamics_validation.md").read_text()
+    doc = (ROOT / "docs/dynamics_validation.md").read_text(encoding="utf-8")
     refs = set(re.findall(r"(validation(?:_ext|_vehicle|_pt)?)\.(\w+_case)\b", doc))
     assert len(refs) >= 6
     for mod, fn in refs:

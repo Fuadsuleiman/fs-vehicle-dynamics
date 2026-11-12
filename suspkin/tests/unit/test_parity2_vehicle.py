@@ -115,13 +115,13 @@ def test_mixed_car_static_roll_stiffness_matches_mixed_roll_split(tmp_path):
     from suspkin.model import load_hardpoints_dict
     from suspkin.vehicle.axle_end import mixed_roll_split
     from suspkin.vehicle.static import roll_stiffness
-    fd = yaml.safe_load(open(os.path.join(EX, MIXED[1][0])))
+    fd = yaml.safe_load(open(os.path.join(EX, MIXED[1][0]), encoding="utf-8"))
     fd.setdefault("vehicle", {})["spring_rate_N_per_mm"] = 30.0
-    rd = yaml.safe_load(open(os.path.join(EX, MIXED[1][1])))
+    rd = yaml.safe_load(open(os.path.join(EX, MIXED[1][1]), encoding="utf-8"))
     rd["vehicle"] = {"spring_rate_N_per_mm": 35.0}
     pf, pr = tmp_path / "f.yaml", tmp_path / "r.yaml"
-    pf.write_text(yaml.safe_dump(fd))
-    pr.write_text(yaml.safe_dump(rd))
+    pf.write_text(yaml.safe_dump(fd), encoding="utf-8")
+    pr.write_text(yaml.safe_dump(rd), encoding="utf-8")
     vm = build_vehicle(str(pf), str(pr), offsets={"rear": (-WB, 0.0, 0.0)})
     cv = {"mass_kg": 1200.0, "cg_height_mm": 520.0, "front_weight_fraction": 0.6, "unsprung_mass_front_kg": 40.0,
           "unsprung_mass_rear_kg": 45.0}
@@ -140,21 +140,21 @@ def _project(tmp_path, front, rear, cases=None):
     import shutil
     for f in (front, rear):
         shutil.copy(os.path.join(EX, f), tmp_path / f)
-    d = yaml.safe_load((tmp_path / rear).read_text())
+    d = yaml.safe_load((tmp_path / rear).read_text(encoding="utf-8"))
     d["vehicle"] = {"spring_rate_N_per_mm": 35.0, "drive": {"type": "live_axle", "final_drive_ratio": 3.9}}
     d["points"] = {k: [v[0] - WB, v[1], v[2]] for k, v in d["points"].items()}   # the axle 2600 mm behind
-    (tmp_path / rear).write_text(yaml.safe_dump(d))
-    f = yaml.safe_load((tmp_path / front).read_text())
+    (tmp_path / rear).write_text(yaml.safe_dump(d), encoding="utf-8")
+    f = yaml.safe_load((tmp_path / front).read_text(encoding="utf-8"))
     f.setdefault("vehicle", {})["spring_rate_N_per_mm"] = 30.0
-    (tmp_path / front).write_text(yaml.safe_dump(f))
+    (tmp_path / front).write_text(yaml.safe_dump(f), encoding="utf-8")
     doc = {"schema": "suspkin.project/1", "schema_version": 1, "name": "mixed", "corners": {"front": front,
                                                                                           "rear": rear},
            "vehicle": {"category": "road", "mass_kg": 1300.0, "cg_height_mm": 520.0, "front_weight_fraction": 0.58,
                        "unsprung_mass_front_kg": 40.0, "unsprung_mass_rear_kg": 50.0, "spring_rate_front": 30.0}}
     if cases:
-        (tmp_path / "cases.yaml").write_text(yaml.safe_dump(cases))
+        (tmp_path / "cases.yaml").write_text(yaml.safe_dump(cases), encoding="utf-8")
         doc["load_cases"] = {"std": "cases.yaml"}
-    (tmp_path / "project.yaml").write_text(yaml.safe_dump(doc))
+    (tmp_path / "project.yaml").write_text(yaml.safe_dump(doc), encoding="utf-8")
     return tmp_path / "project.yaml"
 
 

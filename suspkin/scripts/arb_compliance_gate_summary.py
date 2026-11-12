@@ -20,7 +20,7 @@ from suspkin.model import load_hardpoints  # noqa: E402
 from suspkin.model.corner import build_corner  # noqa: E402
 from suspkin.outputs.pose import solve_pose  # noqa: E402
 
-KD = yaml.safe_load(open(ROOT / "tests" / "reference" / "knapczyk_2006.yaml"))
+KD = yaml.safe_load(open(ROOT / "tests" / "reference" / "knapczyk_2006.yaml", encoding="utf-8"))
 
 
 def main() -> None:

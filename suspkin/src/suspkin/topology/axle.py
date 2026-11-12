@@ -344,7 +344,7 @@ def load_axle(path: str | Path) -> AxleHardpoints:
     """Load and validate a ``suspkin.axle/1`` YAML file."""
     path = Path(path)
     try:
-        doc = yaml.safe_load(path.read_text())
+        doc = yaml.safe_load(path.read_text(encoding="utf-8"))
     except yaml.YAMLError as exc:
         raise AxleError(str(path), [Issue(Status.INPUT_OUT_OF_RANGE, f"YAML syntax error: {exc}")]) from exc
     return axle_from_dict(doc, str(path))

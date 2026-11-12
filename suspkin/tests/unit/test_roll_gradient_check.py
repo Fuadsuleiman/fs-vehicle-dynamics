@@ -31,7 +31,7 @@ def test_roll_response_reproduces_the_team_roll_model_exactly(rgc):
     roll_response with the hand-derived inputs gives the team's CSV values to round-off: 0.828525 °/g, 49.1699 %,
     KF 482.411 / KR 399.593 N·m/° (tyres in series)."""
     from suspkin.vehicle.static import NM_PER_DEG
-    ref = yaml.safe_load(open(rgc.REF))["expected"]
+    ref = yaml.safe_load(open(rgc.REF, encoding="utf-8"))["expected"]
     ti = rgc.team_inputs()
     tm = rgc.team_model(ti)
     assert tm.roll_deg_per_g == pytest.approx(ref["RollGrad_degpg"], rel=1e-10)
@@ -47,14 +47,14 @@ def test_reference_inputs_equal_the_team_csvs():
     if not os.path.exists(csv):
         pytest.skip("team results not present")
     import csv as _csv
-    ref = yaml.safe_load(open(os.path.join(ROOT, "tests", "reference", "team_roll_model_inputs.yaml")))
-    row = next(_csv.DictReader(open(csv)))
+    ref = yaml.safe_load(open(os.path.join(ROOT, "tests", "reference", "team_roll_model_inputs.yaml"), encoding="utf-8"))
+    row = next(_csv.DictReader(open(csv, encoding="utf-8")))
     assert float(row["RollGrad_degpg"]) == ref["expected"]["RollGrad_degpg"]
     assert float(row["RCfront_mm"]) / 1e3 == pytest.approx(ref["inputs"]["rc_height_m"][0], rel=1e-14)
-    arb = next(_csv.DictReader(open(os.path.join(TEAM, "arb_decision_table.csv"))))
+    arb = next(_csv.DictReader(open(os.path.join(TEAM, "arb_decision_table.csv"), encoding="utf-8")))
     assert arb["Setup"] == "Today (no bar)" and float(arb["Roll_degpg"]) == 0.83 and float(arb["FrontLT_pct"]) == 49.2
     for ax, val in (("front", 421.487824643616), ("rear", 326.653497471302)):
-        rows = list(_csv.DictReader(open(os.path.join(TEAM, f"knc_{ax}_template_metrics.csv"))))
+        rows = list(_csv.DictReader(open(os.path.join(TEAM, f"knc_{ax}_template_metrics.csv"), encoding="utf-8")))
         assert float(next(r for r in rows if r["Names"] == "Roll Stiffness")["Values"]) == val
 
 
@@ -95,7 +95,7 @@ def test_roll_stiffness_reports_the_tyre_inclusive_values_s05(ulm=None):
     from suspkin.vehicle import build_vehicle
     from suspkin.vehicle.static import roll_stiffness
     vm = build_vehicle(os.path.join(ROOT, "data", "ulm019_front.yaml"), os.path.join(ROOT, "data", "ulm019_rear.yaml"))
-    veh = yaml.safe_load(open(os.path.join(ROOT, "studies", "ulm019_loads.yaml")))["vehicle"]
+    veh = yaml.safe_load(open(os.path.join(ROOT, "studies", "ulm019_loads.yaml"), encoding="utf-8"))["vehicle"]
     rs = roll_stiffness(vm, veh)
     assert rs.roll_gradient_deg_per_g == rs.roll_gradient_suspension_deg_per_g == pytest.approx(0.39558, abs=5e-5)
     assert rs.tyre_rate_N_per_mm == 88.37 and rs.sources["tyre_rate"].startswith("hardpoint file")
@@ -124,5 +124,5 @@ def test_roll_stiffness_reports_the_tyre_inclusive_values_s05(ulm=None):
 def test_roll_gradient_check_report_is_current(rgc, tmp_path):
     """reports/ulm019_roll_gradient_check.md equals a fresh run (regeneration check)."""
     text = rgc.main(tmp_path / "r.md")
-    with open(os.path.join(ROOT, "reports", "ulm019_roll_gradient_check.md")) as fh:
+    with open(os.path.join(ROOT, "reports", "ulm019_roll_gradient_check.md"), encoding="utf-8") as fh:
         assert fh.read() == text

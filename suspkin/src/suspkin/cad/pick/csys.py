@@ -54,7 +54,7 @@ def _length_units(step: str | Path) -> set[str]:
     the unit entity's definition, normalised. A conversion-based unit's own SI base is not counted."""
     import re
 
-    flat = re.sub(r"\s+", " ", Path(step).read_text(errors="ignore"))
+    flat = re.sub(r"\s+", " ", Path(step).read_text(errors="ignore", encoding="utf-8"))
     ents = {m.group(1): m.group(2) for m in re.finditer(r"#(\d+)\s*=\s*(.*?);(?=\s*#\d+\s*=|\s*ENDSEC)", flat)}
     out = set()
     for body in ents.values():

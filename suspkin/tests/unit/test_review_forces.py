@@ -43,12 +43,12 @@ def test_report_outer_wheel_tie_rod_uses_the_right_corner_load_once_mirrored(axl
     """The report's outer-wheel (FR) tie-rod load at the lock: the FR cornering load is in the vehicle frame of the
     right corner, so it is passed with side='right' as it is (corner_loads mirrors it once). The report mirrored it
     twice, putting the lateral force outboard on the template (+113 N instead of -10 N)."""
-    cf_v = vehicle_from(yaml.safe_load(open(CASES))["vehicle"], axles)
+    cf_v = vehicle_from(yaml.safe_load(open(CASES, encoding="utf-8"))["vehicle"], axles)
     t = tyre_loads(cf_v, LoadCase("cornering", ay_g=1.6), _corners(axles))["FR"].load
     m = axles["front"].model
     pose = solve_pose(m, rack_travel=27.9)
     want = corner_loads(m, pose.q, t, side="right").member("tie_rod").axial_N
-    text = open(os.path.join(ROOT, "reports", "ulm019_loads.md")).read()
+    text = open(os.path.join(ROOT, "reports", "ulm019_loads.md"), encoding="utf-8").read()
     got = re.search(r"carries ([+\-−]?\d+) N in its tie rod", text)
     assert got is not None
     assert float(got.group(1).replace("−", "-")) == pytest.approx(want, abs=0.5)
@@ -99,7 +99,7 @@ def test_unknown_corner_names_are_an_input_error_not_an_empty_run(axles, vehicle
 def test_loads_cli_never_crashes_on_a_bad_case_file(tmp_path, extra):
     doc = {"schema": SCHEMA, "axles": {"rear": ULM_R}, **extra}
     p = tmp_path / "c.yaml"
-    p.write_text(yaml.safe_dump(doc))
+    p.write_text(yaml.safe_dump(doc), encoding="utf-8")
     with contextlib.redirect_stdout(io.StringIO()):
         assert main(["loads", ULM_F, "--cases", str(p), "--out", str(tmp_path / "o.csv")]) == 1
 
@@ -154,7 +154,7 @@ def test_joint_rows_carry_cad_positions(axles, vehicle):
         v = np.array([float(r[k]) for k in ("x_mm", "y_mm", "z_mm")])
         np.testing.assert_allclose([float(r[k]) for k in ("X_cad", "Y_cad", "Z_cad")], cad.point(v), atol=2e-3)
     fl = next(r for r in rows if r["record"] == "joint" and r["corner"] == "FL" and r["item"] == "lower_ball_joint")
-    typed = yaml.safe_load(open(ULM_F))["corners"][0]["points"]["LBJ"]       # design pose = the typed Creo point
+    typed = yaml.safe_load(open(ULM_F, encoding="utf-8"))["corners"][0]["points"]["LBJ"]       # design pose = the typed Creo point
     np.testing.assert_allclose([float(fl[k]) for k in ("X_cad", "Y_cad", "Z_cad")], typed, atol=2e-3)
 
 
@@ -162,7 +162,7 @@ def test_joint_rows_carry_cad_positions(axles, vehicle):
 def test_report_headline_qualifies_upper_leg_loads_with_the_plate_bracket_value():
     """The rear upper-rear leg 9.69 kN headline is a truss-bracket value (D29); the plate bracket gives about half.
     The headline must say so, with the plate value computed by the report script."""
-    text = open(os.path.join(ROOT, "reports", "ulm019_loads.md")).read()
+    text = open(os.path.join(ROOT, "reports", "ulm019_loads.md"), encoding="utf-8").read()
     head = text.split("## 1.")[0]
     m = re.search(r"upper_wishbone_rear_leg 9\.69 kN tension \(pothole\) \[truss bracket; (\d+\.\d+) kN with the plate", head)
     assert m is not None

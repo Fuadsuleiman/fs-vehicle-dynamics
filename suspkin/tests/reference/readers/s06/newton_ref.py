@@ -10,7 +10,7 @@ step control).  Runs the checks quoted in the section:
   7. column-normalised condition numbers of the rigid-body bases
 """
 import numpy as np, scipy.linalg as sla
-exec(open('dw_pushrod.py').read().split('# quadratic convergence')[0])
+exec(open('dw_pushrod.py', encoding="utf-8").read().split('# quadratic convergence')[0])
 
 TOL_R=1e-10; TOL_X=1e-10; TOL_G=1e-6; CHECK=1e-9; KMAX=25; C1=1e-4; NTRIAL=10
 

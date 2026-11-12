@@ -197,7 +197,7 @@ def test_dispatch_order_and_types():
 def test_read_stl_ascii_and_binary(tmp_path):
     tri = np.array([[[0.0, 0, 0], [1, 0, 0], [0, 1, 0]]])
     (tmp_path / "a.stl").write_text("solid t\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\n"
-                                    "vertex 0 1 0\nendloop\nendfacet\nendsolid t\n")
+                                    "vertex 0 1 0\nendloop\nendfacet\nendsolid t\n", encoding="utf-8")
     assert np.allclose(read_stl(str(tmp_path / "a.stl"), 1000.0), 1000 * tri)
     rec = np.zeros(1, dtype=np.dtype([("n", "<f4", 3), ("v", "<f4", (3, 3)), ("a", "<u2")]))
     rec["v"] = tri

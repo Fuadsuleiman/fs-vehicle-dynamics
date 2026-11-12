@@ -56,7 +56,7 @@ def read_tyre_file(path: str | Path) -> dict[str, float]:
     """UNLOADED_RADIUS and WIDTH of a tyre property file (``.tir``, MF-Tyre / PAC format), in mm. The file's
     [UNITS] LENGTH (meter, mm, ...) is honoured; values without a unit section are taken as metres (the format's
     default). Raises ValueError when neither field is present."""
-    txt = Path(path).read_text(errors="ignore")
+    txt = Path(path).read_text(errors="ignore", encoding="utf-8")
     scale = 1000.0
     m = re.search(r"^\s*LENGTH\s*=\s*'?([A-Za-z]+)'?", txt, re.M | re.I)
     if m:

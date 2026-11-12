@@ -428,7 +428,7 @@ def load_cases(path: str | Path) -> CaseFile:
     """Read a ``suspkin.loadcases/1`` file. Raises LoadCaseError for a bad file."""
     p = Path(path)
     try:
-        doc = yaml.safe_load(p.read_text())
+        doc = yaml.safe_load(p.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
         raise LoadCaseError(f"{path}: cannot read ({exc})") from exc
     return cases_from_dict(doc, p.parent, str(path))
@@ -953,7 +953,7 @@ def load_axle_any(path: str | Path, name: str | None = None) -> Axle:
     """An ``Axle`` from a corner hardpoint file (``suspkin.hardpoints/1``) or an axle-level file (``suspkin.axle/1``:
     solid axle, twist beam), by its schema."""
     try:
-        doc = yaml.safe_load(Path(path).read_text())
+        doc = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError):
         doc = None
     if isinstance(doc, dict) and doc.get("schema") == "suspkin.axle/1":

@@ -110,14 +110,14 @@ def test_run_ids_are_confined_to_the_store(server, tmp_path):
     base, _ = server
     victim = tmp_path / "victim"
     victim.mkdir()
-    (victim / "run.json").write_text("{}")
-    (victim / "precious.txt").write_text("keep")
+    (victim / "run.json").write_text("{}", encoding="utf-8")
+    (victim / "precious.txt").write_text("keep", encoding="utf-8")
     for bad in (str(victim), "../victim", "../../etc", "a/../b"):
         assert call(base, "/api/sim/delete", {"id": bad})[0] == 400
         assert call(base, "/api/sim/channels", {"id": bad})[0] == 400
         assert call(base, "/api/sim/replay", {"id": bad})[0] == 400
     assert call(base, "/api/sim/compare", {"ids": [str(victim), "../victim"]})[0] == 400
-    assert (victim / "precious.txt").read_text() == "keep"
+    assert (victim / "precious.txt").read_text(encoding="utf-8") == "keep"
 
 
 def test_sweep_cancel_stops_every_worker(server):

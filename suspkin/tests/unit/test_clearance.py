@@ -100,7 +100,7 @@ def test_envelope_file_errors(tmp_path):
         with pytest.raises(EnvelopeError):
             envelope_from_dict(doc)
     p = tmp_path / "e.yaml"
-    p.write_text("schema: suspkin.envelope/1\nrequired: {default: 3, rim: 8}\n")
+    p.write_text("schema: suspkin.envelope/1\nrequired: {default: 3, rim: 8}\n", encoding="utf-8")
     env = load_envelope(p)
     assert env.required_for("tie_rod~rim", "tie_rod", "rim") == 8 and env.required_for("a~b", "a", "b") == 3
 
@@ -250,7 +250,7 @@ def test_pair_distances_and_reports(ulm_front, tmp_path):
     md = res.to_markdown("t")
     assert "Assumptions" in md and "13 in FS rim" in md and "tie_rod~rim" in md
     res.to_csv(tmp_path / "c.csv")
-    txt = (tmp_path / "c.csv").read_text()
+    txt = (tmp_path / "c.csv").read_text(encoding="utf-8")
     assert "# assumption:" in txt and "min_clearance_mm,limiting_pair" in txt
     assert len([ln for ln in txt.splitlines() if not ln.startswith("#")]) == 1 + 9
 
@@ -284,9 +284,9 @@ def test_design_min_clearance_constraint(tmp_path):
             "constraints": [{"type": "min_clearance", "pair": "rod_end_TRO~rim", "min": round(c0 + 3.0, 3),
                              "envelope": "env.yaml"}],
             "options": {"regularisation": 0.01}}
-    (tmp_path / "env.yaml").write_text("schema: suspkin.envelope/1\nrim: {preset: fs_13in}   # assumed generic rim\n")
+    (tmp_path / "env.yaml").write_text("schema: suspkin.envelope/1\nrim: {preset: fs_13in}   # assumed generic rim\n", encoding="utf-8")
     p = tmp_path / "p.yaml"
-    p.write_text(yaml.safe_dump(prob))
+    p.write_text(yaml.safe_dump(prob), encoding="utf-8")
     P = load_problem(p)
     assert len(P.output_constraints) == 1 and P.output_constraints[0].lo == pytest.approx(c0 + 3.0, abs=1e-3)
     ev = DesignEvaluator(P, 0.0)
@@ -301,7 +301,7 @@ def test_design_min_clearance_constraint(tmp_path):
     m2 = build_corner(hp)
     assert pair_distances(m2, m2.q0, env)["rod_end_TRO~rim"][0] >= c0 + 3.0 - 1e-3
     bad = dict(prob, constraints=[{"type": "min_clearance", "pair": "tie_rod~moon"}])
-    p.write_text(yaml.safe_dump(bad))
+    p.write_text(yaml.safe_dump(bad), encoding="utf-8")
     from suspkin.design import DesignInputError
 
     with pytest.raises(DesignInputError):
@@ -322,11 +322,11 @@ def test_cli_clearance(tmp_path):
     root = os.path.join(os.path.dirname(__file__), "..", "..")
     f = os.path.join(root, ULM_F)
     env = tmp_path / "env.yaml"
-    env.write_text("schema: suspkin.envelope/1\nrequired: {default: 0}\nsweep: {bump: [-20, 20, 10], rack: [-10, 10, 10]}\n")
+    env.write_text("schema: suspkin.envelope/1\nrequired: {default: 0}\nsweep: {bump: [-20, 20, 10], rack: [-10, 10, 10]}\n", encoding="utf-8")
     code = main(["clearance", f, "--env", str(env), "--out", str(tmp_path / "m.csv"), "--report", str(tmp_path / "r.md"),
                  "--plot", str(tmp_path / "m.png")])
-    assert code == 0 and (tmp_path / "m.csv").exists() and "Clearance check" in (tmp_path / "r.md").read_text()
-    env.write_text("schema: suspkin.envelope/1\nrequired: {default: 500}\nsweep: {bump: [0, 0, 1], rack: [0, 0, 1]}\n")
+    assert code == 0 and (tmp_path / "m.csv").exists() and "Clearance check" in (tmp_path / "r.md").read_text(encoding="utf-8")
+    env.write_text("schema: suspkin.envelope/1\nrequired: {default: 500}\nsweep: {bump: [0, 0, 1], rack: [0, 0, 1]}\n", encoding="utf-8")
     assert main(["clearance", f, "--env", str(env)]) == 2
-    env.write_text("schema: wrong\n")
+    env.write_text("schema: wrong\n", encoding="utf-8")
     assert main(["clearance", f, "--env", str(env)]) == 1

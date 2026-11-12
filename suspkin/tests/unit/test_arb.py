@@ -23,7 +23,7 @@ DEG = 180.0 / math.pi
 
 
 def _bar(axle: str, k: float = 12.0) -> object:
-    doc = yaml.safe_load(open(STUDY))["bars"][axle]
+    doc = yaml.safe_load(open(STUDY, encoding="utf-8"))["bars"][axle]
     doc = dict(doc, stiffness={"at_bar_Nm_per_deg": k})
     return arb_from_dict(doc)
 
@@ -46,7 +46,7 @@ def test_bar_stiffness_models():
     kt0 = 3 * 210_000 * 25 * 4 ** 3 / 12 / 80 ** 3
     assert bl.tip_rate_N_per_mm() == pytest.approx(kt0, rel=1e-14)
     assert Blade(25.0, 4.0, 80.0, 90.0).tip_rate_N_per_mm() == pytest.approx(kt0 * (25 / 4) ** 2, rel=1e-12)
-    doc = yaml.safe_load(open(STUDY))["bars"]["front"]
+    doc = yaml.safe_load(open(STUDY, encoding="utf-8"))["bars"]["front"]
     blade = arb_from_dict(dict(doc, type="blade", blade={"width_mm": 25, "thickness_mm": 4, "length_mm": 100},
                                stiffness={"bar": {"od_mm": 16, "id_mm": 13}}))
     kb = Blade(25, 4, 100).rotational_rate_Nmm_per_rad()
@@ -140,7 +140,7 @@ def test_roll_stiffness_split_and_gradient_include_the_bars(vm_arb):
     """roll_stiffness adds K_bar R_A² T² to each axle (springs + ARB = suspension); the velocity form K (dθ_tw/dφ)²
     agrees within 1 %; the split moves toward the barred axle and every gradient drops."""
     from suspkin.vehicle.static import roll_stiffness
-    veh = yaml.safe_load(open(os.path.join(ROOT, "studies", "ulm019_loads.yaml")))["vehicle"]
+    veh = yaml.safe_load(open(os.path.join(ROOT, "studies", "ulm019_loads.yaml"), encoding="utf-8"))["vehicle"]
     rs = roll_stiffness(vm_arb, veh)
     from suspkin.vehicle import build_vehicle
     rs0 = roll_stiffness(build_vehicle(os.path.join(ROOT, "data", "ulm019_front.yaml"),
@@ -180,7 +180,7 @@ def test_drop_link_force_by_virtual_work(vm_arb):
 def test_transmission_placard_near_toggle(front):
     """D36 placard for the drop link against the lever: a lever pointing along the drop link is near toggle."""
     from suspkin.arb.kinematics import transmission_placard
-    doc = yaml.safe_load(open(STUDY))["bars"]["front"]
+    doc = yaml.safe_load(open(STUDY, encoding="utf-8"))["bars"]["front"]
     P = doc["points"]
     J = np.array(P["lever_end"]) + [0.0, 0.0, 99.0] - [3.0, 0.0, 0.0]   # lever nearly along the (vertical) link
     spec = arb_from_dict(dict(doc, points={**P, "junction": J.tolist(), "bearing": (J - [0, 54, 0]).tolist()},
@@ -193,8 +193,8 @@ def test_transmission_placard_near_toggle(front):
 
 def test_arb_from_hardpoint_file_rows():
     """The importer keeps the four ARB rows as extra_points; with the vehicle-block bar data they build the bar."""
-    doc = yaml.safe_load(open(os.path.join(ROOT, "data", "ulm019_front.yaml")))
-    bars = yaml.safe_load(open(STUDY))["bars"]["front"]["points"]
+    doc = yaml.safe_load(open(os.path.join(ROOT, "data", "ulm019_front.yaml"), encoding="utf-8"))
+    bars = yaml.safe_load(open(STUDY, encoding="utf-8"))["bars"]["front"]["points"]
     from suspkin.arb.model import EXTRA_POINT_NAMES
     from suspkin.forces.structure import CadFrame
     from suspkin.model.hardpoints import load_hardpoints_dict
