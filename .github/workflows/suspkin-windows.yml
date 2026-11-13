@@ -127,6 +127,8 @@ jobs:
           $exe = Get-ChildItem -Path "$env:LOCALAPPDATA\suspkin", "$env:ProgramFiles\suspkin" -Filter *.exe -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.Name -notmatch 'uninstall|suspkin-server' } | Select-Object -First 1
           if (-not $exe) { Write-Output "::error title=UI smoke::installed app not found"; exit 1 }
           Write-Output "installed: $($exe.FullName)"
+          $env:SUSPKIN_DEBUG_DIR = Join-Path $env:RUNNER_TEMP 'simdbg'
+          New-Item -ItemType Directory -Force -Path $env:SUSPKIN_DEBUG_DIR | Out-Null
           $app = Start-Process -FilePath $exe.FullName -PassThru -WorkingDirectory $env:USERPROFILE
           Start-Sleep -Seconds 25
           $diag = @()
@@ -140,6 +142,11 @@ jobs:
           $env:NODE_PATH = (Resolve-Path ci/node_modules).Path
           node ci/win_ui_smoke.mjs
           $rc = $LASTEXITCODE
+          Get-ChildItem $env:SUSPKIN_DEBUG_DIR -Filter *.log -ErrorAction SilentlyContinue | Select-Object -First 3 | ForEach-Object {
+            $t = Get-Content $_.FullName -Raw
+            if ($t.Length -gt 3500) { $t = $t.Substring(0, 3500) }
+            Write-Output ("::notice title=child log $($_.Name)::" + ($t -replace '%','%25' -replace "`r",'' -replace "`n",'%0A'))
+          }
           Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
           exit $rc
 

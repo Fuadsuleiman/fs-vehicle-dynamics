@@ -162,6 +162,13 @@ def _child_run(raw: dict[str, Any], base: str, spec: dict[str, Any], driver: Any
     """Child-process body of one simulation: progress and the result go back through ``q``."""
     import time as _t
     last = [0.0]
+    dbg = os.environ.get("SUSPKIN_DEBUG_DIR")          # diagnostics: where a child spends its time (CI, support)
+    if dbg:
+        import faulthandler
+        fh = open(Path(dbg) / f"sim-child-{os.getpid()}.log", "a", encoding="utf-8")  # noqa: SIM115 - lives with the process
+        fh.write(f"child started: {name}\n")
+        fh.flush()
+        faulthandler.dump_traceback_later(20, repeat=True, file=fh)
 
     def prog(f: float, m: str) -> None:
         now = _t.monotonic()
