@@ -557,7 +557,40 @@ def exit_on_stdin_eof() -> None:
         except (OSError, ValueError):
             pass
         os._exit(0)
-    threading.Thread(target=watch, daemon=True, name="stdin-eof").start()
+
+    def watch_windows() -> None:
+        # Windows: a thread blocked in a synchronous ReadFile on the stdin pipe stalls other operations on the same
+        # handle, and starting a child process (simulation runs, the STEP worker) hung at 0 %. So the pipe is polled
+        # with PeekNamedPipe, which never blocks, and a broken pipe (the shell is gone) ends the engine.
+        import ctypes
+        import msvcrt
+        import time
+        from ctypes import wintypes
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        peek = k32.PeekNamedPipe
+        peek.argtypes = [wintypes.HANDLE, wintypes.LPVOID, wintypes.DWORD, wintypes.LPDWORD, wintypes.LPDWORD,
+                         wintypes.LPDWORD]
+        peek.restype = wintypes.BOOL
+        try:
+            h = msvcrt.get_osfhandle(sys.stdin.fileno())
+        except (OSError, ValueError, AttributeError):
+            return                                          # no stdin: nothing to watch
+        if k32.GetFileType(wintypes.HANDLE(h)) != 3:        # FILE_TYPE_PIPE; a console or file: blocking reads
+            watch()
+            return
+        avail = wintypes.DWORD()
+        while True:
+            if not peek(h, None, 0, None, ctypes.byref(avail), None):
+                os._exit(0)                                 # ERROR_BROKEN_PIPE: the shell closed or died
+            if avail.value:                                 # the shell never writes; drain whatever arrives
+                try:
+                    os.read(sys.stdin.fileno(), avail.value)
+                except OSError:
+                    os._exit(0)
+            time.sleep(0.5)
+
+    target = watch_windows if os.name == "nt" else watch
+    threading.Thread(target=target, daemon=True, name="stdin-eof").start()
 
 
 def serve(host: str = "127.0.0.1", port: int = 0, token: str | None = None, ui_dir: str | Path | None = None,

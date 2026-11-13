@@ -92,7 +92,8 @@ jobs:
           BIN=desktop/src-tauri/engine/suspkin-server.exe
           test -f "$BIN"
           test -d desktop/src-tauri/engine/_internal/OCP
-          "$BIN" serve --port 8790 --token ci > engine.log 2>&1 &
+          # as the desktop shell runs it: stdin is a pipe the shell holds open (--exit-with-stdin)
+          sleep 1200 | "$BIN" serve --port 8790 --token ci --exit-with-stdin > engine.log 2>&1 &
           PID=$!
           for i in $(seq 1 90); do grep -q listening engine.log && break; sleep 1; done
           cat engine.log; grep -q listening engine.log
@@ -101,7 +102,17 @@ jobs:
           curl -s -X POST "${H[@]}" -d '{}' http://127.0.0.1:8790/api/cad/load > cad.json
           head -c 300 cad.json; echo
           grep -q '"parts"' cad.json || { echo "::error title=Engine smoke::STEP load failed: $(head -c 600 cad.json)"; exit 1; }
-          kill $PID || true
+          # a simulation run through the server (a child process, as from the app's Run button)
+          curl -s -X POST "${H[@]}" -d '{"example":"generic_fs_car"}' http://127.0.0.1:8790/api/open > /dev/null
+          curl -s -X POST "${H[@]}" -d '{"track":{"kind":"skidpad"}}' http://127.0.0.1:8790/api/sim/run; echo
+          for i in $(seq 1 60); do
+            sleep 4
+            curl -s "${H[@]}" http://127.0.0.1:8790/api/sim/jobs > jobs.json
+            grep -q '"state":"running"' jobs.json || break
+          done
+          head -c 400 jobs.json; echo
+          grep -q '"state":"done"' jobs.json || { echo "::error title=Engine smoke::simulation run did not finish: $(head -c 600 jobs.json)"; exit 1; }
+          pkill -f "suspkin-server" || taskkill //F //IM suspkin-server.exe || true
           mkdir -p "$RUNNER_TEMP/smoke" && cd "$RUNNER_TEMP/smoke"
           "$GITHUB_WORKSPACE/suspkin/$BIN" dynamics run "$GITHUB_WORKSPACE/suspkin/data/examples/generic_fs_car/dynamics/baseline.yaml" --track skidpad --store runs | tee run.log
           grep -q "link loads stored" run.log
