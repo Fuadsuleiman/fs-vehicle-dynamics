@@ -101,6 +101,28 @@ for (const st of stacks.slice(0, 3)) {
 }
 note(errors.length ? 'error' : 'notice', 'UI smoke errors', errors.length ? errors.slice(0, 80).join('\n') : 'none');
 for (let k = 0; k < log.length; k += 12) note('notice', `UI smoke log ${k / 12 + 1}`, log.slice(k, k + 12).join('\n'));
+// a simulation run from the Simulation tab, like a user: the job must finish and the UI must say so
+try {
+  await page.locator('[role="tab"]:has-text("Simulation")').first().click({ timeout: 5000 });
+  await page.waitForTimeout(3000);
+  await page.getByTestId('sim-run').click({ timeout: 10000 });
+  let jobs = null;
+  for (let i = 0; i < 60; i++) {
+    await page.waitForTimeout(4000);
+    jobs = await page.evaluate(async () => {
+      const c = window.SUSPKIN_SERVER;
+      const r = await fetch(`${c.base}/api/sim/jobs`, { headers: { 'X-Suspkin-Token': c.token } });
+      return (await r.json()).jobs.map((j) => ({ state: j.state, fraction: j.fraction, message: j.message, error: j.error }));
+    }).catch((e) => [{ state: 'fetch failed', error: String(e) }]);
+    if (i % 5 === 0) log.push(`sim jobs at ${4 * (i + 1)} s: ${JSON.stringify(jobs)}`);
+    if (jobs.length && jobs.every((j) => j.state !== 'running' && j.state !== 'queued')) break;
+  }
+  log.push(`sim jobs final: ${JSON.stringify(jobs)}`);
+  await page.waitForTimeout(2000);
+  const ui = await page.evaluate(() => document.querySelector('[data-testid="sim-run"]')?.parentElement?.innerText ?? '');
+  log.push(`sim run area: ${ui.replace(/\s+/g, ' ').slice(0, 200)}`);
+  if (!jobs?.length || jobs.some((j) => j.state !== 'done')) failures.push(`the simulation run did not finish: ${JSON.stringify(jobs).slice(0, 400)}`);
+} catch (e) { failures.push(`could not start a simulation run: ${String(e).split('\n')[0]}`); }
 if (errors.some((e) => e.startsWith('pageerror'))) failures.push('page errors: ' + errors.filter((e) => e.startsWith('pageerror')).join('; '));
 if (failures.length) note('error', 'UI smoke FAILED', failures.join('\n'));
 await browser.close().catch(() => {});
