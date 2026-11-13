@@ -1,6 +1,6 @@
 [package]
 name = "suspkin-desktop"
-version = "0.2.1"
+version = "0.2.2"
 description = "suspkin desktop: suspension kinematics workspace"
 edition = "2021"
 publish = false

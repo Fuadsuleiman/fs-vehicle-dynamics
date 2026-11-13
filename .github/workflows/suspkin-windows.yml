@@ -40,7 +40,7 @@ jobs:
           set -o pipefail
           python -m pytest -q -rfE --tb=short tests/unit 2>&1 | tee pytest.log || rc=$?
           if [ "${rc:-0}" != "0" ]; then
-            python -m pytest -q --lf --tb=long -vv tests/unit > detail.log 2>&1 || true
+            python -m pytest -q --lf --tb=short tests/unit > detail.log 2>&1 || true
             python - <<'PY'
           import re
           fails = [l for l in open("pytest.log", encoding="utf-8", errors="replace") if l.startswith(("FAILED ", "ERROR "))]
