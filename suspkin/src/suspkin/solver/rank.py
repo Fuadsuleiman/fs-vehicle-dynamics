@@ -15,8 +15,11 @@ def singular_values(J: ArrayLike) -> np.ndarray:
     try:
         return np.linalg.svd(J, compute_uv=False)
     except np.linalg.LinAlgError:
-        if not np.all(np.isfinite(J)):
-            raise
+        bad = ~np.isfinite(J)
+        if bad.any():
+            r, c = np.nonzero(bad)
+            raise np.linalg.LinAlgError(f"the matrix has {int(bad.sum())} non-finite entries (rows "
+                                        f"{sorted(set(r.tolist()))[:8]}, columns {sorted(set(c.tolist()))[:8]})") from None
     try:
         return sla.svd(J, compute_uv=False, lapack_driver="gesvd")
     except np.linalg.LinAlgError:
