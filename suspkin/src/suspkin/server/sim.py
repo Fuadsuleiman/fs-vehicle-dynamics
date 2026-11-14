@@ -168,7 +168,9 @@ def _child_run(raw: dict[str, Any], base: str, spec: dict[str, Any], driver: Any
         fh = open(Path(dbg) / f"sim-child-{os.getpid()}.log", "a", encoding="utf-8")  # noqa: SIM115 - lives with the process
         fh.write(f"child started: {name}\n")
         fh.flush()
-        faulthandler.dump_traceback_later(20, repeat=True, file=fh)
+        # only fatal errors (access violation, abort): periodic dumps of all threads read other threads' frames
+        # while they run and crashed the child on Windows (0xC0000005)
+        faulthandler.enable(file=fh, all_threads=False)
 
     def prog(f: float, m: str) -> None:
         now = _t.monotonic()
