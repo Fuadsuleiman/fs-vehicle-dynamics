@@ -10,9 +10,11 @@ How (geometry first; part names are hints only):
 1. **Features** per part: spherical faces grouped by centre (ball joints, spherical bearings, rod ends); cylindrical
    faces with their exact axis, radius, axial extent and whether the face is a hole (a bore) or a boss, grouped into
    coaxial sets; tori.
-2. **Wheels**: coaxial clusters of large cylinders and tori across parts (rim, tyre, disc, hub, bearings). The four
-   clusters with the largest radii are the wheels. Wheel centre: the tyre torus centre, else the rim barrel's
-   mid-plane; spin axis point: the hub bearing's mid-plane.
+2. **Wheels**: coaxial clusters of large cylinders and tori across parts (rim, tyre, disc, hub, bearings), split per
+   wheel at the tyre and rim features; the four that form a car (two axles side by side, lateral parallel spin
+   axes, similar radii) are the wheels. Wheel centre: the tyre torus centre, or the mid-plane of a filleted tyre's
+   two shoulder tori, cross-checked with the rim barrel's or tread's mid-plane (never a thin disc); spin axis point:
+   the hub bearing's mid-plane (the ring that sits in the upright's bore).
 3. **Joints**: sphere centres (clustered across parts: the ball and its race) and bush/bore pivots (holes on axes that
    carry no ball). A part *hosts* a joint when a sphere of it has that centre or a coaxial set of it has its axis
    through the joint. Two joints are *linked* by a tube, rod, damper body or spring whose axis runs through both.
@@ -25,6 +27,9 @@ How (geometry first; part names are hints only):
    non-wheel parts and the CAD axis convention; the front axle is the one whose tie rods meet a steering rack. The
    frame is a proposal too (``FrameProposal``); ``label`` names the keys for any frame the user confirms: front/rear
    pivots by x, lower/upper by z, RA1 behind RA2, pushrod when the rocker is above its outer end.
+6. **Confidence** from the evidence: a role guessed by elimination (a corner whose members were not all found) is
+   low; every proposal is cross-checked against the mirrored corner and lowered when the two disagree. A wrong
+   point or label must never be high: it is exact, or lower with the reason, or reported missing.
 
 ``detect`` needs OpenCascade (it runs where the ``Assembly`` lives: the STEP worker process). ``label`` and the
 result classes are plain data.
@@ -40,9 +45,18 @@ import numpy as np
 
 from suspkin.cad.pick.snap import SnapResult
 
-#: true-millimetre thresholds (multiplied out of the CAD unit by ``scale``)
-TOL_LINE_MM = 0.02          # a joint centre on a cylinder's axis
-TOL_CENTRE_MM = 0.02        # sphere faces with one centre
+#: true-millimetre thresholds (multiplied out of the CAD unit by ``scale``). Features of one part are exact relative to
+#: each other (``TOL_PART_MM``); features of different parts are placed by the assembly's mates, which a real export
+#: holds to a few micrometres only, so a joint centre on another part's axis or sphere is accepted within
+#: ``TOL_LINE_MM`` (and a miss within ``NEAR_MISS_MM`` is reported, never used)
+TOL_PART_MM = 0.02          # one part: coaxial faces, sphere faces with one centre
+TOL_LINE_MM = 0.2           # across parts: a joint centre on a cylinder's axis, coaxial features
+TOL_CENTRE_MM = 0.2         # across parts: spheres with one centre (a ball and its race)
+NEAR_MISS_MM = 1.0
+PAR_TOL = 2e-8              # 1 - |cos| of two axes taken as parallel across parts (0.011 deg)
+MIRROR_TOL_MM = 3.0         # a point and its mirrored partner's mirror image agree within this
+WC_AGREE_MM = 1.0           # two wheel-centre features agree within this
+SNAP_DEG = 0.05             # a frame this close to the CAD axes is given as axis codes (0.05 deg: 1.3 mm over 1.5 m)
 JOINT_RADIUS_MM = (3.0, 40.0)
 BORE_RADIUS_MM = (2.5, 45.0)
 BORE_LENGTH_MM = (4.0, 160.0)
@@ -80,6 +94,7 @@ class Cyl:
     t0: float
     t1: float
     hole: bool
+    flip: bool = False          # the face's own axis points against d (its 'start' end is at t1)
 
 
 @dataclass
@@ -177,9 +192,9 @@ def extract(asm: Any, scale: float = 1.0) -> Features:
 
     from suspkin.cad.pick.snap import axial_extent
 
-    tol = TOL_LINE_MM / scale
+    tol = TOL_PART_MM / scale
     cyls: list[Cyl] = []
-    sph_raw: dict[tuple, list] = {}
+    sph_raw: dict[tuple[int, int], list[list]] = {}
     tori: list[Tor] = []
     I = len(asm.instances)
     lo = np.full((I, 3), np.inf)
@@ -205,19 +220,28 @@ def extract(asm: Any, scale: float = 1.0) -> Features:
             else:                                      # d was flipped: t along dc is -(t along d) + shift
                 a, b = sorted((-t1 + sh, -t0 + sh))
             hole = (f.face.Orientation() == TopAbs_REVERSED) != neg[f.instance]
-            cyls.append(Cyl(f.id, f.instance, oc, dc, float(par["radius"]), float(a), float(b), bool(hole)))
+            cyls.append(Cyl(f.id, f.instance, oc, dc, float(par["radius"]), float(a), float(b), bool(hole),
+                            bool(dc @ d < 0)))
         elif f.surface == "sphere":
             cen, r = np.asarray(pos["centre"], float), float(par["radius"])
-            key = (f.instance, tuple(np.round(cen / tol).astype(np.int64)), round(r / tol))
-            sph_raw.setdefault(key, []).append((f.id, cen, r, float(sig.get("area") or 0.0)))
+            row = (f.id, cen, r, float(sig.get("area") or 0.0))
+            # one sphere = the faces of one part whose centres and radii agree (by distance, not by rounding: two
+            # faces a hair apart never fall into two grid cells)
+            for cl in sph_raw.setdefault((f.instance, 0), []):
+                if np.linalg.norm(cl[0][1] - cen) < tol and abs(cl[0][2] - r) < tol:
+                    cl.append(row)
+                    break
+            else:
+                sph_raw[(f.instance, 0)].append([row])
         elif f.surface == "torus":
             tori.append(Tor(f.instance, f.id, np.asarray(pos["centre"], float), np.asarray(pos["axis"], float),
                             float(par["major_radius"]), float(par["minor_radius"])))
     sph = []
-    for (inst, _, _), rows in sph_raw.items():
-        r = rows[0][2]
-        area = sum(x[3] for x in rows)
-        sph.append(Sph(inst, [x[0] for x in rows], rows[0][1], r, area / (4 * math.pi * r * r)))
+    for (inst, _), cls in sph_raw.items():
+        for rows in cls:
+            r = rows[0][2]
+            area = sum(x[3] for x in rows)
+            sph.append(Sph(inst, [x[0] for x in rows], rows[0][1], r, area / (4 * math.pi * r * r)))
     # coaxial sets per part, then contiguous groups
     by_inst: dict[int, list[Cyl]] = {}
     for cy in cyls:
@@ -283,8 +307,12 @@ class Joint:
     hosts: set[int] = field(default_factory=set)     # parts whose coaxial set runs through it
     axis: np.ndarray | None = None
     group: Group | None = None                       # the pivot's representative group
-    alts: list[tuple[str, Any]] = field(default_factory=list)  # (what, Group or Sph) other features of the joint
+    alts: list[tuple[str, Any]] = field(default_factory=list)  # (what, Group, Sph or Pair) other features of it
     what: str = ""
+    pair: Any = None                                 # a pivot whose point is the mid-plane of its lugs' outer ends
+    span: tuple[np.ndarray, np.ndarray] | None = None  # a pivot's axial extent (its two ends)
+    conf: str = "high"                               # how certain the joint's own point is
+    note: str = ""
 
     def carriers(self) -> set[int]:
         return self.parts | self.hosts
@@ -311,13 +339,154 @@ class Wheel:
     centre: np.ndarray                             # best wheel centre (CAD)
     tyre_radius: float | None = None
     rim_radius: float | None = None
+    tyre_like: bool = False                        # a tyre or rim gives the centre (not a disc or a hub only)
+    notes: list[str] = field(default_factory=list)
 
 
-def _wheels(F: Features, asm: Any) -> tuple[list[Wheel], list[str]]:
+@dataclass
+class Pair:
+    """Two features whose midpoint is the point (the two shoulder tori of a tyre; the outer ends of a pivot's
+    lugs). ``ea``/``eb``: the snap end of each face ('start' or 'end'), None for a torus."""
+
+    a: Any
+    b: Any
+    ea: str | None = None
+    eb: str | None = None
+
+    @property
+    def inst(self) -> int:
+        return self.a.inst
+
+
+def _par(d1: np.ndarray, d2: np.ndarray, tol: float = PAR_TOL) -> bool:
+    """Two unit axes parallel (either sense) within ``tol`` (1 - |cos|)."""
+    return abs(abs(float(d1 @ d2)) - 1.0) < tol
+
+
+def _same_line(o1: np.ndarray, d1: np.ndarray, o2: np.ndarray, d2: np.ndarray, tol: float) -> bool:
+    """Two axis lines are one: parallel, and each line's point within ``tol`` of the other line."""
+    if not _par(d1, d2):
+        return False
+    v = o2 - o1
+    return float(np.linalg.norm(v - (v @ d1) * d1)) < tol
+
+
+def _axial(x: Any, o0: np.ndarray, d0: np.ndarray) -> tuple[float, float]:
+    """The axial extent of a wheel item (coaxial set or torus) along the line (o0, d0)."""
+    f = x[4]
+    if isinstance(f, Tor):
+        t = float((f.centre - o0) @ d0)
+        return t - f.r, t + f.r
+    base = float((f.oc - o0) @ d0)
+    sg = float(f.d @ d0)
+    a, b = base + f.t0 * sg, base + f.t1 * sg
+    return min(a, b), max(a, b)
+
+
+def _wheel_centre(F: Features, asm: Any, cl: list, k: int) -> tuple[list, float | None, float | None, list[str]]:
+    """The wheel-centre candidates of one wheel cluster, ranked, with a confidence from how many independent
+    features agree: the tyre's torus centre (one torus) or the mid-plane between its two shoulder tori (a filleted
+    tyre: equal tori off the centre plane), and the mid-plane of the rim barrel or tyre tread (a cylinder of 100 to
+    320 mm radius whose length is a quarter of its radius or more: never a brake disc). Agreeing within
+    ``WC_AGREE_MM``: high; one feature: medium (a single full tyre torus: high); disagreeing: every candidate low,
+    with the reason."""
+    s = F.scale
+    notes: list[str] = []
+    tor = [x[4] for x in cl if isinstance(x[4], Tor) and x[4].R * s >= 100.0]
+    faces = [c for x in cl if isinstance(x[4], CoaxSet) for c in x[4].faces]
+    d0, o0 = cl[0][1], cl[0][0]
+
+    def tpos(p: np.ndarray) -> float:
+        return float((p - o0) @ d0)
+
+    cands: list[tuple[str, str, Any, str, float]] = []      # (kind, mode, feature, evidence, axial position)
+    paired: set[int] = set()
+    for i, a in enumerate(tor):
+        for b in tor[i + 1:]:
+            if id(a) in paired or id(b) in paired:
+                continue
+            if abs(a.R - b.R) * s < 0.5 and abs(a.r - b.r) * s < 0.5 and np.linalg.norm(a.centre - b.centre) * s > 1.0:
+                paired |= {id(a), id(b)}
+                cands.append(("pair", "midpoint", Pair(a, b), f"mid-plane between the tyre's two shoulder tori (major "
+                              f"radius {a.R * s:.1f} mm, {np.linalg.norm(a.centre - b.centre) * s:.1f} mm apart) on "
+                              f"part {_nm(asm, a.inst)}", 0.5 * (tpos(a.centre) + tpos(b.centre))))
+    for t in sorted(tor, key=lambda t: -(t.R + t.r)):
+        if id(t) in paired:
+            continue
+        # a torus tangent to a tread or sidewall cylinder of the same part is a shoulder fillet, off the centre plane
+        shoulder = any(c.inst == t.inst and min(abs(c.r - (t.R + t.r)), abs(c.r - (t.R - t.r))) * s < 0.5
+                       for c in faces)
+        cands.append(("shoulder" if shoulder else "tyre", "torus_centre", t,
+                      (f"a shoulder fillet torus of the tyre on part {_nm(asm, t.inst)} (its centre is off the wheel's "
+                       "centre plane)" if shoulder else f"tyre torus centre on part {_nm(asm, t.inst)} (major radius "
+                       f"{t.R * s:.1f} mm)"), tpos(t.centre)))
+    groups = [g for x in cl if isinstance(x[4], CoaxSet) for g in x[4].groups]
+    barrels = [g for g in groups if 100.0 <= max(c.r for c in g.faces) * s <= 320.0
+               and g.length >= 0.25 * max(c.r for c in g.faces)]
+    barrels.sort(key=lambda g: (-max(c.r for c in g.faces), -g.length))
+    seen_b: list[float] = []
+    for g in barrels:
+        outer = max(g.faces, key=lambda c: (c.r, c.t1 - c.t0))
+        if any(abs(outer.r - r) * s < 0.5 for r in seen_b):
+            continue
+        seen_b.append(outer.r)
+        cands.append(("barrel", "cylinder_axis_mid", outer, f"mid-plane of the rim barrel or tyre tread (radius "
+                      f"{outer.r * s:.1f} mm, {g.length * s:.0f} mm wide) on part {_nm(asm, g.inst)}",
+                      tpos(_feature_point(outer))))
+        if len(seen_b) == 2:
+            break
+    thin = [g for g in groups if 100.0 <= max(c.r for c in g.faces) * s <= 320.0 and g not in barrels]
+    if thin and not cands:
+        notes.append(f"wheel {k + 1}: only thin discs on the spin axis (a brake disc is not the wheel's centre plane)")
+    rank = {"tyre": 0, "pair": 1, "barrel": 2, "shoulder": 3}
+    cands.sort(key=lambda c: rank[c[0]])
+    tyre_r = max(((t.R + t.r) * s for t in tor), default=None)
+    if tyre_r is None:
+        tyre_r = max((c.r * s for c in faces if c.r * s >= 200.0 and not c.hole), default=None)
+    rim_r = max((max(c.r for c in g.faces) * s for g in barrels if max(c.r for c in g.faces) * s <= 200.0),
+                default=None)
+    if not cands:
+        return [], tyre_r, rim_r, notes
+    good = [c for c in cands if c[0] != "shoulder"]
+    out: list[tuple[str, str, Any, str]] = []
+    if not good:
+        for c in cands:
+            out.append(("low", c[1], c[2], c[3] + "; no feature on the wheel's centre plane: check"))
+        return out, tyre_r, rim_r, notes
+    t0 = good[0][4]
+    spread = max(abs(c[4] - t0) for c in good) * s
+    agree = [c for c in good if abs(c[4] - t0) * s < WC_AGREE_MM]
+    parts = {c[2].inst for c in agree}
+    if spread >= WC_AGREE_MM:
+        why = (f"; the wheel-centre features disagree by {spread:.1f} mm along the spin axis: check which is the "
+               "centre plane")
+        notes.append(f"wheel {k + 1}: the tyre and rim features give wheel centres {spread:.1f} mm apart")
+        for c in good:
+            out.append(("low", c[1], c[2], c[3] + why))
+    else:
+        if len(agree) >= 2 and (len(parts) >= 2 or good[0][0] == "tyre"):
+            conf = "high"
+            why = f"; {len(agree)} features agree on the centre plane"
+        elif good[0][0] == "tyre":
+            conf, why = "high", ""
+        else:
+            conf, why = "medium", "; only one feature gives the centre plane"
+        for i, c in enumerate(good):
+            out.append((conf if i == 0 else "low", c[1], c[2], c[3] + (why if i == 0 else "")))
+    for c in cands:
+        if c[0] == "shoulder":
+            out.append(("low", c[1], c[2], c[3]))
+    return out, tyre_r, rim_r, notes
+
+
+def _wheels(F: Features, asm: Any) -> tuple[list[Wheel], list[str], list[tuple[int, int]] | None]:
+    """The wheels: coaxial clusters of large features across parts, split per wheel at the tyre/rim features, then
+    the four that form a car (two axles of two wheels: spin axes about lateral and parallel, centres apart along
+    them, similar radii, the axle lines parallel and the two axles side by side). Returns (wheels, notes, axles: the
+    wheel-id pairs of the two axles, or None)."""
     s = F.scale
     tol = TOL_LINE_MM / s
     notes: list[str] = []
-    # cluster every coaxial set and torus by axis line across parts
     items: list[tuple[np.ndarray, np.ndarray, float, int, Any]] = []
     for cs in F.coax:
         items.append((cs.oc, cs.d, max(c.r for c in cs.faces), cs.inst, cs))
@@ -328,86 +497,203 @@ def _wheels(F: Features, asm: Any) -> tuple[list[Wheel], list[str]]:
     clusters: list[list] = []
     for it in sorted(big, key=lambda x: -x[2]):
         for cl in clusters:
-            if abs(abs(float(it[1] @ cl[0][1])) - 1.0) < 1e-8 and np.linalg.norm(it[0] - cl[0][0]) < tol * 5:
+            if _same_line(cl[0][0], cl[0][1], it[0], it[1], 5 * tol):
                 cl.append(it)
                 break
         else:
             clusters.append([it])
-    # left and right wheels without camber share one axis line: split a line's features where they are far apart
+    # a line can carry two wheels (left and right without camber) and what lies between them (driveshafts, a spool):
+    # split it at the wheel features (the largest radii) and keep with each wheel what is near it
     split: list[list] = []
     for cl in clusters:
         d0, o0 = cl[0][1], cl[0][0]
-
-        def mid_t(x: Any) -> tuple[float, float]:
-            f = x[4]
-            if isinstance(f, Tor):
-                t = float((f.centre - o0) @ d0)
-                return t - f.r, t + f.r
-            return (float((f.oc - o0) @ d0) + f.t0 * float(f.d @ d0), float((f.oc - o0) @ d0) + f.t1 * float(f.d @ d0))
-
-        rows = sorted(((min(mid_t(x)), max(mid_t(x)), x) for x in cl), key=lambda r: r[0])
-        cur: list = []
-        hi = -math.inf
-        for a, b, x in rows:
-            if cur and a - hi > 250.0 / s:
+        r_line = max(x[2] for x in cl)
+        rows = [(*_axial(x, o0, d0), x) for x in cl]
+        seeds = sorted([r for r in rows if r[2][2] >= max(WHEEL_RADIUS_MM / s, 0.8 * r_line)], key=lambda r: r[0])
+        if r_line * s < WHEEL_RADIUS_MM or not seeds:
+            cur: list = []
+            hi = -math.inf
+            for a, b, x in sorted(rows, key=lambda r: r[0]):
+                if cur and a - hi > 250.0 / s:
+                    split.append(cur)
+                    cur = []
+                    hi = -math.inf
+                cur.append(x)
+                hi = max(hi, b)
+            if cur:
                 split.append(cur)
-                cur = []
-                hi = -math.inf
-            cur.append(x)
-            hi = max(hi, b)
-        if cur:
-            split.append(cur)
-    clusters = split
-    cands = []
-    for cl in clusters:
+            continue
+        sg: list[list[float]] = []
+        for a, b, _ in seeds:
+            if sg and a - sg[-1][1] <= 100.0 / s:
+                sg[-1][1] = max(sg[-1][1], b)
+            else:
+                sg.append([a, b])
+        out: list[list] = [[] for _ in sg]
+        for a, b, x in rows:
+            c = 0.5 * (a + b)
+            best = min(range(len(sg)), key=lambda i: (max(0.0, sg[i][0] - b, a - sg[i][1]),
+                                                      abs(c - 0.5 * (sg[i][0] + sg[i][1]))))
+            if max(0.0, sg[best][0] - b, a - sg[best][1]) <= 250.0 / s:
+                out[best].append(x)
+        split += [o for o in out if o]
+    cands: list[Wheel] = []
+    for cl in split:
         r_max = max(x[2] for x in cl)
-        parts = {x[3] for x in cl}
         if r_max * s < WHEEL_RADIUS_MM or len(cl) < 2:
             continue
-        cands.append((r_max, len(parts), cl))
-    cands.sort(key=lambda c: (-c[0], -c[1]))
-    picked: list[Any] = []
-    for c in cands:
-        if len(picked) == 4:
-            break
-        # two wheels never share an axis line position: a cluster at the same place as a picked one is skipped
-        picked.append(c)
-    wheels = []
-    for k, (r_max, _, cl) in enumerate(picked):
+        cl.sort(key=lambda x: -x[2])
         oc, d = cl[0][0], cl[0][1]
-        tor = [x[4] for x in cl if isinstance(x[4], Tor) and x[4].R * s >= 100.0]
-        wc: list = []
-        tyre_r = None
-        for t in sorted(tor, key=lambda t: -(t.R + t.r)):
-            wc.append(("high", "torus_centre", t, f"tyre torus centre on part {_nm(asm, t.inst)} (major radius "
-                                                  f"{t.R * s:.1f} mm)"))
-            tyre_r = (t.R + t.r) * s if tyre_r is None else tyre_r
-        rim = [g for x in cl if isinstance(x[4], CoaxSet) for g in x[4].groups
-               if 100.0 <= max(c.r for c in g.faces) * s <= 320.0]
-        rim.sort(key=lambda g: (-max(c.r for c in g.faces), -g.length))
-        rim_r = max(c.r for c in rim[0].faces) * s if rim else None
-        for g in rim[:2]:
-            outer = max(g.faces, key=lambda c: (c.r, c.t1 - c.t0))
-            wc.append(("medium" if not wc else "low", "cylinder_axis_mid", outer,
-                       f"mid-plane of the rim barrel (radius {outer.r * s:.1f} mm) on part {_nm(asm, g.inst)}"))
+        k = len(cands)
+        wc, tyre_r, rim_r, nn = _wheel_centre(F, asm, cl, k)
         holes = [g for x in cl if isinstance(x[4], CoaxSet) for g in x[4].groups
                  if g.hole and 10.0 <= g.r_min * s <= 70.0 and g.length * s <= 120.0]
         centre = _feature_point(wc[0][2]) if wc else (holes[0].mid if holes else oc)
+        # the spin axis point: the wheel bearing (a ring whose outside fits a bore of another part on the axis, the
+        # upright's hub bore), else that bore; a ring that fits nothing (a driveshaft's joint, a spacer) is medium
+        all_holes = [g for x in cl if isinstance(x[4], CoaxSet) for g in x[4].groups if g.hole]
+
+        def fits(g: Group) -> bool:
+            outer = max((c.r for c in g.faces if not c.hole), default=None)
+            return outer is not None and any(h.inst != g.inst and abs(h.r_min - outer) * s < 0.05 for h in all_holes)
+
+        def housing(g: Group) -> bool:          # a bore that a ring on the axis fits into
+            return any(h.inst != g.inst and abs(max((c.r for c in h.faces if not c.hole), default=-1.0) - g.r_min)
+                       * s < 0.05 for h in all_holes)
+
         sp = []
-        for g in sorted(holes, key=lambda g: (not F.sleeve[g.inst], abs(float((g.mid - centre) @ d)) < 5.0 / s,
+        for g in sorted(holes, key=lambda g: (not (F.sleeve[g.inst] and fits(g)), not housing(g),
+                                              not F.sleeve[g.inst], abs(float((g.mid - centre) @ d)) < 5.0 / s,
                                               g.r_min)):
             if np.linalg.norm(g.mid - centre) * s < 5.0:
                 continue
-            sp.append(("high" if F.sleeve[g.inst] else "medium", "cylinder_axis_mid", g.face,
-                       f"mid-plane of the {'wheel bearing' if F.sleeve[g.inst] else 'hub bearing bore'} "
-                       f"(radius {g.r_min * s:.1f} mm) on part {_nm(asm, g.inst)}"))
-        if not wc:
+            ring = F.sleeve[g.inst]
+            fit = fits(g) if ring else housing(g)
+            sp.append(("high" if fit else "medium", "cylinder_axis_mid", g.face,
+                       f"mid-plane of the {'wheel bearing' if ring else 'hub bearing bore'} "
+                       f"(radius {g.r_min * s:.1f} mm) on part {_nm(asm, g.inst)}"
+                       + ("" if fit else ("; it sits in no bore on the axis (a driveshaft joint or a spacer?)" if ring
+                                          else "; no bearing ring sits in it"))))
+        if sp and sp[0][0] == "high":
+            p0 = _feature_point(sp[0][2])
+            for row in sp[1:]:
+                if row[0] == "high" and abs(float((_feature_point(row[2]) - p0) @ d)) * s > WC_AGREE_MM:
+                    sp = [("medium" if i == 0 else r[0], r[1], r[2], r[3] + ("; the bearing and its bore give "
+                           "different mid-planes" if i == 0 else "")) for i, r in enumerate(sp)]
+                    break
+        cands.append(Wheel(k, oc, d, r_max, {x[3] for x in cl}, wc, sp, centre, tyre_r, rim_r,
+                           any(c[0] in ("high", "medium") for c in wc), nn))
+    chosen, axles, why = _select_wheels(cands, s)
+    notes += why
+    for k, w in enumerate(chosen):            # the chosen wheels are numbered 0.. in their order (axles: 0-1, 2-3)
+        notes += [n.replace(f"wheel {w.id + 1}:", f"wheel {k + 1}:") for n in w.notes]
+        w.id = k
+        if not w.wc:
             notes.append(f"wheel {k + 1}: no tyre torus or rim barrel on the spin axis; wheel centre not found")
-        wheels.append(Wheel(k, oc, d, r_max, {x[3] for x in cl}, wc, sp, centre, tyre_r, rim_r))
-    return wheels, notes
+    return chosen, notes, axles
+
+
+def _select_wheels(cands: list[Wheel], s: float) -> tuple[list[Wheel], list[tuple[int, int]] | None, list[str]]:
+    """The four candidates that form a car, else the best axle, else the best single wheel (with notes)."""
+    notes: list[str] = []
+    # one wheel per place: a candidate coaxial with a better one and within its radius is the same wheel
+    order = sorted(cands, key=lambda w: (not w.tyre_like, -w.r_max, -len(w.parts)))
+    kept: list[Wheel] = []
+    for w in order:
+        if any(_par(w.d, v.d, 1e-4) and np.linalg.norm(w.centre - v.centre) < max(w.r_max, v.r_max) for v in kept):
+            continue
+        kept.append(w)
+    pool = kept[:10]
+    cos15 = math.cos(math.radians(15.0))
+
+    def axle_ok(x: Wheel, y: Wheel) -> bool:
+        v = x.centre - y.centre
+        L = float(np.linalg.norm(v))
+        if L * s < 400.0 or abs(float(x.d @ y.d)) < cos15:
+            return False
+        u = v / L
+        if abs(float(u @ x.d)) < 0.9 or abs(float(u @ y.d)) < 0.9:
+            return False
+        return max(x.r_max, y.r_max) / min(x.r_max, y.r_max) <= 1.15
+
+    def score(ws: Sequence[Wheel]) -> float:
+        return sum(1000.0 * bool(w.tyre_like) + w.r_max * s for w in ws)
+
+    best = None
+    from itertools import combinations
+    for four in combinations(range(len(pool)), 4):
+        W = [pool[i] for i in four]
+        for (a, b), (c, d) in (((0, 1), (2, 3)), ((0, 2), (1, 3)), ((0, 3), (1, 2))):
+            if not (axle_ok(W[a], W[b]) and axle_ok(W[c], W[d])):
+                continue
+            la, lb = W[a].centre - W[b].centre, W[c].centre - W[d].centre
+            ta, tb = float(np.linalg.norm(la)), float(np.linalg.norm(lb))
+            if abs(float(la @ lb)) / (ta * tb) < cos15 or not 0.6 <= ta / tb <= 1.0 / 0.6:
+                continue
+            m = 0.5 * (W[a].centre + W[b].centre) - 0.5 * (W[c].centre + W[d].centre)
+            wb = float(np.linalg.norm(m))
+            if wb * s < 500.0 or abs(float(m @ la)) / (wb * ta) > 0.25:
+                continue
+            ra = max(W[a].r_max, W[b].r_max)
+            rb = max(W[c].r_max, W[d].r_max)
+            if max(ra, rb) / min(ra, rb) > 1.6:
+                continue
+            sc = score(W)
+            if best is None or sc > best[0]:
+                best = (sc, [W[a], W[b], W[c], W[d]])
+    for w in kept:
+        if best is not None and w not in best[1] and w.r_max * s >= WHEEL_RADIUS_MM:
+            notes.append(f"a round part of {w.r_max * s:.0f} mm radius on its own axis (not one of the four wheels: a "
+                         "steering wheel, a spool, a sprocket?) is ignored")
+    if best is not None:
+        return best[1], [(0, 1), (2, 3)], notes
+    pair = None
+    for x in range(len(pool)):
+        for y in range(x + 1, len(pool)):
+            if axle_ok(pool[x], pool[y]):
+                sc = score([pool[x], pool[y]])
+                if pair is None or sc > pair[0]:
+                    pair = (sc, [pool[x], pool[y]])
+    if pair is not None:
+        notes.append(f"{len(cands)} wheel candidates do not form a car of four wheels; one axle found: set the frame "
+                     "by hand")
+        return pair[1], None, notes
+    side = None
+    for x in range(len(pool)):
+        for y in range(x + 1, len(pool)):
+            a, b = pool[x], pool[y]
+            v = a.centre - b.centre
+            L = float(np.linalg.norm(v))
+            if L * s >= 500.0 and abs(float(a.d @ b.d)) >= cos15 and abs(float(v @ a.d)) / L < 0.25 and \
+                    max(a.r_max, b.r_max) / min(a.r_max, b.r_max) <= 1.6 and a.tyre_like and \
+                    b.tyre_like:
+                sc = score([a, b])
+                if side is None or sc > side[0]:
+                    side = (sc, [a, b])
+    if side is not None:
+        notes.append("two wheels on one side of the car (a half car): set the frame by hand and give the centre plane")
+        return side[1], None, notes
+    tyres = [w for w in pool if w.tyre_like]
+    if tyres:
+        if len(cands) > 1:
+            notes.append(f"{len(cands)} wheel candidates do not form a car: only the most wheel-like one is used")
+        return tyres[:1], None, notes
+    if cands:
+        notes.append(f"{len(cands)} round part(s) of 60 mm radius or more, none with a tyre or rim: no wheel proposed")
+    return [], None, notes
+
+
+def _cyl_end(c: Cyl, end: str) -> np.ndarray:
+    """The point of a cylinder face's axis at its own 'start' or 'end' (as ``snap``'s cylinder_axis_at)."""
+    lo = (end == "start") != c.flip
+    return c.oc + (c.t0 if lo else c.t1) * c.d
 
 
 def _feature_point(f: Any) -> np.ndarray:
+    if isinstance(f, Pair):
+        if f.ea is not None:
+            return 0.5 * (_cyl_end(f.a, f.ea) + _cyl_end(f.b, f.eb))
+        return 0.5 * (_feature_point(f.a) + _feature_point(f.b))
     if isinstance(f, Tor):
         return f.centre
     if isinstance(f, Cyl):
@@ -442,7 +728,7 @@ def _joints(F: Features, wheels: list[Wheel]) -> list[Joint]:
     on_wheel = set()
     for g in F.groups:
         for w in wheels:
-            if abs(abs(float(g.d @ w.d)) - 1.0) < 1e-8 and np.linalg.norm(g.oc - w.oc) < 5 * tol:
+            if _same_line(w.oc, w.d, g.oc, g.d, 5 * tol):
                 on_wheel.add(id(g))
     cand = []
     for g in F.groups:
@@ -466,61 +752,178 @@ def _joints(F: Features, wheels: list[Wheel]) -> list[Joint]:
             i = parent[i]
         return i
 
+    def ext(h: Group, ref: Group) -> tuple[float, float]:
+        """h's extent along ref's axis, from ref's axis point."""
+        sg = float(h.d @ ref.d)
+        base = float((h.oc - ref.oc) @ ref.d)
+        a, b = base + h.t0 * sg, base + h.t1 * sg
+        return min(a, b), max(a, b)
+
     for a in range(len(cand)):
         g = cand[a]
         for b in range(a + 1, len(cand)):
             h = cand[b]
-            if abs(abs(float(g.d @ h.d)) - 1.0) < 1e-8 and np.linalg.norm(g.oc - h.oc) < tol:
-                sg = float(g.d @ h.d)
-                h0, h1 = sorted((h.t0 * sg, h.t1 * sg))
+            if _same_line(g.oc, g.d, h.oc, h.d, tol):
+                h0, h1 = ext(h, g)
                 if max(g.t0, h0) - min(g.t1, h1) <= 12.0 / s:
                     parent[find(a)] = find(b)
     groups_of: dict[int, list[Group]] = {}
     for a, g in enumerate(cand):
         groups_of.setdefault(find(a), []).append(g)
-    clusters = list(groups_of.values())
-    for cl in clusters:
-        # the representative: a bush (a hollow part of one run), else the shortest bore
-        cl.sort(key=lambda g: (not F.sleeve[g.inst], g.length))
-        g = cl[0]
-        j = Joint(len(out), "pivot", g.mid, g.r_min, g.inst, [g.face.face], set(), axis=g.d, group=g,
-                  what="bush" if F.sleeve[g.inst] else "bore")
-        j.alts = [("bush" if F.sleeve[h.inst] else "bore", h) for h in cl[1:]]
-        out.append(j)
-    # ---- hosts: parts whose coaxial set runs through the joint (within its extent and a margin)
-    P = np.array([j.point for j in out]) if out else np.zeros((0, 3))
+    for cl in groups_of.values():
+        out.append(_pivot(F, cl, len(out), ext))
+    # ---- hosts: parts whose coaxial set runs through the joint (within its extent and a margin); for a pivot, an
+    # axis through the pivot's axis within its extent
     m = HOST_MARGIN_MM / s
+    jl = _JointLines(out, s)
     for cs in F.coax:
-        if not len(P):
+        if not out:
             break
-        dist, t = _line_dist(P, cs.oc, cs.d)
+        dist, t = jl.on(cs)
         ok = (dist < tol) & (t >= cs.t0 - m) & (t <= cs.t1 + m)
         for k in np.flatnonzero(ok):
             out[k].hosts.add(cs.inst)
-    for j in out:
-        if j.kind == "pivot":
-            # pins (bolts) through a pivot are not members of it; extra solid parts on its axis are listed
-            for cs in F.coax:
-                if cs.inst not in j.hosts and abs(abs(float(cs.d @ j.axis)) - 1.0) < 1e-8 and \
-                        np.linalg.norm(cs.oc - j.group.oc) < tol:
-                    dd = float((j.point - cs.oc) @ cs.d)
-                    if cs.t0 - m <= dd <= cs.t1 + m:
-                        j.hosts.add(cs.inst)
     return out
 
 
-def _links(F: Features, J: list[Joint]) -> dict[tuple[int, int], list[tuple[int, float]]]:
+class _JointLines:
+    """Where a coaxial set's axis meets each joint: a sphere joint by its centre; a pivot by its axis (the closest
+    approach of the two axes, within the pivot's axial extent and 20 mm), so a tube aimed at a pivot is found
+    whichever lug or bore gives the pivot's point. ``on(cs)`` -> (distances, parameters along cs.d)."""
+
+    def __init__(self, J: Sequence[Joint], s: float) -> None:
+        n = len(J)
+        self.P = np.array([j.point for j in J]) if n else np.zeros((0, 3))
+        self.A = np.zeros((n, 3))
+        self.lo = np.zeros(n)
+        self.hi = np.zeros(n)
+        self.piv = np.zeros(n, bool)
+        for i, j in enumerate(J):
+            if j.kind == "pivot" and j.axis is not None:
+                self.piv[i] = True
+                self.A[i] = j.axis
+                if j.span is not None:
+                    a, b = (float((e - j.point) @ j.axis) for e in j.span)
+                    self.lo[i], self.hi[i] = min(a, b), max(a, b)
+        self.margin = 20.0 / s
+
+    def on(self, cs: Any) -> tuple[np.ndarray, np.ndarray]:
+        w = self.P - cs.oc
+        t = w @ cs.d
+        dist = np.linalg.norm(w - np.outer(t, cs.d), axis=1)
+        if self.piv.any():
+            b = self.A @ cs.d
+            den = 1.0 - b * b
+            sel = self.piv & (den > 1e-6)
+            if sel.any():
+                dd = np.einsum("ij,ij->i", self.A[sel], w[sel])
+                e = t[sel]
+                u = (b[sel] * e - dd) / den[sel]
+                tt = (e - b[sel] * dd) / den[sel]
+                gap = np.linalg.norm(w[sel] + u[:, None] * self.A[sel] - tt[:, None] * cs.d, axis=1)
+                inside = (u >= self.lo[sel] - self.margin) & (u <= self.hi[sel] + self.margin)
+                idx = np.flatnonzero(sel)
+                dist[idx[inside]] = gap[inside]
+                t[idx[inside]] = tt[inside]
+        return dist, t
+
+
+def _pivot(F: Features, cl: list[Group], jid: int, ext: Any) -> Joint:
+    """One pivot from its coaxial hole groups. The point, as the hardpoint loader's inboard-pivot rule, is the
+    mid-plane of the joint: a bush's (a hollow part of one run), else the bore of the member that sits between the
+    others' lugs (a welded wishbone's insert), else the mid-plane of the joint's whole axial extent (the outer ends
+    of the two outermost lugs). Never a single lug. When the member's bore and the extent's mid-plane disagree the
+    pivot is medium confidence, the other an alternative."""
+    s = F.scale
+    ref = cl[0]
+    span = {id(g): ext(g, ref) for g in cl}
+    lo = min(v[0] for v in span.values())
+    hi = max(v[1] for v in span.values())
+    mid_t = 0.5 * (lo + hi)
+    g_lo = min(cl, key=lambda g: span[id(g)][0])
+    g_hi = max(cl, key=lambda g: span[id(g)][1])
+    f_lo = min(g_lo.faces, key=lambda c: ext(c, ref)[0])
+    f_hi = max(g_hi.faces, key=lambda c: ext(c, ref)[1])
+
+    def end_of(c: Cyl, want_lo: bool) -> str:
+        # the face's own 'start' is at its canonical t0 unless flipped; canonical d of c against ref's
+        lo_is_start = not c.flip
+        if float(c.d @ ref.d) < 0:
+            lo_is_start = not lo_is_start
+        return "start" if lo_is_start == want_lo else "end"
+
+    span_pair = Pair(f_lo, f_hi, end_of(f_lo, True), end_of(f_hi, False))
+    span_pt = ref.oc + mid_t * ref.d
+    sleeves = sorted([g for g in cl if F.sleeve[g.inst]], key=lambda g: abs(0.5 * sum(span[id(g)]) - mid_t))
+    others_of = {g.inst for g in cl}
+    inner = []
+    for g in cl:
+        a, b = span[id(g)]
+        left = any(span[id(h)][1] <= a + 0.5 / s for h in cl if h.inst != g.inst)
+        right = any(span[id(h)][0] >= b - 0.5 / s for h in cl if h.inst != g.inst)
+        if left and right:
+            inner.append(g)
+    conf, what, note = "high", "", ""
+    alts: list[tuple[str, Any]] = []
+    pair = None
+    if sleeves:
+        g = sleeves[0]
+        what = "bush"
+        point = g.mid
+    elif len({g.inst for g in inner}) == 1:
+        g = max(inner, key=lambda g: g.length)
+        what = "bore of the member between the lugs"
+        point = g.mid
+        if abs(float((point - span_pt) @ ref.d)) * s > 0.5:
+            conf = "medium"
+            note = (f"the member's bore and the joint's axial extent give mid-planes "
+                    f"{abs(float((point - span_pt) @ ref.d)) * s:.1f} mm apart")
+            alts.append(("mid-plane of the joint's axial extent (outermost lugs)", span_pair))
+    elif len(cl) == 1:
+        g = cl[0]
+        what = "bore"
+        point = g.mid
+        if len(others_of) == 1 and g.length * s < 10.0:
+            conf = "medium"
+            note = "a single short bore: no bush or second lug on its axis"
+    else:
+        g = g_lo
+        what = "mid-plane of the joint's axial extent (outermost lugs)"
+        point = span_pt
+        pair = span_pair
+        if inner:
+            conf = "medium"
+            note = "more than one member between the lugs"
+    j = Joint(jid, "pivot", point, g.r_min if pair is None else min(h.r_min for h in cl), g.inst,
+              [g.face.face] if pair is None else [f_lo.face, f_hi.face], set(), axis=ref.d, group=g, what=what)
+    j.pair = pair
+    j.span = (ref.oc + lo * ref.d, ref.oc + hi * ref.d)
+    j.conf = conf
+    j.note = note
+    j.alts = alts + [("bush" if F.sleeve[h.inst] else "bore", h) for h in cl if h is not g]
+    return j
+
+
+def _links(F: Features, J: list[Joint],
+           notes: list[str] | None = None) -> dict[tuple[int, int], list[tuple[int, float]]]:
     """Tube evidence: {(i, j): [(part, covered fraction)]} for joints i < j whose segment has a cylinder of one part
-    on it (axis through both, extent inside the segment covering at least a quarter of it)."""
+    on it (axis through both, a pivot by its axis; extent inside the segment covering at least a quarter of it).
+    A cylinder that misses both joints by more than the tolerance but less than ``NEAR_MISS_MM`` is counted in
+    ``notes`` (never used as evidence)."""
     s = F.scale
     tol = TOL_LINE_MM / s
     if len(J) < 2:
         return {}
-    P = np.array([j.point for j in J])
+    jl = _JointLines(J, s)
     out: dict[tuple[int, int], list[tuple[int, float]]] = {}
+    near = 0
     for cs in F.coax:
-        dist, t = _line_dist(P, cs.oc, cs.d)
+        dist, t = jl.on(cs)
         on = np.flatnonzero(dist < tol)
+        if notes is not None:
+            nm = np.flatnonzero((dist >= tol) & (dist < NEAR_MISS_MM / s))
+            if len(nm) + len(on) >= 2 and len(nm):
+                near += 1
         if len(on) < 2:
             continue
         for a in range(len(on)):
@@ -534,6 +937,9 @@ def _links(F: Features, J: list[Joint]) -> dict[tuple[int, int], list[tuple[int,
                 cover = max(0.0, hi - lo) / L
                 if cover >= 0.25 and cs.t0 >= ta - 0.15 * L and cs.t1 <= tb + 0.15 * L:
                     out.setdefault((min(i, k), max(i, k)), []).append((cs.inst, round(cover, 3)))
+    if notes is not None and near:
+        notes.append(f"{near} cylinder(s) pass within {NEAR_MISS_MM:g} mm of joint centres but not within "
+                     f"{TOL_LINE_MM:g} mm: not used as link evidence (assembly mates not exact?)")
     return out
 
 
@@ -553,6 +959,7 @@ class Roles:
     damper: dict[str, Any] | None                  # {moving, chassis, on: 'rocker'|'arm0'|'arm1'|'upright', ...}
     arb: dict[str, Any] | None = None
     notes: list[str] = field(default_factory=list)
+    upright_by_bore: bool = True                   # the upright is the part with the hub bearing bore (not a guess)
 
 
 def _evidence_parts(links: Mapping, i: int, j: int) -> list[int]:
@@ -574,7 +981,7 @@ def _member_roles(F: Features, asm: Any, J: list[Joint], links: Mapping, w: Whee
     tol = TOL_LINE_MM / s
     best_up: tuple[int, int] | None = None
     for cs in F.coax:
-        if abs(abs(float(cs.d @ w.d)) - 1.0) > 1e-8 or np.linalg.norm(cs.oc - w.oc) > 5 * tol:
+        if not _same_line(w.oc, w.d, cs.oc, cs.d, 5 * tol):
             continue
         if not any(g.hole and 10.0 <= g.r_min * s <= 90.0 for g in cs.groups):
             continue
@@ -658,7 +1065,8 @@ def _member_roles(F: Features, asm: Any, J: list[Joint], links: Mapping, w: Whee
                 continue
             # the pivot: the bore the most other parts (bolt, brackets, bearings) sit on, then the longest bore of
             # the part; an eye bore whose ball is missing hosts nothing else
-            own = [g.length for g in [J[k].group] + [h for _, h in J[k].alts] if isinstance(g, Group) and g.inst == part]
+            own = [g.length for g in [J[k].group] + [h for _, h in J[k].alts]
+                   if isinstance(g, Group) and g.inst == part]
             score = (len(eyes), len(J[k].carriers() - {part}), max(own, default=0.0))
             if best is None or score > best[3]:
                 best = (k, part, eyes, score)
@@ -682,7 +1090,7 @@ def _member_roles(F: Features, asm: Any, J: list[Joint], links: Mapping, w: Whee
         for o in adj.get(e, ()):
             if o not in mine or o in eyes or (rocker and o == rocker["pivot"]) or not link_parts(e, o):
                 continue
-            att, d_att = _attach(P, o, chosen, uj, J, up_parts)
+            att, d_att = _attach(P, o, chosen, uj, J, up_parts, s)
             if att is None:
                 continue
             cand = (d_att, e, o, att)
@@ -712,27 +1120,38 @@ def _member_roles(F: Features, asm: Any, J: list[Joint], links: Mapping, w: Whee
                 continue
             for o in adj.get(i, ()):
                 if o in mine and o not in used and o not in uj and link_parts(i, o):
-                    att, _ = _attach(P, i, chosen, uj, J, up_parts)
-                    if att is not None and damper is None and _attach(P, o, chosen, uj, J, up_parts)[0] is None:
+                    att, _ = _attach(P, i, chosen, uj, J, up_parts, s)
+                    if att is not None and damper is None and _attach(P, o, chosen, uj, J, up_parts, s)[0] is None:
                         damper = {"moving": i, "chassis": o, "on": att, "parts": link_parts(i, o)}
         if damper is not None:
             used |= {damper["moving"], damper["chassis"]}
-    # tie rod / toe link: an upright joint (not a ball joint of an arm) linked to an inboard joint
+    # tie rod / toe link: an upright joint (not a ball joint of an arm) linked to an inboard joint: a two-force link
+    # (a ball or rod end at both ends) whose inner end is not on a wishbone's pivot axis
+    arm_axes = [(P[a["pivots"][0]], _unit(P[a["pivots"][1]] - P[a["pivots"][0]])) for a in chosen]
+    rejected = []
     for t in uj:
         if t in used:
             continue
         for o in adj.get(t, ()):
             if o in mine and o not in used and o not in uj and link_parts(t, o) and inboard(o) - inboard(t) > 50 / s:
-                cand = {"outer": t, "inner": o, "parts": link_parts(t, o), "rack": False}
-                if steer is None or len(cand["parts"]) > len(steer["parts"]):
+                if any(_line_dist(P[o][None, :], a0, ad)[0][0] < tol for a0, ad in arm_axes):
+                    rejected.append(o)
+                    continue
+                cand = {"outer": t, "inner": o, "parts": link_parts(t, o), "rack": False,
+                        "two_ball": J[t].kind == "sphere" and J[o].kind == "sphere"}
+                if steer is None or (cand["two_ball"], len(cand["parts"])) > (steer["two_ball"], len(steer["parts"])):
                     steer = cand
+    if rejected and steer is None:
+        notes.append("tie rod: the upright's remaining joint is linked only to a wishbone pivot axis; not a tie rod")
     if steer is None:
         free = [t for t in uj if t not in used]
         if free:
             notes.append("tie rod: no link from the upright's remaining joint to an inboard joint")
     else:
         used |= {steer["outer"], steer["inner"]}
-    return Roles(w, up_parts, uj, chosen, steer, rod, rocker, damper, arb, notes)
+    r = Roles(w, up_parts, uj, chosen, steer, rod, rocker, damper, arb, notes)
+    r.upright_by_bore = best_up is not None
+    return r
 
 
 def _radial(p: np.ndarray, w: Wheel) -> float:
@@ -766,7 +1185,7 @@ def _tri_dist(p: np.ndarray, a: np.ndarray, b: np.ndarray, c: np.ndarray) -> flo
 
 
 def _attach(P: Mapping[int, np.ndarray], o: int, arms: list[dict[str, Any]], uj: list[int], J: list[Joint],
-            up_parts: set[int]) -> tuple[str | None, float]:
+            up_parts: set[int], s: float = 1.0) -> tuple[str | None, float]:
     """Which body carries joint o: 'upright' when the upright hosts it, else the arm whose triangle is nearest
     (an arm's own part hosting it decides first)."""
     if o in uj or J[o].carriers() & up_parts:
@@ -779,11 +1198,11 @@ def _attach(P: Mapping[int, np.ndarray], o: int, arms: list[dict[str, Any]], uj:
         d = _tri_dist(P[o], P[a["bj"]], P[i], P[j])
         if best is None or d < best[0]:
             best = (d, f"arm{k}")
-    if best is not None and best[0] < 80.0:
+    if best is not None and best[0] < 80.0 / s:
         return best[1], best[0]
     if uj:
         d = min(_seg_dist(P[o], P[x], P[y]) for x in uj for y in uj if x != y) if len(uj) > 1 else 1e9
-        if d < 60.0:
+        if d < 60.0 / s:
             return "upright", d
     return None, math.inf
 
@@ -793,7 +1212,8 @@ def _attach(P: Mapping[int, np.ndarray], o: int, arms: list[dict[str, Any]], uj:
 @dataclass
 class FrameProposal:
     """The proposed CAD-to-vehicle frame (CAD components, unit vectors): forward, left, up; axis codes when within
-    0.5 deg of the CAD axes; which wheels form the front axle; confidence and the evidence for each choice."""
+    ``SNAP_DEG`` of the CAD axes (the angle is kept in ``angle_to_codes_deg`` and shown); which wheels form the front
+    axle; confidence and the evidence for each choice."""
 
     forward: np.ndarray
     left: np.ndarray
@@ -835,23 +1255,17 @@ def frame_from_vectors(forward: np.ndarray, up: np.ndarray, front: list[int], re
     fc, fa = nearest_code(f)
     uc, ua = nearest_code(up)
     ang = max(fa, ua)
-    ok = ang <= 0.5 and fc[1] != uc[1]
+    ok = ang <= SNAP_DEG and fc[1] != uc[1]
     return FrameProposal(f, left, up, fc if ok else None, uc if ok else None, ang, front, rear, confidence, evidence)
 
 
-def _frame(F: Features, asm: Any, wheels: list[Wheel], roles: dict[int, Roles], J: list[Joint]) -> FrameProposal | None:
-    if len(wheels) < 4:
+def _frame(F: Features, asm: Any, wheels: list[Wheel], roles: dict[int, Roles], J: list[Joint],
+           axles: Sequence[tuple[int, int]] | None) -> FrameProposal | None:
+    if len(wheels) < 4 or not axles:
         return None
     C = {w.id: w.centre for w in wheels}
     ids = [w.id for w in wheels]
-    best = None
-    for a, b, c, d in ((0, 1, 2, 3), (0, 2, 1, 3), (0, 3, 1, 2)):
-        p, q = (ids[a], ids[b]), (ids[c], ids[d])
-        # an axle: the two wheels whose centres differ along their spin axes
-        sc = sum(abs(float(_unit(C[x] - C[y]) @ wheels[x].d)) for x, y in (p, q))
-        if best is None or sc > best[0]:
-            best = (sc, p, q)
-    _, A, B = best
+    A, B = tuple(axles[0]), tuple(axles[1])
     lat = _unit((C[A[0]] - C[A[1]]) + (C[B[0]] - C[B[1]]) * (1 if float((C[A[0]] - C[A[1]]) @ (C[B[0]] - C[B[1]]))
                                                               > 0 else -1))
     fwd0 = 0.5 * (C[A[0]] + C[A[1]]) - 0.5 * (C[B[0]] + C[B[1]])
@@ -961,17 +1375,25 @@ class Detection:
     names: list[str]
     displays: list[str]
     features: Features | None = None
+    axles: list[tuple[int, int]] | None = None     # the wheel ids of the two axles (the car's layout)
 
 
 def _snap_joint(asm: Any, j: Joint) -> SnapResult:
     from suspkin.cad.pick.snap import snap
     if j.kind == "sphere":
         return snap(asm, j.faces[0], "sphere_centre")
+    if j.pair is not None:
+        return _snap_feature(asm, j.pair, "midpoint")
     return snap(asm, j.group.face.face, "cylinder_axis_mid")
 
 
 def _snap_feature(asm: Any, f: Any, mode: str, end: str | None = None) -> SnapResult:
-    from suspkin.cad.pick.snap import snap
+    from suspkin.cad.pick.snap import midpoint, snap
+    if isinstance(f, Pair):
+        if f.ea is not None:
+            return midpoint(snap(asm, f.a.face, "cylinder_axis_at", end=f.ea),
+                            snap(asm, f.b.face, "cylinder_axis_at", end=f.eb))
+        return midpoint(_snap_feature(asm, f.a, mode), _snap_feature(asm, f.b, mode))
     if isinstance(f, Tor):
         return snap(asm, f.face, "torus_centre")
     if isinstance(f, Sph):
@@ -998,6 +1420,33 @@ def unit_hint(asm: Any) -> dict[str, Any]:
     return out
 
 
+def _corner_of_joints(wheels: list[Wheel], axles: Sequence[tuple[int, int]] | None, J: list[Joint]) -> dict[int, int]:
+    """The wheel (corner) each joint belongs to. With the car's layout (two axles of two wheels) by the side of the
+    centre plane and by the axle (the forward coordinate against the midpoint between the axles), so a joint near
+    the centreline or between the axles never flips side; without it the nearest wheel centre."""
+    W = np.array([w.centre for w in wheels])
+    if axles and len(axles) == 2:
+        (a0, a1), (b0, b1) = axles
+        lat = _unit((W[a0] - W[a1]) + (W[b0] - W[b1]) * (1.0 if float((W[a0] - W[a1]) @ (W[b0] - W[b1])) > 0 else
+                                                          -1.0))
+        mA, mB = 0.5 * (W[a0] + W[a1]), 0.5 * (W[b0] + W[b1])
+        fwd = mA - mB
+        fwd = _unit(fwd - (fwd @ lat) * lat)
+        mid = 0.5 * (mA + mB)
+        out = {}
+        for j in J:
+            axle = (a0, a1) if float((j.point - mid) @ fwd) >= 0 else (b0, b1)
+            side = float((j.point - mid) @ lat)
+            out[j.id] = axle[0] if (float((W[axle[0]] - mid) @ lat) >= 0) == (side >= 0) else axle[1]
+        return out
+    if len(wheels) == 2 and _par(wheels[0].d, wheels[1].d, 1e-3) and \
+            abs(float(_unit(W[0] - W[1]) @ wheels[0].d)) > 0.9:          # one axle: by the side of its centre plane
+        mid = 0.5 * (W[0] + W[1])
+        lat = _unit(W[0] - W[1])
+        return {j.id: 0 if float((j.point - mid) @ lat) >= 0 else 1 for j in J}
+    return {j.id: int(np.argmin(np.linalg.norm(W - j.point, axis=1))) for j in J}
+
+
 def detect(asm: Any, scale: float = 1.0, progress: Any = None) -> Detection:
     """Recognise the suspension of a loaded ``Assembly`` (see the module docstring). ``scale``: true mm per CAD mm
     (a unit override). Never assigns anything."""
@@ -1008,17 +1457,15 @@ def detect(asm: Any, scale: float = 1.0, progress: Any = None) -> Detection:
     prog(0.05, "reading the exact features of every part")
     F = extract(asm, scale)
     prog(0.35, "finding the wheels")
-    wheels, notes = _wheels(F, asm)
+    wheels, notes, axles = _wheels(F, asm)
     centre = np.mean([w.centre for w in wheels], axis=0) if wheels else np.zeros(3)
     prog(0.45, "finding the joints")
     J = _joints(F, wheels)
-    links = _links(F, J)
+    links = _links(F, J, notes)
     prog(0.6, "recognising the members of each corner")
-    # each joint belongs to the nearest wheel
     roles: dict[int, Roles] = {}
     if wheels:
-        W = np.array([w.centre for w in wheels])
-        near = {j.id: int(np.argmin(np.linalg.norm(W - j.point, axis=1))) for j in J}
+        near = _corner_of_joints(wheels, axles, J)
         for w in wheels:
             mine = [j.id for j in J if near[j.id] == w.id]
             roles[w.id] = _member_roles(F, asm, J, links, w, mine, centre)
@@ -1026,7 +1473,7 @@ def detect(asm: Any, scale: float = 1.0, progress: Any = None) -> Detection:
         notes.append("no wheel found (a coaxial set of cylinders or a torus of 60 mm radius or more, such as a rim "
                      "or tyre, with a hub or bearing): set the frame and pick the hardpoints by hand")
     prog(0.8, "proposing the vehicle frame")
-    fr = _frame(F, asm, wheels, roles, J)
+    fr = _frame(F, asm, wheels, roles, J, axles)
     if fr is None and wheels:
         notes.append(f"{len(wheels)} wheel(s) found, not 4: set the frame by hand")
     prog(0.85, "snapping every feature exactly")
@@ -1049,10 +1496,11 @@ def detect(asm: Any, scale: float = 1.0, progress: Any = None) -> Detection:
     for j in J:
         for k, (what, h) in enumerate(j.alts[:6]):
             snaps[f"j{j.id}.a{k}"] = _snap_feature(asm, h, "cylinder_axis_mid" if isinstance(h, Group) else
-                                                   "sphere_centre")
+                                                   "midpoint" if isinstance(h, Pair) else "sphere_centre")
     prog(1.0, "done")
     return Detection(scale, wheels, J, roles, fr, notes, unit_hint(asm), snaps,
-                     [i.path for i in asm.instances], [i.display_name for i in asm.instances], F)
+                     [i.path for i in asm.instances], [i.display_name for i in asm.instances], F,
+                     [tuple(a) for a in axles] if axles else None)
 
 
 # ================================================================================================= labelling
@@ -1072,7 +1520,6 @@ def label(det: Detection, frame: FrameProposal | None = None) -> dict[str, Any]:
     out: dict[str, Any] = {"corners": {}, "wheel_of": {}, "notes": list(det.notes)}
     if fr is None:
         return out
-    J = det.joints
     C = {w.id: w.centre for w in det.wheels}
     mid = np.mean(list(C.values()), axis=0)
     for wid, r in det.roles.items():
@@ -1082,7 +1529,48 @@ def label(det: Detection, frame: FrameProposal | None = None) -> dict[str, Any]:
         corner = ("F" if front else "R") + ("L" if left else "R")
         out["wheel_of"][corner] = wid
         out["corners"][corner] = _label_corner(det, r, fr, corner)
+    _mirror_check(det, out, fr)
     return out
+
+
+def _lower(p: Proposal, conf: str, why: str) -> None:
+    """Lower a proposal's confidence to at most ``conf`` (with the reason)."""
+    if CONF_ORDER[p.confidence] < CONF_ORDER[conf]:
+        p.confidence = conf
+        p.evidence.append(why)
+
+
+def _mirror_check(det: Detection, lab: dict[str, Any], fr: FrameProposal) -> None:
+    """Every proposal against its mirrored partner (FL with FR, RL with RR): the mirror image about the centre plane
+    between the two wheels must agree within ``MIRROR_TOL_MM``. A disagreement lowers both to low; a point whose
+    partner was not found (or a corner without a partner) is at most medium."""
+    s = det.scale
+    cs = lab["corners"]
+    C = {w.id: w.centre for w in det.wheels}
+    for L, R in (("FL", "FR"), ("RL", "RR")):
+        a, b = cs.get(L), cs.get(R)
+        if a is None and b is None:
+            continue
+        if a is None or b is None:
+            for c in (a, b):
+                if c is not None:
+                    for p in c["proposals"].values():
+                        _lower(p, "medium", "not cross-checked: the mirrored corner was not found")
+            continue
+        wl, wr = lab["wheel_of"][L], lab["wheel_of"][R]
+        yc = 0.5 * float((C[wl] + C[wr]) @ fr.left)
+        for key in set(a["proposals"]) | set(b["proposals"]):
+            pl, pr = a["proposals"].get(key), b["proposals"].get(key)
+            if pl is None or pr is None:
+                one, other = (pl, R) if pl is not None else (pr, L)
+                _lower(one, "medium", f"not cross-checked: {key} of the {other} corner was not found")
+                continue
+            q = pr.point - 2.0 * (float(pr.point @ fr.left) - yc) * fr.left
+            gap = float(np.linalg.norm(pl.point - q)) * s
+            if gap > MIRROR_TOL_MM:
+                for p, o in ((pl, R), (pr, L)):
+                    _lower(p, "low", f"the mirror image of {key} of the {o} corner is {gap:.1f} mm away: check "
+                                     "both (an asymmetric car, or one of them is wrong)")
 
 
 def _alt_joint(det: Detection, key: str, corner: str, k: int, why: str, conf: str = "low") -> Proposal | None:
@@ -1103,7 +1591,8 @@ def _own_alts(det: Detection, key: str, corner: str, k: int) -> list[Proposal]:
         inst = h.inst
         if np.linalg.norm(sn.point - det.snaps[f"j{k}"].point) * det.scale < 1e-6:
             continue
-        faces = [h.face.face] if isinstance(h, Group) else list(h.faces)
+        faces = [h.face.face] if isinstance(h, Group) else [h.a.face, h.b.face] if isinstance(h, Pair) else \
+            list(h.faces)
         out.append(Proposal(key, corner, sn, "low", [f"mid-plane of another {what} of the same joint on part "
                                                     f"'{det.displays[inst]}'"], faces, inst, joint=k))
     return out
@@ -1118,8 +1607,27 @@ def _label_corner(det: Detection, r: Roles, fr: FrameProposal, corner: str) -> d
     names = det.displays
     paths = det.names
 
-    def put(key: str, k: int, conf: str, ev: list[str], alts: Sequence[int] = ()) -> None:
+    # the evidence decides the confidence; a corner whose members were not all found only guesses the rest
+    arms_ok = len(r.arms) == 2
+    guess = None if arms_ok else ("low", "the corner's two wishbones were not both found: this role is a guess by "
+                                         "elimination")
+    if not r.upright_by_bore:
+        notes.append("the upright was not identified by its hub bearing bore: every role is at most medium")
+
+    def put(key: str, k: int, conf: str, ev: list[str], alts: Sequence[int] = (), cap: Any = None) -> None:
         j = J[k]
+        ev = list(ev)
+        if CONF_ORDER[j.conf] > CONF_ORDER[conf]:
+            conf = j.conf
+            ev.append(j.note)
+        elif j.note:
+            ev.append(j.note)
+        if cap is not None and CONF_ORDER[cap[0]] > CONF_ORDER[conf]:
+            conf = cap[0]
+            ev.append(cap[1])
+        if not r.upright_by_bore and conf == "high":
+            conf = "medium"
+            ev.append("the upright was not identified by its hub bearing bore")
         sn = det.snaps.get(f"j{k}")
         if sn is None or not sn.ok:
             missing[key] = f"the joint was found but its exact snap failed: {sn.message if sn else 'no snap'}"
@@ -1147,12 +1655,16 @@ def _label_corner(det: Detection, r: Roles, fr: FrameProposal, corner: str) -> d
         i0, row = got[0]
         f = row[2]
         inst = f.inst
-        faces = [f.face] if isinstance(f, (Tor, Cyl)) else [f.face.face]
-        p = Proposal(key, corner, det.snaps[f"w{w.id}.{tag}{i0}"], row[0], [row[3] + ", exact"], faces, inst)
+        def ffaces(ff: Any) -> list[int]:
+            if isinstance(ff, Pair):
+                return ffaces(ff.a) + ffaces(ff.b)
+            return [ff.face] if isinstance(ff, (Tor, Cyl)) else [ff.face.face]
+
+        p = Proposal(key, corner, det.snaps[f"w{w.id}.{tag}{i0}"], row[0], [row[3] + ", exact"], ffaces(f), inst)
         for i, rr in got[1:4]:
             ff = rr[2]
             p.alternatives.append(Proposal(key, corner, det.snaps[f"w{w.id}.{tag}{i}"], "low", [rr[3] + ", exact"],
-                                           [ff.face] if isinstance(ff, (Tor, Cyl)) else [ff.face.face], ff.inst))
+                                           ffaces(ff), ff.inst))
         props[key] = p
     # ---- arms: lower and upper by the height of their ball joints
     arms = sorted(r.arms, key=lambda a: float(J[a["bj"]].point @ up))
@@ -1190,10 +1702,12 @@ def _label_corner(det: Detection, r: Roles, fr: FrameProposal, corner: str) -> d
     rack = False
     if r.steer is not None:
         rack = bool(r.steer.get("rack"))
-        put("TRO", r.steer["outer"], "high", ["outer end of the tie rod (a link from the upright to an inboard "
-                                              "joint)"])
-        put("TRI", r.steer["inner"], "high", ["inner end of the tie rod" + (", on the steering rack" if rack else
-                                                                           ", on a chassis bracket")])
+        c_tr = "high" if r.steer.get("two_ball") else "medium"
+        e_tr = [] if r.steer.get("two_ball") else ["not a ball or rod end at both ends: check it is the tie rod"]
+        put("TRO", r.steer["outer"], c_tr, ["outer end of the tie rod (a link from the upright to an inboard "
+                                            "joint)"] + e_tr, cap=guess)
+        put("TRI", r.steer["inner"], c_tr, ["inner end of the tie rod" + (", on the steering rack" if rack else
+                                                                         ", on a chassis bracket")] + e_tr, cap=guess)
     else:
         for key in ("TRO", "TRI"):
             missing[key] = "no tie rod or toe link found (a rod from an upright joint to an inboard joint)"
@@ -1203,8 +1717,9 @@ def _label_corner(det: Detection, r: Roles, fr: FrameProposal, corner: str) -> d
         po, pi = r.rod["outer"], r.rod["inner"]
         rod_kind = "pushrod" if float(J[pi].point @ up) > float(J[po].point @ up) else "pullrod"
         rod_attach = {"upright": "upright"}.get(r.rod["attach"]) or f"{arm_of.get(r.rod['attach'], 'lower')}_wishbone"
-        put("PO", po, "high", [f"outer end of the {rod_kind} (on the {rod_attach.replace('_', ' ')})"])
-        put("PI", pi, "high", [f"inner end of the {rod_kind} (a rocker eye)"])
+        c_rod = "high" if r.rocker is not None else "medium"
+        put("PO", po, c_rod, [f"outer end of the {rod_kind} (on the {rod_attach.replace('_', ' ')})"], cap=guess)
+        put("PI", pi, c_rod, [f"inner end of the {rod_kind} (a rocker eye)"], cap=guess)
     if r.rocker is not None:
         k = r.rocker["pivot"]
         a, b = det.snaps.get(f"j{k}.start"), det.snaps.get(f"j{k}.end")
@@ -1214,12 +1729,15 @@ def _label_corner(det: Detection, r: Roles, fr: FrameProposal, corner: str) -> d
                 da, db = float(a.point @ up), float(b.point @ up)
             first, second = (a, b) if da <= db else (b, a)
             g = r.rocker["group"]
+            c_ra = "high" if (r.rod is not None or r.damper is not None) else "medium"
+            if guess is not None:
+                c_ra = guess[0]
             for key, sn, end in (("RA1", first, "rear"), ("RA2", second, "front")):
-                p = Proposal(key, corner, sn, "high", [f"{end} end of the rocker's pivot bore (radius "
+                p = Proposal(key, corner, sn, c_ra, [f"{end} end of the rocker's pivot bore (radius "
                                                        f"{J[k].radius * s:.3f} mm) on part '{names[g.inst]}', exact",
                                                        r.rocker["evidence"][0]], [g.face.face], g.inst, joint=k)
                 for ai, (what, h) in enumerate(J[k].alts[:4]):
-                    if h is g:
+                    if h is g or not isinstance(h, Group):
                         continue
                     for e2 in ("start", "end"):
                         sn2 = det.snaps.get(f"j{k}.a{ai}.{e2}")
@@ -1228,13 +1746,16 @@ def _label_corner(det: Detection, r: Roles, fr: FrameProposal, corner: str) -> d
                                                                                     f"pivot axis, part "
                                                                                     f"'{names[h.inst]}'"],
                                                            [h.face.face], h.inst, joint=k))
+                if not r.upright_by_bore:
+                    _lower(p, "medium", "the upright was not identified by its hub bearing bore")
                 props[key] = p
     if r.damper is not None:
         on = r.damper["on"]
-        put("RD", r.damper["moving"], "high", ["damper end on the " + ("rocker" if on == "rocker" else
-                                                                        arm_of.get(on, on) + " wishbone")])
-        put("DC", r.damper["chassis"], "high", ["damper chassis end (the coil-over's body and spring run from it to "
-                                                "the rocker)"])
+        c_d = "high" if on == "rocker" and r.rocker is not None or on != "rocker" and arms_ok else "medium"
+        put("RD", r.damper["moving"], c_d, ["damper end on the " + ("rocker" if on == "rocker" else
+                                                                     arm_of.get(on, on) + " wishbone")], cap=guess)
+        put("DC", r.damper["chassis"], c_d, ["damper chassis end (the coil-over's body and spring run from it to "
+                                             "the rocker)"], cap=guess)
     # ---- topology block
     steering = {"type": "rack", "axis": [0, 1, 0]} if rack else {"type": "fixed_toe_link"}
     block: dict[str, Any] = {"suspension": "double_wishbone", "steering": steering}
@@ -1314,16 +1835,29 @@ def propose_bodies(F: Features, names: Sequence[str], points: Mapping[str, Mappi
         hosted: dict[tuple[str, str], float] = {}         # (corner, key) -> bore radius (0 for a sphere)
         lines: list[tuple[str, str, str, float, CoaxSet]] = []
         on_spin, near_spin = None, math.inf
-        axes = [(cs.oc, cs.d, cs.at(0.5 * (cs.t0 + cs.t1))) for cs in coax_of.get(i, [])]
-        axes += [(*_canon(t.centre, _unit(t.d))[:2], t.centre) for t in F.tori if t.inst == i]
-        for oc, dd, at in axes:
+        axes = [(cs.oc, cs.d, cs.at(0.5 * (cs.t0 + cs.t1)), (cs.at(cs.t0), cs.at(cs.t1))) for cs in coax_of.get(i, [])]
+        axes += [(*_canon(t.centre, _unit(t.d))[:2], t.centre,
+                  (t.centre - t.r * _unit(t.d), t.centre + t.r * _unit(t.d))) for t in F.tori if t.inst == i]
+        spin_in = math.inf                       # how far inboard of the wheel centre the part reaches on the axis
+        for oc, dd, at, ends in axes:
             for c, (wc, sp) in spin.items():
                 wc, sp = np.asarray(wc, float), np.asarray(sp, float)
                 d = _unit(wc - sp)
-                if abs(abs(float(dd @ d)) - 1.0) < 1e-8 and _line_dist(wc[None, :], oc, dd)[0][0] < 5 * tol:
+                if _par(dd, d, 1e-6) and _line_dist(wc[None, :], oc, dd)[0][0] < 5 * tol:
                     gap = float(np.linalg.norm(at - wc))
                     if gap < near_spin:          # left and right wheels may share one axis line: the nearer
                         on_spin, near_spin = c, gap
+                        spin_in = min(float((e - wc) @ d) for e in ends)
+        if on_spin is not None:
+            # a driveshaft, a CV joint or a spool reaches more than 50 mm inboard of the upright: the drive line
+            # (chassis side), not the upright
+            wc = np.asarray(spin[on_spin][0], float)
+            d = _unit(wc - np.asarray(spin[on_spin][1], float))
+            ups = [np.asarray(points[on_spin][k], float) for k in bodies.get(on_spin, {}).get("upright", [])
+                   if k in points.get(on_spin, {})]
+            lim = min((float((p - wc) @ d) for p in ups), default=-math.inf) - 50.0 / s
+            if spin_in < lim:
+                on_spin = "drive:" + on_spin
         for cs in coax_of.get(i, []):
             if not len(P):
                 continue
@@ -1364,6 +1898,11 @@ def propose_bodies(F: Features, names: Sequence[str], points: Mapping[str, Mappi
 
     # ---- 1. wheel axis, 2. several points of one body, 3. lines between two points of one body
     for i, inf in info.items():
+        if inf["spin"] and inf["spin"].startswith("drive:"):
+            out[i] = {"body": "chassis", "reason": f"on the spin axis of the {inf['spin'][6:]} wheel but reaching "
+                                                   "inboard of the upright (a driveshaft or spool: the drive line, "
+                                                   "chassis side)", "rule": "drive"}
+            continue
         if inf["spin"]:
             out[i] = {"body": f"{inf['spin']}:upright", "reason": f"on the spin axis of the {inf['spin']} wheel (hub, "
                                                                   "bearing, disc, rim or tyre)", "rule": "spin"}

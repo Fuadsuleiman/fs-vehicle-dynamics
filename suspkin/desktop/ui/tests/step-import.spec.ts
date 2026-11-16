@@ -7,7 +7,8 @@ import { expect, test } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { api, makeStep, openWizard, OUT, readAndFrame, store, TRUTH, wizState } from './step-import-helpers';
+import { freshEngine } from './fresh-engine';
+import { api, makeStep, openWizard, OUT, readAndFrame, STEP, store, TRUTH, wizState } from './step-import-helpers';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 test.beforeAll(makeStep);
@@ -144,4 +145,33 @@ test('Import STEP: a bad path is reported, and the wizard works at 1024 x 640 in
   await page.evaluate(() => (window as any).__store.set({ theme: 'light' }));
   await page.getByTestId('sw-close').click();
   await page.getByRole('button', { name: /OK|Yes/ }).click({ timeout: 2000 }).catch(() => null);
+});
+
+test('Import STEP: a file that never finishes reading is cancelled at once, by the button or by Escape', async ({ page }) => {
+  const eng = await freshEngine({ SUSPKIN_TEST_STEP_HANG: '1' });
+  try {
+    await page.addInitScript(() => localStorage.setItem('suspkin.tourOffered', 'true'));
+    await page.goto(eng.url);
+    await expect(page.getByTestId('card-step')).toBeVisible({ timeout: 60_000 });
+    await page.getByTestId('card-step').click();
+    await page.getByTestId('sw-path').fill(STEP);
+    await page.getByTestId('sw-read').click();
+    await expect(page.getByTestId('sw-cancel')).toBeVisible();
+    const t0 = Date.now();
+    await page.getByTestId('sw-cancel').click();
+    await expect(page.getByTestId('sw-cancel')).toBeHidden({ timeout: 8000 });
+    expect(Date.now() - t0).toBeLessThan(8000);
+    await expect(page.getByTestId('sw-error')).toHaveCount(0);
+    await expect(page.getByTestId('sw-read')).toBeEnabled();
+    // again, and Escape: cancels the reading and closes the wizard; reopening answers at once
+    await page.getByTestId('sw-read').click();
+    await expect(page.getByTestId('sw-cancel')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('step-wizard')).toBeHidden({ timeout: 8000 });
+    await page.getByTestId('card-step').click();
+    await expect(page.getByTestId('sw-path')).toBeVisible({ timeout: 5000 });
+    const st = await (await page.request.get(`${eng.base}/api/step/state`, { headers: { 'X-Suspkin-Token': 'fresh' } })).json();
+    expect(st.loading).toBe(false);
+    expect(st.loaded).toBe(false);
+  } finally { eng.stop(); }
 });

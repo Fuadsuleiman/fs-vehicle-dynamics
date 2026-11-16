@@ -15,7 +15,8 @@ export type CornerState = { axle: 'front' | 'rear'; side: 'left' | 'right'; expo
 export type Frame = { forward: number[]; left: number[]; up: number[]; forward_code: string | null; up_code: string | null;
   angle_to_codes_deg: number; front: number[]; rear: number[]; confidence: string; evidence: string[]; source: string; confirmed: boolean;
   proposed: any };
-export type ImportState = { loaded: boolean; worker?: boolean; path?: string; sha256?: string; units?: any; scale?: number;
+export type ImportState = { loaded: boolean; worker?: boolean; loading?: boolean; progress?: { path: string; fraction: number; message: string } | null;
+  load_error?: string; frame_change?: { moved: string[]; reset: string[] } | null; centre?: number | null; centre_from_wheels?: boolean; path?: string; sha256?: string; units?: any; scale?: number;
   unit_hint?: { ok: boolean; size_mm: number; suggest_scale: number; message: string }; n_parts?: number; n_faces?: number;
   warnings?: string[]; notes?: string[]; frame?: Frame | null; origin?: number[] | null; origin_note?: string;
   loaded_radius?: { front: number | null; rear: number | null }; tyre_radius?: { front: number | null; rear: number | null };
@@ -31,13 +32,13 @@ export type PartRow = { index: number; path: string; display: string; occurrence
 export type Wiz = {
   open: boolean; step: 1 | 2 | 3 | 4; st: ImportState; busy: string; error: string; corner: string; key: string | null;
   picking: boolean; preview: SnapPreview | null; validation: any; parts: PartRow[] | null; bodies: string[];
-  partSel: number[]; meshVersion: number; done: string;
+  partSel: number[]; meshVersion: number; done: string; reading: boolean;
 };
 
 type L = () => void;
 class WizStore {
   s: Wiz = { open: false, step: 1, st: { loaded: false }, busy: '', error: '', corner: 'FL', key: null, picking: false, preview: null,
-    validation: null, parts: null, bodies: [], partSel: [], meshVersion: 0, done: '' };
+    validation: null, parts: null, bodies: [], partSel: [], meshVersion: 0, done: '', reading: false };
   private ls = new Set<L>();
   get() { return this.s; }
   set(p: Partial<Wiz>) { this.s = { ...this.s, ...p }; this.ls.forEach((l) => l()); }
@@ -84,9 +85,19 @@ export const stepApi = {
   },
   close() { wiz.set({ open: false, picking: false, preview: null }); },
   async load(path: string, scale?: number) {
-    const st = await run('Reading the STEP file and recognising the hardpoints', () => api<ImportState>('/api/step/load', { path, ...(scale ? { scale } : {}) }));
+    wiz.set({ reading: true });
+    const st = await run('Reading the STEP file and recognising the hardpoints', async () => {
+      try { return await api<ImportState>('/api/step/load', { path, ...(scale ? { scale } : {}) }); } catch (e: any) {
+        if (/^cancelled/.test(e?.message ?? '')) return null;
+        throw e;
+      } finally { wiz.set({ reading: false }); }
+    });
     if (st) { adopt(st); wiz.set({ meshVersion: wiz.get().meshVersion + 1, key: null, preview: null }); }
     return st;
+  },
+  /** Stop the file being read, at once (not queued behind it: the engine kills its worker). */
+  async cancel() {
+    try { const st = await api<ImportState>('/api/step/cancel', {}); wiz.set({ st, reading: false, error: '' }); } catch { /* the load's own answer reports it */ }
   },
   async scale(scale: number) {
     const st = await run('Recognising the hardpoints again', () => api<ImportState>('/api/step/scale', { scale }));
@@ -133,7 +144,7 @@ export const stepApi = {
       throw e;
     }
   },
-  async savePicks(path: string) { return run('Saving the picks file', () => api<any>('/api/step/picks/save', { path })); },
+  async savePicks(path: string, overwrite = false) { return api<any>('/api/step/picks/save', { path, overwrite }); },
   async loadPicks(path: string) { const st = await run('Reading the picks file', () => api<ImportState>('/api/step/picks/load', { path })); if (st) adopt(st); return st; },
 };
 

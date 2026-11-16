@@ -2,6 +2,42 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
+## Unreleased (2026-11-16): Import STEP, review fixes: never a confident wrong point
+
+- Pivots without a bush (a welded wishbone, a bush welded into its tube, thick chassis lugs) are taken at the bore of
+  the member between the lugs or the mid-plane of the joint's axial extent (an exact midpoint of the outer lug ends),
+  never a single lug (was 18 mm off along the axis); tubes link a pivot by its axis, not by the chosen bore (every
+  wishbone of the insert car was missing).
+- Wheel centre: two equal shoulder tori of a filleted tyre give their mid-plane, a shoulder torus alone is never the
+  centre (was 65 mm off at high confidence); thin discs are excluded from the rim rule (the brake disc gave a centre
+  55 mm inboard); the candidates are cross-checked and disagreeing ones are low with the reason. The spin point is the
+  bearing that sits in a bore (a driveshaft's CV joint was taken, 60 mm off).
+- Wheels: the four candidates that form a car (lateral parallel spin axes, two axles side by side, similar radii)
+  instead of the four largest radii (a steering wheel replaced a road wheel: 53 confident mislabels); one wheel per
+  place; a line carrying two wheels is split at the wheel features, so coaxial driveshafts and a spool never merge
+  the rear wheels (was 3 wheels, no frame). Driveshafts on the spin axis are not assigned to the upright.
+- Tolerances across parts 0.2 mm (were 0.02 mm: 5 micrometres of placement noise lost members), near misses noted;
+  within one part 0.02 mm; sphere faces clustered by distance. Confidence comes from the evidence: roles guessed by
+  elimination in a corner whose wishbones were not both found are low, a tie rod is high only as a two-ball link not
+  on a wishbone axis, and every proposal is cross-checked against its mirrored corner (3 mm) and lowered when they
+  disagree. Joints go to the corner on their side of the centre plane and axle, not to the nearest wheel.
+- Loading runs outside the import's lock: the state answers with `loading` and the progress, `POST
+  /api/step/cancel` and close kill the worker at once (were blocked up to 30 min on a hung file), `wait: false`
+  answers at once; the wizard has a Cancel button while reading, Escape or closing cancels.
+- A typed or picked front wheel centre defines the origin when no wheel was found; an axle that was not found can be
+  added in step 2; the centre plane's lateral coordinate is asked for when it cannot come from both front wheel
+  centres (was 0 silently). Frame changes (swap, flip, new axes) move picked and typed points to the corner and key
+  that now name the same feature, or reset them, and the wizard says so. Axis codes only within 0.05 deg (was 0.5),
+  the snapped angle shown; the frame selects without a proposed frame keep each other's choice.
+- Files: picks saved with a .yaml suffix added (never replaced: `car.v2` becomes `car.v2.yaml`), asking before
+  replacing and written atomically; Save writes the four files to a staging folder and moves them into place; a
+  picks file is validated completely before anything is applied; part keys and assignment rules are linear in the
+  number of parts (5000 parts: 0.01 s, was 1.6 s per call).
+- `realistic_car(options=...)`: welded or insert wishbones, lug thickness, filleted or missing tyre, no rim, a
+  steering wheel, rear driveshafts, per-part placement noise. Tests: `tests/unit/test_step_detect_robust.py`, the
+  hang and cancel, frame change, picks file and performance tests in `tests/unit/test_step_import.py`, the Cancel
+  button in `desktop/ui/tests/step-import.spec.ts`.
+
 ## Unreleased (2026-11-16): Import STEP, hardpoints found in the geometry
 
 - **Import STEP** (ribbon and start screen; it was disabled): a four-step wizard that reads a STEP assembly, finds

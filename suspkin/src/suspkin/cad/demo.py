@@ -8,7 +8,6 @@ member is built from parts as a team's assembly is, for the STEP import tests.""
 from __future__ import annotations
 
 import math
-import sys
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -243,9 +242,48 @@ def _plate3(a: Sequence[float], b: Sequence[float], c: Sequence[float], t: float
     return plate(Q, t)
 
 
-def corner_members(P: dict[str, np.ndarray], top: Any, tag: str, side: str, rack: bool) -> dict[str, list]:
+def _filleted_tyre(c: Sequence[float], s: Sequence[float], r_in: float = 165.0, r_out: float = 257.0,
+                   width: float = 180.0, fillet: float = 25.0) -> Any:
+    """A simplified tyre: a tread cylinder with filleted shoulders (two equal tori off the centre plane)."""
+    from OCP.BRepAdaptor import BRepAdaptor_Curve
+    from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
+    from OCP.GeomAbs import GeomAbs_Circle
+    from OCP.TopAbs import TopAbs_EDGE
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+    sh = _sleeve(c, s, r_in, r_out, width)
+    mk = BRepFilletAPI_MakeFillet(sh)
+    ex = TopExp_Explorer(sh, TopAbs_EDGE)
+    while ex.More():
+        e = TopoDS.Edge_s(ex.Current()) if hasattr(TopoDS, "Edge_s") else TopoDS.Edge(ex.Current())
+        cv = BRepAdaptor_Curve(e)
+        if cv.GetType() == GeomAbs_Circle and abs(cv.Circle().Radius() - r_out) < 1e-6:
+            mk.Add(fillet, e)
+        ex.Next()
+    return mk.Shape()
+
+
+#: the realistic car's construction options (``realistic_car(..., options=...)``), for the STEP import's robustness
+#: tests: how a team's CAD differs from the clean synthetic car
+OPTIONS = {
+    "wishbone": "parts",         # parts (bushes, tubes, housing apart) | insert (each bush welded into its tube) |
+                                 # welded (bushes, tubes and housing one part)
+    "lug_mm": 3.0,               # chassis bracket lug thickness
+    "tyre": "torus",             # torus | fillet (tread cylinder with two shoulder tori) | none (a B-spline tyre)
+    "rim": True,                 # False: the rim is not analytic (left out)
+    "steering_wheel": False,     # a steering wheel and its quick release in the cockpit
+    "driveshafts": False,        # rear driveshafts on the spin axis, CV joints and a spool on the centreline
+    "noise_mm": 0.0,             # every part placed with a random offset of this standard deviation (mates not exact)
+    "noise_seed": 3,
+}
+
+
+def corner_members(P: dict[str, np.ndarray], top: Any, tag: str, side: str, rack: bool,
+                   options: Mapping[str, Any] | None = None) -> dict[str, list]:
     """The parts of one corner (ISO 8855 body frame, mm) grouped by member: {member: [(name, shape, body)]}.
-    ``body`` is the CAD part's body in the desktop app (``FL:lower_wishbone``, ``chassis`` ...)."""
+    ``body`` is the CAD part's body in the desktop app (``FL:lower_wishbone``, ``chassis`` ...). ``options``: see
+    ``OPTIONS``."""
+    opt = {**OPTIONS, **(options or {})}
     C = tag
     X = np.array([1.0, 0, 0])
     Z = np.array([0, 0, 1.0])
@@ -267,11 +305,21 @@ def corner_members(P: dict[str, np.ndarray], top: Any, tag: str, side: str, rack
         add(arm, "outboard_housing", _sleeve(P[bj], X, rbj + 1.0, rbj + 4.5, 0.9 * rbj), body)
         add(arm, "ball_joint_bearing", _ball(P[bj], X, rbj, 4.5), body)
         for k in (f, r):
-            add(f"{arm}_mounts", f"bracket_{k}", _lugs(P[k], a, 31.0, 4.0, 11.0, 3.0), "chassis")
+            add(f"{arm}_mounts", f"bracket_{k}", _lugs(P[k], a, 31.0, 4.0, 11.0, float(opt["lug_mm"])), "chassis")
             add(f"{arm}_mounts", f"bolt_{k}", _cyl(P[k], a, 4.0, 52.0), "chassis")
         if rod is not None and rod.attach == arm and "PO" in P:
             b = _bolt_dir(_u(P["PI"] - P["PO"]))
             add(arm, "rod_bracket", _lugs(P["PO"], b, 9.4, 3.5, 8.0, 3.0), body)
+        if opt["wishbone"] in ("insert", "welded"):
+            parts = {n: (n, sh, b) for n, sh, b in m[arm]}
+            if opt["wishbone"] == "insert":
+                new = [(f"tube_{e}", fuse([parts.pop(f"bush_{e}")[1], parts.pop(f"tube_{e}")[1]]), body)
+                       for e in ("front", "rear")]
+            else:
+                weld = [parts.pop(n)[1] for n in ("bush_front", "bush_rear", "tube_front", "tube_rear",
+                                                  "outboard_housing")]
+                new = [("wishbone", fuse(weld), body)]
+            m[arm] = new + list(parts.values())
     # ---------------------------------------------------------------- upright, hub, bearing, disc, rim, tyre
     up = f"{C}:upright"
     s = _u(P["WC"] - P["SP"])                       # spin axis, outboard
@@ -294,8 +342,27 @@ def corner_members(P: dict[str, np.ndarray], top: Any, tag: str, side: str, rack
                                    float((P["WC"] - P["SP"]) @ s) + 20.0),
                               _cyl(P["WC"] - 30.0 * s, s, 60.0, 8.0)]), up)
     add("wheel", "brake_disc", _sleeve(P["WC"] - 55.0 * s, s, 70.0, 110.0, 5.0), up)
-    add("wheel", "rim", fuse([_sleeve(P["WC"], s, 160.0, 165.0, 180.0), _cyl(P["WC"] - 20.0 * s, s, 160.5, 6.0)]), up)
-    add("wheel", "tyre", _torus(P["WC"], s, 212.0, 46.0), up)
+    if opt["rim"]:
+        add("wheel", "rim", fuse([_sleeve(P["WC"], s, 160.0, 165.0, 180.0), _cyl(P["WC"] - 20.0 * s, s, 160.5, 6.0)]),
+            up)
+    if opt["tyre"] == "torus":
+        add("wheel", "tyre", _torus(P["WC"], s, 212.0, 46.0), up)
+    elif opt["tyre"] == "fillet":
+        add("wheel", "tyre", _filleted_tyre(P["WC"], s), up)
+    if opt["steering_wheel"] and tag == "FL":
+        c = np.array([-700.0, 0.0, 600.0])
+        dd = _u([1.0, 0.0, 0.35])
+        add("steering_wheel", "steering_wheel", fuse([_torus(c, dd, 115.0, 14.0), _sleeve(c, dd, 10.0, 30.0, 40.0),
+                                                      _cyl(c + 30 * dd, dd, 22.0, 30.0)]), "chassis")
+        add("steering_wheel", "quick_release", _sleeve(c + 60 * dd, dd, 9.0, 25.0, 20.0), "chassis")
+    if opt["driveshafts"] and tag.startswith("R"):
+        inner = P["SP"] - (P["SP"][1] / s[1]) * s * 0.93          # near the centre plane
+        cv_out = P["SP"] - 60.0 * s
+        add("drive", "cv_outer", _sleeve(cv_out, s, 20.0, 45.0, 50.0), "chassis")
+        add("drive", "driveshaft", _rod_between(cv_out, inner, 16.0, 25.0, 25.0), "chassis")
+        add("drive", "cv_inner", _sleeve(inner, s, 20.0, 45.0, 50.0), "chassis")
+        if tag == "RL":
+            add("drive", "spool", _sleeve(np.array([P["SP"][0], 0.0, P["SP"][2]]), s, 25.0, 85.0, 90.0), "chassis")
     # ---------------------------------------------------------------- tie rod / toe link
     tr = f"{C}:{'tie_rod' if top.steering == 'rack' else 'toe_link'}"
     add("tie_rod", "tube", _tube_between(P["TRI"], P["TRO"], 7.0, 5.5, 30.0, 30.0), tr)
@@ -349,7 +416,8 @@ MEMBERS = ("lower_wishbone", "upper_wishbone", "upright", "wheel", "tie_rod", "s
 def realistic_car(front: str | Path, rear: str | Path, out: str | Path, *, layout: str = "iso8855",
                   unit: str = "mm", naming: str = "named", origin: Sequence[float] = (0.0, 0.0, 0.0),
                   rotation: Any = None, omit: Sequence[str] = (), move: Mapping[str, Sequence[float]] | None = None,
-                  seed: int = 7, sides: Sequence[str] = ("left", "right")) -> dict[str, Any]:
+                  seed: int = 7, sides: Sequence[str] = ("left", "right"),
+                  options: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Write a realistic synthetic car (front and rear hardpoint files) as a STEP assembly at ``out``.
 
     ``layout``: a key of ``CAD_LAYOUTS`` (the STEP's forward and up axes), or ``rotation`` a 3 x 3 (rows: vehicle
@@ -357,7 +425,9 @@ def realistic_car(front: str | Path, rear: str | Path, out: str | Path, *, layou
     file's length unit (mm, m, in). ``naming``: 'named' (car / corner / member / part, readable names), 'unnamed'
     (a flat list of generic names PRT0001 ... in shuffled order) or 'odd' (misleading member names: the upper arm
     called lower, German and random part names). ``omit``: members left out (``FL:tie_rod``); ``move``: members
-    moved rigidly by a vector (mm, vehicle frame; a revised STEP). Returns the truth: {path, R, origin, points
+    moved rigidly by a vector (mm, vehicle frame; a revised STEP). ``options``: how the parts are made (``OPTIONS``:
+    welded wishbones, thick lugs, a filleted or missing tyre, a steering wheel, driveshafts, placement noise; the
+    truth stays the exact hardpoints). Returns the truth: {path, R, origin, points
     {corner: {key: CAD xyz}}, iso {corner: {key: xyz}}, bodies {instance path: body}, topology {axle: ...}}."""
     import random
     from suspkin.model.frames import rotation_from_axes
@@ -383,7 +453,7 @@ def realistic_car(front: str | Path, rear: str | Path, out: str | Path, *, layou
             P = {k: np.asarray(v, float) * sg for k, v in hp.points.items() if k != "CP"}
             truth["iso"][tag] = {k: v.copy() for k, v in P.items()}
             truth["points"][tag] = {k: R.T @ v + o for k, v in P.items()}
-            for member, parts in corner_members(P, top, tag, side, top.steering == "rack").items():
+            for member, parts in corner_members(P, top, tag, side, top.steering == "rack", options).items():
                 if f"{tag}:{member.split('_mounts')[0]}" in omit or f"{tag}:{member}" in omit:
                     continue
                 groups.append((tag, member, parts))
@@ -405,6 +475,8 @@ def realistic_car(front: str | Path, rear: str | Path, out: str | Path, *, layou
            for x in (xs.max() + 120, xs.min() - 120)]
     groups.append(("chassis", "frame", [("frame_tubes", fuse(ch), "chassis")]))
 
+    opt = {**OPTIONS, **(options or {})}
+    noise = np.random.default_rng(int(opt["noise_seed"])) if float(opt["noise_mm"]) > 0 else None
     rng = random.Random(seed)
     odd_member = {"lower_wishbone": "upper A-arm", "upper_wishbone": "Querlenker unten", "upright": "Teil_A",
                   "wheel": "Rad", "tie_rod": "pushrod?", "rod": "Stange", "rocker": "Bracket_3", "damper": "Feder"}
@@ -420,7 +492,11 @@ def realistic_car(front: str | Path, rear: str | Path, out: str | Path, *, layou
                 nm = rng.choice(["Bauteil", "Part", "x", "Teil", "Baugruppe"]) + f"_{rng.randint(100, 999)}"
             else:
                 nm = name
-            flat.append(Node(nm, T @ M, shape=shape))
+            Tp = T @ M
+            if noise is not None:
+                Tp = Tp.copy()
+                Tp[:3, 3] += noise.normal(0.0, float(opt["noise_mm"]), 3)
+            flat.append(Node(nm, Tp, shape=shape))
             flat[-1].body = body                  # type: ignore[attr-defined]
             flat[-1].group = (corner, member)     # type: ignore[attr-defined]
             tree.setdefault(f"{corner}|{member}", []).append(flat[-1])

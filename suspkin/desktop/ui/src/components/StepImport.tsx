@@ -53,6 +53,8 @@ function Wizard() {
     return () => { back?.focus?.(); };
   }, []);
   const close = async () => {
+    // closing while the file is read cancels it at once (the engine kills its worker; reopening never waits)
+    if (wiz.get().reading) { await stepApi.cancel(); stepApi.close(); return; }
     if (st.loaded && !w.done && st.summary && st.summary.confirmed > 0 &&
         !(await ask('Close the STEP import? The confirmed hardpoints stay in the engine until another file is read; save the picks file to keep them.', 'Import STEP'))) return;
     stepApi.close();
@@ -65,7 +67,7 @@ function Wizard() {
       if (e.key !== 'Escape' || files.get().pathDialog || !wiz.get().open) return;
       e.stopPropagation();
       if (wiz.get().picking) { wiz.set({ picking: false, preview: null }); return; }
-      void closeRef.current();
+      void closeRef.current();       // while the file is read: cancels it and closes
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
@@ -94,6 +96,7 @@ function Wizard() {
         {w.busy ? <>{prog ? `${prog.task}: ${Math.round(prog.fraction * 100)} %` : w.busy}{prog && <progress max="1" value={String(prog.fraction)} />}</> : ''}
       </span>
       {w.error && <span class="err sw-err" role="alert" data-testid="sw-error">{w.error}</span>}
+      {w.reading && <button class="btn" data-testid="sw-cancel" onClick={() => void stepApi.cancel()}><Icon name="x" size={14} />Cancel</button>}
       <button class="btn" disabled={w.step === 1 || !!w.busy} data-testid="sw-back" onClick={() => wiz.set({ step: (w.step - 1) as any, picking: false, preview: null })}><Icon name="arrow-left" size={14} />Back</button>
       {w.step < 4 && <button class="btn primary" data-testid="sw-next" disabled={!!w.busy || !canGo(w.step + 1) || (w.step === 2 && !st.frame?.confirmed)}
         onClick={() => wiz.set({ step: (w.step + 1) as any, picking: false, preview: null })}>Next<Icon name="arrow-right" size={14} /></button>}
@@ -150,7 +153,12 @@ function StepFrame() {
     rear: st.loaded_radius?.rear ? String(st.loaded_radius.rear) : '' });
   const conf = fr?.confidence;
   const radius = () => ({ front: lr.front.trim() ? Number(lr.front) : undefined, rear: lr.rear.trim() ? Number(lr.rear) : undefined });
-  const setCodes = (fwd: string, up: string) => { if (fwd[1] !== up[1]) void stepApi.frame({ forward: fwd, up }); };
+  const setCodes = (fwd: string, up: string) => { if (fwd && up && fwd[1] !== up[1]) void stepApi.frame({ forward: fwd, up }); };
+  // no frame proposed: both axes are chosen here, each select keeps the other's current choice
+  const [pick, setPick] = useState<{ fwd: string; up: string }>({ fwd: '', up: '' });
+  const [centre, setCentre] = useState(st.centre !== null && st.centre !== undefined ? String(st.centre) : '');
+  const snapped = fr && fr.forward_code && fr.angle_to_codes_deg > 0 ? fr.angle_to_codes_deg : 0;
+  const fc = st.frame_change;
   return <div class="sw-scroll">
     <div class="subhead">Vehicle frame</div>
     <p class="muted small">Forward, left and up of the car in the STEP file's axes, proposed from the wheels: lateral from the left and right
@@ -170,12 +178,17 @@ function StepFrame() {
       <ul class="sw-ev">
         <li><b>{fr.source === 'user' ? 'Set by you' : `Proposed, ${conf} confidence`}</b></li>
         {fr.evidence.map((e) => <li>{e}</li>)}
-        {!fr.forward_code && <li>The car is {n3(fr.angle_to_codes_deg, 2)} deg off the CAD axes: the frame is kept as a rotation.</li>}
+        {!fr.forward_code && <li>The car is {n3(fr.angle_to_codes_deg, 3)} deg off the CAD axes: the frame is kept as a rotation.</li>}
+        {snapped > 0 && <li data-testid="sw-snapped">Snapped to the CAD axes: the wheels are {snapped < 0.001 ? snapped.toExponential(1) : n3(snapped, 3)} deg off them.</li>}
       </ul>
     </> : <div class="sw-axes">
-      <label>Forward<select data-testid="sw-forward" onChange={(e) => setCodes((e.target as HTMLSelectElement).value, '+Z')}><option value="">choose</option>{CODES.map((c) => <option value={c}>{c}</option>)}</select></label>
-      <label>Up<select data-testid="sw-up" onChange={(e) => setCodes('+X', (e.target as HTMLSelectElement).value)}><option value="">choose</option>{CODES.map((c) => <option value={c}>{c}</option>)}</select></label>
+      <label>Forward<select data-testid="sw-forward" value={pick.fwd} onChange={(e) => { const v = (e.target as HTMLSelectElement).value; setPick({ ...pick, fwd: v }); setCodes(v, pick.up); }}><option value="">choose</option>{CODES.map((c) => <option value={c}>{c}</option>)}</select></label>
+      <label>Up<select data-testid="sw-up" value={pick.up} onChange={(e) => { const v = (e.target as HTMLSelectElement).value; setPick({ ...pick, up: v }); setCodes(pick.fwd, v); }}><option value="">choose</option>{CODES.map((c) => <option value={c}>{c}</option>)}</select></label>
+      {pick.fwd && pick.up && pick.fwd[1] === pick.up[1] && <span class="vwarn small">Forward and up must be different axes</span>}
     </div>}
+    {fc && <div class="sw-note warn" data-testid="sw-frame-change"><Icon name="alert-triangle" size={15} class="sev-warning" /><span>Frame changed: {fc.moved.length + fc.reset.length} picked
+      point{fc.moved.length + fc.reset.length === 1 ? '' : 's'} re-checked. {fc.moved.length ? `Moved to the corner and name they now have: ${fc.moved.join(', ')}.` : ''}
+      {fc.reset.length ? ` Reset, pick again: ${fc.reset.join(', ')}.` : ''}</span></div>}
     <div class="subhead">Wheels</div>
     <table class="cmptab sw-wheels" data-testid="sw-wheels"><thead><tr><th>Corner</th><th class="num">x</th><th class="num">y</th><th class="num">z</th><th>Tyre in the CAD</th></tr></thead>
       <tbody>{(st.wheels ?? []).map((wh) => { const c = st.corners?.[wh.corner ?? '']; const wc = c?.rows.find((r) => r.key === 'WC'); const v = wc?.vehicle;
@@ -189,9 +202,20 @@ function StepFrame() {
         placeholder={st.tyre_radius?.[ax] ? st.tyre_radius[ax]!.toFixed(0) : 'mm'} onInput={(e) => setLr({ ...lr, [ax]: (e.target as HTMLInputElement).value })}
         onChange={() => void stepApi.frame({ loaded_radius: radius() })} /> mm</label>)}
     </div>
+    {st.loaded && !st.centre_from_wheels && <>
+      <div class="subhead">Centre plane</div>
+      <p class="muted small">The centre plane is not between two front wheel centres (one side only, or a wheel not found): give its
+        lateral coordinate, in mm along the vehicle's left axis in the STEP file's frame.</p>
+      <div class="sw-axes"><label>Lateral<input class="field num" size={9} value={centre} data-testid="sw-centre" placeholder="mm"
+        onInput={(e) => setCentre((e.target as HTMLInputElement).value)}
+        onChange={() => { if (centre.trim() && isFinite(Number(centre))) void stepApi.frame({ centre: Number(centre) }); }} /> mm</label>
+        <span class="muted small">{st.origin_note}</span></div>
+    </>}
     <div class="subhead">Axles</div>
     {(['front', 'rear'] as const).map((ax) => { const t = st.topology?.[ax]; const tp = st.topology_proposed?.[ax];
-      if (!t) return <div class="sw-note warn"><Icon name="alert-triangle" size={15} class="sev-warning" /><span>No {ax} axle found in the STEP file.</span></div>;
+      if (!t) return <div class="sw-note warn" data-testid={`sw-noaxle-${ax}`}><Icon name="alert-triangle" size={15} class="sev-warning" /><span>No {ax} axle found in the STEP file.
+        Add it to pick or type its hardpoints (its wheel centre too: a typed front wheel centre puts the origin).{' '}
+        <button class="btn tbtn" data-testid={`sw-add-axle-${ax}`} onClick={() => void stepApi.topology({ axle: ax, rod: 'pushrod', steering: ax === 'front' ? 'rack' : 'fixed_toe_link' })}>Add the {ax} axle</button></span></div>;
       return <div class="sw-axle" data-testid={`sw-axle-${ax}`}>
         <b>{ax === 'front' ? 'Front' : 'Rear'}</b>
         <label>Spring path<select value={pathKey(t)} data-testid={`sw-spring-${ax}`} onChange={(e) => { const v = SPRING_PATHS.find(([k]) => k === (e.target as HTMLSelectElement).value); if (v) void stepApi.topology({ axle: ax, ...v[2] }); }}>
@@ -254,6 +278,8 @@ function StepPoints() {
     </div>
     {cs && !cs.exported && <div class="sw-note small"><Icon name="info-circle" size={14} /><span>The right side is used for the symmetry check only: the hardpoint files
       describe each axle's left corner, mirrored to the right.<label class="chk"><input type="checkbox" checked={st.use_right} onChange={(e) => void stepApi.right((e.target as HTMLInputElement).checked)} />Check the symmetry</label></span></div>}
+    {st.frame_change && st.frame_change.reset.length > 0 && <div class="sw-note warn small"><Icon name="alert-triangle" size={14} class="sev-warning" /><span>Frame changed:
+      pick again {st.frame_change.reset.join(', ')}</span></div>}
     {cs && !cs.found && <div class="sw-note warn"><Icon name="alert-triangle" size={14} class="sev-warning" /><span>This corner was not found in the STEP file.</span></div>}
     <div class="sw-table" onKeyDown={onKey}>
       <table class="cmptab sw-rows" data-testid="sw-rows" aria-label={`Hardpoints of the ${CORNER_LABEL[w.corner] ?? w.corner} corner`}>
@@ -285,7 +311,8 @@ function PointDetail(p: { r: Row; corner: string }) {
   return <div class="sw-detail" data-testid="sw-detail">
     <div class="sw-dhead"><b>{r.key}</b><span class="muted">{r.description}</span></div>
     {r.status === 'missing' && <div class="sw-note warn small"><Icon name="alert-triangle" size={14} class="sev-warning" /><span>{r.reason}</span></div>}
-    {r.relocated && <div class="sw-note small"><Icon name="info-circle" size={14} /><span>Revised STEP file: {r.relocated}{r.reason ? `. ${r.reason}` : ''}</span></div>}
+    {r.relocated && <div class="sw-note small"><Icon name="info-circle" size={14} /><span>{/^frame changed/.test(r.relocated) ? `${r.relocated[0].toUpperCase()}${r.relocated.slice(1)}: the point is kept where it was picked`
+      : `Revised STEP file: ${r.relocated}${r.reason ? `. ${r.reason}` : ''}`}</span></div>}
     {r.point && <div class="small">CAD {r.point.map((v) => v.toFixed(3)).join(', ')} mm{r.mode ? `, ${MODE_LABEL[r.mode] ?? r.mode}` : ''}{r.exact ? ', exact' : r.pick_status === 'fit' ? ', a least-squares fit' : r.source === 'typed' ? ', typed' : ''}</div>}
     {r.evidence.length > 0 && <ul class="sw-ev small">{r.evidence.map((e) => <li>{e}</li>)}</ul>}
     <div class="actions">
@@ -354,6 +381,18 @@ function StepSave() {
       stepApi.close();
     } catch (e: any) { wiz.set({ error: e.message || String(e) }); }
   };
+  const savePicks = async () => {
+    const p = await askPath('Save the picks file', 'Picks file (your confirmed hardpoints, for a revised STEP file)', 'car.picks.yaml', 'save');
+    if (!p) return;
+    try {
+      let out: any;
+      try { out = await stepApi.savePicks(p); } catch (e: any) {
+        if (!/already exist/.test(e.message) || !(await ask(e.message, 'Save the picks file'))) throw e;
+        out = await stepApi.savePicks(p, true);
+      }
+      store.set({ message: `Picks saved: ${String(out.path).split(/[\\/]/).pop()}` });
+    } catch (e: any) { wiz.set({ error: e.message || String(e) }); }
+  };
   const sel = new Set(w.partSel);
   return <div class="sw-scroll">
     <div class="subhead">Checks</div>
@@ -390,7 +429,7 @@ function StepSave() {
         </tr>)}</tbody></table>
     </div>
     <div class="actions sw-save">
-      <button class="btn" data-testid="sw-save-picks" onClick={async () => { const p = await askPath('Save the picks file', 'Picks file (your confirmed hardpoints, for a revised STEP file)', 'car.picks.yaml', 'save'); if (p) void stepApi.savePicks(p); }}>Save picks…</button>
+      <button class="btn" data-testid="sw-save-picks" onClick={() => void savePicks()}>Save picks…</button>
       <button class="btn" data-testid="sw-load-picks" onClick={async () => { const p = await askPath('Load a picks file', 'Picks file of this car', '', 'open'); if (p) void stepApi.loadPicks(p); }}>Load picks…</button>
       <button class="btn primary" data-testid="sw-save" disabled={!v?.ok || !!w.busy} onClick={() => void save()}><Icon name="device-floppy" size={14} />Save hardpoints and project…</button>
     </div>
