@@ -444,7 +444,10 @@ function StepSave() {
   const sel = new Set(w.partSel);
   return <div class="sw-scroll">
     <div class="subhead">Checks</div>
-    {!v ? <div class="muted">Running the checks…</div> : <div data-testid="sw-validation">
+    {!v ? (w.busy ? <div class="muted">Running the checks…</div>
+      : <div data-testid="sw-validation-failed"><div class="sw-note warn"><Icon name="circle-x" size={15} class="sev-critical" /><span>The checks did not finish{w.error ? `: ${w.error}` : ''}</span></div>
+        <div class="actions"><button class="btn" data-testid="sw-validate-retry" onClick={() => void stepApi.validate().then(() => stepApi.parts())}><Icon name="refresh" size={14} />Run the checks again</button></div></div>)
+      : <div data-testid="sw-validation">
       {v.ok ? <div class="sw-ok"><Icon name="circle-check" size={15} class="sev-ok" />Every check passed: the corners assemble and move through bump and steer</div>
         : <div class="sw-note warn"><Icon name="circle-x" size={15} class="sev-critical" /><span>{v.errors.length} problem{v.errors.length === 1 ? '' : 's'} to fix before saving</span></div>}
       <ul class="sw-ev small">{v.errors.map((e: string) => <li class="vcrit">{e}</li>)}{v.warnings.map((e: string) => <li class="vwarn">{e}</li>)}</ul>

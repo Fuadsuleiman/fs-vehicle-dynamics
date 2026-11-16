@@ -846,3 +846,23 @@ def test_snaps_independent_of_the_mesh(kit, tmp_path):
                 for other in (coarse, none):
                     r1 = snap(other, f.ref, mode)
                     assert r1.ok and np.array_equal(r0.point, r1.point)
+
+
+def test_axis_points_close_together_are_not_a_short_link():
+    """Two points on an axis are not a link: a rocker's two bearings 9 mm apart (RA1-RA2) pass the link-length
+    check that guards against wrong units; a real link under 10 mm still fails it."""
+    import yaml
+
+    from suspkin.cad.link import CadImportReport, CadMap, _sanity
+    doc = yaml.safe_load(open("data/ulm019_front.yaml"))
+    c = doc["corners"][0]
+    ra1, ra2 = np.array(c["points"]["RA1"], float), np.array(c["points"]["RA2"], float)
+    mid, u = 0.5 * (ra1 + ra2), (ra2 - ra1) / np.linalg.norm(ra2 - ra1)
+    c["points"]["RA1"], c["points"]["RA2"] = (mid - 4.5 * u).tolist(), (mid + 4.5 * u).tolist()
+    rep = CadImportReport(documents={"front": doc})
+    _sanity(rep, CadMap())
+    assert not any("link lengths outside" in i.message for i in rep.issues), [i.message for i in rep.issues]
+    c["points"]["PI"] = (np.array(c["points"]["PO"], float) + [0, 0, 5.0]).tolist()   # a 5 mm pushrod: wrong
+    rep = CadImportReport(documents={"front": doc})
+    _sanity(rep, CadMap())
+    assert any("link lengths outside" in i.message and "PO-PI" in i.message for i in rep.issues)

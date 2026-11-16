@@ -448,8 +448,10 @@ def _sanity(rep: CadImportReport, cmap: CadMap) -> dict[str, HardpointFile]:
         for cid, c in hf.corners.items():
             if c.mirrored:
                 continue
-            bad = [f"{i}-{j} {np.linalg.norm(c.points[j] - c.points[i]):.1f}" for i, j, _ in link_pairs(c.topology)
-                   if not lo <= float(np.linalg.norm(c.points[j] - c.points[i])) <= hi]
+            # links only: two points on an axis (pivot, rocker, spin axis) may be close (a rocker's two bearings);
+            # the loader already rejects any pair under 1 mm
+            bad = [f"{i}-{j} {np.linalg.norm(c.points[j] - c.points[i]):.1f}" for i, j, what in link_pairs(c.topology)
+                   if "axis" not in what and not lo <= float(np.linalg.norm(c.points[j] - c.points[i])) <= hi]
             if bad:
                 rep.error(f"{ax} {cid}: link lengths outside [{lo:g}, {hi:g}] mm (wrong units or a misnamed point?): "
                           f"{', '.join(bad)}")

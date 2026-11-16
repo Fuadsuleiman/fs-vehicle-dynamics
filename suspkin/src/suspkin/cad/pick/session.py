@@ -671,7 +671,7 @@ class PickSession:
                 if i in P and j in P:
                     L = float(np.linalg.norm(P[j] - P[i]))
                     lens[f"{i}-{j}"] = round(L, 6)
-                    if not lo <= L <= hi:
+                    if "axis" not in what and not lo <= L <= hi:     # links only: axis points may be close
                         bad.append(f"{i}-{j} {L:.1f}")
             out["checks"]["link_lengths_mm"] = lens
             if bad:

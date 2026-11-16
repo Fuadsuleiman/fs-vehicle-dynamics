@@ -2,6 +2,14 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
+## 0.2.6 (2026-11-16): Import STEP saves a car whose rocker bearings are close together
+
+- The link-length check (10 to 1000 mm, against wrong units or a misnamed point) no longer applies to two points on
+  an axis: a rocker's two bearings 9 mm apart (RA1-RA2) blocked "Save hardpoints and project". Links (wishbone legs,
+  rods, tie rods, damper) are still checked; any pair under 1 mm is still rejected by the loader.
+- Step 4: when the checks fail to run, the wizard says so and offers "Run the checks again" instead of showing
+  "Running the checks..." forever.
+
 ## 0.2.5 (2026-11-16): Import STEP, review of the real-CAD reading
 
 - Front and rear: the axle without links when the other has toe links is at most medium; when the only links are a
