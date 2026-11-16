@@ -128,6 +128,8 @@ try {
 const stepFile = process.env.SUSPKIN_SMOKE_STEP;
 if (stepFile) {
   try {
+    await page.locator('[role="tab"]:has-text("Kinematics")').first().click({ timeout: 5000 });   // the ribbon with Import STEP
+    await page.waitForTimeout(1000);
     await page.getByTestId('rb-import-step').click({ timeout: 10000 });
     await page.getByTestId('step-wizard').waitFor({ timeout: 10000 });
     await page.getByTestId('sw-path').fill(stepFile);
