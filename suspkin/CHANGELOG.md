@@ -2,7 +2,7 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
-## Unreleased (2026-11-16): Import STEP, review of the real-CAD reading
+## 0.2.5 (2026-11-16): Import STEP, review of the real-CAD reading
 
 - Front and rear: the axle without links when the other has toe links is at most medium; when the only links are a
   mirrored pair of balls on one lateral line (a rack's ends or two toe links alike) the front is a guess (low); the
@@ -28,7 +28,7 @@ Dated, newest first. Changes to an output definition are flagged **[output defin
 - Demo: `rod_variant_name`, `rod_variant_offset_mm`; a move and an upright turn compose. Tests: the review cases in
   `tests/unit/test_step_realcad.py`.
 
-## Unreleased (2026-11-16): Import STEP reads a team's real CAD
+## 0.2.5 (2026-11-16): Import STEP reads a team's real CAD
 
 Developed against a team's real Creo assembly (confidential, not in the repository); its habits are reproduced by
 synthetic cars in the tests.
