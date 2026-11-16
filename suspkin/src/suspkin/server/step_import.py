@@ -21,8 +21,9 @@ POST /api/step/cancel      stops a file being read at once (the worker is killed
 GET  /api/step/state       the import state: frame, topology, checklist per corner, summary
 GET  /api/step/mesh        binary viewing mesh with a face id per triangle ('SKF1', see ``mesh_bytes``)
 POST /api/step/frame       ``{forward?, up?, rotation?, front?: 'a'|'b', swap_front?, flip_up?, loaded_radius?,
-                           centre?, toe?: {front, rear}, confirm?}`` (``toe``: deg, the toe uprights free to steer in
-                           the CAD are turned to about their kingpin; null keeps them as in the CAD)
+                           centre?, toe?: {front, rear}, confirm?}`` (``toe``: deg, toe-in positive, the toe uprights
+                           free to steer in the CAD are turned to about their kingpin; null keeps them as in the CAD,
+                           'auto' the default: the steer removed, the static toe kept)
 POST /api/step/topology    ``{axle, rod?, attach?, steering?, damper?}``
 POST /api/step/confirm     ``{corner?, keys? | all_high?}``
 POST /api/step/unconfirm   ``{corner, key}``
@@ -218,7 +219,9 @@ class StepWorker:
         return self.proc is not None and self.proc.is_alive()
 
     def call(self, cmd: str, args: Mapping[str, Any] | None = None, progress: Callable[[float, str], None] | None
-             = None, timeout_s: float | None = None) -> Any:
+             = None, timeout_s: float | None = None, stale: Callable[[], bool] | None = None) -> Any:
+        """``stale`` (optional) says the caller no longer wants the answer: a cancel that came before this call
+        cleared ``cancelled`` still stops it."""
         limit = float(timeout_s if timeout_s is not None else os.environ.get("SUSPKIN_CAD_TIMEOUT_S", STEP_TIMEOUT_S))
         with self.lock:
             if cmd == "load":
@@ -230,7 +233,7 @@ class StepWorker:
             self.conn.send((cmd, dict(args or {})))
             t0 = time.monotonic()
             while True:
-                if self.cancelled.is_set():
+                if self.cancelled.is_set() or (stale is not None and stale()):
                     self._kill()
                     raise StepImportError("cancelled: the STEP file was not read")
                 if self.conn.poll(0.1):
@@ -347,8 +350,9 @@ class StepImport:
         self.use_right = True
         self.relocation: dict[str, Any] | None = None
         self.frame_change: dict[str, Any] | None = None
-        #: the toe (deg) uprights that are free to steer in the CAD are turned to, per axle; None keeps the CAD
-        self.toe: dict[str, float | None] = {"front": 0.0, "rear": 0.0}
+        #: the toe (deg, toe-in positive) uprights that are free to steer in the CAD are turned to, per axle; None
+        #: keeps the CAD position; an axle left out uses the default (the steer removed, the static toe kept)
+        self.toe: dict[str, float | None] = {}
 
     # ------------------------------------------------------------------ loading
     def cancel(self) -> dict[str, Any]:
@@ -411,7 +415,8 @@ class StepImport:
     def _read(self, p: Path, sc: float, gen: int, prog: Callable[[float, str], None]) -> dict[str, Any]:
         try:
             out = self.worker.call("load", {"path": str(p), "scale": sc,
-                                            "hang": bool(os.environ.get("SUSPKIN_TEST_STEP_HANG"))}, prog)
+                                            "hang": bool(os.environ.get("SUSPKIN_TEST_STEP_HANG"))}, prog,
+                                    stale=lambda: gen != self.generation)
         except StepImportError as exc:
             with self.lock:
                 if gen == self.generation:
@@ -436,12 +441,11 @@ class StepImport:
         return self.state()
 
     def _detected(self, det: Any) -> None:
-        from suspkin.cad.pick.detect import label
         self.det = det
         self.frame = det.frame
         self.frame_confirmed = False
         self.frame_source = "proposed" if det.frame is not None else ""
-        self.lab = label(det, self.frame, self.toe) if self.frame is not None else {"corners": {}, "wheel_of": {}}
+        self.lab = self._label() if self.frame is not None else {"corners": {}, "wheel_of": {}}
         tyre = {}
         for ax in ("front", "rear"):
             c = self.lab["corners"].get(LEFT_OF[ax]) or self.lab["corners"].get(RIGHT_OF[ax])
@@ -453,6 +457,34 @@ class StepImport:
         self.tyre_radius = tyre
         self.part_props = None
         self._rebuild_rows()
+
+    def _label(self, frame: Any = None) -> dict[str, Any]:
+        """The labelled proposals for the current (or the given) frame, the toe asked for and whether the frame is
+        confirmed (until it is, an uncertain front or up caps every point)."""
+        from suspkin.cad.pick.detect import label
+        return label(self.det, frame if frame is not None else self.frame, self.toe, confirmed=self.frame_confirmed)
+
+    def _relabel(self) -> None:
+        """Label again (a new toe, the frame confirmed, a picks file): picked and typed points are kept, and a
+        confirmed proposal only when its point did not move."""
+        old = self.rows
+        self.lab = self._label()
+        keep: dict[str, dict[str, Any]] = {}
+        for c, rows in old.items():
+            lab = self.lab["corners"].get(c) or {}
+            for k, r in rows.items():
+                if r["pick"] is None:
+                    continue
+                if r["source"] in ("picked", "typed"):
+                    keep.setdefault(c, {})[k] = r
+                    continue
+                new = (lab.get("proposals") or {}).get(k) or (lab.get("suggested") or {}).get(k)
+                if new is not None and r["choice"] >= 0:
+                    new = new.alternatives[r["choice"]] if r["choice"] < len(new.alternatives) else None
+                if new is not None and float(np.linalg.norm(new.point - np.asarray(r["pick"].point, float))) < 1e-9:
+                    keep.setdefault(c, {})[k] = r
+        self._rebuild_rows(keep)
+        self.part_props = None
 
     def _wheel(self, corner: str) -> Any:
         wid = self.lab.get("wheel_of", {}).get(corner)
@@ -606,7 +638,7 @@ class StepImport:
 
     # ------------------------------------------------------------------ frame and topology
     def set_frame(self, body: Mapping[str, Any]) -> dict[str, Any]:
-        from suspkin.cad.pick.detect import frame_from_vectors, label
+        from suspkin.cad.pick.detect import frame_from_vectors
         from suspkin.model.frames import frame_rotation, rotation_from_axes
         self._need()
         fr = self.frame
@@ -646,31 +678,31 @@ class StepImport:
         if "toe" in body:
             t = body["toe"]
             if not isinstance(t, Mapping):
-                raise StepImportError("toe must be {front, rear}: a toe in deg (toe-in positive), or null to keep the "
-                                      "uprights as they sit in the CAD")
+                raise StepImportError("toe must be {front, rear}: a toe in deg (toe-in positive), null to keep the "
+                                      "uprights as they sit in the CAD, or 'auto' for the default")
+            new_toe = dict(self.toe)                # every value checked before any is used
             for ax in ("front", "rear"):
                 if ax in t:
+                    if t[ax] == "auto":
+                        new_toe.pop(ax, None)
+                        continue
                     v = None if t[ax] is None else _num(t[ax], f"toe.{ax}")
                     if v is not None and abs(v) > 10.0:
                         raise StepImportError(f"toe.{ax} must be within 10 deg")
-                    if v != self.toe.get(ax):
-                        self.toe[ax] = v
-                        toe_changed = True
+                    new_toe[ax] = v
+            toe_changed = new_toe != self.toe
+            self.toe = new_toe
         changed = fr is not self.frame
         if toe_changed and not changed:
-            # the uprights turned to another toe: the detected points move; picked and typed points are kept
-            self.lab = label(self.det, fr, self.toe)
-            keep = {c: {k: r for k, r in rows.items() if r["source"] in ("picked", "typed")}
-                    for c, rows in self.rows.items()}
-            self._rebuild_rows(keep)
-            self.part_props = None
+            # the uprights turned to another toe: the moved points go back to proposed; the rest is kept
+            self._relabel()
         if changed:
             kept = [(c, k, r) for c, rows in self.rows.items() for k, r in rows.items()
                     if r["source"] in ("picked", "typed") and r["pick"] is not None]
             old_lab = self.lab
             self.frame = fr
             self.frame_confirmed = False             # a changed frame is confirmed again
-            self.lab = label(self.det, fr, self.toe)
+            self.lab = self._label(fr)
             for ax in ("front", "rear"):
                 c = self.lab["corners"].get(LEFT_OF[ax]) or self.lab["corners"].get(RIGHT_OF[ax])
                 if c is not None:
@@ -684,7 +716,9 @@ class StepImport:
             if missing:
                 raise StepImportError("give the loaded radius of the " + " and ".join(missing) + " wheels (mm): it "
                                       "puts the ground plane, the origin's height")
-            self.frame_confirmed = True
+            if not self.frame_confirmed:
+                self.frame_confirmed = True
+                self._relabel()                      # the frame's own uncertainty no longer caps the points
         return self.state()
 
     def _remap_picks(self, kept: list[tuple[str, str, dict[str, Any]]], old_lab: Mapping[str, Any]) -> None:
@@ -1120,7 +1154,7 @@ class StepImport:
         """Read a picks file of this import. The same STEP file: every confirmed pick is restored. A revised STEP
         file: every pick is found again with ``relocate`` (unchanged and moved points are confirmed; changed, not
         found or renamed points go back to the proposal, with the reason)."""
-        from suspkin.cad.pick.detect import frame_from_vectors, label
+        from suspkin.cad.pick.detect import frame_from_vectors
         from suspkin.cad.pick.session import _check_pick, _parse_block, pick_from_dict
         self._need()
         if not isinstance(path, str) or not path.strip():
@@ -1166,7 +1200,7 @@ class StepImport:
         centre = doc.get("centre")
         if centre is not None and (isinstance(centre, bool) or not isinstance(centre, (int, float))):
             errs.append("centre must be a number")
-        toe = dict(self.toe)
+        toe: dict[str, float | None] = {}
         for ax, v in (doc.get("toe") or {}).items():
             if ax in ("front", "rear"):
                 if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float)) or abs(float(v)) > 10.0):
@@ -1186,15 +1220,16 @@ class StepImport:
         if errs:
             raise StepImportError("picks file not valid: " + "; ".join(errs[:5]))
         same = (doc.get("step") or {}).get("sha256") == self.info["sha256"]
+        self.toe = toe                               # before a new scale labels again
         if sc != self.scale:
             self.set_scale(sc)
-        self.toe = toe
         self.topology.update(topo)
         if fwd is not None:
             front, rear = self._axles_for(fwd)
             self.frame = frame_from_vectors(fwd, upv, front, rear, "user", ["from the picks file"])
-            self.lab = label(self.det, self.frame, self.toe)
             self.frame_confirmed = bool(f.get("confirmed"))
+        if self.frame is not None:
+            self.lab = self._label()
         self.loaded_radius.update(radii)
         self.centre_cad = None if centre is None else float(centre)
         self._rebuild_rows()

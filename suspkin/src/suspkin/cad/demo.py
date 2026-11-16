@@ -291,6 +291,8 @@ OPTIONS = {
                                  # hand), as a free upright with no tie rod sits in CAD
     "rod_variants": (),          # corners with overlapping alternative designs of the rod: a '_OLD' one (0.8 mm off)
                                  # and one under another name, each its own sub-assembly
+    "rod_variant_name": "rod_OLD",  # the member name of the old design among them (its sub-assembly is <name>_<corner>)
+    "rod_variant_offset_mm": 0.8,   # how far that design's outer rod end is from the current one's
     "concept": False,            # a 'concept' sketch part overlapping the front-left rocker
     "datum_part": False,         # an empty part holding the front-left hardpoints as datum points (no faces)
 }
@@ -424,11 +426,13 @@ def corner_members(P: dict[str, np.ndarray], top: Any, tag: str, side: str, rack
         add("rod", "rod_end_inner", _rod_end(P["PI"], P["PO"], n, 7.0), rb)
         if tag in tuple(opt["rod_variants"] or ()):
             # overlapping alternative designs of the rod in the same place, each its own sub-assembly: an old one
-            # (marked _OLD, 0.8 mm off) and another design (thinner tube, the same ends)
-            d8 = 0.8 * _u(np.cross(bo, P["PI"] - P["PO"]))
-            add("rod_OLD", "tube", _tube_between(P["PO"] + d8, P["PI"], 7.5, 6.0, 30.0, 30.0), rb)
-            add("rod_OLD", "rod_end_outer", _rod_end(P["PO"] + d8, P["PI"], bo, 6.5), rb)
-            add("rod_OLD", "rod_end_inner", _rod_end(P["PI"], P["PO"] + d8, n, 6.5), rb)
+            # (marked _OLD by default, its outer end ``rod_variant_offset_mm`` off) and another design (thinner tube,
+            # the same ends)
+            d8 = float(opt["rod_variant_offset_mm"]) * _u(np.cross(bo, P["PI"] - P["PO"]))
+            vn = str(opt["rod_variant_name"])
+            add(vn, "tube", _tube_between(P["PO"] + d8, P["PI"], 7.5, 6.0, 30.0, 30.0), rb)
+            add(vn, "rod_end_outer", _rod_end(P["PO"] + d8, P["PI"], bo, 6.5), rb)
+            add(vn, "rod_end_inner", _rod_end(P["PI"], P["PO"] + d8, n, 6.5), rb)
             add("spacer_design_rod", "tube", _tube_between(P["PO"], P["PI"], 7.0, 5.5, 30.0, 30.0), rb)
             add("spacer_design_rod", "rod_end_outer", _rod_end(P["PO"], P["PI"], bo, 6.0), rb)
             add("spacer_design_rod", "rod_end_inner", _rod_end(P["PI"], P["PO"], n, 6.0), rb)
@@ -512,7 +516,8 @@ def realistic_car(front: str | Path, rear: str | Path, out: str | Path, *, layou
             cam, toe = math.radians(float(opt["camber_deg"])), math.radians(float(opt["toe_deg"]))
             if cam or toe:              # the spin axis cambered and toed about the wheel centre (SP moves)
                 L = float(np.linalg.norm(P["WC"] - P["SP"]))
-                a = np.array([-math.sin(toe) * math.cos(cam), sg[1] * math.cos(toe) * math.cos(cam), -math.sin(cam)])
+                # a: the outward spin axis; toe-in positive is atan2(a.x, |a.y|) (outputs.wheel.toe_left)
+                a = np.array([math.sin(toe) * math.cos(cam), sg[1] * math.cos(toe) * math.cos(cam), -math.sin(cam)])
                 P["SP"] = P["WC"] - L * a
             truth["iso"][tag] = {k: v.copy() for k, v in P.items()}
             truth["points"][tag] = {k: R.T @ v + o for k, v in P.items()}
@@ -555,7 +560,7 @@ def realistic_car(front: str | Path, rear: str | Path, out: str | Path, *, layou
             # the upright and its wheel turned about the kingpin (a free upright: no tie rod holds it)
             a0, a1 = truth["iso"][corner]["LBJ"], truth["iso"][corner]["UBJ"]
             Rk = _axis_angle(_u(a1 - a0), math.radians(float(turns[corner])))
-            M = placement(Rk, a0 - Rk @ a0)
+            M = M @ placement(Rk, a0 - Rk @ a0)
         for name, shape, body in parts:
             if naming == "odd":
                 nm = rng.choice(["Bauteil", "Part", "x", "Teil", "Baugruppe"]) + f"_{rng.randint(100, 999)}"

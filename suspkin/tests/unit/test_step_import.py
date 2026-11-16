@@ -406,3 +406,19 @@ def test_load_is_cancelled_at_once_and_reopening_never_hangs(server):
         del os.environ["SUSPKIN_TEST_STEP_HANG"]
     code, st = call(base, "/api/step/load", {"path": str(tr["path"])})
     assert code == 200 and st["loaded"] and st["summary"]["proposed"] == 64
+
+
+def test_a_cancel_before_the_worker_call_still_stops_it():
+    """A cancel that lands after the load began but before its worker call cleared the cancel flag: the call sees
+    the load is no longer wanted and answers 'cancelled' instead of hanging."""
+    import time
+
+    from suspkin.server.step_import import StepImportError, StepWorker
+    w = StepWorker()
+    t0 = time.perf_counter()
+    try:
+        with pytest.raises(StepImportError, match="cancelled"):
+            w.call("load", {"path": "unused.step", "hang": True}, stale=lambda: True)
+    finally:
+        w.stop()
+    assert time.perf_counter() - t0 < 10.0 and not w.alive()
