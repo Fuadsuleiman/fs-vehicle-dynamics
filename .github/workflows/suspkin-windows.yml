@@ -112,6 +112,33 @@ jobs:
           done
           head -c 400 jobs.json; echo
           grep -q '"state":"done"' jobs.json || { echo "::error title=Engine smoke::simulation run did not finish: $(head -c 600 jobs.json)"; exit 1; }
+          # the Import STEP wizard's engine side on a synthetic unnamed STEP (OpenCascade in its own worker process)
+          T=$(cygpath -m "$RUNNER_TEMP")/stepimp
+          mkdir -p "$T"
+          python -m suspkin.cad.demo data/examples/generic_fs_car/front.yaml data/examples/generic_fs_car/rear.yaml "$T/unnamed_car.step" \
+            --realistic --layout creo --naming unnamed --origin 12.5 -30 400
+          step() { curl -s --max-time 900 -X POST "${H[@]}" -d "$2" "http://127.0.0.1:8790/api/step/$1" > "step_$1.json"; }
+          step load "{\"path\":\"$T/unnamed_car.step\"}"
+          step frame '{"loaded_radius":{"front":230,"rear":230},"confirm":true}'
+          step confirm '{"all_high":true}'
+          step validate '{}'
+          step export "{\"path\":\"$T/out/car.yaml\",\"open\":false}"
+          python - <<'EOF' || exit 1
+          import json
+          def j(n): return json.load(open(f"step_{n}.json", encoding="utf-8"))
+          checks = [("load", lambda s: s.get("summary", {}).get("high") == 64),
+                    ("frame", lambda s: s.get("frame", {}).get("confirmed")),
+                    ("confirm", lambda s: s.get("summary", {}).get("confirmed") == 64),
+                    ("validate", lambda s: s.get("ok")),
+                    ("export", lambda s: len(s.get("written", [])) == 4)]
+          for n, ok in checks:
+              try: s = j(n)
+              except Exception as e: s = {"error": f"no JSON: {e}"}
+              if not ok(s):
+                  print(f"::error title=Engine smoke::STEP import {n} failed: {json.dumps(s)[:600]}"); raise SystemExit(1)
+          print("STEP import: 64 hardpoints found, confirmed, validated and exported")
+          EOF
+          curl -s -X POST "${H[@]}" -d '{}' http://127.0.0.1:8790/api/step/close > /dev/null
           pkill -f "suspkin-server" || taskkill //F //IM suspkin-server.exe || true
           mkdir -p "$RUNNER_TEMP/smoke" && cd "$RUNNER_TEMP/smoke"
           "$GITHUB_WORKSPACE/suspkin/$BIN" dynamics run "$GITHUB_WORKSPACE/suspkin/data/examples/generic_fs_car/dynamics/baseline.yaml" --track skidpad --store runs | tee run.log
@@ -164,6 +191,7 @@ jobs:
           $unc = "\\localhost\" + $p.Substring(0, 1) + "$" + $p.Substring(2)
           $exe = Get-Item (Join-Path $unc 'suspkin.exe')
           Write-Output "portable over the network path: $($exe.FullName)"
+          $env:SUSPKIN_SMOKE_STEP = Join-Path $env:RUNNER_TEMP 'stepimp\unnamed_car.step'
           $env:SUSPKIN_DEBUG_DIR = Join-Path $env:RUNNER_TEMP 'simdbg'
           New-Item -ItemType Directory -Force -Path $env:SUSPKIN_DEBUG_DIR | Out-Null
           $app = Start-Process -FilePath $exe.FullName -PassThru -WorkingDirectory $env:USERPROFILE

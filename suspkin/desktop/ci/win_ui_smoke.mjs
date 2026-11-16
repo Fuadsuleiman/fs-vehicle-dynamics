@@ -123,6 +123,29 @@ try {
   log.push(`sim run area: ${ui.replace(/\s+/g, ' ').slice(0, 200)}`);
   if (!jobs?.length || jobs.some((j) => j.state !== 'done')) failures.push(`the simulation run did not finish: ${JSON.stringify(jobs).slice(0, 400)}`);
 } catch (e) { failures.push(`could not start a simulation run: ${String(e).split('\n')[0]}`); }
+// Import STEP from the ribbon on the synthetic unnamed STEP (written by the engine smoke step): the wizard reads it and
+// recognises every hardpoint
+const stepFile = process.env.SUSPKIN_SMOKE_STEP;
+if (stepFile) {
+  try {
+    await page.getByTestId('rb-import-step').click({ timeout: 10000 });
+    await page.getByTestId('step-wizard').waitFor({ timeout: 10000 });
+    await page.getByTestId('sw-path').fill(stepFile);
+    await page.getByTestId('sw-read').click();
+    let found = '';
+    for (let i = 0; i < 100 && !found.includes('64 hardpoints'); i++) {
+      await page.waitForTimeout(3000);
+      found = (await page.getByTestId('sw-found').textContent({ timeout: 1000 }).catch(() => '')) ?? '';
+    }
+    log.push(`STEP import found: ${found}`);
+    if (!found.includes('4 corners, 64 hardpoints')) failures.push(`Import STEP did not find the 64 hardpoints: "${found}"`);
+    await page.getByTestId('sw-next').click({ timeout: 5000 });
+    await page.waitForTimeout(1500);
+    log.push('STEP wizard step 2: ' + (await page.getByTestId('step-wizard').innerText()).replace(/\s+/g, ' ').slice(0, 300));
+    await page.getByTestId('sw-close').click({ timeout: 5000 });
+  } catch (e) { failures.push(`Import STEP wizard: ${String(e).split('\n')[0]}`); }
+  note('notice', 'UI smoke STEP import', log.filter((l) => l.startsWith('STEP')).join('\n') || 'no log');
+}
 if (errors.some((e) => e.startsWith('pageerror'))) failures.push('page errors: ' + errors.filter((e) => e.startsWith('pageerror')).join('; '));
 if (failures.length) note('error', 'UI smoke FAILED', failures.join('\n'));
 await browser.close().catch(() => {});
