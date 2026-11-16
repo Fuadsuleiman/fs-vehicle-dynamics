@@ -2545,8 +2545,9 @@ def _free_steer(det: Detection, lab: dict[str, Any], fr: FrameProposal,
     LBJ to UBJ; the CAD position stays the first alternative):
 
     * both uprights of an axle free and steered (half the difference of their toes above ``STEER_MIN_DEG``):
-      steering turns both wheels the same way, so un-steering removes that common turn and keeps the static toe:
-      by default each is turned to the mean of the two toes (the toes then mirror images); ``toe`` overrides it;
+      each upright then turns on its own, so neither its toe nor the mean of the two is design intent: by default
+      each is turned to 0 deg toe, ``toe`` (the user's static toe) overrides it; mirror-image free uprights (not
+      steered) are left as in the CAD, their static toe kept;
     * one upright free (its partner held by a link) and turned (its toe more than ``ONE_SIDE_MIN_DEG`` off the
       partner's): turned to the partner's toe, or to ``toe``.
 
@@ -2579,8 +2580,9 @@ def _free_steer(det: Detection, lab: dict[str, Any], fr: FrameProposal,
             continue
         if len(free) == 2:
             steer = 0.5 * (info[L]["cad_toe_deg"] - info[R]["cad_toe_deg"])
-            default = 0.5 * (info[L]["cad_toe_deg"] + info[R]["cad_toe_deg"])
             turned = abs(steer) > STEER_MIN_DEG
+            # free uprights turn independently: their mean toe is not design intent either, so 0 unless typed
+            default = 0.0 if turned else 0.5 * (info[L]["cad_toe_deg"] + info[R]["cad_toe_deg"])
             how = (f"both {axle} uprights: no tie rod or toe link holds them in the CAD ("
                    + ", ".join(f"{c} {info[c]['cad_toe_deg']:+.2f} deg toe" for c in (L, R)) + ")")
             how += (f": they sit steered {abs(steer):.2f} deg the same way" if turned else
@@ -2611,7 +2613,8 @@ def _free_steer(det: Detection, lab: dict[str, Any], fr: FrameProposal,
         else:
             lab["notes"].append(how + f": WC and SP turned about the kingpin to {float(target):+.2f} deg toe "
                                       + ("(set in the frame step)" if explicit else
-                                         "(the steer removed, the static toe kept; set your toe in the frame step)")
+                                         ("(the static toe the CAD cannot show; set your toe in the frame step)" if len(free) == 2 else
+                                          "(the other side's toe; set your toe in the frame step)"))
                                       + "; the CAD position is the first alternative")
         for c in free:
             cc = cs[c]

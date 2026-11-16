@@ -128,7 +128,7 @@ def test_free_front_uprights_turned_back_about_the_kingpin(real):
     assert abs(fs["steer_deg"] - 2.8) < 0.05 and fs["turned"] and fs["free"] == ["FL", "FR"], fs
     # the CAD toes (sign as the model's): the steer turns both the same way about their kingpins
     t = {c: fs["corners"][c]["cad_toe_deg"] for c in ("FL", "FR")}
-    assert abs(0.5 * (t["FL"] - t["FR"])) > 2.7 and abs(fs["default_toe_deg"] - 0.5 * (t["FL"] + t["FR"])) < 1e-9
+    assert abs(0.5 * (t["FL"] - t["FR"])) > 2.7 and fs["default_toe_deg"] == 0.0   # free: their mean is not design intent
     for c in ("FL", "FR"):
         for k in ("WC", "SP"):
             p = lab["corners"][c]["proposals"][k]
@@ -242,8 +242,8 @@ def test_flat_assembly_with_the_mate_errors_is_never_confidently_wrong(tmp_path)
 
 
 def test_toe_step_moves_the_free_uprights_in_the_wizard(real, tmp_path):
-    """The wizard's frame step: the toe of the free front uprights defaults to the mean of their CAD toes (the
-    steer removed), is set with the route body ``toe`` (the turned WC and SP follow; only the rows that moved lose
+    """The wizard's frame step: the toe of the free front uprights defaults to 0 deg (each turns on its own:
+    their mean is not design intent), is set with the route body ``toe`` (the turned WC and SP follow; only the rows that moved lose
     their confirmation), null keeps the CAD position, 'auto' the default; a bad value changes nothing. Confirming
     the frame lifts the cap of an uncertain front."""
     from suspkin.server.step_import import StepImport

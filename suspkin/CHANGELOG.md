@@ -10,8 +10,9 @@ Dated, newest first. Changes to an output definition are flagged **[output defin
   point (a front/rear swap was proposed high, 56 points high at the wrong corners); confirming lifts the cap.
 - Free uprights per corner: an upright no tie rod or toe link holds is at most medium (with "Keep the CAD position"
   too); one free upright turned against its held partner is turned to the partner's toe (was high, up to 2.2 mm
-  off), its suggested TRO turned with it; both free and steered: turned to the mean of their toes, the steer removed
-  and the static toe kept (was 0 deg, overwriting the design's toe); not steered: not turned. The route's toe takes
+  off), its suggested TRO turned with it; both free and steered: turned to 0 deg toe or the toe typed in step 2
+  (each turns on its own, so their mean is not design intent); not steered (mirror images): not turned, the static
+  toe kept. The route's toe takes
   'auto'; the step shows the toe used and "Use the default".
 - Toe sign: toe-in positive as the model (atan2(a.x, a.y) of the outward spin axis): the import showed the opposite
   sign and the demo's `toe_deg` built toe-out.
