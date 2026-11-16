@@ -11,12 +11,12 @@ export const TOKEN = 'fresh';
 
 export type Engine = { url: string; base: string; port: number; proc: ChildProcess; stop: () => void };
 
-export async function freshEngine(): Promise<Engine> {
+export async function freshEngine(extraEnv: Record<string, string> = {}): Promise<Engine> {
   const tmp = tmpDir('fresh-');
   const proc = spawn('python', ['-m', 'suspkin', 'serve', '--port', '0', '--token', TOKEN, '--ui', path.join(SUSPKIN, 'desktop/ui/dist')], {
     cwd: SUSPKIN, stdio: ['pipe', 'pipe', 'inherit'],
     env: { ...process.env, PYTHONPATH: path.join(SUSPKIN, 'src'), SUSPKIN_RECENT: path.join(tmp, 'recent.json'),
-      SUSPKIN_SIM_STORE: path.join(tmp, 'sim-store'), SUSPKIN_CACHE: path.join(__dirname, '..', '.cad-cache') },
+      SUSPKIN_SIM_STORE: path.join(tmp, 'sim-store'), SUSPKIN_CACHE: path.join(__dirname, '..', '.cad-cache'), ...extraEnv },
   });
   const port = await new Promise<number>((res, rej) => {
     let buf = '';

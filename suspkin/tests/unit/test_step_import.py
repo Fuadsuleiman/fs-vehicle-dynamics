@@ -121,12 +121,26 @@ def test_missing_parts_are_reported_not_guessed(tmp_path):
 
 
 def test_unit_hint_suggests_metres_for_a_tiny_model(tmp_path):
+    """A model drawn in metres in a file whose header says mm: the hint suggests metres (x1000), and a detection
+    with that unit override finds every hardpoint exactly (thresholds are in true mm)."""
     from suspkin.cad.pick.detect import unit_hint
-    tr, asm = _car(tmp_path, "metres", naming="unnamed")
-    assert unit_hint(asm)["ok"]
-    # a detection with scale (unit override) still finds every point: thresholds are in true mm
-    det = detect(asm, scale=1.0)
-    assert len(det.wheels) == 4
+    tr = realistic_car(FRONT, REAR, tmp_path / "m.step", layout="creo", naming="unnamed", unit="m")
+    t = (tmp_path / "m.step").read_text(encoding="utf-8")
+    t2 = t.replace("SI_UNIT($,.METRE.)", "SI_UNIT(.MILLI.,.METRE.)")
+    assert t2 != t
+    (tmp_path / "m_as_mm.step").write_text(t2, encoding="utf-8")
+    asm = load_assembly(tmp_path / "m_as_mm.step", mesh=False)
+    assert asm.units["step_length_unit"] == "mm"
+    hint = unit_hint(asm)
+    assert not hint["ok"] and hint["suggest_scale"] == 1000.0 and "metres" in hint["message"]
+    det = detect(asm, scale=1000.0)
+    lab = label(det)
+    for c in ("FL", "FR", "RL", "RR"):
+        cc = lab["corners"][c]
+        assert not cc["missing"] and set(cc["proposals"]) == set(tr["points"][c])
+        for k, p in cc["proposals"].items():
+            assert np.max(np.abs(p.point * 1000.0 - tr["points"][c][k])) < TOL, (c, k)
+            assert p.confidence == "high", (c, k)
 
 
 def test_part_bodies_from_the_features(unnamed):
@@ -289,3 +303,106 @@ def test_cad_rules_with_occurrences_and_length_scale():
     from suspkin.server.visuals import frame_matrix
     T = frame_matrix({"forward": "+Z", "up": "+Y"}, [1.0, 2.0, 3.0], 1000.0)
     assert np.allclose(T[:3, :3] @ [1.0, 2.0, 4.0] + T[:3, 3], [1000.0, 0.0, 0.0])
+
+
+def test_frame_change_moves_picked_points_to_their_new_corner(server):
+    """Swap front and rear relabels every corner (FL becomes RR) and the front/rear pivots: a picked and a typed
+    point follow their physical feature to the new corner and name, and are flagged."""
+    base, app, tr, tmp = server
+    code, st = call(base, "/api/step/load", {"path": str(tr["path"])})
+    assert code == 200
+    row = next(r for r in st["corners"]["FL"]["rows"] if r["key"] == "LBJ")
+    code, st = call(base, "/api/step/assign", {"corner": "FL", "key": "LBJ", "face": row["faces"][0],
+                                               "mode": "sphere_centre"})
+    assert code == 200
+    uf = tr["points"]["FL"]["UF"].tolist()
+    assert call(base, "/api/step/coords", {"corner": "FL", "key": "UF", "xyz": uf})[0] == 200
+    code, st = call(base, "/api/step/frame", {"swap_front": True})
+    assert code == 200
+    assert sorted(st["frame_change"]["moved"]) == ["FL LBJ -> RR LBJ", "FL UF -> RR UR"]
+    assert not st["frame_change"]["reset"]
+    rows = {r["key"]: r for r in st["corners"]["RR"]["rows"]}
+    assert rows["LBJ"]["source"] == "picked" and np.allclose(rows["LBJ"]["point"], tr["points"]["FL"]["LBJ"])
+    assert rows["UR"]["source"] == "typed" and np.allclose(rows["UR"]["point"], uf)
+    assert all(r["source"] not in ("picked", "typed") for r in st["corners"]["FL"]["rows"])
+    code, st = call(base, "/api/step/frame", {"swap_front": True})            # and back
+    rows = {r["key"]: r for r in st["corners"]["FL"]["rows"]}
+    assert rows["LBJ"]["source"] == "picked" and rows["UF"]["source"] == "typed"
+
+
+def test_picks_file_suffix_overwrite_and_validation(server):
+    base, app, tr, tmp = server
+    assert call(base, "/api/step/load", {"path": str(tr["path"])})[0] == 200
+    code, out = call(base, "/api/step/picks/save", {"path": str(tmp / "mine.v2")})
+    assert code == 200 and out["path"].endswith("mine.v2.yaml")
+    code, out = call(base, "/api/step/picks/save", {"path": str(tmp / "mine.v2.yaml")})
+    assert code == 400 and "already exist" in out["error"]
+    assert call(base, "/api/step/picks/save", {"path": str(tmp / "mine.v2.yaml"), "overwrite": True})[0] == 200
+    assert not [f for f in os.listdir(tmp) if f.endswith(".tmp")]
+    # a picks file with a bad part changes nothing (validated before anything is applied)
+    doc = yaml.safe_load((tmp / "mine.v2.yaml").read_text(encoding="utf-8"))
+    st0 = call(base, "/api/step/state")[1]
+    doc["topology"]["front"] = {"suspension": "double_wishbone", "steering": {"type": "nonsense"}}
+    doc["loaded_radius"] = {"front": 999.0}
+    (tmp / "bad.picks.yaml").write_text(yaml.safe_dump(doc), encoding="utf-8")
+    code, out = call(base, "/api/step/picks/load", {"path": str(tmp / "bad.picks.yaml")})
+    assert code == 400 and "not valid" in out["error"]
+    st1 = call(base, "/api/step/state")[1]
+    assert st1["topology"] == st0["topology"] and st1["loaded_radius"] == st0["loaded_radius"]
+
+
+def test_picks_and_rules_are_fast_with_thousands_of_parts(tmp_path):
+    """The part keys of the picks file and the project's assignment rules are linear in the number of parts (before:
+    quadratic per change, 1.6 s for the rules of 5000 parts)."""
+    import time
+    from types import SimpleNamespace
+    from suspkin.server.step_import import StepImport, _rules
+    n = 5000
+    inst = [{"index": i, "path": f"ASM/P{i % 2500:05d}", "display": f"P{i}", "occurrence": 1 + i // 2500,
+             "n_faces": 3, "first_face": 3 * i} for i in range(n)]
+    si = StepImport()
+    si.info = {"path": str(tmp_path / "x.step"), "sha256": "abc", "instances": inst, "units": {}, "n_faces": 3 * n,
+               "warnings": []}
+    si.det = SimpleNamespace(wheels=[], notes=[], unit_hint={}, frame=None)
+    si.part_changes = {i: "chassis" for i in range(0, n, 2)}
+    t0 = time.perf_counter()
+    rules = _rules([dict(x, body="chassis") for x in inst])
+    si.save_picks(str(tmp_path / "big.picks.yaml"))
+    si.part_changes = {}
+    si.load_picks(str(tmp_path / "big.picks.yaml"))
+    dt = time.perf_counter() - t0
+    assert len(rules) == n and len(si.part_changes) == n // 2
+    assert dt < 2.0, dt
+
+
+def test_load_is_cancelled_at_once_and_reopening_never_hangs(server):
+    """A file whose reading hangs: the state answers meanwhile (loading, progress), close and cancel stop it at once
+    (the worker is killed), and the next load works."""
+    import threading
+    import time
+    base, app, tr, tmp = server
+    os.environ["SUSPKIN_TEST_STEP_HANG"] = "1"
+    try:
+        res = {}
+        th = threading.Thread(target=lambda: res.update(r=call(base, "/api/step/load", {"path": str(tr["path"])})))
+        th.start()
+        time.sleep(1.5)
+        t0 = time.perf_counter()
+        code, st = call(base, "/api/step/state")
+        assert code == 200 and st["loading"] and not st["loaded"] and st["progress"]["path"] == str(tr["path"])
+        assert call(base, "/api/step/confirm", {"all_high": True})[0] == 400       # nothing to change meanwhile
+        code, st = call(base, "/api/step/close", {})
+        assert code == 200 and not st["loading"]
+        th.join(10)
+        assert not th.is_alive() and res["r"][0] == 400 and "cancelled" in res["r"][1]["error"]
+        assert time.perf_counter() - t0 < 5.0
+        # the background form answers at once; cancel stops it
+        code, st = call(base, "/api/step/load", {"path": str(tr["path"]), "wait": False})
+        assert code == 200 and st["loading"]
+        t0 = time.perf_counter()
+        code, st = call(base, "/api/step/cancel", {})
+        assert code == 200 and not st["loading"] and time.perf_counter() - t0 < 3.0
+    finally:
+        del os.environ["SUSPKIN_TEST_STEP_HANG"]
+    code, st = call(base, "/api/step/load", {"path": str(tr["path"])})
+    assert code == 200 and st["loaded"] and st["summary"]["proposed"] == 64

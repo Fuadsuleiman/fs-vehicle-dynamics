@@ -14,7 +14,10 @@ to their bodies (``docs/step_import.md``).
 Routes (``route``; POST bodies and answers are JSON, errors 400 with a message):
 
 =========================  =========================================================================================
-POST /api/step/load        ``{path, scale?}`` -> the import state (reads the file in the worker, then detects)
+POST /api/step/load        ``{path, scale?, wait?}`` -> the import state (reads the file in the worker, then detects;
+                           outside the import's lock: ``state`` answers meanwhile with ``loading`` and the progress;
+                           ``wait: false`` answers at once)
+POST /api/step/cancel      stops a file being read at once (the worker is killed; the next load starts a new one)
 GET  /api/step/state       the import state: frame, topology, checklist per corner, summary
 GET  /api/step/mesh        binary viewing mesh with a face id per triangle ('SKF1', see ``mesh_bytes``)
 POST /api/step/frame       ``{forward?, up?, rotation?, front?: 'a'|'b', swap_front?, flip_up?, loaded_radius?,
@@ -31,8 +34,9 @@ POST /api/step/validate    the checks: pick-session validation, assembly solve a
                            symmetry, mobility (Grübler)
 POST /api/step/parts       ``{changes?: {instance: body}, pattern?, body?}`` -> parts with proposed bodies
 POST /api/step/export      ``{path, overwrite?, open?}`` -> hardpoint files, project, picks file; opens the car
-POST /api/step/picks/save  ``{path}``; ``/api/step/picks/load`` ``{path}`` (relocates when the STEP changed)
-POST /api/step/close       stops the worker
+POST /api/step/picks/save  ``{path, overwrite?}``; ``/api/step/picks/load`` ``{path}`` (relocates when the STEP
+                           changed)
+POST /api/step/close       cancels a load, stops the worker
 =========================  =========================================================================================
 """
 from __future__ import annotations
@@ -40,6 +44,8 @@ from __future__ import annotations
 import copy
 import math
 import os
+import shutil
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -94,7 +100,7 @@ def _worker_do(state: dict[str, Any], cmd: str, args: Mapping[str, Any], prog: C
     from suspkin.cad.pick.detect import detect, propose_bodies
 
     if cmd == "load":
-        if os.environ.get("SUSPKIN_TEST_STEP_HANG"):            # tests: a load that never finishes
+        if args.get("hang") or os.environ.get("SUSPKIN_TEST_STEP_HANG"):    # tests: a load that never finishes
             while True:
                 time.sleep(1)
         path = Path(args["path"])
@@ -194,6 +200,7 @@ class StepWorker:
         self.proc: Any = None
         self.conn: Any = None
         self.lock = threading.Lock()
+        self.cancelled = threading.Event()        # set by ``cancel`` from another thread: the running call stops
 
     def _start(self) -> None:
         import multiprocessing as mp
@@ -211,6 +218,8 @@ class StepWorker:
              = None, timeout_s: float | None = None) -> Any:
         limit = float(timeout_s if timeout_s is not None else os.environ.get("SUSPKIN_CAD_TIMEOUT_S", STEP_TIMEOUT_S))
         with self.lock:
+            if cmd == "load":
+                self.cancelled.clear()
             if not self.alive():
                 if cmd != "load":
                     raise StepImportError("the STEP worker is not running: load the STEP file again")
@@ -218,11 +227,16 @@ class StepWorker:
             self.conn.send((cmd, dict(args or {})))
             t0 = time.monotonic()
             while True:
-                if self.conn.poll(0.25):
+                if self.cancelled.is_set():
+                    self._kill()
+                    raise StepImportError("cancelled: the STEP file was not read")
+                if self.conn.poll(0.1):
                     try:
                         msg = self.conn.recv()
                     except (EOFError, OSError):
                         self._kill()
+                        if self.cancelled.is_set():
+                            raise StepImportError("cancelled: the STEP file was not read") from None
                         raise StepImportError("the STEP worker stopped (the file may be too large or damaged)") \
                             from None
                     if msg[0] == "progress":
@@ -234,6 +248,8 @@ class StepWorker:
                     raise StepImportError(msg[1])
                 if not self.proc.is_alive():
                     self._kill()
+                    if self.cancelled.is_set():
+                        raise StepImportError("cancelled: the STEP file was not read")
                     raise StepImportError("the STEP worker stopped (the file may be too large or damaged)")
                 if time.monotonic() - t0 > limit:
                     self._kill()
@@ -248,8 +264,24 @@ class StepWorker:
         finally:
             self.proc, self.conn = None, None
 
+    def cancel(self) -> None:
+        """Stop the running call now, from any thread: the worker process is killed without waiting for the call's
+        lock (a hung file never blocks a cancel); the call answers 'cancelled' and the next load starts a new
+        worker."""
+        self.cancelled.set()
+        p = self.proc
+        try:
+            if p is not None and p.is_alive():
+                p.kill()
+        except (OSError, ValueError, AttributeError):
+            pass
+
     def stop(self) -> None:
-        with self.lock:
+        if not self.lock.acquire(timeout=0.5):        # a call is running: kill it, then wait for it to let go
+            self.cancel()
+            if not self.lock.acquire(timeout=10.0):
+                return
+        try:
             if self.alive():
                 try:
                     self.conn.send(("stop", {}))
@@ -257,6 +289,8 @@ class StepWorker:
                 except (OSError, ValueError):
                     pass
             self._kill()
+        finally:
+            self.lock.release()
 
 
 # ================================================================================================= import state
@@ -285,6 +319,9 @@ class StepImport:
     def __init__(self) -> None:
         self.worker = StepWorker()
         self.lock = threading.RLock()
+        self.loading: dict[str, Any] | None = None     # a file being read: {path, fraction, message}
+        self.load_error = ""
+        self.generation = 0                            # a load answers only if no cancel or new load came since
         self.reset()
 
     def reset(self) -> None:
@@ -306,9 +343,27 @@ class StepImport:
         self.scale = 1.0
         self.use_right = True
         self.relocation: dict[str, Any] | None = None
+        self.frame_change: dict[str, Any] | None = None
 
     # ------------------------------------------------------------------ loading
-    def load(self, path: Any, scale: Any = None, progress: Callable | None = None) -> dict[str, Any]:
+    def cancel(self) -> dict[str, Any]:
+        """Stop a file being read (at once: the worker is killed); the import is empty afterwards."""
+        with self.lock:
+            was = self.loading is not None
+            self.generation += 1
+            self.loading = None
+            self.load_error = "cancelled" if was else self.load_error
+        if was:
+            self.worker.cancel()
+        with self.lock:
+            st = self.state()
+            st["message"] = "reading the STEP file was cancelled" if was else ""
+            return st
+
+    def load(self, path: Any, scale: Any = None, progress: Callable | None = None,
+             background: bool = False) -> dict[str, Any]:
+        """Read a STEP file in the worker and detect. Runs outside ``self.lock`` (the other routes and ``state``
+        answer meanwhile); a ``cancel`` or another load makes it answer 'cancelled' and changes nothing."""
         if not isinstance(path, str) or not path.strip():
             raise StepImportError("give the STEP file's path")
         p = Path(path.strip()).expanduser()
@@ -323,14 +378,51 @@ class StepImport:
         if not have_ocp():
             raise StepImportError("STEP import needs OpenCascade (the suspkin[cad] extra), which this engine does "
                                   "not have")
-        self.reset()
-        self.scale = sc
-        out = self.worker.call("load", {"path": str(p), "scale": sc}, progress)
-        mesh = out.pop("mesh")
-        self.info = out
-        self.mesh = mesh_bytes(mesh)
-        self._detected(out.pop("detection"))
-        return self.state()
+        with self.lock:
+            self.reset()
+            self.generation += 1
+            gen = self.generation
+            self.loading = {"path": str(p), "fraction": 0.0, "message": "starting"}
+            self.load_error = ""
+
+        def prog(f: float, m: str) -> None:
+            ld = self.loading
+            if ld is not None and gen == self.generation:
+                ld.update(fraction=float(f), message=str(m))
+            if progress:
+                progress(f, m)
+
+        if background:
+            def job() -> None:
+                try:
+                    self._read(p, sc, gen, prog)
+                except Exception:  # noqa: BLE001 - the error is in the state (load_error)
+                    pass
+            threading.Thread(target=job, daemon=True, name="suspkin-step-load").start()
+            with self.lock:
+                return self.state()
+        return self._read(p, sc, gen, prog)
+
+    def _read(self, p: Path, sc: float, gen: int, prog: Callable[[float, str], None]) -> dict[str, Any]:
+        try:
+            out = self.worker.call("load", {"path": str(p), "scale": sc,
+                                            "hang": bool(os.environ.get("SUSPKIN_TEST_STEP_HANG"))}, prog)
+        except StepImportError as exc:
+            with self.lock:
+                if gen == self.generation:
+                    self.loading = None
+                    self.load_error = str(exc)
+            raise
+        with self.lock:
+            if gen != self.generation:
+                raise StepImportError("cancelled: the STEP file was not read")
+            self.loading = None
+            self.scale = sc
+            mesh = out.pop("mesh")
+            self.info = out
+            self.mesh = mesh_bytes(mesh)
+            self._detected(out.pop("detection"))
+            return self.state()
 
     def set_scale(self, scale: Any, progress: Callable | None = None) -> dict[str, Any]:
         self._need()
@@ -542,8 +634,9 @@ class StepImport:
             self.centre_cad = _num(body["centre"], "centre")
         changed = fr is not self.frame
         if changed:
-            keep = {c: {k: r for k, r in rows.items() if r["source"] in ("picked", "typed")}
-                    for c, rows in self.rows.items()}
+            kept = [(c, k, r) for c, rows in self.rows.items() for k, r in rows.items()
+                    if r["source"] in ("picked", "typed") and r["pick"] is not None]
+            old_lab = self.lab
             self.frame = fr
             self.frame_confirmed = False             # a changed frame is confirmed again
             self.lab = label(self.det, fr)
@@ -552,7 +645,8 @@ class StepImport:
                 if c is not None:
                     self.topology[ax] = copy.deepcopy(c["topology"])
                     self.topology_proposed[ax] = copy.deepcopy(c["topology"])
-            self._rebuild_rows(keep)
+            self._rebuild_rows()
+            self._remap_picks(kept, old_lab)
             self.part_props = None
         if body.get("confirm"):
             missing = [ax for ax in ("front", "rear") if not self.loaded_radius.get(ax)]
@@ -561,6 +655,43 @@ class StepImport:
                                       "puts the ground plane, the origin's height")
             self.frame_confirmed = True
         return self.state()
+
+    def _remap_picks(self, kept: list[tuple[str, str, dict[str, Any]]], old_lab: Mapping[str, Any]) -> None:
+        """After a frame change (swap front and rear, flip up, new axes) the corner and key names of the physical
+        points change: every picked or typed point goes to the row that now names the same physical feature (the
+        row whose new proposal is at the old row's proposal, or at the point itself); a point that matches no row
+        is reset. Recorded in ``frame_change`` for the UI."""
+        tol = 1e-6 / max(self.scale, 1e-12)
+        where: list[tuple[str, str, np.ndarray]] = []
+        for c, rows in self.rows.items():
+            for k, row in rows.items():
+                if row["proposal"] is not None:
+                    where.append((c, k, row["proposal"].point))
+        old_wheel = old_lab.get("wheel_of", {})
+        new_corner = {v: k for k, v in self.lab.get("wheel_of", {}).items()}
+        moved, reset = [], []
+        for c, k, row in kept:
+            refs = [row["proposal"].point] if row["proposal"] is not None else []
+            refs.append(np.asarray(row["pick"].point, float))
+            dest = None
+            for q in refs:
+                hit = [(c2, k2) for c2, k2, p in where if float(np.linalg.norm(p - q)) <= tol]
+                if hit:
+                    dest = hit[0]
+                    break
+            if dest is None and k in ("WC", "SP", "CP") and old_wheel.get(c) is not None and \
+                    new_corner.get(old_wheel[c]) in self.rows:
+                dest = (new_corner[old_wheel[c]], k)     # a wheel point follows its wheel
+            if dest is None or dest[1] not in self.rows.get(dest[0], {}) or \
+                    self.rows[dest[0]][dest[1]]["source"] in ("picked", "typed"):
+                reset.append(f"{c} {k}")
+                continue
+            self.rows[dest[0]][dest[1]].update(pick=row["pick"], status="confirmed", source=row["source"],
+                                               choice=-1, relocated=None if dest == (c, k) else
+                                               f"frame changed: was {c} {k}")
+            if dest != (c, k):
+                moved.append(f"{c} {k} -> {dest[0]} {dest[1]}")
+        self.frame_change = {"moved": moved, "reset": reset} if (moved or reset) else None
 
     def _axles_for(self, fwd: np.ndarray) -> tuple[list[int], list[int]]:
         ws = self.det.wheels
@@ -615,19 +746,25 @@ class StepImport:
         if fr is None:
             return None, "frame not set"
         R = fr.R
-        wf = [self._wheel(c) for c in ("FL", "FR")]
-        wf = [w for w in wf if w is not None]
-        if not wf:
-            return None, "no front wheel found"
+        # the front wheel centres: confirmed, picked or typed points first (an axle with no wheel found in the STEP
+        # file is defined by its typed or picked WC), else the detected wheels
         pts = [self._point("FL", "WC"), self._point("FR", "WC")]
-        pts = [p for p in pts if p is not None] or [w.centre for w in wf]
+        both = all(p is not None for p in pts)
+        pts = [p for p in pts if p is not None]
+        if not pts:
+            pts = [w.centre for w in (self._wheel(c) for c in ("FL", "FR")) if w is not None]
+            both = len(pts) == 2
+        if not pts:
+            return None, "no front wheel centre: pick or type the FL wheel centre (WC)"
         x = float(np.mean([R[0] @ p for p in pts]))
-        if self._point("FL", "WC") is not None and self._point("FR", "WC") is not None:
+        if both:
             y = float(np.mean([R[1] @ p for p in pts]))
             how = "centre plane between the front wheel centres"
+        elif self.centre_cad is not None:
+            y = float(self.centre_cad)
+            how = "centre plane at the given lateral coordinate (one front wheel centre only)"
         else:
-            y = float(self.centre_cad or 0.0)
-            how = "centre plane at the given lateral coordinate (one side only)"
+            return None, "only one front wheel centre: give the centre plane's lateral coordinate"
         lr = self.loaded_radius.get("front")
         if not lr:
             return None, "front loaded radius not set"
@@ -838,8 +975,7 @@ class StepImport:
         pp = Path(path.strip()).expanduser()
         if not pp.is_absolute():
             raise StepImportError("give the project file's full path")
-        if pp.suffix.lower() not in (".yaml", ".yml"):
-            pp = pp.with_suffix(".yaml")
+        pp = _yaml_path(pp)
         v = self.validate()
         if not v["ok"]:
             raise StepImportError("not exported: " + "; ".join(v["errors"][:6]) +
@@ -851,13 +987,6 @@ class StepImport:
             raise StepImportError("already exist: " + ", ".join(exist) + ". Replace them?")
         pp.parent.mkdir(parents=True, exist_ok=True)
         ss = self.sessions(require_complete=True)
-        written = []
-        for ax in ("front", "rear"):
-            other = ss["rear" if ax == "front" else "front"]
-            r = ss[ax].export(files[ax], partner=other)
-            if not r["ok"]:
-                raise StepImportError(f"{ax}: not exported: " + "; ".join(r["errors"]))
-            written.append(str(files[ax]))
         parts = self.part_bodies(progress)
         rules = _rules(parts["parts"])
         fr = self.frame
@@ -870,12 +999,29 @@ class StepImport:
             cad["length_scale"] = float(self.scale)
         proj = {"schema": "suspkin.project/1", "schema_version": 1, "name": pp.stem,
                 "corners": {"front": files["front"].name, "rear": files["rear"].name}, "vehicle": {}, "cad": cad}
-        from suspkin.app.saving import header
-        files["project"].write_text(header("suspkin project", f"STEP import of {Path(self.info['path']).name}")
-                                    + yaml.safe_dump(proj, sort_keys=False, width=120), encoding="utf-8")
-        written.append(str(files["project"]))
-        self.save_picks(str(files["picks"]))
-        written.append(str(files["picks"]))
+        from suspkin.app.saving import header, write_atomic
+        # every file is written into a staging folder beside the project first, then each is moved into place: a
+        # failure while writing leaves none of them (the answer says exactly what was written)
+        stage = Path(tempfile.mkdtemp(prefix=".suspkin-import-", dir=str(pp.parent)))
+        written: list[str] = []
+        try:
+            for ax in ("front", "rear"):
+                other = ss["rear" if ax == "front" else "front"]
+                r = ss[ax].export(stage / files[ax].name, partner=other)
+                if not r["ok"]:
+                    raise StepImportError(f"{ax}: not exported: " + "; ".join(r["errors"]))
+            (stage / pp.name).write_text(header("suspkin project", f"STEP import of {Path(self.info['path']).name}")
+                                         + yaml.safe_dump(proj, sort_keys=False, width=120), encoding="utf-8")
+            (stage / files["picks"].name).write_text(self._picks_text(), encoding="utf-8")
+            for key in ("front", "rear", "picks", "project"):
+                try:
+                    os.replace(stage / files[key].name, files[key])
+                except OSError as exc:
+                    raise StepImportError(f"writing {files[key].name} failed ({exc}); written: "
+                                          + (", ".join(written) or "nothing")) from None
+                written.append(str(files[key]))
+        finally:
+            shutil.rmtree(stage, ignore_errors=True)
         out: dict[str, Any] = {"written": written, "path": str(pp), "validation": v}
         if open_:
             if progress:
@@ -885,16 +1031,16 @@ class StepImport:
             add_recent(str(pp), "project", out["model"].get("name", ""))
             from suspkin.server import visuals
             reasons = {}
+            rk = _rule_keys(parts["parts"])
             for p in parts["parts"]:
                 if p["body"] and (p["proposal"] or p["changed"]):
-                    reasons[_rule_key(p, parts["parts"])] = ("changed by the user" if p["changed"] else
-                                                             p["proposal"]["reason"])
+                    reasons[rk[int(p["index"])]] = ("changed by the user" if p["changed"] else p["proposal"]["reason"])
             out["cad"] = visuals.cad_load(s, None, None, None, None, None, progress, reasons=reasons)
             # every part's body in the project, those placed by the nearest hardpoint too
             from suspkin.app.saving import _cad_rules
             cad["assign"] = _cad_rules(s.cad)
-            files["project"].write_text(header("suspkin project", f"STEP import of {Path(self.info['path']).name}")
-                                        + yaml.safe_dump(proj, sort_keys=False, width=120), encoding="utf-8")
+            write_atomic(files["project"], header("suspkin project", f"STEP import of {Path(self.info['path']).name}")
+                         + yaml.safe_dump(proj, sort_keys=False, width=120))
             out["model"] = s.describe()
         return out
 
@@ -903,6 +1049,7 @@ class StepImport:
         from suspkin.cad.pick.session import pick_to_dict
         self._need()
         fr = self.frame
+        keys = _rule_keys(self.info["instances"])
         rows = {}
         for c, rr in self.rows.items():
             rows[c] = {k: {"pick": pick_to_dict(r["pick"]), "source": r["source"]} for k, r in rr.items()
@@ -914,17 +1061,28 @@ class StepImport:
                 "loaded_radius": dict(self.loaded_radius), "centre": self.centre_cad,
                 "topology": copy.deepcopy(self.topology), "points": rows,
                 "aliases": copy.deepcopy(self.aliases),
-                "parts": {_rule_key({"path": x["path"], "occurrence": x["occurrence"]}, self.info["instances"]): b
-                          for i, b in self.part_changes.items() for x in self.info["instances"] if x["index"] == i}}
+                "parts": {keys[i]: b for i, b in self.part_changes.items() if i in keys}}
 
-    def save_picks(self, path: Any) -> dict[str, Any]:
+    def _picks_text(self) -> str:
+        return ("# suspkin.stepimport/1: the STEP import's confirmed hardpoints, frame and names\n"
+                + yaml.safe_dump(self.bundle(), sort_keys=False, width=120))
+
+    def save_picks(self, path: Any, overwrite: Any = False) -> dict[str, Any]:
+        """Write the picks file (a .yaml name: '.yaml' is added to another suffix; an existing file is replaced
+        only with ``overwrite``, as every save route; written atomically)."""
+        from suspkin.app.saving import write_atomic
+        self._need()
         if not isinstance(path, str) or not path.strip():
             raise StepImportError("give the picks file's path")
+        if not isinstance(overwrite, bool):
+            raise StepImportError("overwrite must be true or false")
         p = Path(path.strip()).expanduser()
         if not p.is_absolute():
             raise StepImportError("give the picks file's full path")
-        p.write_text("# suspkin.stepimport/1: the STEP import's confirmed hardpoints, frame and names\n"
-                     + yaml.safe_dump(self.bundle(), sort_keys=False, width=120), encoding="utf-8")
+        p = _yaml_path(p)
+        if p.exists() and not overwrite:
+            raise StepImportError(f"already exist: {p.name}. Replace them?")
+        write_atomic(p, self._picks_text())
         return {"path": str(p)}
 
     def load_picks(self, path: Any, progress: Callable | None = None) -> dict[str, Any]:
@@ -932,7 +1090,7 @@ class StepImport:
         file: every pick is found again with ``relocate`` (unchanged and moved points are confirmed; changed, not
         found or renamed points go back to the proposal, with the reason)."""
         from suspkin.cad.pick.detect import frame_from_vectors, label
-        from suspkin.cad.pick.session import _check_pick, pick_from_dict
+        from suspkin.cad.pick.session import _check_pick, _parse_block, pick_from_dict
         self._need()
         if not isinstance(path, str) or not path.strip():
             raise StepImportError("give the picks file's path")
@@ -948,23 +1106,58 @@ class StepImport:
                 errs += _check_pick((r or {}).get("pick"), f"{c}.{k}")
         if errs:
             raise StepImportError("picks file not valid: " + "; ".join(errs[:5]))
-        same = (doc.get("step") or {}).get("sha256") == self.info["sha256"]
-        if float(doc.get("scale") or 1.0) != self.scale:
-            self.set_scale(float(doc.get("scale") or 1.0))
+        # every part of the file is checked before anything is changed: a bad file changes nothing
+        topo = {}
         for ax, blk in (doc.get("topology") or {}).items():
-            if ax in ("front", "rear"):
-                self.topology[ax] = copy.deepcopy(blk)
+            if ax not in ("front", "rear"):
+                continue
+            top, terrs = _parse_block(blk) if isinstance(blk, Mapping) else (None, ["not a mapping"])
+            if top is None or terrs:
+                errs.append(f"topology.{ax}: " + "; ".join(terrs))
+            topo[ax] = copy.deepcopy(blk)
         f = doc.get("frame")
-        if f and f.get("forward") and f.get("up"):
-            front, rear = self._axles_for(np.asarray(f["forward"], float))
-            self.frame = frame_from_vectors(np.asarray(f["forward"], float), np.asarray(f["up"], float), front,
-                                            rear, "user", ["from the picks file"])
+        fwd = upv = None
+        if f:
+            try:
+                fwd, upv = np.asarray(f["forward"], float).reshape(3), np.asarray(f["up"], float).reshape(3)
+                if not (np.all(np.isfinite(fwd)) and np.all(np.isfinite(upv))) or \
+                        np.linalg.norm(np.cross(fwd, upv)) < 1e-6:
+                    raise ValueError("forward and up must be two finite, different directions")
+            except (KeyError, TypeError, ValueError) as exc:
+                errs.append(f"frame: {exc}")
+        radii = {}
+        for ax, v in (doc.get("loaded_radius") or {}).items():
+            if ax in ("front", "rear") and v is not None:
+                if isinstance(v, bool) or not isinstance(v, (int, float)) or not float(v) > 0:
+                    errs.append(f"loaded_radius.{ax} must be a positive number")
+                else:
+                    radii[ax] = float(v)
+        centre = doc.get("centre")
+        if centre is not None and (isinstance(centre, bool) or not isinstance(centre, (int, float))):
+            errs.append("centre must be a number")
+        try:
+            sc = float(doc.get("scale") or 1.0)
+            if not sc > 0:
+                raise ValueError
+        except (TypeError, ValueError):
+            errs.append("scale must be a positive number")
+            sc = 1.0
+        parts = doc.get("parts") or {}
+        if not isinstance(parts, Mapping) or not all(isinstance(b, str) for b in parts.values()):
+            errs.append("parts must map a part to a body name")
+        if errs:
+            raise StepImportError("picks file not valid: " + "; ".join(errs[:5]))
+        same = (doc.get("step") or {}).get("sha256") == self.info["sha256"]
+        if sc != self.scale:
+            self.set_scale(sc)
+        self.topology.update(topo)
+        if fwd is not None:
+            front, rear = self._axles_for(fwd)
+            self.frame = frame_from_vectors(fwd, upv, front, rear, "user", ["from the picks file"])
             self.lab = label(self.det, self.frame)
             self.frame_confirmed = bool(f.get("confirmed"))
-        for ax, v in (doc.get("loaded_radius") or {}).items():
-            if ax in ("front", "rear") and v:
-                self.loaded_radius[ax] = float(v)
-        self.centre_cad = doc.get("centre")
+        self.loaded_radius.update(radii)
+        self.centre_cad = None if centre is None else float(centre)
         self._rebuild_rows()
         self.aliases = {c: dict(v) for c, v in (doc.get("aliases") or {}).items()}
         report = {"same_file": same, "points": {}}
@@ -994,10 +1187,10 @@ class StepImport:
                     elif k in self.rows[c]:
                         self.rows[c][k]["relocated"] = row["status"]
                         self.rows[c][k]["reason"] = f"relocation: {row['status']}: {row.get('message', '')}"
-        for key, b in (doc.get("parts") or {}).items():
-            for x in self.info["instances"]:
-                if _rule_key({"path": x["path"], "occurrence": x["occurrence"]}, self.info["instances"]) == key:
-                    self.part_changes[x["index"]] = b
+        by_key = {v: i for i, v in _rule_keys(self.info["instances"]).items()}
+        for key, b in parts.items():
+            if key in by_key:
+                self.part_changes[by_key[key]] = b
         self.part_props = None
         self.relocation = report
         st = self.state()
@@ -1022,7 +1215,9 @@ class StepImport:
     # ------------------------------------------------------------------ state for the UI
     def state(self) -> dict[str, Any]:
         if self.info is None:
-            return {"loaded": False, "worker": self.worker.alive()}
+            ld = self.loading
+            return {"loaded": False, "worker": self.worker.alive(), "loading": ld is not None,
+                    "progress": dict(ld) if ld is not None else None, "load_error": self.load_error}
         det = self.det
         fr = self.frame
         o, omsg = self.origin()
@@ -1085,7 +1280,8 @@ class StepImport:
                 "tyre_radius": getattr(self, "tyre_radius", {}), "wheels": wheels,
                 "topology": copy.deepcopy(self.topology), "topology_proposed": copy.deepcopy(self.topology_proposed),
                 "corners": corners, "summary": summary, "use_right": self.use_right,
-                "relocation": self.relocation}
+                "relocation": self.relocation, "frame_change": self.frame_change, "centre": self.centre_cad,
+                "centre_from_wheels": omsg.startswith("centre plane between"), "loading": False}
 
 
 
@@ -1181,8 +1377,28 @@ def _rule_key(p: Mapping[str, Any], parts: Any) -> str:
     return f"{esc}#{int(p['occurrence'])}" if n > 1 else esc
 
 
+def _rule_keys(parts: list[Mapping[str, Any]]) -> dict[int, str]:
+    """``_rule_key`` of every part at once ({index: key}; linear in the number of parts)."""
+    import re
+    n: dict[str, int] = {}
+    for x in parts:
+        n[str(x["path"])] = n.get(str(x["path"]), 0) + 1
+    out = {}
+    for x in parts:
+        path = str(x["path"])
+        esc = re.sub(r"([\[\]*?#])", r"[\1]", path)
+        out[int(x["index"])] = f"{esc}#{int(x['occurrence'])}" if n[path] > 1 else esc
+    return out
+
+
 def _rules(parts: list[dict[str, Any]]) -> dict[str, str]:
-    return {_rule_key(p, parts): p["body"] for p in parts if p["body"]}
+    keys = _rule_keys(parts)
+    return {keys[int(p["index"])]: p["body"] for p in parts if p["body"]}
+
+
+def _yaml_path(p: Path) -> Path:
+    """A .yaml or .yml name as it is; '.yaml' added to any other (car.v2 -> car.v2.yaml, never car.yaml)."""
+    return p if p.suffix.lower() in (".yaml", ".yml") else p.with_name(p.name + ".yaml")
 
 
 def _rel(p: Path, base: Path) -> str:
@@ -1247,7 +1463,23 @@ def route(app: Any, method: str, path: str, body: Mapping[str, Any]) -> Any:
     if method == "GET" and path == "/api/step/mesh":
         si._need()
         return si.mesh
+    if method == "POST" and path == "/api/step/load":
+        # outside the import's lock: state, cancel and close answer while the worker reads the file
+        if body.get("wait", True) is False:
+            return si.load(body.get("path"), body.get("scale"), app.events.progress("Reading the STEP file"),
+                           background=True)
+        return app._task("Reading the STEP file", lambda p: si.load(body.get("path"), body.get("scale"), p))
+    if method == "POST" and path in ("/api/step/cancel", "/api/step/close"):
+        st = si.cancel()
+        if path == "/api/step/cancel":
+            return st
+        si.worker.stop()
+        with si.lock:
+            si.reset()
+            return si.state()
     with si.lock:
+        if si.loading is not None and not (method == "GET" and path == "/api/step/state"):
+            raise StepImportError("the STEP file is still being read: wait, or cancel it")
         return _route(app, si, method, path, body)
 
 
@@ -1259,8 +1491,6 @@ def _route(app: Any, si: "StepImport", method: str, path: str, body: Mapping[str
             si._need()
             return si.mesh
         raise LookupError(path)
-    if path == "/api/step/load":
-        return app._task("Reading the STEP file", lambda p: si.load(body.get("path"), body.get("scale"), p))
     if path == "/api/step/scale":
         return app._task("Recognising the hardpoints again", lambda p: si.set_scale(body.get("scale"), p))
     if path == "/api/step/frame":
@@ -1299,11 +1529,7 @@ def _route(app: Any, si: "StepImport", method: str, path: str, body: Mapping[str
         return app._task("Writing the hardpoint files and opening the car", lambda p: si.export(
             app, body.get("path"), bool(body.get("overwrite", False)), bool(body.get("open", True)), p))
     if path == "/api/step/picks/save":
-        return si.save_picks(body.get("path"))
+        return si.save_picks(body.get("path"), body.get("overwrite", False))
     if path == "/api/step/picks/load":
         return app._task("Reading the picks file", lambda p: si.load_picks(body.get("path"), p))
-    if path == "/api/step/close":
-        si.worker.stop()
-        si.reset()
-        return si.state()
     raise LookupError(path)
