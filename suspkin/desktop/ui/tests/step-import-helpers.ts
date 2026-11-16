@@ -25,6 +25,23 @@ export function makeStep() {
   }
 }
 
+// a synthetic car built with a team's real CAD habits (suspkin.cad.demo options): mates that are not exact, members
+// left out, front uprights free to steer, overlapping designs of a pushrod; never a team's CAD
+export const HABITS_STEP = path.join(OUT, 'habits_car.step');
+export const HABITS_TRUTH = path.join(OUT, 'habits_truth.json');
+export const HABITS_TOE = 0.3;
+export function makeHabitsStep() {
+  fs.mkdirSync(OUT, { recursive: true });
+  if (!fs.existsSync(HABITS_STEP) || !fs.existsSync(HABITS_TRUTH)) {
+    const options = { camber_deg: -1.8, toe_deg: HABITS_TOE, wheel_offset_mm: 0.3, tyre: 'real', inboard: 'bearing', rod_end_offset_mm: 0.5,
+      toe_link_offset_mm: 3.0, upright_turn_deg: { FL: 3.5, FR: 2.1 }, rod_variants: ['RL'], concept: true, datum_part: true };
+    execFileSync('python', ['-m', 'suspkin.cad.demo', path.join(GEN, 'front.yaml'), path.join(GEN, 'rear.yaml'), HABITS_STEP, '--realistic',
+      '--layout', 'creo', '--naming', 'named', '--omit', 'FL:tie_rod', 'FR:tie_rod', 'FL:steering', 'FR:steering', 'RL:tie_rod:link',
+      '--options', JSON.stringify(options), '--truth', HABITS_TRUTH],
+    { cwd: SUSPKIN, env: { ...process.env, PYTHONPATH: path.join(SUSPKIN, 'src') }, stdio: 'inherit' });
+  }
+}
+
 export async function api(page: Page, p: string, body?: unknown) {
   const r = body === undefined
     ? await page.request.get(p, { headers: { 'X-Suspkin-Token': TOKEN } })

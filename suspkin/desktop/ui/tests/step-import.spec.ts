@@ -8,10 +8,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { freshEngine } from './fresh-engine';
-import { api, makeStep, openWizard, OUT, readAndFrame, STEP, store, TRUTH, wizState } from './step-import-helpers';
+import { api, HABITS_STEP, HABITS_TOE, HABITS_TRUTH, makeHabitsStep, makeStep, openWizard, OUT, readAndFrame, STEP, store, TRUTH, wizState } from './step-import-helpers';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-test.beforeAll(makeStep);
+test.beforeAll(() => { makeStep(); makeHabitsStep(); });
 
 test('Import STEP: an unnamed assembly becomes the known car, its parts on their bodies', async ({ page }) => {
   const truth = JSON.parse(fs.readFileSync(TRUTH, 'utf-8'));
@@ -174,4 +174,65 @@ test('Import STEP: a file that never finishes reading is cancelled at once, by t
     expect(st.loading).toBe(false);
     expect(st.loaded).toBe(false);
   } finally { eng.stop(); }
+});
+
+test('Import STEP: real CAD habits: free uprights turned to the toe set, missing points asked for, suggestions and designs listed', async ({ page }) => {
+  const truth = JSON.parse(fs.readFileSync(HABITS_TRUTH, 'utf-8'));
+  const row = (w: any, c: string, k: string) => w.st.corners[c].rows.find((r: any) => r.key === k);
+  const dist = (a: number[], b: number[]) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  await openWizard(page);
+  await page.getByTestId('sw-path').fill(HABITS_STEP);
+  await page.getByTestId('sw-read').click();
+  await expect(page.getByTestId('sw-found')).toContainText('4 corners', { timeout: 180_000 });
+  await page.getByTestId('sw-next').click();
+  // step 2: the front uprights are free to steer in the CAD; their points follow the toe set here
+  await expect(page.getByTestId('sw-free-front')).toContainText('free to steer');
+  await expect(page.getByTestId('sw-free-front')).toContainText('deg of steer');
+  await page.getByTestId('sw-free-front').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: path.join(__dirname, '../test-results', 'wizard-habits-frame.png') });
+  await page.getByTestId('sw-toe-front').fill(String(HABITS_TOE));
+  await page.getByTestId('sw-toe-front').press('Tab');
+  await page.waitForFunction((t) => (window as any).__wiz.get().st.toe?.front === t, HABITS_TOE);
+  let w = await wizState(page);
+  expect(dist(row(w, 'FL', 'WC').point, truth.points.FL.WC)).toBeLessThan(1e-6);
+  await page.getByTestId('sw-toe-keep-front').click();
+  await page.waitForFunction(() => (window as any).__wiz.get().st.toe?.front === null);
+  w = await wizState(page);
+  expect(dist(row(w, 'FL', 'WC').point, truth.points.FL.WC)).toBeGreaterThan(1);
+  await page.getByTestId('sw-toe-keep-front').click();
+  await page.waitForFunction((t) => (window as any).__wiz.get().st.toe?.front === t, HABITS_TOE);
+  await expect(page.getByTestId('sw-steer-front')).toHaveValue('rack');
+  await page.getByTestId('sw-lr-front').fill('230');
+  await page.getByTestId('sw-lr-rear').fill('230');
+  await page.getByTestId('sw-frame-confirm').click();
+  await expect(page.getByTestId('sw-frame-ok')).toBeVisible();
+  await page.getByTestId('sw-next').click();
+  // step 3: the front tie rods are not in the CAD: asked for; the rear-left toe link is suggested from its clevises
+  await expect(page.getByTestId('sw-missing')).toContainText('FL TRO, TRI');
+  await expect(page.getByTestId('sw-missing')).toContainText('FR TRO, TRI');
+  await expect(page.getByTestId('sw-suggested')).toContainText('RL TRO, TRI');
+  await page.screenshot({ path: path.join(__dirname, '../test-results', 'wizard-habits-points.png') });
+  await page.getByTestId('sw-missing-next').click();
+  await expect(page.getByTestId('sw-ask')).toContainText('enter its coordinates');
+  await page.getByTestId('sw-type').click();
+  const tro = truth.points.FL.TRO;
+  for (const [i, a] of ['x', 'y', 'z'].entries()) await page.getByTestId(`sw-xyz-${a}`).fill(String(tro[i]));
+  await page.getByTestId('sw-xyz-apply').click();
+  await expect(page.getByTestId('sw-row-TRO')).toContainText('Typed');
+  w = await wizState(page);
+  expect(dist(row(w, 'FL', 'TRO').point, tro)).toBeLessThan(1e-9);
+  // the suggested rear-left toe link: medium, exact from the clevis; the overlapping pushrod designs are alternatives
+  await page.getByTestId('sw-corner-RL').click();
+  await page.getByTestId('sw-row-TRO').click();
+  await expect(page.getByTestId('sw-row-TRO')).toContainText('Suggested');
+  await expect(page.getByTestId('sw-detail')).toContainText('NOT IN THE CAD');
+  w = await wizState(page);
+  expect(row(w, 'RL', 'TRO').confidence).toBe('medium');
+  expect(dist(row(w, 'RL', 'TRO').point, truth.points.RL.TRO)).toBeLessThan(1e-6);
+  await page.getByTestId('sw-row-PO').click();
+  await expect(page.getByTestId('sw-detail')).toContainText('another design');
+  // nothing proposed at high confidence is off the truth
+  for (const [c, cs] of Object.entries<any>(w.st.corners)) {
+    for (const r of cs.rows) if (r.confidence === 'high' && r.point) expect(dist(r.point, truth.points[c][r.key]), `${c} ${r.key}`).toBeLessThan(0.1);
+  }
 });

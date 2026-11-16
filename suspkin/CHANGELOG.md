@@ -2,6 +2,46 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
+## Unreleased (2026-11-16): Import STEP reads a team's real CAD
+
+Developed against a team's real Creo assembly (confidential, not in the repository); its habits are reproduced by
+synthetic cars in the tests.
+
+- Wheels: the tyre is the widest round part on the spin axis (its exact bounding along the axis), the wheel centre its
+  mid-plane, cross-checked with the rim's and projected onto the hub bearing bore's axis (a wheel assembly mated off
+  the upright's axis); a tyre's sidewall tori need not be symmetric; a wheel's radius is its tyre's outside, never a
+  torus's R + r (a large fillet on the upright broke the axle test). The spin axis is the bore the wheel bearings fit
+  into; SP is midway between two bearings. Cambered and toed wheels are no special case.
+- Clevises: a ball within 5 mm of a bolt sits in that clevis; the clevis point is on the bolt, midway across the free
+  gap between the lugs. Rod-end points (PO, PI, TRO, TRI, RD, DC) are the mounting member's clevis (medium with the
+  offset when the CAD ball disagrees by more than 0.1 mm, the ball an alternative); ball joints of the wishbones stay
+  the spherical bearing's centre (medium when it is off its bolt). Spacer pairs around an eye and clevises with
+  nothing in them give the gap's point.
+- The assembly tree: two to four ball joints in one sub-assembly are one member (a wishbone, a rod, a toe link); the
+  upright includes the lugs and bolts of its sub-assembly. Overlapping designs of a rod are ranked (marked old or
+  concept last, then the current part-number family), never averaged, the others listed as alternatives; concept and
+  sketch parts are left out (noted).
+- Rocker: an eye must carry something; the pivot is the one whose lever arm the rod acts across; RA1 and RA2 are the
+  mid-planes of two pivot bearings when there are two. No coil-over in the CAD: the chassis eye is a mount of its own
+  parallel to the rocker's free eye (medium).
+- Missing members: a member found on one side only is suggested on the other (snapped to its empty clevis: medium; else
+  the mirror image, typed: low) and stays missing until confirmed; missing on both sides (front tie rods): asked for,
+  never invented. Front axle without a rack: the axle with no toe link when the other has toe links (high when its
+  wheels are steered too); it gets a rack topology.
+- Free uprights: an axle with no tie rod whose uprights sit turned about the kingpin: WC and SP are turned exactly
+  (snap `turn`) to the toe set in the frame step (route `POST /api/step/frame {toe: {front, rear}}`, default 0 deg,
+  null keeps the CAD); the CAD position stays an alternative.
+- Notes: left and right differences above 0.5 mm; the datum-only warning says to export datum points as geometry.
+- Snap: mode `axis_extent` (the axis of a face of revolution at its extent), combinations `axis_point` and `turn`
+  (recipes round-trip through picks files and `relocate`).
+- Wizard: step 2 shows uprights free to steer and their toe; step 3 lists the missing points ("Go to") and the
+  suggested ones (status Suggested).
+- `realistic_car(options=...)`: camber and toe, a tyre with unequal shoulders, tyre and rim off the axis, spherical
+  bearings at the inboard ends, rod ends and toe links off their bolts, free uprights turned about the kingpin,
+  overlapping rod designs, a concept part, a datum-only part; `omit` `RL:tie_rod:link` leaves the clevises; the demo
+  CLI takes `--omit` and `--options`. Tests: `tests/unit/test_step_realcad.py`, the habits test in
+  `desktop/ui/tests/step-import.spec.ts`.
+
 ## Unreleased (2026-11-16): Import STEP, review fixes: never a confident wrong point
 
 - Pivots without a bush (a welded wishbone, a bush welded into its tube, thick chassis lugs) are taken at the bore of
