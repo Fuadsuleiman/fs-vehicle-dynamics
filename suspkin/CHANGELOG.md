@@ -435,7 +435,7 @@ Tested on the team's Creo exports (a 32 MB AP203 chassis + suspension file, and 
   warning names them, with counts, and the likely causes: datum-only parts, and excluded, suppressed or empty
   simplified-representation components. The `list-faces` CLI prints it.
 - **New: readable names for placeholder bodies.** `display_name` / `Instance.display_name` show the nearest named
-  parent, e.g. `FS-26-024-WT-01869 › COMPOUND`, for an exporter's placeholder body name (`SOLID`, `COMPOUND`,
+  parent, e.g. `HUB-0001 › COMPOUND`, for an exporter's placeholder body name (`SOLID`, `COMPOUND`,
   `SHELL`, `PRODUCT_ID_n_PRODUCT_DEFINITION` …). They are in `summary_rows()["display"]`,
   `Mesh.instance_display` and the CLI. References keep the full path.
 - Tests: `tests/unit/test_cad_pick_realfile.py`.

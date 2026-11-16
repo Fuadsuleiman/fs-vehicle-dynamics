@@ -110,7 +110,7 @@ def is_generic_name(name: str) -> bool:
 def display_name(path: str) -> str:
     """The name to show for an instance path: its last element, or, when that is an exporter placeholder
     (``SOLID``, ``COMPOUND``, ``PRODUCT_ID_1_PRODUCT_DEFINITION`` …), the nearest named parent followed by the
-    placeholder, e.g. ``FS-26-024-WT-01869 › COMPOUND``. Display only: references keep the full ``path``."""
+    placeholder, e.g. ``HUB-0001 › COMPOUND``. Display only: references keep the full ``path``."""
     parts = [p for p in path.split("/") if p != ""]
     if not parts:
         return "(unnamed)"
