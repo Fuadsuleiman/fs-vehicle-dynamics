@@ -243,8 +243,9 @@ def _plate3(a: Sequence[float], b: Sequence[float], c: Sequence[float], t: float
 
 
 def _filleted_tyre(c: Sequence[float], s: Sequence[float], r_in: float = 165.0, r_out: float = 257.0,
-                   width: float = 180.0, fillet: float = 25.0) -> Any:
-    """A simplified tyre: a tread cylinder with filleted shoulders (two equal tori off the centre plane)."""
+                   width: float = 180.0, fillet: Any = 25.0) -> Any:
+    """A simplified tyre: a tread cylinder with filleted shoulders (two equal tori off the centre plane; two radii
+    ``(a, b)``: unequal shoulders, the outboard one ``a``)."""
     from OCP.BRepAdaptor import BRepAdaptor_Curve
     from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
     from OCP.GeomAbs import GeomAbs_Circle
@@ -254,11 +255,15 @@ def _filleted_tyre(c: Sequence[float], s: Sequence[float], r_in: float = 165.0, 
     sh = _sleeve(c, s, r_in, r_out, width)
     mk = BRepFilletAPI_MakeFillet(sh)
     ex = TopExp_Explorer(sh, TopAbs_EDGE)
+    fa, fb = (fillet, fillet) if not isinstance(fillet, (tuple, list)) else fillet
+    sv = _u(s)
     while ex.More():
         e = TopoDS.Edge_s(ex.Current()) if hasattr(TopoDS, "Edge_s") else TopoDS.Edge(ex.Current())
         cv = BRepAdaptor_Curve(e)
         if cv.GetType() == GeomAbs_Circle and abs(cv.Circle().Radius() - r_out) < 1e-6:
-            mk.Add(fillet, e)
+            loc = cv.Circle().Location()
+            side = float((np.array([loc.X(), loc.Y(), loc.Z()]) - np.asarray(c, float)) @ sv)
+            mk.Add(float(fa if side > 0 else fb), e)
         ex.Next()
     return mk.Shape()
 
@@ -275,6 +280,19 @@ OPTIONS = {
     "driveshafts": False,        # rear driveshafts on the spin axis, CV joints and a spool on the centreline
     "noise_mm": 0.0,             # every part placed with a random offset of this standard deviation (mates not exact)
     "noise_seed": 3,
+    # how a team's real CAD differs (the STEP import's real-CAD regressions; the truth stays the exact hardpoints)
+    "camber_deg": 0.0,           # every wheel's spin axis cambered (top inward for negative) ...
+    "toe_deg": 0.0,              # ... and toed (toe-in positive): no wheel pair is coaxial
+    "wheel_offset_mm": 0.0,      # the tyre and rim mated this far off the upright's spin axis (perpendicular to it)
+    "inboard": "bush",           # bush | bearing (spherical bearings at the wishbones' inboard ends, chassis clevises)
+    "rod_end_offset_mm": 0.0,    # the rod's outer rod end this far off the bolt of its clevis on the arm
+    "toe_link_offset_mm": 0.0,   # the rear toe link (tube and both rod ends) this far off both its bolts
+    "upright_turn_deg": None,    # {corner: deg}: the upright and wheel turned about the kingpin (LBJ to UBJ, right
+                                 # hand), as a free upright with no tie rod sits in CAD
+    "rod_variants": (),          # corners with overlapping alternative designs of the rod: a '_OLD' one (0.8 mm off)
+                                 # and one under another name, each its own sub-assembly
+    "concept": False,            # a 'concept' sketch part overlapping the front-left rocker
+    "datum_part": False,         # an empty part holding the front-left hardpoints as datum points (no faces)
 }
 
 
@@ -298,18 +316,27 @@ def corner_members(P: dict[str, np.ndarray], top: Any, tag: str, side: str, rack
                                  "upper_wishbone": ("UF", "UR", "UBJ", 10.0)}.items():
         a = _u(P[f] - P[r])
         body = f"{C}:{arm}"
-        add(arm, "bush_front", _sleeve(P[f], a, 5.0, 9.0, 30.0), body)
-        add(arm, "bush_rear", _sleeve(P[r], a, 5.0, 9.0, 30.0), body)
+        brg = opt["inboard"] == "bearing"
+        if brg:                # a spherical bearing in a housing at each inboard end, the chassis clevis around it
+            for e, k in (("front", f), ("rear", r)):
+                add(arm, f"bearing_{e}", _ball(P[k], a, 7.5, 4.0), body)
+                add(arm, f"housing_{e}", _sleeve(P[k], a, 8.5, 12.0, 7.0), body)
+        else:
+            add(arm, "bush_front", _sleeve(P[f], a, 5.0, 9.0, 30.0), body)
+            add(arm, "bush_rear", _sleeve(P[r], a, 5.0, 9.0, 30.0), body)
         add(arm, "tube_front", _tube_between(P[f], P[bj], 8.0, 6.5, 11.0, 19.0), body)
         add(arm, "tube_rear", _tube_between(P[r], P[bj], 8.0, 6.5, 11.0, 19.0), body)
         add(arm, "outboard_housing", _sleeve(P[bj], X, rbj + 1.0, rbj + 4.5, 0.9 * rbj), body)
         add(arm, "ball_joint_bearing", _ball(P[bj], X, rbj, 4.5), body)
         for k in (f, r):
-            add(f"{arm}_mounts", f"bracket_{k}", _lugs(P[k], a, 31.0, 4.0, 11.0, float(opt["lug_mm"])), "chassis")
+            add(f"{arm}_mounts", f"bracket_{k}", _lugs(P[k], a, 12.0 if brg else 31.0, 4.0, 11.0,
+                                                       float(opt["lug_mm"])), "chassis")
             add(f"{arm}_mounts", f"bolt_{k}", _cyl(P[k], a, 4.0, 52.0), "chassis")
         if rod is not None and rod.attach == arm and "PO" in P:
             b = _bolt_dir(_u(P["PI"] - P["PO"]))
             add(arm, "rod_bracket", _lugs(P["PO"], b, 9.4, 3.5, 8.0, 3.0), body)
+            if float(opt["rod_end_offset_mm"]):
+                add(arm, "rod_bolt", _cyl(P["PO"], b, 3.5, 24.0), body)
         if opt["wishbone"] in ("insert", "welded"):
             parts = {n: (n, sh, b) for n, sh, b in m[arm]}
             if opt["wishbone"] == "insert":
@@ -342,13 +369,19 @@ def corner_members(P: dict[str, np.ndarray], top: Any, tag: str, side: str, rack
                                    float((P["WC"] - P["SP"]) @ s) + 20.0),
                               _cyl(P["WC"] - 30.0 * s, s, 60.0, 8.0)]), up)
     add("wheel", "brake_disc", _sleeve(P["WC"] - 55.0 * s, s, 70.0, 110.0, 5.0), up)
+    # the tyre and rim, mated a little off the upright's axis when asked (perpendicular to it)
+    off = float(opt["wheel_offset_mm"]) * _u(np.cross(s, X if abs(s @ X) < 0.9 else Z))
     if opt["rim"]:
-        add("wheel", "rim", fuse([_sleeve(P["WC"], s, 160.0, 165.0, 180.0), _cyl(P["WC"] - 20.0 * s, s, 160.5, 6.0)]),
-            up)
+        add("wheel", "rim", fuse([_sleeve(P["WC"] + off, s, 160.0, 165.0, 180.0),
+                                  _cyl(P["WC"] + off - 20.0 * s, s, 160.5, 6.0)]), up)
     if opt["tyre"] == "torus":
-        add("wheel", "tyre", _torus(P["WC"], s, 212.0, 46.0), up)
+        add("wheel", "tyre", _torus(P["WC"] + off, s, 212.0, 46.0), up)
     elif opt["tyre"] == "fillet":
-        add("wheel", "tyre", _filleted_tyre(P["WC"], s), up)
+        add("wheel", "tyre", _filleted_tyre(P["WC"] + off, s), up)
+    elif opt["tyre"] == "real":
+        # the inside a cylinder across the whole width (the bead seat), shoulders filleted unequally: the tori
+        # are no pair about the centre plane
+        add("wheel", "tyre", _filleted_tyre(P["WC"] + off, s, 165.0, 232.0, 200.0, (24.0, 38.0)), up)
     if opt["steering_wheel"] and tag == "FL":
         c = np.array([-700.0, 0.0, 600.0])
         dd = _u([1.0, 0.0, 0.35])
@@ -365,9 +398,12 @@ def corner_members(P: dict[str, np.ndarray], top: Any, tag: str, side: str, rack
             add("drive", "spool", _sleeve(np.array([P["SP"][0], 0.0, P["SP"][2]]), s, 25.0, 85.0, 90.0), "chassis")
     # ---------------------------------------------------------------- tie rod / toe link
     tr = f"{C}:{'tie_rod' if top.steering == 'rack' else 'toe_link'}"
-    add("tie_rod", "tube", _tube_between(P["TRI"], P["TRO"], 7.0, 5.5, 30.0, 30.0), tr)
-    add("tie_rod", "rod_end_outer", _rod_end(P["TRO"], P["TRI"], Z, 7.0), tr)
-    add("tie_rod", "rod_end_inner", _rod_end(P["TRI"], P["TRO"], Z, 7.0), tr)
+    # a toe link the CAD left off its bolts: moved across them (perpendicular to the bolts and the link)
+    tl = (float(opt["toe_link_offset_mm"]) * _u(np.cross(Z, P["TRO"] - P["TRI"]))
+          if top.steering != "rack" else np.zeros(3))
+    add("tie_rod", "tube", _tube_between(P["TRI"] + tl, P["TRO"] + tl, 7.0, 5.5, 30.0, 30.0), tr)
+    add("tie_rod", "rod_end_outer", _rod_end(P["TRO"] + tl, P["TRI"] + tl, Z, 7.0), tr)
+    add("tie_rod", "rod_end_inner", _rod_end(P["TRI"] + tl, P["TRO"] + tl, Z, 7.0), tr)
     if rack:
         add("steering", "rack_end", _lugs(P["TRI"], Z, 9.4, 3.5, 9.0, 3.5), f"{C}:rack")
         add("steering", "rack_end_bolt", _cyl(P["TRI"], Z, 3.5, 24.0), f"{C}:rack")
@@ -381,14 +417,32 @@ def corner_members(P: dict[str, np.ndarray], top: Any, tag: str, side: str, rack
         pc = 0.5 * (P["RA1"] + P["RA2"])
         n = np.cross(P["PI"] - pc, P["RD"] - pc)
         n = _u(n if n @ ra > 0 else -n)
+        bo = _bolt_dir(_u(P["PI"] - P["PO"]))
+        po_off = float(opt["rod_end_offset_mm"]) * _u(np.cross(bo, P["PI"] - P["PO"]))   # off its bolt, across it
         add("rod", "tube", _tube_between(P["PO"], P["PI"], 8.0, 6.5, 30.0, 30.0), rb)
-        add("rod", "rod_end_outer", _rod_end(P["PO"], P["PI"], _bolt_dir(_u(P["PI"] - P["PO"])), 7.0), rb)
+        add("rod", "rod_end_outer", _rod_end(P["PO"] + po_off, P["PI"], bo, 7.0), rb)
         add("rod", "rod_end_inner", _rod_end(P["PI"], P["PO"], n, 7.0), rb)
+        if tag in tuple(opt["rod_variants"] or ()):
+            # overlapping alternative designs of the rod in the same place, each its own sub-assembly: an old one
+            # (marked _OLD, 0.8 mm off) and another design (thinner tube, the same ends)
+            d8 = 0.8 * _u(np.cross(bo, P["PI"] - P["PO"]))
+            add("rod_OLD", "tube", _tube_between(P["PO"] + d8, P["PI"], 7.5, 6.0, 30.0, 30.0), rb)
+            add("rod_OLD", "rod_end_outer", _rod_end(P["PO"] + d8, P["PI"], bo, 6.5), rb)
+            add("rod_OLD", "rod_end_inner", _rod_end(P["PI"], P["PO"] + d8, n, 6.5), rb)
+            add("spacer_design_rod", "tube", _tube_between(P["PO"], P["PI"], 7.0, 5.5, 30.0, 30.0), rb)
+            add("spacer_design_rod", "rod_end_outer", _rod_end(P["PO"], P["PI"], bo, 6.0), rb)
+            add("spacer_design_rod", "rod_end_inner", _rod_end(P["PI"], P["PO"], n, 6.0), rb)
         L_ra = float(np.linalg.norm(P["RA2"] - P["RA1"]))
         rk = fuse([_plate3(pc, P["PI"], P["RD"], 8.0), _cyl(pc, ra, 12.0, L_ra), _cyl(P["PI"], n, 12.0, 12.0),
                    _cyl(P["RD"], n, 12.0, 12.0)])
         rk = _cut(rk, _cyl(pc, ra, 6.0, L_ra + 40.0), _cyl(P["PI"], n, 4.0, 40.0), _cyl(P["RD"], n, 4.0, 40.0))
         add("rocker", "rocker", rk, f"{C}:rocker")
+        if opt["concept"] and tag == "FL":
+            # a concept sketch of the rocker overlapping the real one (another pivot, other eyes): clutter
+            add("rocker_concept", "ROCKER_CONCEPT", _cut(fuse([_plate3(pc + 9.0 * n, P["PI"] + 7.0 * n, P["RD"], 6.0),
+                                                                _cyl(pc + 20.0 * n, ra, 15.0, 20.0)]),
+                                                          _cyl(pc + 20.0 * n, ra, 7.0, 60.0),
+                                                          _cyl(P["PI"] + 7.0 * n, n, 4.0, 40.0)), "chassis")
         add("rocker", "eye_bolt_damper", _cyl(P["RD"], n, 3.5, 30.0), f"{C}:rocker")
         add("rocker_mounts", "pivot_bolt", _cyl(pc, ra, 5.5, L_ra + 30.0), "chassis")
         add("rocker_mounts", "pivot_bracket", fuse([_sleeve(P["RA1"] - 4.0 * ra, ra, 6.0, 14.0, 6.0),
@@ -425,8 +479,11 @@ def realistic_car(front: str | Path, rear: str | Path, out: str | Path, *, layou
     file's length unit (mm, m, in). ``naming``: 'named' (car / corner / member / part, readable names), 'unnamed'
     (a flat list of generic names PRT0001 ... in shuffled order) or 'odd' (misleading member names: the upper arm
     called lower, German and random part names). ``omit``: members left out (``FL:tie_rod``); ``move``: members
-    moved rigidly by a vector (mm, vehicle frame; a revised STEP). ``options``: how the parts are made (``OPTIONS``:
-    welded wishbones, thick lugs, a filleted or missing tyre, a steering wheel, driveshafts, placement noise; the
+    moved rigidly by a vector (mm, vehicle frame; a revised STEP); ``FL:tie_rod`` leaves out the member and its
+    chassis mounts, ``RL:tie_rod:link`` the member only (its clevises stay, empty). ``options``: how the parts are
+    made (``OPTIONS``: welded wishbones, thick lugs, a filleted or missing tyre, a steering wheel, driveshafts,
+    placement noise, and a team's real CAD habits: camber and toe, mates that are not exact, free uprights,
+    overlapping designs, concept and datum-only parts; the
     truth stays the exact hardpoints). Returns the truth: {path, R, origin, points
     {corner: {key: CAD xyz}}, iso {corner: {key: xyz}}, bodies {instance path: body}, topology {axle: ...}}."""
     import random
@@ -434,6 +491,7 @@ def realistic_car(front: str | Path, rear: str | Path, out: str | Path, *, layou
     from suspkin.model.hardpoints import load_hardpoints
     from suspkin.cad.step import placement
 
+    opt = {**OPTIONS, **(options or {})}
     R = np.asarray(rotation, float) if rotation is not None else rotation_from_axes(*CAD_LAYOUTS[layout])
     o = np.asarray(origin, float)
     T = placement(R.T, o)                  # vehicle (ISO 8855) -> CAD: r_cad = R^T r + o
@@ -451,10 +509,16 @@ def realistic_car(front: str | Path, rear: str | Path, out: str | Path, *, layou
             tag = ("F" if axle == "front" else "R") + ("L" if side == "left" else "R")
             sg = np.array([1.0, 1.0 if side == "left" else -1.0, 1.0])
             P = {k: np.asarray(v, float) * sg for k, v in hp.points.items() if k != "CP"}
+            cam, toe = math.radians(float(opt["camber_deg"])), math.radians(float(opt["toe_deg"]))
+            if cam or toe:              # the spin axis cambered and toed about the wheel centre (SP moves)
+                L = float(np.linalg.norm(P["WC"] - P["SP"]))
+                a = np.array([-math.sin(toe) * math.cos(cam), sg[1] * math.cos(toe) * math.cos(cam), -math.sin(cam)])
+                P["SP"] = P["WC"] - L * a
             truth["iso"][tag] = {k: v.copy() for k, v in P.items()}
             truth["points"][tag] = {k: R.T @ v + o for k, v in P.items()}
             for member, parts in corner_members(P, top, tag, side, top.steering == "rack", options).items():
-                if f"{tag}:{member.split('_mounts')[0]}" in omit or f"{tag}:{member}" in omit:
+                if f"{tag}:{member.split('_mounts')[0]}" in omit or f"{tag}:{member}" in omit or \
+                        f"{tag}:{member}:link" in omit:      # ':link': the member only, its mounts stay
                     continue
                 groups.append((tag, member, parts))
         if top.steering == "rack":
@@ -475,8 +539,8 @@ def realistic_car(front: str | Path, rear: str | Path, out: str | Path, *, layou
            for x in (xs.max() + 120, xs.min() - 120)]
     groups.append(("chassis", "frame", [("frame_tubes", fuse(ch), "chassis")]))
 
-    opt = {**OPTIONS, **(options or {})}
     noise = np.random.default_rng(int(opt["noise_seed"])) if float(opt["noise_mm"]) > 0 else None
+    turns = dict(opt["upright_turn_deg"] or {})
     rng = random.Random(seed)
     odd_member = {"lower_wishbone": "upper A-arm", "upper_wishbone": "Querlenker unten", "upright": "Teil_A",
                   "wheel": "Rad", "tie_rod": "pushrod?", "rod": "Stange", "rocker": "Bracket_3", "damper": "Feder"}
@@ -487,6 +551,11 @@ def realistic_car(front: str | Path, rear: str | Path, out: str | Path, *, layou
         key = f"{corner}:{member.split('_mounts')[0]}"
         if key in move:
             M = placement(np.eye(3), move[key])
+        if corner in turns and member in ("upright", "wheel"):
+            # the upright and its wheel turned about the kingpin (a free upright: no tie rod holds it)
+            a0, a1 = truth["iso"][corner]["LBJ"], truth["iso"][corner]["UBJ"]
+            Rk = _axis_angle(_u(a1 - a0), math.radians(float(turns[corner])))
+            M = placement(Rk, a0 - Rk @ a0)
         for name, shape, body in parts:
             if naming == "odd":
                 nm = rng.choice(["Bauteil", "Part", "x", "Teil", "Baugruppe"]) + f"_{rng.randint(100, 999)}"
@@ -500,11 +569,15 @@ def realistic_car(front: str | Path, rear: str | Path, out: str | Path, *, layou
             flat[-1].body = body                  # type: ignore[attr-defined]
             flat[-1].group = (corner, member)     # type: ignore[attr-defined]
             tree.setdefault(f"{corner}|{member}", []).append(flat[-1])
+    datum = None
+    if opt["datum_part"] and "FL" in truth["iso"]:
+        # a part holding the hardpoints as datum points only: no faces (a warning, never a proposal)
+        datum = Node("suspension_points", T, points={k: v for k, v in truth["iso"]["FL"].items()})
     if naming == "unnamed":
         rng.shuffle(flat)
         for i, nd in enumerate(flat, start=1):
             nd.name = f"PRT{i:04d}"
-        root = Node("ASM0001", children=flat)
+        root = Node("ASM0001", children=flat + ([datum] if datum is not None else []))
         for nd in flat:
             truth["bodies"][f"ASM0001/{nd.name}"] = nd.body  # type: ignore[attr-defined]
     else:
@@ -523,7 +596,7 @@ def realistic_car(front: str | Path, rear: str | Path, out: str | Path, *, layou
         for corner, members in corners.items():
             cname = {"chassis": "chassis"}.get(corner, f"corner_{corner}" if naming != "odd" else f"Ecke {corner}")
             kids.append(Node(cname, children=members))
-        root = Node("synthetic_car", children=kids)
+        root = Node("synthetic_car", children=kids + ([datum] if datum is not None else []))
         for c in kids:
             for mb in c.children:
                 for nd in mb.children:
@@ -533,6 +606,12 @@ def realistic_car(front: str | Path, rear: str | Path, out: str | Path, *, layou
     truth["layout"] = layout
     truth["unit"] = unit
     return truth
+
+
+def _axis_angle(u: np.ndarray, a: float) -> np.ndarray:
+    """The rotation matrix by angle a (rad) about the unit axis u (right hand)."""
+    K = np.array([[0.0, -u[2], u[1]], [u[2], 0.0, -u[0]], [-u[1], u[0], 0.0]])
+    return np.eye(3) + math.sin(a) * K + (1.0 - math.cos(a)) * (K @ K)
 
 
 def truth_json(truth: Mapping[str, Any]) -> dict[str, Any]:
@@ -557,11 +636,14 @@ def main(argv: Sequence[str] | None = None) -> int:  # pragma: no cover - thin C
     ap.add_argument("--naming", default="named", choices=["named", "unnamed", "odd"])
     ap.add_argument("--origin", type=float, nargs=3, default=(0.0, 0.0, 0.0))
     ap.add_argument("--truth", default=None, help="write the known hardpoints and part bodies here (JSON)")
+    ap.add_argument("--omit", nargs="*", default=(), help="members left out, e.g. FL:tie_rod RL:tie_rod:link")
+    ap.add_argument("--options", default=None, help="construction options as JSON (see OPTIONS)")
     a = ap.parse_args(argv)
     if not a.realistic:
         print(synthetic_car(a.front, a.rear, a.out))
         return 0
-    tr = realistic_car(a.front, a.rear, a.out, layout=a.layout, unit=a.unit, naming=a.naming, origin=a.origin)
+    tr = realistic_car(a.front, a.rear, a.out, layout=a.layout, unit=a.unit, naming=a.naming, origin=a.origin,
+                       omit=tuple(a.omit), options=json.loads(a.options) if a.options else None)
     if a.truth:
         Path(a.truth).write_text(json.dumps(truth_json(tr), indent=1), encoding="utf-8")
     print(a.out)

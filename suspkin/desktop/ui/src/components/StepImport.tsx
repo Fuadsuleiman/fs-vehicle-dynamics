@@ -6,7 +6,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/ho
 import { Icon } from '../icons';
 import { store, useStore } from '../store';
 import { ask, askPath, files } from '../files';
-import { CORNER_LABEL, FAMILY, STEP_FILTERS, fetchStepMesh, stepApi, useWiz, wiz, type ImportState, type Row } from '../stepimport';
+import { CORNER_LABEL, FAMILY, STEP_FILTERS, fetchStepMesh, stepApi, useWiz, wiz, type FreeSteer, type ImportState, type Row } from '../stepimport';
 import { parseStepMesh, StepView, type StepLine, type StepPoint } from '../viewport/stepview';
 import { bodyLabel } from './Panels';
 
@@ -18,7 +18,8 @@ const MODE_LABEL: Record<string, string> = {
   sphere_centre: 'Sphere centre', cylinder_axis_mid: 'Cylinder axis at the mid-plane', cylinder_axis_at: 'Cylinder axis at the click',
   torus_centre: 'Torus centre', cone_apex: 'Cone apex', cone_axis_at: 'Cone axis at the click', circle_centre: 'Circular edge centre',
   vertex: 'Vertex', plane_point: 'Point on the plane', sphere_fit: 'Sphere fit', cylinder_fit: 'Cylinder fit', circle_fit: 'Circle fit',
-  typed: 'Typed coordinates',
+  typed: 'Typed coordinates', axis_extent: 'Axis of the face at its extent', midpoint: 'Midpoint of two features',
+  axis_point: 'On an axis (a point projected onto it)', turn: 'Turned about the kingpin',
 };
 const SPRING_PATHS: [string, string, any][] = [
   ['pushrod:lower_wishbone', 'Pushrod on the lower wishbone', { rod: 'pushrod', attach: 'lower_wishbone' }],
@@ -211,6 +212,7 @@ function StepFrame() {
         onChange={() => { if (centre.trim() && isFinite(Number(centre))) void stepApi.frame({ centre: Number(centre) }); }} /> mm</label>
         <span class="muted small">{st.origin_note}</span></div>
     </>}
+    {Object.entries(st.free_steer ?? {}).map(([ax, fs]) => <FreeUprights key={ax} ax={ax} fs={fs} />)}
     <div class="subhead">Axles</div>
     {(['front', 'rear'] as const).map((ax) => { const t = st.topology?.[ax]; const tp = st.topology_proposed?.[ax];
       if (!t) return <div class="sw-note warn" data-testid={`sw-noaxle-${ax}`}><Icon name="alert-triangle" size={15} class="sev-warning" /><span>No {ax} axle found in the STEP file.
@@ -231,10 +233,35 @@ function StepFrame() {
   </div>;
 }
 
+/** Uprights the CAD leaves free to steer (no tie rod holds them): the toe their points are turned to. */
+function FreeUprights(p: { ax: string; fs: FreeSteer }) {
+  const { ax, fs } = p;
+  const keep = fs.target_toe_deg === null;
+  const [toe, setToe] = useState(keep ? '0' : String(fs.target_toe_deg));
+  useEffect(() => { if (fs.target_toe_deg !== null) setToe(String(fs.target_toe_deg)); }, [fs.target_toe_deg]);
+  const apply = (v: number | null) => void stepApi.frame({ toe: { [ax]: v } });
+  const name = ax === 'front' ? 'Front' : 'Rear';
+  return <div class="sw-free" data-testid={`sw-free-${ax}`}>
+    <div class="subhead">{name} uprights free to steer</div>
+    <p class="muted small">No tie rod holds them in the CAD, so they sit turned about the kingpin:{' '}
+      {Object.entries(fs.corners).map(([c, v]) => `${CORNER_LABEL[c] ?? c} ${v.cad_toe_deg >= 0 ? '+' : ''}${v.cad_toe_deg.toFixed(2)} deg`).join(', ')} toe
+      ({fs.steer_deg.toFixed(1)} deg of steer). Their wheel centre and spin axis point are turned about the kingpin (lower to upper ball
+      joint) to the toe below; the CAD position stays an alternative of each point.</p>
+    <div class="sw-axes">
+      <label>Toe<input class="field num" size={6} value={toe} disabled={keep} data-testid={`sw-toe-${ax}`} aria-label={`${name} toe, deg, toe-in positive`}
+        onInput={(e) => setToe((e.target as HTMLInputElement).value)}
+        onChange={() => { if (toe.trim() && isFinite(Number(toe))) apply(Number(toe)); }} /> deg, toe-in positive</label>
+      <label class="chk"><input type="checkbox" checked={keep} data-testid={`sw-toe-keep-${ax}`}
+        onChange={(e) => apply((e.target as HTMLInputElement).checked ? null : (isFinite(Number(toe)) ? Number(toe) : 0))} />Keep the CAD position</label>
+    </div>
+  </div>;
+}
+
 // ================================================================================================ 3 hardpoints
 function statusWord(r: Row) {
   if (r.status === 'confirmed') return r.source === 'typed' ? 'Typed' : r.pick_status === 'fit' ? 'Fit' : 'Confirmed';
-  return r.status === 'proposed' ? 'Proposed' : 'Missing';
+  if (r.status === 'proposed') return r.suggested ? 'Suggested' : 'Proposed';
+  return 'Missing';
 }
 
 function StatusIcon(p: { r: Row }) {
@@ -264,6 +291,12 @@ function StepPoints() {
 
   const high = rows.filter((r) => r.status === 'proposed' && r.confidence === 'high' && r.choice < 0).length;
   const allHigh = st.summary?.high ?? 0;
+  // what the CAD does not hold: every missing point is asked for (picked or typed), suggested ones are checked
+  const missing = corners.flatMap((c) => (st.corners![c].rows.filter((r) => r.status === 'missing').map((r) => [c, r.key] as const)));
+  const suggested = corners.flatMap((c) => (st.corners![c].rows.filter((r) => r.status === 'proposed' && r.suggested).map((r) => [c, r.key] as const)));
+  const byCorner = (xs: readonly (readonly [string, string])[]) => corners.filter((c) => xs.some(([k]) => k === c))
+    .map((c) => `${c} ${xs.filter(([k]) => k === c).map(([, key]) => key).join(', ')}`).join('; ');
+  const goTo = (c: string, key: string) => wiz.set({ corner: c, key, picking: false, preview: null });
   return <div class="sw-points">
     <div class="ptabs sw-corners" role="tablist" aria-label="Corners">
       {corners.map((c) => { const k = st.corners![c]; const d = k.rows.filter((r) => r.status === 'confirmed').length;
@@ -281,6 +314,11 @@ function StepPoints() {
     {st.frame_change && st.frame_change.reset.length > 0 && <div class="sw-note warn small"><Icon name="alert-triangle" size={14} class="sev-warning" /><span>Frame changed:
       pick again {st.frame_change.reset.join(', ')}</span></div>}
     {cs && !cs.found && <div class="sw-note warn"><Icon name="alert-triangle" size={14} class="sev-warning" /><span>This corner was not found in the STEP file.</span></div>}
+    {missing.length > 0 && <div class="sw-note warn small" data-testid="sw-missing"><Icon name="alert-triangle" size={14} class="sev-warning" /><span>Not in the
+      CAD: {byCorner(missing)}. Give each one: pick its face in the view or enter its coordinates.{' '}
+      <button class="btn tbtn" data-testid="sw-missing-next" onClick={() => goTo(missing[0][0], missing[0][1])}>Go to {missing[0][0]} {missing[0][1]}</button></span></div>}
+    {suggested.length > 0 && <div class="sw-note small" data-testid="sw-suggested"><Icon name="info-circle" size={14} /><span>Suggested from the other
+      side (a member the CAD holds on one side only): {byCorner(suggested)}. Check each one before you confirm it.</span></div>}
     <div class="sw-table" onKeyDown={onKey}>
       <table class="cmptab sw-rows" data-testid="sw-rows" aria-label={`Hardpoints of the ${CORNER_LABEL[w.corner] ?? w.corner} corner`}>
         <thead><tr><th>Status</th><th>Point</th><th>Confidence</th><th class="num">x</th><th class="num">y</th><th class="num">z</th></tr></thead>
@@ -310,7 +348,10 @@ function PointDetail(p: { r: Row; corner: string }) {
   useEffect(() => { setAlias(r.alias); setXyz(null); setFit(false); }, [r.key, corner]);
   return <div class="sw-detail" data-testid="sw-detail">
     <div class="sw-dhead"><b>{r.key}</b><span class="muted">{r.description}</span></div>
-    {r.status === 'missing' && <div class="sw-note warn small"><Icon name="alert-triangle" size={14} class="sev-warning" /><span>{r.reason}</span></div>}
+    {r.status === 'missing' && <div class="sw-note warn small" data-testid="sw-ask"><Icon name="alert-triangle" size={14} class="sev-warning" /><span>{r.reason}.
+      Pick it on a face in the view, or enter its coordinates (mm, the STEP file's frame).</span></div>}
+    {r.suggested && r.status !== 'missing' && <div class="sw-note small"><Icon name="info-circle" size={14} /><span>Suggested, not found in the CAD on this
+      side: {r.reason}. Check it, pick it or enter it.</span></div>}
     {r.relocated && <div class="sw-note small"><Icon name="info-circle" size={14} /><span>{/^frame changed/.test(r.relocated) ? `${r.relocated[0].toUpperCase()}${r.relocated.slice(1)}: the point is kept where it was picked`
       : `Revised STEP file: ${r.relocated}${r.reason ? `. ${r.reason}` : ''}`}</span></div>}
     {r.point && <div class="small">CAD {r.point.map((v) => v.toFixed(3)).join(', ')} mm{r.mode ? `, ${MODE_LABEL[r.mode] ?? r.mode}` : ''}{r.exact ? ', exact' : r.pick_status === 'fit' ? ', a least-squares fit' : r.source === 'typed' ? ', typed' : ''}</div>}

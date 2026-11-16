@@ -9,7 +9,8 @@ export type Alt = { point: number[]; vehicle: number[] | null; confidence: strin
 export type Row = { key: string; description: string; alias: string; status: 'proposed' | 'confirmed' | 'missing'; source: string;
   reason: string; relocated: string | null; confidence: 'high' | 'medium' | 'low' | null; point: number[] | null; vehicle: number[] | null;
   mode: string | null; exact: boolean; pick_status: string | null; evidence: string[]; faces: number[]; instance: number | null;
-  part: string | null; choice: number; alternatives: Alt[] };
+  part: string | null; choice: number; alternatives: Alt[]; suggested?: boolean };
+export type FreeSteer = { corners: Record<string, { cad_toe_deg: number; angle_deg?: number }>; steer_deg: number; target_toe_deg: number | null };
 export type CornerState = { axle: 'front' | 'rear'; side: 'left' | 'right'; exported: boolean; found: boolean; rows: Row[]; notes: string[];
   links: [string, string, string][] };
 export type Frame = { forward: number[]; left: number[]; up: number[]; forward_code: string | null; up_code: string | null;
@@ -22,7 +23,8 @@ export type ImportState = { loaded: boolean; worker?: boolean; loading?: boolean
   loaded_radius?: { front: number | null; rear: number | null }; tyre_radius?: { front: number | null; rear: number | null };
   wheels?: { id: number; centre: number[]; axis: number[]; corner: string | null; tyre_radius_mm: number | null }[];
   topology?: Record<string, any>; topology_proposed?: Record<string, any>; corners?: Record<string, CornerState>;
-  summary?: { confirmed: number; proposed: number; missing: number; high: number }; use_right?: boolean; relocation?: any; message?: string };
+  summary?: { confirmed: number; proposed: number; missing: number; high: number }; use_right?: boolean; relocation?: any; message?: string;
+  free_steer?: Record<string, FreeSteer>; toe?: Record<string, number | null> };
 export type SnapPreview = { face: number; surface: string; part: string; path: string; hit: number[];
   results: { status: string; mode: string; message: string; point: number[] | null; exact: boolean; radius: number | null;
     residual_rms_mm: number | null; suggestion: string | null; end?: string }[] };

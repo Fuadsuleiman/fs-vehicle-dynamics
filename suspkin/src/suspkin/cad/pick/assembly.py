@@ -110,7 +110,7 @@ def is_generic_name(name: str) -> bool:
 def display_name(path: str) -> str:
     """The name to show for an instance path: its last element, or, when that is an exporter placeholder
     (``SOLID``, ``COMPOUND``, ``PRODUCT_ID_1_PRODUCT_DEFINITION`` …), the nearest named parent followed by the
-    placeholder, e.g. ``FS-26-024-WT-01869 › COMPOUND``. Display only: references keep the full ``path``."""
+    placeholder, e.g. ``HUB-0001 › COMPOUND``. Display only: references keep the full ``path``."""
     parts = [p for p in path.split("/") if p != ""]
     if not parts:
         return "(unnamed)"
@@ -480,7 +480,9 @@ def load_assembly(step: str | Path, deflection: float = 0.1, angular_deflection:
             f"{len(empty)} part(s) or sub-assembly(ies) came through with no geometry, so nothing on them can be "
             f"picked: {shown}. Typical causes: datum-only parts (datum points/axes are not exported as geometry), "
             "or components excluded, suppressed or in an empty simplified representation when the STEP was written. "
-            "If they should hold geometry, re-export them; otherwise ignore this.")
+            "If they should hold geometry, re-export them; otherwise ignore this. A part that holds the hardpoints as "
+            "datum points gives named, exact points when they are exported as geometry (points or coordinate "
+            "systems) in the STEP file.")
     if not faces:
         warnings.append("the file holds no faces at all: nothing can be picked")
     csys, note = read_coordinate_systems(step, nodes, mm)

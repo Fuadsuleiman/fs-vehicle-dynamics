@@ -21,7 +21,8 @@ POST /api/step/cancel      stops a file being read at once (the worker is killed
 GET  /api/step/state       the import state: frame, topology, checklist per corner, summary
 GET  /api/step/mesh        binary viewing mesh with a face id per triangle ('SKF1', see ``mesh_bytes``)
 POST /api/step/frame       ``{forward?, up?, rotation?, front?: 'a'|'b', swap_front?, flip_up?, loaded_radius?,
-                           centre?, confirm?}``
+                           centre?, toe?: {front, rear}, confirm?}`` (``toe``: deg, the toe uprights free to steer in
+                           the CAD are turned to about their kingpin; null keeps them as in the CAD)
 POST /api/step/topology    ``{axle, rod?, attach?, steering?, damper?}``
 POST /api/step/confirm     ``{corner?, keys? | all_high?}``
 POST /api/step/unconfirm   ``{corner, key}``
@@ -179,7 +180,9 @@ NEEDS_HIT = {"cylinder_axis_at", "cone_axis_at", "circle_centre", "vertex", "pla
 def _modes_for(surface: str, hit: bool) -> list[str]:
     """The snaps offered for a clicked face, exact first; a fit only on a face that is not analytic."""
     m = {"sphere": ["sphere_centre"], "cylinder": ["cylinder_axis_mid"] + (["cylinder_axis_at"] if hit else []),
-         "torus": ["torus_centre"], "cone": ["cone_apex"] + (["cone_axis_at"] if hit else []),
+         "torus": ["torus_centre", "axis_extent"],
+         "revolution": ["axis_extent", "sphere_fit", "cylinder_fit"] + (["circle_fit", "vertex"] if hit else []),
+         "cone": ["cone_apex"] + (["cone_axis_at"] if hit else []),
          "plane": (["vertex", "circle_centre", "plane_point"] if hit else [])}.get(surface)
     if m is not None:
         return m + (["circle_centre"] if hit and surface in ("cylinder", "cone") else [])
@@ -344,6 +347,8 @@ class StepImport:
         self.use_right = True
         self.relocation: dict[str, Any] | None = None
         self.frame_change: dict[str, Any] | None = None
+        #: the toe (deg) uprights that are free to steer in the CAD are turned to, per axle; None keeps the CAD
+        self.toe: dict[str, float | None] = {"front": 0.0, "rear": 0.0}
 
     # ------------------------------------------------------------------ loading
     def cancel(self) -> dict[str, Any]:
@@ -436,7 +441,7 @@ class StepImport:
         self.frame = det.frame
         self.frame_confirmed = False
         self.frame_source = "proposed" if det.frame is not None else ""
-        self.lab = label(det, self.frame) if self.frame is not None else {"corners": {}, "wheel_of": {}}
+        self.lab = label(det, self.frame, self.toe) if self.frame is not None else {"corners": {}, "wheel_of": {}}
         tyre = {}
         for ax in ("front", "rear"):
             c = self.lab["corners"].get(LEFT_OF[ax]) or self.lab["corners"].get(RIGHT_OF[ax])
@@ -482,9 +487,12 @@ class StepImport:
             rows: dict[str, dict[str, Any]] = {}
             for k in req:
                 prop = lab["proposals"].get(k) if lab else None
+                sug = None if prop is not None or not lab else (lab.get("suggested") or {}).get(k)
                 old = (keep.get(corner) or {}).get(k)
-                row = {"key": k, "description": names.get(k, k), "proposal": prop, "choice": -1, "pick": None,
-                       "status": "proposed" if prop is not None else "missing", "source": "detected" if prop else "",
+                row = {"key": k, "description": names.get(k, k), "proposal": prop or sug, "choice": -1, "pick": None,
+                       "status": "proposed" if (prop or sug) is not None else "missing",
+                       "source": "detected" if prop else "suggested" if sug else "",
+                       "suggested": sug is not None,
                        "reason": (lab["missing"].get(k) if lab else None) or
                        ("this corner was not found in the STEP file" if lab is None else
                         "not found: pick it in the view or type it"), "relocated": None}
@@ -517,7 +525,8 @@ class StepImport:
                 prop = row["proposal"] if row["choice"] < 0 else row["proposal"].alternatives[row["choice"]]
                 if all_high and (prop.confidence != "high" or row["choice"] >= 0):
                     continue
-                row.update(pick=prop.snap, status="confirmed", source="detected" if row["choice"] < 0 else
+                row.update(pick=prop.snap, status="confirmed", source=("suggested" if row.get("suggested") else
+                                                                        "detected") if row["choice"] < 0 else
                            "alternative")
                 n += 1
         out = self.state()
@@ -526,8 +535,8 @@ class StepImport:
 
     def unconfirm(self, corner: Any, key: Any) -> dict[str, Any]:
         row = self._row(corner, key)
-        row.update(pick=None, status="proposed" if row["proposal"] is not None else "missing", source="detected"
-                   if row["proposal"] is not None else "", choice=-1)
+        row.update(pick=None, status="proposed" if row["proposal"] is not None else "missing", source=(
+            "suggested" if row.get("suggested") else "detected") if row["proposal"] is not None else "", choice=-1)
         return self.state()
 
     def choose(self, corner: Any, key: Any, index: Any) -> dict[str, Any]:
@@ -542,7 +551,8 @@ class StepImport:
         if not -1 <= i < len(alts):
             raise StepImportError(f"{corner} {key}: no alternative {i} (there are {len(alts)})")
         prop = row["proposal"] if i < 0 else alts[i]
-        row.update(choice=i, pick=prop.snap, status="confirmed", source="detected" if i < 0 else "alternative")
+        row.update(choice=i, pick=prop.snap, status="confirmed", source=("suggested" if row.get("suggested") else
+                                                                          "detected") if i < 0 else "alternative")
         return self.state()
 
     def snap(self, face: Any, hit: Any = None, mode: Any = None, end: Any = None) -> dict[str, Any]:
@@ -632,14 +642,35 @@ class StepImport:
                     self.loaded_radius[ax] = _pos(lr[ax], f"loaded_radius.{ax}")
         if body.get("centre") is not None:
             self.centre_cad = _num(body["centre"], "centre")
+        toe_changed = False
+        if "toe" in body:
+            t = body["toe"]
+            if not isinstance(t, Mapping):
+                raise StepImportError("toe must be {front, rear}: a toe in deg (toe-in positive), or null to keep the "
+                                      "uprights as they sit in the CAD")
+            for ax in ("front", "rear"):
+                if ax in t:
+                    v = None if t[ax] is None else _num(t[ax], f"toe.{ax}")
+                    if v is not None and abs(v) > 10.0:
+                        raise StepImportError(f"toe.{ax} must be within 10 deg")
+                    if v != self.toe.get(ax):
+                        self.toe[ax] = v
+                        toe_changed = True
         changed = fr is not self.frame
+        if toe_changed and not changed:
+            # the uprights turned to another toe: the detected points move; picked and typed points are kept
+            self.lab = label(self.det, fr, self.toe)
+            keep = {c: {k: r for k, r in rows.items() if r["source"] in ("picked", "typed")}
+                    for c, rows in self.rows.items()}
+            self._rebuild_rows(keep)
+            self.part_props = None
         if changed:
             kept = [(c, k, r) for c, rows in self.rows.items() for k, r in rows.items()
                     if r["source"] in ("picked", "typed") and r["pick"] is not None]
             old_lab = self.lab
             self.frame = fr
             self.frame_confirmed = False             # a changed frame is confirmed again
-            self.lab = label(self.det, fr)
+            self.lab = label(self.det, fr, self.toe)
             for ax in ("front", "rear"):
                 c = self.lab["corners"].get(LEFT_OF[ax]) or self.lab["corners"].get(RIGHT_OF[ax])
                 if c is not None:
@@ -1058,7 +1089,7 @@ class StepImport:
                 "scale": float(self.scale),
                 "frame": None if fr is None else {"forward": [float(c) for c in fr.forward],
                                                   "up": [float(c) for c in fr.up], "confirmed": self.frame_confirmed},
-                "loaded_radius": dict(self.loaded_radius), "centre": self.centre_cad,
+                "loaded_radius": dict(self.loaded_radius), "centre": self.centre_cad, "toe": dict(self.toe),
                 "topology": copy.deepcopy(self.topology), "points": rows,
                 "aliases": copy.deepcopy(self.aliases),
                 "parts": {keys[i]: b for i, b in self.part_changes.items() if i in keys}}
@@ -1135,6 +1166,13 @@ class StepImport:
         centre = doc.get("centre")
         if centre is not None and (isinstance(centre, bool) or not isinstance(centre, (int, float))):
             errs.append("centre must be a number")
+        toe = dict(self.toe)
+        for ax, v in (doc.get("toe") or {}).items():
+            if ax in ("front", "rear"):
+                if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float)) or abs(float(v)) > 10.0):
+                    errs.append(f"toe.{ax} must be a number of degrees (within 10) or null")
+                else:
+                    toe[ax] = None if v is None else float(v)
         try:
             sc = float(doc.get("scale") or 1.0)
             if not sc > 0:
@@ -1150,11 +1188,12 @@ class StepImport:
         same = (doc.get("step") or {}).get("sha256") == self.info["sha256"]
         if sc != self.scale:
             self.set_scale(sc)
+        self.toe = toe
         self.topology.update(topo)
         if fwd is not None:
             front, rear = self._axles_for(fwd)
             self.frame = frame_from_vectors(fwd, upv, front, rear, "user", ["from the picks file"])
-            self.lab = label(self.det, self.frame)
+            self.lab = label(self.det, self.frame, self.toe)
             self.frame_confirmed = bool(f.get("confirmed"))
         self.loaded_radius.update(radii)
         self.centre_cad = None if centre is None else float(centre)
@@ -1233,7 +1272,8 @@ class StepImport:
                 shown = prop if prop is None or row["choice"] < 0 else prop.alternatives[row["choice"]]
                 r = {"key": k, "description": row["description"], "alias": self.aliases.get(c, {}).get(k, ""),
                      "status": row["status"], "source": row["source"], "reason": row["reason"] if prop is None or
-                     row["relocated"] not in (None, "unchanged", "moved") else "",
+                     row.get("suggested") or row["relocated"] not in (None, "unchanged", "moved") else "",
+                     "suggested": bool(row.get("suggested")),
                      "relocated": row["relocated"],
                      "confidence": None if prop is None else prop.confidence,
                      "point": _f(cur.point) if cur is not None else None,
@@ -1242,7 +1282,8 @@ class StepImport:
                      "exact": bool(cur is not None and cur.exact),
                      "pick_status": cur.status if cur is not None else None,
                      "evidence": list(shown.evidence) if shown is not None else [],
-                     "faces": list(shown.faces) if shown is not None and row["source"] in ("detected", "alternative")
+                     "faces": list(shown.faces) if shown is not None and row["source"] in ("detected", "alternative",
+                                                                                           "suggested")
                      else self._faces_of_pick(row["pick"]),
                      "instance": shown.instance if shown is not None else None,
                      "part": (self.info["instances"][shown.instance]["display"] if shown is not None and
@@ -1271,7 +1312,7 @@ class StepImport:
         return {"loaded": True, "worker": self.worker.alive(), "path": self.info["path"], "sha256": self.info["sha256"],
                 "units": self.info["units"], "scale": self.scale, "unit_hint": det.unit_hint,
                 "n_parts": sum(1 for i in self.info["instances"] if i["n_faces"]), "n_faces": self.info["n_faces"],
-                "warnings": self.info["warnings"], "notes": list(det.notes) + list(self.lab.get("notes", [])),
+                "warnings": self.info["warnings"], "notes": list(self.lab.get("notes") or det.notes),
                 "csys": self.info.get("csys", []),
                 "frame": None if fr is None else {**fr.to_dict(), "source": self.frame_source,
                                                   "confirmed": self.frame_confirmed,
@@ -1281,7 +1322,8 @@ class StepImport:
                 "topology": copy.deepcopy(self.topology), "topology_proposed": copy.deepcopy(self.topology_proposed),
                 "corners": corners, "summary": summary, "use_right": self.use_right,
                 "relocation": self.relocation, "frame_change": self.frame_change, "centre": self.centre_cad,
-                "centre_from_wheels": omsg.startswith("centre plane between"), "loading": False}
+                "centre_from_wheels": omsg.startswith("centre plane between"), "loading": False,
+                "free_steer": copy.deepcopy(self.lab.get("free_steer") or {}), "toe": dict(self.toe)}
 
 
 

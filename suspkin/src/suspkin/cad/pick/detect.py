@@ -12,24 +12,33 @@ How (geometry first; part names are hints only):
    coaxial sets; tori.
 2. **Wheels**: coaxial clusters of large cylinders and tori across parts (rim, tyre, disc, hub, bearings), split per
    wheel at the tyre and rim features; the four that form a car (two axles side by side, lateral parallel spin
-   axes, similar radii) are the wheels. Wheel centre: the tyre torus centre, or the mid-plane of a filleted tyre's
-   two shoulder tori, cross-checked with the rim barrel's or tread's mid-plane (never a thin disc); spin axis point:
-   the hub bearing's mid-plane (the ring that sits in the upright's bore).
+   axes, similar radii) are the wheels. Spin axis: the hub bearing bore (the bore the wheel bearings fit into).
+   Wheel centre: the mid-plane of the tyre (the widest round part on the axis, by its exact bounding), cross-checked
+   with the rim's, projected onto the spin axis; without a round part the tyre torus, a filleted tyre's two shoulder
+   tori or the rim barrel (never a thin disc). Spin point: midway between the wheel bearings in the hub bore.
 3. **Joints**: sphere centres (clustered across parts: the ball and its race) and bush/bore pivots (holes on axes that
-   carry no ball). A part *hosts* a joint when a sphere of it has that centre or a coaxial set of it has its axis
-   through the joint. Two joints are *linked* by a tube, rod, damper body or spring whose axis runs through both.
+   carry no ball; a clevis or spacer pair with a free gap gives the gap's point). A ball within 5 mm of a bolt sits
+   in that clevis (``_clevises``): the clevis point is on the bolt, midway between the lugs, and the offset is the
+   CAD's mate error. A part *hosts* a joint when a sphere of it has that centre or a coaxial set of it has its axis
+   through the joint (a clevis's parts host its ball). Two joints are *linked* by a tube, rod, damper body or spring
+   whose axis runs through both, or by being one member: two to four balls in one sub-assembly of the STEP file's
+   tree (``_member_links``).
 4. **Members** per wheel, from the links and hosts: the upright (the part with the hub bearing bore that hosts ball
    joints), the two wishbones (two inboard pivots linked to one upright ball joint), the tie rod or toe link (an
    upright joint linked to an inboard joint), the rocker (a part with a pivot bore hosting two or more eyes), the push
    or pullrod (a rocker eye linked to an arm or the upright) and the coil-over (another rocker eye linked to a
    chassis joint).
 5. **Frame**: lateral from the left and right wheel centres, forward from the axles, up from the extent of the
-   non-wheel parts and the CAD axis convention; the front axle is the one whose tie rods meet a steering rack. The
+   non-wheel parts and the CAD axis convention; the front axle is the one whose tie rods meet a steering rack (or,
+   with no rack in the CAD, the one with no toe link when the other has toe links). The
    frame is a proposal too (``FrameProposal``); ``label`` names the keys for any frame the user confirms: front/rear
    pivots by x, lower/upper by z, RA1 behind RA2, pushrod when the rocker is above its outer end.
 6. **Confidence** from the evidence: a role guessed by elimination (a corner whose members were not all found) is
-   low; every proposal is cross-checked against the mirrored corner and lowered when the two disagree. A wrong
-   point or label must never be high: it is exact, or lower with the reason, or reported missing.
+   low; a ball and its clevis that disagree make the point medium; every proposal is cross-checked against the
+   mirrored corner and lowered when the two disagree. A wrong point or label must never be high: it is exact, or
+   lower with the reason, or reported missing. ``label`` also turns uprights that are free to steer in the CAD (no
+   tie rod) about their kingpins to the toe asked for, and suggests a member missing on one side only from the
+   other side (snapped to its empty clevis, or mirrored and typed): never high.
 
 ``detect`` needs OpenCascade (it runs where the ``Assembly`` lives: the STEP worker process). ``label`` and the
 result classes are plain data.
@@ -37,6 +46,7 @@ result classes are plain data.
 from __future__ import annotations
 
 import math
+import os
 import re
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
@@ -44,6 +54,9 @@ from typing import Any, Mapping, Sequence
 import numpy as np
 
 from suspkin.cad.pick.snap import SnapResult
+
+#: a part whose name says it is a concept or sketch geometry (not a design): its faces are left out of recognition
+CONCEPT_NAME = r"concept|sketch|skizze"
 
 #: true-millimetre thresholds (multiplied out of the CAD unit by ``scale``). Features of one part are exact relative to
 #: each other (``TOL_PART_MM``); features of different parts are placed by the assembly's mates, which a real export
@@ -55,6 +68,7 @@ TOL_CENTRE_MM = 0.2         # across parts: spheres with one centre (a ball and 
 NEAR_MISS_MM = 1.0
 PAR_TOL = 2e-8              # 1 - |cos| of two axes taken as parallel across parts (0.011 deg)
 MIRROR_TOL_MM = 3.0         # a point and its mirrored partner's mirror image agree within this
+ASYM_NOTE_MM = 0.5          # a left/right difference larger than this is reported in the notes
 WC_AGREE_MM = 1.0           # two wheel-centre features agree within this
 SNAP_DEG = 0.05             # a frame this close to the CAD axes is given as axis codes (0.05 deg: 1.3 mm over 1.5 m)
 JOINT_RADIUS_MM = (3.0, 40.0)
@@ -64,6 +78,10 @@ WHEEL_RADIUS_MM = 60.0
 HOST_MARGIN_MM = 12.0
 
 CONF_ORDER = {"high": 0, "medium": 1, "low": 2}
+
+#: the ends of two-force links (rods, toe links, the coil-over): a rod end's place along its link is set by its
+#: thread, so where its ball and the mounting member's clevis disagree, the clevis is the hardpoint
+LINK_ENDS = ("PO", "PI", "TRO", "TRI", "RD", "DC")
 
 #: name hints (lower case tokens of the instance path); geometry decides, a matching name raises the confidence
 NAME_HINTS = {
@@ -174,6 +192,7 @@ class Features:
     pin: np.ndarray                # (I,) bool: a solid part whose cylinders are all on one axis
     n_cyl: np.ndarray              # (I,) cylinder faces per part
     scale: float
+    clutter: list[int] = field(default_factory=list)   # concept or sketch parts, left out of the recognition
 
 
 def _canon(o: np.ndarray, d: np.ndarray) -> tuple[np.ndarray, np.ndarray, float]:
@@ -200,7 +219,10 @@ def extract(asm: Any, scale: float = 1.0) -> Features:
     lo = np.full((I, 3), np.inf)
     hi = np.full((I, 3), -np.inf)
     neg = [float(np.linalg.det(np.asarray(i.placement, float)[:3, :3])) < 0 for i in asm.instances]
+    clutter = np.array([bool(re.search(CONCEPT_NAME, str(i.path).lower())) for i in asm.instances], bool)
     for f in asm.faces:
+        if clutter[f.instance]:
+            continue
         sig = f.signature
         c = np.asarray(sig.get("centroid", [np.nan] * 3), float)
         if np.all(np.isfinite(c)):
@@ -286,7 +308,9 @@ def extract(asm: Any, scale: float = 1.0) -> Features:
     names = [i.path for i in asm.instances]
     lo[~np.isfinite(lo)] = 0.0
     hi[~np.isfinite(hi)] = 0.0
-    return Features(cyls, coax, groups, sph, tori, lo, hi, names, sleeve, pin, n_cyl, float(scale))
+    out = Features(cyls, coax, groups, sph, tori, lo, hi, names, sleeve, pin, n_cyl, float(scale))
+    out.clutter = [i for i in range(I) if clutter[i]]
+    return out
 
 
 # ================================================================================================= joints
@@ -313,6 +337,13 @@ class Joint:
     span: tuple[np.ndarray, np.ndarray] | None = None  # a pivot's axial extent (its two ends)
     conf: str = "high"                               # how certain the joint's own point is
     note: str = ""
+    feature: Any = None                              # a pivot whose point is the gap of a clevis (Pair or Foot)
+    clevis: dict[str, Any] | None = None             # a ball in another part's clevis: {feature, point, radial, ...}
+    absorbed: bool = False                           # a pivot that is the clevis of a ball (part of that joint)
+    member: tuple[str, ...] | None = None            # the sub-assembly the joint's own parts are in (a sphere joint)
+    area: float = 0.0                                # the fraction of a full sphere the joint's faces cover
+    off_axis: float | None = None                    # a ball's distance (mm) from the nearest bolt or bore axis
+    empty: bool = False                              # a clevis with nothing in it (only for suggested points)
 
     def carriers(self) -> set[int]:
         return self.parts | self.hosts
@@ -341,6 +372,8 @@ class Wheel:
     rim_radius: float | None = None
     tyre_like: bool = False                        # a tyre or rim gives the centre (not a disc or a hub only)
     notes: list[str] = field(default_factory=list)
+    housing: Any = None                            # the hub bearing bore (Group) the spin axis comes from
+    round: list[int] = field(default_factory=list)  # the tyre and rim parts (the wide round parts on the axis)
 
 
 @dataclass
@@ -381,6 +414,160 @@ def _axial(x: Any, o0: np.ndarray, d0: np.ndarray) -> tuple[float, float]:
     sg = float(f.d @ d0)
     a, b = base + f.t0 * sg, base + f.t1 * sg
     return min(a, b), max(a, b)
+
+
+@dataclass
+class AxExt:
+    """The axis of a face of revolution of one part at the face's axial start, end or mid-plane (``end`` None):
+    snap mode ``axis_extent``."""
+
+    inst: int
+    face: int
+    point: np.ndarray
+    end: str | None = None
+
+
+@dataclass
+class Foot:
+    """A point (``b``) projected onto the axis of ``a`` (a cylinder face or group): snap ``axis_point``."""
+
+    a: Any
+    b: Any
+
+    @property
+    def inst(self) -> int:
+        return self.a.inst
+
+
+@dataclass
+class Turned:
+    """A point (``p``) turned by ``angle_deg`` about the line from ``a`` to ``b`` (an upright point about its
+    kingpin): snap ``turn``."""
+
+    p: Any
+    a: Any
+    b: Any
+    angle_deg: float
+
+    @property
+    def inst(self) -> int:
+        return _inst_of(self.p)
+
+
+def _inst_of(f: Any) -> int:
+    if isinstance(f, Pair):
+        return _inst_of(f.a)
+    if isinstance(f, (Foot, Turned)):
+        return f.inst
+    return f.inst
+
+
+def _face_axis(asm: Any, face: int) -> tuple[np.ndarray, np.ndarray] | None:
+    """The axis (point, unit direction) of a face of revolution (cylinder, cone, torus, surface of revolution)."""
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    fi = asm.faces[face]
+    if fi.surface not in ("cylinder", "cone", "torus", "revolution"):
+        return None
+    try:
+        sf = BRepAdaptor_Surface(fi.face)
+        ax = {"cylinder": lambda: sf.Cylinder().Axis(), "cone": lambda: sf.Cone().Axis(),
+              "torus": lambda: sf.Torus().Axis(), "revolution": lambda: sf.AxeOfRevolution()}[fi.surface]()
+    except Exception:  # noqa: BLE001 - an odd face: no axis
+        return None
+    o = np.array([ax.Location().X(), ax.Location().Y(), ax.Location().Z()])
+    d = np.array([ax.Direction().X(), ax.Direction().Y(), ax.Direction().Z()])
+    return o, d / np.linalg.norm(d)
+
+
+def _part_box(asm: Any, inst: int, o: np.ndarray, d: np.ndarray) -> tuple[float, float, float]:
+    """A part's extent in the frame of the axis (o, d), from OpenCascade's tight bounding box of its exact faces:
+    (radius, t0, t1): its radial extent from the axis and its extent along it."""
+    from OCP.Bnd import Bnd_Box
+    from OCP.BRepBndLib import BRepBndLib
+    from OCP.gp import gp_Ax3, gp_Dir, gp_Pnt, gp_Trsf
+    from OCP.TopLoc import TopLoc_Location
+    tr = gp_Trsf()
+    tr.SetTransformation(gp_Ax3(gp_Pnt(*map(float, o)), gp_Dir(*map(float, d))))
+    loc = TopLoc_Location(tr)
+    b = Bnd_Box()
+    I = asm.instances[inst]
+    for fi in asm.faces[I.first_face:I.first_face + I.n_faces]:
+        try:
+            BRepBndLib.AddOptimal_s(fi.face.Moved(loc), b, False, False)
+        except Exception:  # noqa: BLE001 - a face OpenCascade cannot bound: left out
+            continue
+    if b.IsVoid():
+        return 0.0, 0.0, 0.0
+    p0, p1 = b.CornerMin(), b.CornerMax()
+    rad = 0.5 * max(p1.X() - p0.X(), p1.Y() - p0.Y())
+    return float(rad), float(p0.Z()), float(p1.Z())
+
+
+def _round_parts(F: Features, asm: Any, cl: list) -> list[tuple[int, float, float, float]]:
+    """The wide round parts on a wheel's line (tyre, rim), largest first: (part, radius, t0, t1) along the line of
+    ``cl[0]``. A part qualifies with a coaxial feature of 60 mm radius or more, an outside radius of 100 mm or more
+    and a width of a quarter of its radius or more (never a brake disc or a hub flange)."""
+    s = F.scale
+    o0, d0 = cl[0][0], cl[0][1]
+    feat: dict[int, float] = {}
+    for x in cl:
+        feat[x[3]] = max(feat.get(x[3], 0.0), x[2])
+    out: list[tuple[int, float, float, float]] = []
+    r_line = max(feat.values())
+    if r_line * s < 100.0:
+        return out
+    for inst, r in feat.items():
+        if r * s < WHEEL_RADIUS_MM or r < 0.5 * r_line:
+            continue
+        rad, t0, t1 = _part_box(asm, inst, o0, d0)
+        if rad * s >= 100.0 and (t1 - t0) >= 0.25 * rad:
+            out.append((inst, rad, t0, t1))
+    out.sort(key=lambda r: -r[1])
+    return out
+
+
+def _extent_feature(F: Features, asm: Any, inst: int, o0: np.ndarray, d0: np.ndarray, t0: float,
+                    t1: float) -> Any:
+    """The exact feature whose point is the mid-plane of a round part's axial extent [t0, t1] along (o0, d0): one
+    face of revolution spanning the whole extent (its axis at its mid-plane), or the two faces at the two ends (the
+    midpoint of their axis ends). None when the extremes are not on faces of revolution of the part (planes)."""
+    from suspkin.cad.pick.snap import axial_extent
+    s = F.scale
+    tol = 0.01 / s
+    I = asm.instances[inst]
+    rows = []
+    for fi in asm.faces[I.first_face:I.first_face + I.n_faces]:
+        ax = _face_axis(asm, fi.id)
+        if ax is None:
+            continue
+        o, d = ax
+        if not _par(d, d0, 1e-6):
+            continue
+        v = o - o0
+        if float(np.linalg.norm(v - (v @ d0) * d0)) * s > 1.0:
+            continue
+        try:
+            a, b, _ = axial_extent(fi.face, o, d)
+        except Exception:  # noqa: BLE001
+            continue
+        sg = 1.0 if float(d @ d0) > 0 else -1.0
+        base = float((o - o0) @ d0)
+        lo, hi = sorted((base + sg * a, base + sg * b))
+        rows.append((fi.id, o, d, a, b, lo, hi, sg))
+    if not rows:
+        return None
+    for fid, o, d, a, b, lo, hi, sg in rows:
+        if abs(lo - t0) < tol and abs(hi - t1) < tol:
+            return AxExt(inst, fid, o + 0.5 * (a + b) * d, None)
+    lo_r = min(rows, key=lambda r: r[5])
+    hi_r = max(rows, key=lambda r: r[6])
+    if abs(lo_r[5] - t0) >= tol or abs(hi_r[6] - t1) >= tol:
+        return None
+
+    def end(r: tuple, low: bool) -> AxExt:
+        e = "start" if (r[7] > 0) == low else "end"
+        return AxExt(inst, r[0], r[1] + (r[3] if e == "start" else r[4]) * r[2], e)
+    return Pair(end(lo_r, True), end(hi_r, False))
 
 
 def _wheel_centre(F: Features, asm: Any, cl: list, k: int) -> tuple[list, float | None, float | None, list[str]]:
@@ -543,32 +730,168 @@ def _wheels(F: Features, asm: Any) -> tuple[list[Wheel], list[str], list[tuple[i
         if r_max * s < WHEEL_RADIUS_MM or len(cl) < 2:
             continue
         cl.sort(key=lambda x: -x[2])
-        oc, d = cl[0][0], cl[0][1]
         k = len(cands)
-        wc, tyre_r, rim_r, nn = _wheel_centre(F, asm, cl, k)
-        holes = [g for x in cl if isinstance(x[4], CoaxSet) for g in x[4].groups
-                 if g.hole and 10.0 <= g.r_min * s <= 70.0 and g.length * s <= 120.0]
-        centre = _feature_point(wc[0][2]) if wc else (holes[0].mid if holes else oc)
-        # the spin axis point: the wheel bearing (a ring whose outside fits a bore of another part on the axis, the
-        # upright's hub bore), else that bore; a ring that fits nothing (a driveshaft's joint, a spacer) is medium
-        all_holes = [g for x in cl if isinstance(x[4], CoaxSet) for g in x[4].groups if g.hole]
+        w = _wheel_of_line(F, asm, cl, k)
+        if w is not None:
+            cands.append(w)
+    chosen, axles, why = _select_wheels(cands, s)
+    notes += why
+    for k, w in enumerate(chosen):            # the chosen wheels are numbered 0.. in their order (axles: 0-1, 2-3)
+        notes += [n.replace(f"wheel {w.id + 1}:", f"wheel {k + 1}:") for n in w.notes]
+        w.id = k
+        if not w.wc:
+            notes.append(f"wheel {k + 1}: no tyre torus or rim barrel on the spin axis; wheel centre not found")
+    return chosen, notes, axles
 
+
+def _wheel_of_line(F: Features, asm: Any, cl: list, k: int) -> "Wheel | None":
+    """One wheel candidate from the coaxial features of one line (``cl``, largest radius first).
+
+    Spin axis: the hub bearing bore (the bore of the part the wheel bearings fit into: the upright), not the tyre's
+    own axis (a wheel assembly mated a little off the upright). Wheel centre: the mid-plane of the tyre's axial
+    extent (the widest round part on the line, by its exact bounding along the axis), cross-checked with the rim's,
+    projected onto the spin axis; an exact feature on that plane (the tyre torus, the shoulder tori, the rim barrel)
+    gives the snap when there is one. Without a round part the tyre and rim features (``_wheel_centre``). Spin
+    point: midway between the wheel bearings that fit the hub bore (one bearing: its mid-plane)."""
+    s = F.scale
+    r_line = max(x[2] for x in cl)
+    oc, d = cl[0][0], cl[0][1]
+    old_wc, tyre_r, rim_r, nn = _wheel_centre(F, asm, cl, k)
+    groups = [g for x in cl if isinstance(x[4], CoaxSet) for g in x[4].groups]
+    all_holes = [g for g in groups if g.hole]
+
+    def outer(g: Group) -> float | None:
+        return max((c.r for c in g.faces if not c.hole), default=None)
+
+    def seats(h: Group, r: float) -> bool:        # a hole face of h of radius r (a bearing seat)
+        return any(c.hole and abs(c.r - r) * s < 0.05 for c in h.faces)
+
+    # ---- the hub bearing bore: a bore of a part (not a ring) that wheel bearings (rings on the line) fit into
+    rings = [g for g in all_holes if F.sleeve[g.inst] and outer(g) is not None]
+    housing = None
+    best = None
+    for h in all_holes:
+        if F.sleeve[h.inst] or not 10.0 <= h.r_min * s <= 90.0 or h.length * s < 15.0:
+            continue
+        fit = [g for g in rings if g.inst != h.inst and seats(h, outer(g))]
+        if not fit:
+            continue
+        key = (len({round(float(g.mid @ h.d) * s, 1) for g in fit}), h.length)
+        if best is None or key > best[0]:
+            best = (key, h, fit)
+    if best is not None:
+        _, housing, ring_fit = best
+        oc, d, _ = _canon(housing.oc, housing.d)
+    centre_old = _feature_point(old_wc[0][2]) if old_wc else None
+
+    def on_axis(f: Any, what: str) -> tuple[Any, str]:
+        """The feature projected onto the hub bore's axis (when it is not on it already)."""
+        if housing is None:
+            return f, ""
+        p = _feature_point(f)
+        v = p - housing.oc
+        off = float(np.linalg.norm(v - (v @ housing.d) * housing.d)) * s
+        if off < 1e-6:
+            return f, ""
+        return Foot(housing.face, f), (f"; projected onto the hub bearing bore's axis (part {_nm(asm, housing.inst)}): "
+                                       f"{what} is {off:.2f} mm off it in the CAD")
+    # ---- wheel centre: the tyre's (and rim's) mid-plane
+    rp = _round_parts(F, asm, cl)
+    notes = [] if rp else list(nn)
+    wc: list[tuple[str, str, Any, str]] = []
+    tyre_radius, rim_radius = tyre_r, rim_r
+    r_wheel = r_line
+    if rp:
+        o0, d0 = cl[0][0], cl[0][1]
+        tyre = rp[0]
+        rim = next((r for r in rp[1:] if r[1] < 0.97 * tyre[1]), None)
+        t_mid = 0.5 * (tyre[2] + tyre[3])
+        tyre_radius = tyre[1] * s
+        r_wheel = tyre[1]
+        if rim is not None:
+            rim_radius = rim[1] * s
+        feat = _extent_feature(F, asm, tyre[0], o0, d0, tyre[2], tyre[3])
+        # an exact feature of the old kind on the same plane gives the same point with a plain snap
+        for c in old_wc:
+            if c[0] != "low" or "shoulder" not in c[3]:
+                q = _feature_point(c[2])
+                if abs(float((q - o0) @ d0) - t_mid) * s < 0.005 and float(np.linalg.norm(
+                        (q - o0) - ((q - o0) @ d0) * d0)) * s < 1.0:
+                    feat = c[2]
+                    break
+        desc = (f"mid-plane of the tyre (the widest round part on the spin axis, part {_nm(asm, tyre[0])}: "
+                f"{tyre[1] * s:.1f} mm radius, {(tyre[3] - tyre[2]) * s:.1f} mm wide)")
+        if feat is None:
+            notes.append(f"wheel {k + 1}: the tyre's sides are not faces of revolution: its mid-plane is not an exact "
+                         "snap")
+        if rim is not None:
+            r_mid = 0.5 * (rim[2] + rim[3])
+            gap = abs(r_mid - t_mid) * s
+            rfeat = _extent_feature(F, asm, rim[0], o0, d0, rim[2], rim[3])
+            rdesc = (f"mid-plane of the rim (part {_nm(asm, rim[0])}: {rim[1] * s:.1f} mm radius, "
+                     f"{(rim[3] - rim[2]) * s:.1f} mm wide)")
+            if feat is not None:
+                f2, why = on_axis(feat, "the tyre's axis")
+                if gap < WC_AGREE_MM:
+                    wc.append(("high", "", f2, desc + f"; the rim's mid-plane agrees within {gap:.2f} mm" + why))
+                else:
+                    wc.append(("low", "", f2, desc + f"; the rim's mid-plane is {gap:.1f} mm away: check which is the "
+                                              "centre plane" + why))
+                    notes.append(f"wheel {k + 1}: the tyre and rim mid-planes are {gap:.1f} mm apart")
+            if rfeat is not None:
+                f2, why = on_axis(rfeat, "the rim's axis")
+                wc.append(("medium" if feat is None and gap < WC_AGREE_MM else "low", "", f2,
+                           rdesc + ("; the tyre's mid-plane is not an exact snap" if feat is None else "") + why))
+        elif feat is not None:
+            f2, why = on_axis(feat, "the tyre's axis")
+            wc.append(("medium", "", f2, desc + "; only one round part gives the centre plane (no rim found)" + why))
+        for c in old_wc:                             # the other features, as alternatives
+            if all(c[2] is not x[2] and not (isinstance(x[2], Foot) and x[2].b is c[2]) for x in wc):
+                wc.append(("low", c[1], c[2], c[3].split("; the wheel-centre features disagree")[0]))
+    if not wc:
+        wc = [(cf, md, *on_axis(f, "the feature's axis")[:1], ev + on_axis(f, "the feature's axis")[1])
+              for cf, md, f, ev in old_wc]
+    wc = [(cf, _mode_of(f, md), f, ev) for cf, md, f, ev in wc]
+    centre = _feature_point(wc[0][2]) if wc else (housing.mid if housing is not None else
+                                                  (centre_old if centre_old is not None else oc))
+    # ---- spin axis point: the wheel bearings in the hub bore
+    holes = [g for g in all_holes if 10.0 <= g.r_min * s <= 70.0 and g.length * s <= 120.0]
+    sp: list[tuple[str, str, Any, str]] = []
+    if housing is not None and ring_fit:
+        pos: dict[float, Group] = {}
+        for g in sorted(ring_fit, key=lambda g: float(g.mid @ housing.d)):
+            t = round(float(g.mid @ housing.d) * s, 1)
+            pos.setdefault(t, g)
+        ts = sorted(pos)
+        if len(ts) >= 2:
+            a, b = pos[ts[0]], pos[ts[-1]]
+            f, why = on_axis(Pair(a.face, b.face), "the bearings' axis")
+            sp.append(("high", "midpoint", f, f"midway between the two wheel bearings (radius {a.r_min * s:.1f} mm, "
+                                              f"{abs(ts[-1] - ts[0]):.1f} mm apart) in the hub bearing bore of part "
+                                              f"{_nm(asm, housing.inst)}" + why))
+        else:
+            g = pos[ts[0]]
+            sp.append(("high", "cylinder_axis_mid", g.face, f"mid-plane of the wheel bearing (radius "
+                                                            f"{g.r_min * s:.1f} mm) on part {_nm(asm, g.inst)}"))
+        sp.append(("low", "cylinder_axis_mid", housing.face, f"mid-plane of the hub bearing bore (radius "
+                                                             f"{housing.r_min * s:.1f} mm) on part "
+                                                             f"{_nm(asm, housing.inst)}"))
+    else:
         def fits(g: Group) -> bool:
-            outer = max((c.r for c in g.faces if not c.hole), default=None)
-            return outer is not None and any(h.inst != g.inst and abs(h.r_min - outer) * s < 0.05 for h in all_holes)
+            o = outer(g)
+            return o is not None and any(h.inst != g.inst and seats(h, o) for h in all_holes)
 
-        def housing(g: Group) -> bool:          # a bore that a ring on the axis fits into
+        def housing_of(g: Group) -> bool:          # a bore that a ring on the axis fits into
             return any(h.inst != g.inst and abs(max((c.r for c in h.faces if not c.hole), default=-1.0) - g.r_min)
                        * s < 0.05 for h in all_holes)
 
-        sp = []
-        for g in sorted(holes, key=lambda g: (not (F.sleeve[g.inst] and fits(g)), not housing(g),
+        for g in sorted(holes, key=lambda g: (not (F.sleeve[g.inst] and fits(g)), not housing_of(g),
                                               not F.sleeve[g.inst], abs(float((g.mid - centre) @ d)) < 5.0 / s,
                                               g.r_min)):
             if np.linalg.norm(g.mid - centre) * s < 5.0:
                 continue
             ring = F.sleeve[g.inst]
-            fit = fits(g) if ring else housing(g)
+            fit = fits(g) if ring else housing_of(g)
             sp.append(("high" if fit else "medium", "cylinder_axis_mid", g.face,
                        f"mid-plane of the {'wheel bearing' if ring else 'hub bearing bore'} "
                        f"(radius {g.r_min * s:.1f} mm) on part {_nm(asm, g.inst)}"
@@ -581,16 +904,25 @@ def _wheels(F: Features, asm: Any) -> tuple[list[Wheel], list[str], list[tuple[i
                     sp = [("medium" if i == 0 else r[0], r[1], r[2], r[3] + ("; the bearing and its bore give "
                            "different mid-planes" if i == 0 else "")) for i, r in enumerate(sp)]
                     break
-        cands.append(Wheel(k, oc, d, r_max, {x[3] for x in cl}, wc, sp, centre, tyre_r, rim_r,
-                           any(c[0] in ("high", "medium") for c in wc), nn))
-    chosen, axles, why = _select_wheels(cands, s)
-    notes += why
-    for k, w in enumerate(chosen):            # the chosen wheels are numbered 0.. in their order (axles: 0-1, 2-3)
-        notes += [n.replace(f"wheel {w.id + 1}:", f"wheel {k + 1}:") for n in w.notes]
-        w.id = k
-        if not w.wc:
-            notes.append(f"wheel {k + 1}: no tyre torus or rim barrel on the spin axis; wheel centre not found")
-    return chosen, notes, axles
+    sp = [(cf, _mode_of(f, md), f, ev) for cf, md, f, ev in sp]
+    w = Wheel(k, oc, d, r_wheel, {x[3] for x in cl}, wc, sp, centre, tyre_radius, rim_radius,
+              bool(rp) or any(c[0] in ("high", "medium") for c in wc), notes)
+    w.housing = housing
+    w.round = [r[0] for r in (rp[:1] + ([rim] if rp and rim is not None else []))]
+    return w
+
+
+def _mode_of(f: Any, mode: str) -> str:
+    """The snap mode of a wheel feature."""
+    if isinstance(f, Foot):
+        return "axis_point"
+    if isinstance(f, Pair):
+        return "midpoint"
+    if isinstance(f, AxExt):
+        return "axis_extent"
+    if isinstance(f, Tor):
+        return "torus_centre"
+    return mode or "cylinder_axis_mid"
 
 
 def _select_wheels(cands: list[Wheel], s: float) -> tuple[list[Wheel], list[tuple[int, int]] | None, list[str]]:
@@ -641,10 +973,17 @@ def _select_wheels(cands: list[Wheel], s: float) -> tuple[list[Wheel], list[tupl
             sc = score(W)
             if best is None or sc > best[0]:
                 best = (sc, [W[a], W[b], W[c], W[d]])
-    for w in kept:
-        if best is not None and w not in best[1] and w.r_max * s >= WHEEL_RADIUS_MM:
-            notes.append(f"a round part of {w.r_max * s:.0f} mm radius on its own axis (not one of the four wheels: a "
-                         "steering wheel, a spool, a sprocket?) is ignored")
+    other = [w for w in kept if best is not None and w not in best[1] and w.r_max * s >= WHEEL_RADIUS_MM]
+    by_r: dict[int, int] = {}
+    for w in other:
+        by_r[int(round(w.r_max * s))] = by_r.get(int(round(w.r_max * s)), 0) + 1
+    for r, n in sorted(by_r.items(), key=lambda x: -x[0])[:3]:
+        notes.append((f"a round part of {r} mm radius" if n == 1 else f"{n} round parts of {r} mm radius")
+                     + " on their own axes (not one of the four wheels: a steering wheel, a spool, a sprocket, a "
+                       "brake caliper?) ignored")
+    if len(by_r) > 3:
+        notes.append(f"{sum(n for r, n in sorted(by_r.items(), key=lambda x: -x[0])[3:])} more round parts on their "
+                     "own axes ignored")
     if best is not None:
         return best[1], [(0, 1), (2, 3)], notes
     pair = None
@@ -689,11 +1028,32 @@ def _cyl_end(c: Cyl, end: str) -> np.ndarray:
     return c.oc + (c.t0 if lo else c.t1) * c.d
 
 
+def _axis_of(f: Any) -> tuple[np.ndarray, np.ndarray]:
+    """The axis (point, unit direction) of a cylinder face or group."""
+    return f.oc, f.d
+
+
+def _rot(p: np.ndarray, a: np.ndarray, b: np.ndarray, ang_deg: float) -> np.ndarray:
+    """p turned by ang_deg about the line a to b (right hand), as ``snap.turn``."""
+    u = _unit(b - a)
+    v = p - a
+    t = math.radians(ang_deg)
+    return a + v * math.cos(t) + np.cross(u, v) * math.sin(t) + u * float(u @ v) * (1.0 - math.cos(t))
+
+
 def _feature_point(f: Any) -> np.ndarray:
     if isinstance(f, Pair):
         if f.ea is not None:
             return 0.5 * (_cyl_end(f.a, f.ea) + _cyl_end(f.b, f.eb))
         return 0.5 * (_feature_point(f.a) + _feature_point(f.b))
+    if isinstance(f, Foot):
+        o, d = _axis_of(f.a)
+        q = _feature_point(f.b)
+        return o + float((q - o) @ d) * d
+    if isinstance(f, Turned):
+        return _rot(_feature_point(f.p), _feature_point(f.a), _feature_point(f.b), f.angle_deg)
+    if isinstance(f, AxExt):
+        return f.point
     if isinstance(f, Tor):
         return f.centre
     if isinstance(f, Cyl):
@@ -702,14 +1062,35 @@ def _feature_point(f: Any) -> np.ndarray:
         return f.mid
     if isinstance(f, Sph):
         return f.centre
+    if isinstance(f, Joint):
+        return f.point
     raise TypeError(type(f))
+
+
+def _feature_faces(f: Any) -> list[int]:
+    """The global face ids of a feature (to highlight them)."""
+    if isinstance(f, Pair):
+        return _feature_faces(f.a) + _feature_faces(f.b)
+    if isinstance(f, Foot):
+        return _feature_faces(f.b) + _feature_faces(f.a)
+    if isinstance(f, Turned):
+        return _feature_faces(f.p)
+    if isinstance(f, (Tor, Cyl, AxExt)):
+        return [f.face]
+    if isinstance(f, Group):
+        return [f.face.face]
+    if isinstance(f, Sph):
+        return list(f.faces)
+    if isinstance(f, Joint):
+        return list(f.faces)
+    return []
 
 
 def _nm(asm: Any, inst: int) -> str:
     return f"'{asm.instances[inst].display_name}'"
 
 
-def _joints(F: Features, wheels: list[Wheel]) -> list[Joint]:
+def _joints(F: Features, wheels: list[Wheel], tree: "_Tree | None" = None) -> list[Joint]:
     s = F.scale
     tol = TOL_LINE_MM / s
     out: list[Joint] = []
@@ -722,7 +1103,8 @@ def _joints(F: Features, wheels: list[Wheel]) -> list[Joint]:
                 j.alts.append(("another spherical face of the joint", x))
                 break
         else:
-            out.append(Joint(len(out), "sphere", x.centre, x.r, x.inst, list(x.faces), {x.inst}, what="sphere"))
+            out.append(Joint(len(out), "sphere", x.centre, x.r, x.inst, list(x.faces), {x.inst}, what="sphere",
+                             area=x.area_frac))
     C = np.array([j.point for j in out]) if out else np.zeros((0, 3))
     # ---- pivots: hole groups whose axis carries no ball and is not a wheel axis
     on_wheel = set()
@@ -739,7 +1121,7 @@ def _joints(F: Features, wheels: list[Wheel]) -> list[Joint]:
             continue
         if len(C):
             dist, _ = _line_dist(C, g.oc, g.d)
-            if np.any(dist < tol):
+            if np.any(dist < ON_BALL_MM / s):
                 continue
         cand.append(g)
     # one pivot = coaxial hole groups whose extents touch (within 12 mm): a bush, its bracket lugs, the bores of a
@@ -772,6 +1154,20 @@ def _joints(F: Features, wheels: list[Wheel]) -> list[Joint]:
         groups_of.setdefault(find(a), []).append(g)
     for cl in groups_of.values():
         out.append(_pivot(F, cl, len(out), ext))
+    # ---- a ball in another member's clevis (mates not exact): the clevis is part of the ball's joint
+    _clevises(F, out)
+    if tree is not None:
+        for j in out:
+            if j.kind == "sphere":
+                j.member = tree.lca(j.parts)
+        _dedupe_balls(out, tree)
+        for j in out:
+            if j.kind == "sphere":
+                j.member = tree.lca(j.parts)
+    out = [j for j in out if not j.absorbed]
+    for k, j in enumerate(out):
+        j.id = k
+    out += _empty_clevises(F, out, len(out))
     # ---- hosts: parts whose coaxial set runs through the joint (within its extent and a margin); for a pivot, an
     # axis through the pivot's axis within its extent
     m = HOST_MARGIN_MM / s
@@ -783,7 +1179,267 @@ def _joints(F: Features, wheels: list[Wheel]) -> list[Joint]:
         ok = (dist < tol) & (t >= cs.t0 - m) & (t <= cs.t1 + m)
         for k in np.flatnonzero(ok):
             out[k].hosts.add(cs.inst)
+    for j in out:                     # the clevis's parts (lugs, spacers, bolt) host its ball
+        if j.clevis is not None:
+            j.hosts |= set(j.clevis["parts"])
     return out
+
+
+class _Tree:
+    """The assembly tree of the STEP file (instance paths): the sub-assembly (member) a set of parts shares, and how
+    many parts a sub-assembly holds. The root and the sub-assemblies that hold most of the car are no members."""
+
+    def __init__(self, names: Sequence[str]) -> None:
+        self.paths = [tuple(str(n).split("/")) for n in names]
+        self.count: dict[tuple[str, ...], int] = {}
+        for p in self.paths:
+            for k in range(1, len(p)):
+                self.count[p[:k]] = self.count.get(p[:k], 0) + 1
+        self.n = len(self.paths)
+
+    def parent(self, inst: int) -> tuple[str, ...]:
+        return self.paths[inst][:-1]
+
+    def lca(self, insts: Any) -> tuple[str, ...] | None:
+        """The deepest sub-assembly holding every part of ``insts`` (None: only the root, or a flat file)."""
+        ps = [self.parent(i) for i in insts]
+        if not ps:
+            return None
+        k = 0
+        while all(len(p) > k for p in ps) and len({p[k] for p in ps}) == 1:
+            k += 1
+        node = ps[0][:k]
+        if len(node) < 2 or self.count.get(node, 0) > 0.5 * self.n:
+            return None
+        return node
+
+    def under(self, inst: int, node: tuple[str, ...] | None) -> bool:
+        return node is not None and self.paths[inst][:len(node)] == node
+
+    def name(self, node: tuple[str, ...] | None) -> str:
+        return node[-1] if node else ""
+
+
+#: a hole whose axis passes this close to a ball's centre is the ball's own clevis (the ball is on its bolt)
+ON_BALL_MM = 0.1
+#: a ball this far (radially) from a bolt or lug axis still sits in that clevis (a mate that is not exact)
+CLEVIS_MM = 5.0
+
+
+def _gap(F: Features, gs: Sequence[Group], oc: np.ndarray, d: np.ndarray, t_hint: float | None,
+         exclude: set[int]) -> tuple[float, float, Any, Any] | None:
+    """The free space of a clevis along the axis (oc, d): the coaxial hole groups ``gs`` (lugs, spacers, washers;
+    the parts in ``exclude`` and any group around ``t_hint`` left out: the ball's own housing) merged into occupied
+    runs; the gap is the space between two runs that holds ``t_hint`` (the ball's position), or the longest gap of
+    2 mm or more. Returns (t_lo, t_hi, face at t_lo with its end, face at t_hi with its end) or None."""
+    s = F.scale
+    iv = []
+    for g in gs:
+        if g.inst in exclude:
+            continue
+        sg = float(g.d @ d)
+        base = float((g.oc - oc) @ d)
+        rows = []
+        for c in g.faces:
+            a, b = sorted((base + c.t0 * sg, base + c.t1 * sg))
+            lo_is_start = (not c.flip) == (sg > 0)
+            rows.append((a, b, (c, "start" if lo_is_start else "end"), (c, "end" if lo_is_start else "start")))
+        if t_hint is not None and any(a < t_hint - 0.01 / s and b > t_hint + 0.01 / s for a, b, _, _ in rows):
+            continue                                      # around the ball: its housing or race, not a lug
+        iv += rows
+    if not iv:
+        return None
+    iv.sort(key=lambda x: x[0])
+    runs: list[list[Any]] = []
+    for a, b, ea, eb in iv:
+        if runs and a <= runs[-1][1] + 0.05 / s:
+            if b > runs[-1][1]:
+                runs[-1][1], runs[-1][3] = b, eb
+        else:
+            runs.append([a, b, ea, eb])
+    gaps = [(runs[i][1], runs[i + 1][0], runs[i][3], runs[i + 1][2]) for i in range(len(runs) - 1)]
+    gaps = [g for g in gaps if (g[1] - g[0]) * s >= 2.0]
+    if t_hint is not None:
+        gaps = [g for g in gaps if g[0] - 0.5 / s <= t_hint <= g[1] + 0.5 / s]
+    if not gaps:
+        return None
+    return max(gaps, key=lambda g: g[1] - g[0])
+
+
+def _group_arrays(F: Features) -> dict[str, np.ndarray]:
+    """The groups' axes and extents as arrays (computed once per ``Features``)."""
+    ga = getattr(F, "_garr", None)
+    if ga is None or len(ga["hole"]) != len(F.groups):
+        G = F.groups
+        ga = {"oc": np.array([g.oc for g in G]).reshape(-1, 3), "d": np.array([g.d for g in G]).reshape(-1, 3),
+              "t0": np.array([g.t0 for g in G], float), "t1": np.array([g.t1 for g in G], float),
+              "hole": np.array([g.hole for g in G], bool)}
+        F._garr = ga  # type: ignore[attr-defined]
+    return ga
+
+
+def _coaxial_groups(F: Features, oc: np.ndarray, d: np.ndarray, near: np.ndarray, reach: float, tol: float,
+                    holes: bool = True) -> list[Group]:
+    """The hole (or solid) groups on the axis (oc, d) within ``tol`` and parallel within 0.8 deg, whose extent comes
+    within ``reach`` of the point ``near`` along it."""
+    if not F.groups:
+        return []
+    ga = _group_arrays(F)
+    cos = ga["d"] @ d
+    v = ga["oc"] - oc
+    base = v @ d
+    dist = np.linalg.norm(v - base[:, None] * d, axis=1)
+    ok = (ga["hole"] == holes) & (np.abs(np.abs(cos) - 1.0) <= 1e-4) & (dist <= tol)
+    a = base + ga["t0"] * cos
+    b = base + ga["t1"] * cos
+    lo, hi = np.minimum(a, b), np.maximum(a, b)
+    t_near = float((near - oc) @ d)
+    ok &= (lo - reach <= t_near) & (t_near <= hi + reach)
+    return [F.groups[i] for i in np.flatnonzero(ok)]
+
+
+def _empty_clevises(F: Features, J: list[Joint], start: int) -> list[Joint]:
+    """Clevises with nothing in them: a bolt through lugs (coaxial holes of other parts) with a free gap and no
+    joint on its axis there. A member left out of the CAD on one side leaves them; they are only used to place that
+    side's suggested points (``_mirror_fill``), never for a role."""
+    s = F.scale
+    balls = {i for j in J if j.kind == "sphere" for i in j.parts}
+    P = np.array([j.point for j in J]).reshape(-1, 3)
+    out: list[Joint] = []
+    seen: list[np.ndarray] = []
+    for g in F.groups:
+        if g.hole or not 1.9 <= g.r_min * s <= 6.5 or not 10.0 <= g.length * s <= 80.0 or g.inst in balls:
+            continue
+        mid = g.oc + 0.5 * (g.t0 + g.t1) * g.d
+        if len(P):
+            dist, t = _line_dist(P, g.oc, g.d)
+            if np.any((dist < CLEVIS_MM / s) & (t >= g.t0 - 3.0 / s) & (t <= g.t1 + 3.0 / s)):
+                continue
+        gs = [h for h in _coaxial_groups(F, g.oc, g.d, mid, 0.5 * (g.t1 - g.t0), 0.6 / s)
+              if h.inst != g.inst and h.inst not in balls and h.length * s <= 40.0 and 1.5 <= h.r_min * s <= 15.0]
+        if len({h.inst for h in gs}) < 1 or len(gs) < 2:
+            continue
+        gap = _gap(F, gs, g.oc, g.d, None, set())
+        if gap is None:
+            continue
+        lo, hi, ea, eb = gap
+        if not (g.t0 <= lo and hi <= g.t1):
+            continue
+        feat = Foot(g.face, Pair(ea[0], eb[0], ea[1], eb[1]))
+        pt = _feature_point(feat)
+        if any(float(np.linalg.norm(pt - q)) * s < 0.5 for q in seen):
+            continue
+        seen.append(pt)
+        j = Joint(start + len(out), "pivot", pt, min(h.r_min for h in gs), ea[0].inst, [ea[0].face, eb[0].face],
+                  set(), {g.inst} | {h.inst for h in gs}, axis=g.d, group=gs[0],
+                  what="empty clevis (a bolt through lugs, nothing between them)")
+        j.feature = feat
+        j.span = (g.oc + lo * g.d, g.oc + hi * g.d)
+        j.note = f"a {(hi - lo) * s:.1f} mm gap between the lugs, nothing in it"
+        j.empty = True
+        out.append(j)
+    return out
+
+
+def _clevises(F: Features, J: list[Joint]) -> None:
+    """Every ball (sphere joint) that sits in a clevis of other parts: a bolt (a solid cylinder) or lug holes whose
+    axis passes within ``CLEVIS_MM`` of the ball's centre. The clevis point is on the bolt's axis (else the lugs'),
+    midway across the gap between the lugs that holds the ball (``_gap``); its offset from the ball centre is the
+    CAD's mate error. Pivots on that axis around the ball become part of the ball's joint (``absorbed``)."""
+    s = F.scale
+    # a ball's or race's own cylinders (of any rod end: overlapping designs share a clevis) are never its clevis
+    balls = {i for j in J if j.kind == "sphere" for i in j.parts}
+    bolts = [g for g in F.groups if not g.hole and 1.9 <= g.r_min * s <= 6.5 and g.length * s >= 10.0
+             and g.inst not in balls]
+    holes = [g for g in F.groups if g.hole and 1.5 <= g.r_min * s <= 15.0 and g.length * s <= 40.0
+             and g.inst not in balls]
+    if not bolts and not holes:
+        return
+    BO = np.array([g.oc for g in bolts]) if bolts else np.zeros((0, 3))
+    BD = np.array([g.d for g in bolts]) if bolts else np.zeros((0, 3))
+    HO = np.array([g.oc for g in holes]) if holes else np.zeros((0, 3))
+    HD = np.array([g.d for g in holes]) if holes else np.zeros((0, 3))
+    piv = [j for j in J if j.kind == "pivot"]
+    for j in J:
+        if j.kind != "sphere":
+            continue
+        c = j.point
+        best = None
+        for arr_o, arr_d, gs in ((BO, BD, bolts), (HO, HD, holes)):
+            if not len(gs):
+                continue
+            v = c - arr_o
+            t = np.einsum("ij,ij->i", v, arr_d)
+            dist = np.linalg.norm(v - t[:, None] * arr_d, axis=1)
+            for k in np.flatnonzero(dist < CLEVIS_MM / s):
+                g = gs[k]
+                if g.inst in j.parts or not (g.t0 - 3.0 / s <= t[k] <= g.t1 + 3.0 / s):
+                    continue
+                if best is None or dist[k] < best[0] - 1e-9:
+                    best = (float(dist[k]), g)
+            if best is not None:
+                break                                      # a bolt is the axis when there is one
+        if best is None:
+            continue
+        radial, ref = best
+        j.off_axis = radial * s
+        oc, d = ref.oc, ref.d
+        gs = _coaxial_groups(F, oc, d, c, 25.0 / s, 0.6 / s)
+        t_b = float((c - oc) @ d)
+        gap = _gap(F, gs, oc, d, t_b, balls)
+        if gap is None:
+            continue
+        lo, hi, ea, eb = gap
+        pair = Pair(ea[0], eb[0], ea[1], eb[1])
+        bolt = ref if not ref.hole else None
+        feat = Foot(bolt.face, pair) if bolt is not None else pair
+        point = _feature_point(feat)
+        parts = {g.inst for g in gs} | ({bolt.inst} if bolt is not None else set())
+        j.clevis = {"feature": feat, "point": point, "radial": radial * s,
+                    "offset": float(np.linalg.norm(point - c)) * s, "axial": abs(0.5 * (lo + hi) - t_b) * s,
+                    "gap": (hi - lo) * s, "bolt": bolt.inst if bolt is not None else None, "parts": parts,
+                    "lugs": sorted({ea[0].inst, eb[0].inst}), "axis": d}
+        for p in piv:
+            if p.absorbed or p.axis is None or abs(abs(float(p.axis @ d)) - 1.0) > 1e-4:
+                continue
+            v = p.point - oc
+            if float(np.linalg.norm(v - (v @ d) * d)) < 0.6 / s and p.span is not None:
+                a, b = sorted(float((e - oc) @ d) for e in p.span)
+                if a - j.radius <= t_b <= b + j.radius:
+                    p.absorbed = True
+                    j.clevis.setdefault("pivots", []).append(p)
+
+
+def _dedupe_balls(J: list[Joint], tree: "_Tree") -> None:
+    """Balls of one member in one clevis (a rod end's ball and its race modelled apart, or left a few mm apart by a
+    mate) are one joint: the most complete sphere stays, the others are absorbed. One member: their sub-assembly
+    holds four ball joints or fewer (overlapping alternative designs of a rod are never merged)."""
+    holders: dict[tuple[str, ...], set[int]] = {}
+    for j in J:
+        if j.kind == "sphere":
+            for p in j.parts:
+                path = tree.parent(p)
+                for k in range(2, len(path) + 1):
+                    holders.setdefault(path[:k], set()).add(j.id)
+    by: dict[tuple[float, float, float], list[Joint]] = {}
+    for j in J:
+        if j.kind == "sphere" and j.clevis is not None:
+            key = tuple(round(float(c) * 20.0) / 20.0 for c in j.clevis["point"])
+            by.setdefault(key, []).append(j)
+    for js in by.values():
+        if len(js) < 2:
+            continue
+        js.sort(key=lambda j: (-j.area, j.radius))
+        keep = js[0]
+        for o in js[1:]:
+            node = tree.lca(keep.parts | o.parts)
+            if node is None or len(holders.get(node, ())) > 4:
+                continue
+            o.absorbed = True
+            keep.parts |= o.parts
+            keep.alts.append(("another ball or race of the joint (the CAD left it "
+                              f"{float(np.linalg.norm(o.point - keep.point)):.1f} mm away)",
+                              Sph(o.inst, list(o.faces), o.point, o.radius, o.area)))
 
 
 class _JointLines:
@@ -866,6 +1522,33 @@ def _pivot(F: Features, cl: list[Group], jid: int, ext: Any) -> Joint:
     conf, what, note = "high", "", ""
     alts: list[tuple[str, Any]] = []
     pair = None
+    # a clevis with nothing in it (a member left out of the CAD) or a pair of spacers around an eye: the joint is
+    # in the gap between the lugs (on the bolt's axis when there is a bolt)
+    gap = None
+    if len({g.inst for g in cl}) >= 2:
+        near = ref.oc + mid_t * ref.d
+        gs = _coaxial_groups(F, ref.oc, ref.d, near, 0.5 * (hi - lo) + 2.0 / s, 0.6 / s)
+        gs = [g for g in gs if g.length * s <= 40.0 and 1.5 <= g.r_min * s <= 15.0]
+        gap = _gap(F, gs, ref.oc, ref.d, None, set()) if len({g.inst for g in gs}) >= 2 else None
+        if gap is not None and not (lo - 0.5 / s <= gap[0] and gap[1] <= hi + 0.5 / s):
+            gap = None
+    if gap is not None:
+        g_lo_, g_hi_, ea, eb = gap
+        bolt = max(_coaxial_groups(F, ref.oc, ref.d, ref.oc + 0.5 * (g_lo_ + g_hi_) * ref.d, 0.0, 0.6 / s,
+                                   holes=False), key=lambda g: g.length, default=None)
+        if bolt is not None and not 1.9 <= bolt.r_min * s <= 6.5:
+            bolt = None
+        pr = Pair(ea[0], eb[0], ea[1], eb[1])
+        feat = Foot(bolt.face, pr) if bolt is not None else pr
+        point = _feature_point(feat)
+        j = Joint(jid, "pivot", point, min(h.r_min for h in cl), ea[0].inst, [ea[0].face, eb[0].face], set(),
+                  axis=ref.d, group=cl[0], what="gap between the lugs of a clevis" + (", on its bolt's axis" if bolt
+                                                                                      is not None else ""))
+        j.feature = feat
+        j.span = (ref.oc + lo * ref.d, ref.oc + hi * ref.d)
+        j.alts = [("bush" if F.sleeve[h.inst] else "bore", h) for h in cl]
+        j.note = f"a {(g_hi_ - g_lo_) * s:.1f} mm gap between the lugs"
+        return j
     if sleeves:
         g = sleeves[0]
         what = "bush"
@@ -966,9 +1649,53 @@ def _evidence_parts(links: Mapping, i: int, j: int) -> list[int]:
     return [p for p, _ in links.get((min(i, j), max(i, j)), [])]
 
 
+def _member_links(J: list[Joint], tree: "_Tree") -> dict[tuple[int, int], tuple[tuple[str, ...], set[int]]]:
+    """Joints of one member (one sub-assembly of the STEP file: a wishbone with its three spherical bearings, a
+    pushrod or toe link with its two rod ends): {(i, k): (sub-assembly, its parts)} for ball joints i < k whose balls
+    share a sub-assembly that holds two to four ball joints and no more. Overlapping alternative designs of one
+    member are separate sub-assemblies, so each pairs only its own balls."""
+    holders: dict[tuple[str, ...], set[int]] = {}
+    for j in J:
+        if j.kind != "sphere":
+            continue
+        for p in j.parts:
+            path = tree.parent(p)
+            for k in range(2, len(path) + 1):
+                node = path[:k]
+                if tree.count.get(node, 0) <= 0.5 * tree.n:
+                    holders.setdefault(node, set()).add(j.id)
+    out: dict[Any, Any] = {"holders": holders}
+    for node in sorted(holders, key=len, reverse=True):        # the deepest sub-assembly first
+        js = sorted(holders[node])
+        if not 2 <= len(js) <= 4:
+            continue
+        parts = {i for i in range(tree.n) if tree.under(i, node)}
+        for a in range(len(js)):
+            for b in range(a + 1, len(js)):
+                out.setdefault((js[a], js[b]), (node, parts))
+    return out
+
+
+#: tokens of a sub-assembly or part name that mark an old design or a concept sketch (design clutter)
+OLD_NAME = r"(^|[^a-z])(old|alt|backup|obsolete|unused|superseded)([^a-z]|$)|concept"
+
+
+def _variant_key(tree: "_Tree", node: tuple[str, ...] | None, ref: Sequence[str]) -> tuple[int, int]:
+    """How current a variant of a member is (smaller is preferred): marked old or concept last; then the
+    longest common prefix of its name with the names of the corner's other members (the current part-number
+    family)."""
+    nm = tree.name(node).lower()
+    old = 1 if re.search(OLD_NAME, nm) else 0
+    pre = max((len(os.path.commonprefix([nm, r.lower()])) for r in ref if r), default=0)
+    return old, -pre
+
+
 def _member_roles(F: Features, asm: Any, J: list[Joint], links: Mapping, w: Wheel, mine: list[int],
-                  car_centre: np.ndarray) -> Roles:
+                  car_centre: np.ndarray, tree: "_Tree | None" = None,
+                  mlinks: Mapping[tuple[int, int], Any] | None = None) -> Roles:
     s = F.scale
+    mlinks = dict(mlinks or {})
+    holders = mlinks.pop("holders", {})
     notes: list[str] = []
     P = {j.id: j.point for j in J}
     sph = [k for k in mine if J[k].kind == "sphere"]
@@ -989,10 +1716,25 @@ def _member_roles(F: Features, asm: Any, J: list[Joint], links: Mapping, w: Whee
         if n >= 2 and (best_up is None or n > best_up[1]):
             best_up = (cs.inst, n)
     up_parts: set[int] = set()
+    up_member: tuple[str, ...] | None = None
+    if w.housing is not None and tree is not None:
+        # the upright's sub-assembly (its lugs, bolts and spacers are parts of their own) when it is not the wheel's
+        node = tree.parent(w.housing.inst)
+        if len(node) >= 2 and tree.count.get(node, 0) <= 0.5 * tree.n and not any(tree.under(i, node) for i in
+                                                                                      w.round):
+            mem = {i for i in range(tree.n) if tree.under(i, node)}
+            uj2 = [k for k in sph if J[k].hosts & mem]
+            if len(uj2) >= 2 and (best_up is None or len(uj2) > best_up[1]):
+                up_member = node
+                best_up = (w.housing.inst, len(uj2))
+                up_parts = mem
     if best_up is not None:
-        up_parts = {best_up[0]}
-        uj = [k for k in sph if best_up[0] in J[k].hosts]
-        notes.append(f"upright: part {_nm(asm, best_up[0])} carries the hub bearing bore and {len(uj)} ball joints")
+        if not up_parts:
+            up_parts = {best_up[0]}
+        uj = [k for k in sph if J[k].hosts & up_parts]
+        notes.append(f"upright: part {_nm(asm, best_up[0])} carries the hub bearing bore and {len(uj)} ball joints"
+                     + (f" (with the lugs and bolts of its sub-assembly '{tree.name(up_member)}')" if up_member else
+                        ""))
     else:
         rim = (w.rim_radius or 160.0 * 1.0) / s
         uj = [k for k in sph if _radial(P[k], w) < 0.8 * rim and -40.0 / s <= inboard(k) <= 260.0 / s]
@@ -1013,6 +1755,14 @@ def _member_roles(F: Features, asm: Any, J: list[Joint], links: Mapping, w: Whee
                 for b in ks:
                     if a != b:
                         adj.setdefault(a, set()).add(b)
+    mine_set = set(mine)
+    for (a, b) in mlinks:
+        if a in mine_set and b in mine_set:
+            adj.setdefault(a, set()).add(b)
+            adj.setdefault(b, set()).add(a)
+
+    def mlink(a: int, b: int) -> Any:
+        return mlinks.get((min(a, b), max(a, b)))
     arms: list[dict[str, Any]] = []
     for b in uj:
         nb = [k for k in adj.get(b, ()) if k in mine and k not in uj and inboard(k) - inboard(b) > 50.0 / s]
@@ -1035,9 +1785,18 @@ def _member_roles(F: Features, asm: Any, J: list[Joint], links: Mapping, w: Whee
                         ev.append("its two inboard bushes share one pivot axis")
                 if J[i].kind == "sphere" and J[k].kind == "sphere":
                     score += 1
+                parts = set(_evidence_parts(links, i, b) + _evidence_parts(links, k, b))
+                member = None
+                if tree is not None and mlink(i, b) is not None and mlink(k, b) is not None:
+                    node = tree.lca(J[b].parts | J[i].parts | J[k].parts)
+                    if node is not None and len(holders.get(node, ())) <= 4:
+                        score += 4
+                        member = node
+                        parts |= {x for x in range(tree.n) if tree.under(x, node)}
+                        ev.append(f"its three ball joints are one sub-assembly ('{tree.name(member)}')")
                 if score >= 2:
-                    arms.append({"bj": b, "pivots": (i, k), "score": score, "evidence": ev,
-                                 "parts": sorted(set(_evidence_parts(links, i, b) + _evidence_parts(links, k, b)))})
+                    arms.append({"bj": b, "pivots": (i, k), "score": score, "evidence": ev, "member": member,
+                                 "parts": sorted(parts)})
     arms.sort(key=lambda a: -a["score"])
     chosen: list[dict[str, Any]] = []
     for a in arms:
@@ -1051,41 +1810,81 @@ def _member_roles(F: Features, asm: Any, J: list[Joint], links: Mapping, w: Whee
         notes.append(f"wishbones: {len(chosen)} found (each needs two inboard pivots linked to one upright ball "
                      "joint by tubes or one part)")
     arm_joints = {c["bj"] for c in chosen} | {p for c in chosen for p in c["pivots"]}
-    # ---- rocker: a part with a pivot bore (no ball on its axis) hosting two or more other joints
+    # ---- rocker: a part with a pivot bore (no ball on its axis) hosting two or more eyes; an eye is a ball joint or
+    # a bore with something in it (a bolt, a spacer), never a bare hole (a rocker drilled for other motion ratios)
     rocker = None
     piv = [k for k in mine if J[k].kind == "pivot" and k not in arm_joints]
+    wheel_parts = set(w.parts) | up_parts
     best = None
     for k in piv:
         for part in J[k].carriers():
-            if part in up_parts:
+            if part in wheel_parts:
                 continue
             eyes = [e for e in mine if e != k and e not in arm_joints and e not in uj and part in J[e].carriers()
-                    and _line_dist(J[e].point[None, :], J[k].group.oc, J[k].group.d)[0][0] > TOL_LINE_MM / s]
+                    and _line_dist(J[e].point[None, :], J[k].group.oc, J[k].group.d)[0][0] > TOL_LINE_MM / s
+                    and (J[e].kind == "sphere" or len(J[e].carriers()) >= 2)]
             if len(eyes) < 2:
                 continue
+            linked = sum(1 for e in eyes if J[e].kind == "sphere" or adj.get(e))
+            # a rocker drives a rod: one of its eyes is linked to a joint on a wishbone or the upright
+            rods_ = [(e, o) for e in eyes for o in adj.get(e, ())
+                     if o in mine_set and o not in eyes and o != k and (_evidence_parts(links, e, o) or
+                                                                       mlink(e, o) is not None) and
+                     _attach(P, o, chosen, uj, J, up_parts, s)[0] is not None]
+            rod_eye = bool(rods_)
+            # the rod acts across the rocker's lever arm (pivot to rod eye), never along it: the pivot is the joint
+            # whose lever arm to the rod eye is the most nearly at right angles to the rod
+            lever = min((abs(float(_unit(P[e] - P[k]) @ _unit(P[o] - P[e]))) for e, o in rods_), default=1.0)
             # the pivot: the bore the most other parts (bolt, brackets, bearings) sit on, then the longest bore of
             # the part; an eye bore whose ball is missing hosts nothing else
             own = [g.length for g in [J[k].group] + [h for _, h in J[k].alts]
                    if isinstance(g, Group) and g.inst == part]
-            score = (len(eyes), len(J[k].carriers() - {part}), max(own, default=0.0))
+            # the pivot itself carries something (a bolt, bearings): a bare hole of the part is never the pivot;
+            # two equal bearings on it are the strongest sign
+            sl = [g for g in [J[k].group] + [h for _, h in J[k].alts] if isinstance(g, Group) and F.sleeve[g.inst]]
+            brg = len({(round(g.r_min * s, 2), round(g.length * s, 2)) for g in sl}) < len(sl)
+            score = (rod_eye, len(J[k].carriers()) >= 2, lever < 0.7, brg, min(linked, 3), len(eyes),
+                     len(J[k].carriers() - {part}), -round(lever, 2), max(own, default=0.0))
             if best is None or score > best[3]:
                 best = (k, part, eyes, score)
     if best is not None:
         k, part, eyes, _ = best
-        own = [g for g in [J[k].group] + [h for _, h in J[k].alts] if isinstance(g, Group) and g.inst == part]
+        cl = [J[k].group] + [h for _, h in J[k].alts if isinstance(h, Group)]
+        own = [g for g in cl if g.inst == part]
         rocker = {"pivot": k, "part": part, "eyes": eyes, "group": max(own, key=lambda g: g.length) if own else
-                  J[k].group,
+                  J[k].group, "bearings": None, "member": tree.parent(part) if tree is not None else None,
                   "evidence": [f"part {_nm(asm, part)} has a pivot bore and {len(eyes)} eyes"]}
+        # two equal bearings (sleeves) on the pivot: the rocker's axis points are their mid-planes
+        by: dict[tuple[float, float], list[Group]] = {}
+        for g in cl:
+            if F.sleeve[g.inst] and g.length * s >= 3.0:
+                by.setdefault((round(g.r_min * s, 2), round(g.length * s, 2)), []).append(g)
+        pairs = []
+        for key, gs in by.items():
+            pos = sorted({round(float((g.mid - J[k].group.oc) @ J[k].group.d) * s, 2): g for g in gs}.items())
+            if len(pos) >= 2:
+                pairs.append((key[1], pos[0][1], pos[-1][1]))
+        if pairs:
+            _, g1, g2 = max(pairs, key=lambda x: x[0])
+            rocker["bearings"] = (g1, g2)
+            rocker["evidence"].append(f"its pivot runs in two bearings (bore radius {g1.r_min * s:.2f} mm, "
+                                      f"{g1.length * s:.1f} mm long, on parts {_nm(asm, g1.inst)} and "
+                                      f"{_nm(asm, g2.inst)})")
     # ---- links out of the upright, the rocker and the arms
     used = set(arm_joints) | ({rocker["pivot"]} if rocker else set())
 
     def link_parts(i: int, k: int) -> list[int]:
-        return _evidence_parts(links, i, k)
+        out = _evidence_parts(links, i, k)
+        m = mlink(i, k)
+        return out if out or m is None else sorted(m[1])[:1]
 
     rod = damper = steer = arb = None
     eyes = list(rocker["eyes"]) if rocker else []
-    # push/pullrod: a rocker eye linked to a joint on an arm or the upright
-    best_rod = None
+    # push/pullrod: a rocker eye linked to a joint on an arm or the upright; overlapping alternative designs of the
+    # rod (each its own sub-assembly) are ranked by how current their names are, never averaged
+    ref = ([tree.name(a.get("member")) for a in chosen] + ([tree.name(rocker["member"])] if rocker else [])
+           if tree is not None else [])
+    rods = []
     for e in eyes:
         for o in adj.get(e, ()):
             if o not in mine or o in eyes or (rocker and o == rocker["pivot"]) or not link_parts(e, o):
@@ -1093,12 +1892,19 @@ def _member_roles(F: Features, asm: Any, J: list[Joint], links: Mapping, w: Whee
             att, d_att = _attach(P, o, chosen, uj, J, up_parts, s)
             if att is None:
                 continue
-            cand = (d_att, e, o, att)
-            if best_rod is None or cand < best_rod:
-                best_rod = cand
-    if best_rod is not None:
-        _, e, o, att = best_rod
-        rod = {"inner": e, "outer": o, "attach": att, "parts": link_parts(e, o)}
+            m = mlink(e, o)
+            vk = _variant_key(tree, m[0], ref) if (tree is not None and m is not None) else (0, 0)
+            rods.append((vk, d_att, e, o, att, m[0] if m is not None else None))
+    if rods:
+        rods.sort(key=lambda r: (r[0], r[1]))
+        _, _, e, o, att, mem = rods[0]
+        rod = {"inner": e, "outer": o, "attach": att, "parts": link_parts(e, o), "member": mem,
+               "variants": [(r[2], r[3], r[5]) for r in rods[1:] if r[5] != mem or (r[2], r[3]) != (e, o)]}
+        if rod["variants"] and tree is not None:
+            names = sorted({tree.name(v[2]) for v in rod["variants"] if v[2]} - {tree.name(mem)})
+            notes.append(f"{len(names) + 1} overlapping designs of the rod at this corner "
+                         f"({', '.join([tree.name(mem)] + names)}): '{tree.name(mem)}' is used (the current "
+                         "part-number family, not marked old); the others are listed as alternatives")
         used |= {e, o}
     # coil-over: another rocker eye linked to a joint that is on no moving member
     for e in eyes:
@@ -1108,8 +1914,44 @@ def _member_roles(F: Features, asm: Any, J: list[Joint], links: Mapping, w: Whee
             if o in mine and o not in used and o not in eyes and o not in uj and link_parts(e, o):
                 if damper is None or len(link_parts(e, o)) > len(damper["parts"]):
                     damper = {"moving": e, "chassis": o, "on": "rocker", "parts": link_parts(e, o)}
+    if damper is None and rocker is not None and tree is not None:
+        # no coil-over in the CAD (a concept sketch, or left out): the chassis eye is a mount of its own (a small
+        # sub-assembly holding one eye) with its axis parallel to the rocker's free eye, a damper's length away
+        moving = [e for e in eyes if not (rod and e == rod["inner"])]
+        busy = set(arm_joints) | set(uj) | used
+        for e in moving:
+            cands = []
+            for o in mine:
+                jo = J[o]
+                if o in busy or o in eyes or jo.kind != "pivot" or len(jo.carriers()) < 2 or jo.axis is None:
+                    continue
+                if jo.carriers() & (wheel_parts | {rocker["part"]}) or any(
+                        tree.under(i, rocker["member"]) for i in jo.carriers()):
+                    continue
+                if J[e].axis is not None and abs(float(jo.axis @ J[e].axis)) < 0.996:
+                    continue
+                L = float(np.linalg.norm(P[o] - P[e])) * s
+                if not 100.0 <= L <= 400.0:
+                    continue
+                node = tree.parent(jo.inst)
+                if len(node) < 2 or tree.count.get(node, 0) > 15:
+                    continue
+                if sum(1 for x in mine if J[x].kind == "pivot" and len(J[x].carriers()) >= 2 and
+                       tree.under(J[x].inst, node)) != 1:
+                    continue
+                cands.append((L, o, node))
+            if cands:
+                cands.sort()
+                L, o, node = cands[0]
+                damper = {"moving": e, "chassis": o, "on": "rocker", "parts": [], "fallback": len(cands),
+                          "evidence": f"no coil-over in the CAD links the rocker to the chassis: the chassis eye is "
+                                      f"the mount '{tree.name(node)}' (one eye, its axis parallel to the rocker's free "
+                                      "eye, "
+                                      f"{L:.1f} mm away)" + ("" if len(cands) == 1 else
+                                                             f"; {len(cands)} such mounts: check")}
+                break
     if damper is not None:
-        used |= {damper["moving"], damper["chassis"]}
+        used |= {damper["moving"]} | ({damper["chassis"]} if damper["chassis"] is not None else set())
         left = [e for e in eyes if e not in used]
         if left:
             arb = {"rocker_end": left[0], "note": "a third rocker eye (anti-roll bar drop link?)"}
@@ -1303,11 +2145,22 @@ def _frame(F: Features, asm: Any, wheels: list[Wheel], roles: dict[int, Roles], 
             rack_axle = axle
             for r in rs:
                 r.steer["rack"] = True
+    toe_axle = [ax for ax in (A, B) if any(roles.get(i) is not None and roles[i].steer is not None for i in ax)]
     if rack_axle is not None:
         front, rear = list(rack_axle), list(B if rack_axle == A else A)
         ev.append("front: the axle whose tie rods meet a steering rack (a cylinder on the line through both inner "
                   "tie-rod joints)")
         f_conf = "high"
+    elif len(toe_axle) == 1:
+        # one axle has toe links to the chassis (fixed toe: the rear), the other has none: its tie rods and rack are
+        # left out of the CAD; its wheels turned the same way (steered, nothing holding them) confirm it
+        rear = list(toe_axle[0])
+        front = list(B if toe_axle[0] == A else A)
+        st = _steer_deg([w for w in wheels if w.id in front], C, lat, fwd0, up0)
+        ev.append("front: the other axle has toe links from its uprights to the chassis (fixed toe: the rear); this "
+                  "one has no tie rod or rack in the CAD" + (f", and its wheels are steered {st:.1f} deg the same way "
+                                                             "(nothing holds them)" if st >= 0.5 else ""))
+        f_conf = "high" if st >= 0.5 else "medium"
     else:
         front, rear = list(A), list(B)
         ev.append("front: no steering rack found between either axle's tie rods; the front axle is a guess")
@@ -1315,6 +2168,26 @@ def _frame(F: Features, asm: Any, wheels: list[Wheel], roles: dict[int, Roles], 
     fwd = 0.5 * (C[front[0]] + C[front[1]]) - 0.5 * (C[rear[0]] + C[rear[1]])
     conf = min((up_conf, f_conf), key=lambda c: -CONF_ORDER[c])
     return frame_from_vectors(fwd, up, front, rear, conf, ev)
+
+
+def _toe_in_deg(d: np.ndarray, outward: np.ndarray, fwd: np.ndarray, up: np.ndarray) -> float:
+    """The toe-in of a wheel (deg, ISO: the wheel's front turned toward the centre plane positive) from its spin axis
+    ``d``, for a wheel whose outboard side is ``outward`` (a lateral vector), in the frame forward / up."""
+    n = d if float(d @ outward) > 0 else -d
+    n = n - float(n @ up) * up
+    lat = outward - float(outward @ up) * up - float(outward @ fwd) * fwd
+    return -math.degrees(math.atan2(float(n @ fwd), float(n @ _unit(lat))))
+
+
+def _steer_deg(ws: Sequence[Wheel], C: Mapping[int, np.ndarray], lat: np.ndarray, fwd: np.ndarray,
+               up: np.ndarray) -> float:
+    """How far an axle's two wheels are steered: half the difference of their toe-in angles (two wheels turned the
+    same way, as a free upright in the CAD sits), 0 for fewer than two wheels."""
+    if len(ws) != 2:
+        return 0.0
+    mid = 0.5 * (C[ws[0].id] + C[ws[1].id])
+    t = [_toe_in_deg(w.d, _unit(C[w.id] - mid), fwd, up) for w in ws]
+    return 0.5 * abs(t[0] - t[1])
 
 
 def _rack_between(F: Features, a: np.ndarray, b: np.ndarray) -> bool:
@@ -1376,10 +2249,13 @@ class Detection:
     displays: list[str]
     features: Features | None = None
     axles: list[tuple[int, int]] | None = None     # the wheel ids of the two axles (the car's layout)
+    tree: Any = None                               # the assembly tree (_Tree): sub-assembly names for the evidence
 
 
 def _snap_joint(asm: Any, j: Joint) -> SnapResult:
     from suspkin.cad.pick.snap import snap
+    if j.feature is not None:
+        return _snap_feature(asm, j.feature, "")
     if j.kind == "sphere":
         return snap(asm, j.faces[0], "sphere_centre")
     if j.pair is not None:
@@ -1387,19 +2263,36 @@ def _snap_joint(asm: Any, j: Joint) -> SnapResult:
     return snap(asm, j.group.face.face, "cylinder_axis_mid")
 
 
-def _snap_feature(asm: Any, f: Any, mode: str, end: str | None = None) -> SnapResult:
-    from suspkin.cad.pick.snap import midpoint, snap
+def _snap_feature(asm: Any, f: Any, mode: str, end: str | None = None, joint_snap: Any = None) -> SnapResult:
+    """The exact snap of a feature: a face snap for a single feature, a combination (``midpoint``, ``axis_point``,
+    ``turn``) for a derived one. ``mode`` and ``end`` apply to a single cylinder (``cylinder_axis_mid`` or
+    ``cylinder_axis_at``); ``joint_snap`` gives the snap of a ``Joint`` leaf."""
+    from suspkin.cad.pick.snap import axis_point, midpoint, snap, turn
     if isinstance(f, Pair):
         if f.ea is not None:
             return midpoint(snap(asm, f.a.face, "cylinder_axis_at", end=f.ea),
                             snap(asm, f.b.face, "cylinder_axis_at", end=f.eb))
-        return midpoint(_snap_feature(asm, f.a, mode), _snap_feature(asm, f.b, mode))
+        return midpoint(_snap_feature(asm, f.a, "", joint_snap=joint_snap),
+                        _snap_feature(asm, f.b, "", joint_snap=joint_snap))
+    if isinstance(f, Foot):
+        return axis_point(_snap_feature(asm, f.a, "cylinder_axis_mid"), _snap_feature(asm, f.b, "",
+                                                                                     joint_snap=joint_snap))
+    if isinstance(f, Turned):
+        return turn(_snap_feature(asm, f.p, "", joint_snap=joint_snap), _snap_feature(asm, f.a, "",
+                    joint_snap=joint_snap), _snap_feature(asm, f.b, "", joint_snap=joint_snap), f.angle_deg)
+    if isinstance(f, AxExt):
+        return snap(asm, f.face, "axis_extent", end=f.end)
     if isinstance(f, Tor):
         return snap(asm, f.face, "torus_centre")
     if isinstance(f, Sph):
         return snap(asm, f.faces[0], "sphere_centre")
+    if isinstance(f, Joint):
+        if joint_snap is None:
+            raise TypeError("a joint feature needs joint_snap")
+        return joint_snap(f)
     face = f.face.face if isinstance(f, Group) else f.face
-    return snap(asm, face, mode, end=end)
+    md = mode if mode in ("cylinder_axis_mid", "cylinder_axis_at") else "cylinder_axis_mid"
+    return snap(asm, face, md, end=end if md == "cylinder_axis_at" else None)
 
 
 def unit_hint(asm: Any) -> dict[str, Any]:
@@ -1458,17 +2351,23 @@ def detect(asm: Any, scale: float = 1.0, progress: Any = None) -> Detection:
     F = extract(asm, scale)
     prog(0.35, "finding the wheels")
     wheels, notes, axles = _wheels(F, asm)
+    if F.clutter:
+        names = sorted({asm.instances[i].display_name for i in F.clutter})
+        notes.append(f"{len(F.clutter)} concept or sketch part(s) left out of the recognition: " + ", ".join(names[:4])
+                     + (" ..." if len(names) > 4 else ""))
     centre = np.mean([w.centre for w in wheels], axis=0) if wheels else np.zeros(3)
     prog(0.45, "finding the joints")
-    J = _joints(F, wheels)
+    tree = _Tree([i.path for i in asm.instances])
+    J = _joints(F, wheels, tree)
     links = _links(F, J, notes)
+    mlinks = _member_links(J, tree)
     prog(0.6, "recognising the members of each corner")
     roles: dict[int, Roles] = {}
     if wheels:
         near = _corner_of_joints(wheels, axles, J)
         for w in wheels:
-            mine = [j.id for j in J if near[j.id] == w.id]
-            roles[w.id] = _member_roles(F, asm, J, links, w, mine, centre)
+            mine = [j.id for j in J if near[j.id] == w.id and not j.empty]
+            roles[w.id] = _member_roles(F, asm, J, links, w, mine, centre, tree, mlinks)
     else:
         notes.append("no wheel found (a coaxial set of cylinders or a torus of 60 mm radius or more, such as a rim "
                      "or tyre, with a hub or bearing): set the frame and pick the hardpoints by hand")
@@ -1480,12 +2379,17 @@ def detect(asm: Any, scale: float = 1.0, progress: Any = None) -> Detection:
     snaps: dict[str, SnapResult] = {}
     for j in J:
         snaps[f"j{j.id}"] = _snap_joint(asm, j)
+        if j.clevis is not None:
+            snaps[f"j{j.id}.clevis"] = _snap_feature(asm, j.clevis["feature"], "")
     for w in wheels:
         for k, (_, mode, f, _) in enumerate(w.wc):
             snaps[f"w{w.id}.wc{k}"] = _snap_feature(asm, f, mode)
         for k, (_, mode, f, _) in enumerate(w.sp):
             snaps[f"w{w.id}.sp{k}"] = _snap_feature(asm, f, mode)
     for r in roles.values():
+        if r.rocker is not None and r.rocker.get("bearings"):
+            for i, gb in enumerate(r.rocker["bearings"]):
+                snaps[f"j{r.rocker['pivot']}.brg{i}"] = _snap_feature(asm, gb, "cylinder_axis_mid")
         if r.rocker is not None:
             g = r.rocker["group"]
             for end in ("start", "end"):
@@ -1500,7 +2404,7 @@ def detect(asm: Any, scale: float = 1.0, progress: Any = None) -> Detection:
     prog(1.0, "done")
     return Detection(scale, wheels, J, roles, fr, notes, unit_hint(asm), snaps,
                      [i.path for i in asm.instances], [i.display_name for i in asm.instances], F,
-                     [tuple(a) for a in axles] if axles else None)
+                     [tuple(a) for a in axles] if axles else None, tree)
 
 
 # ================================================================================================= labelling
@@ -1512,14 +2416,24 @@ def _hint(name: str, role: str) -> bool:
     return bool(re.search(NAME_HINTS[role], name.lower().replace("\\", "/")))
 
 
-def label(det: Detection, frame: FrameProposal | None = None) -> dict[str, Any]:
+def label(det: Detection, frame: FrameProposal | None = None,
+          toe: Mapping[str, float | None] | None = None) -> dict[str, Any]:
     """Name every proposal for a frame (default: the proposed one). Returns {corners: {FL: {proposals: {key:
-    Proposal}, missing: {key: reason}, topology: block, notes}}, wheel_of: {corner: wheel id}, notes}. Plain data:
-    no OpenCascade."""
+    Proposal}, missing: {key: reason}, suggested: {key: Proposal}, topology: block, notes}}, wheel_of: {corner:
+    wheel id}, notes, free_steer}. Plain data: no OpenCascade.
+
+    ``toe``: per axle, the toe (deg, toe-in positive) to turn uprights that are free to steer in the CAD (no tie
+    rod holds them) to, about their kingpin; None keeps the CAD position; an axle left out uses 0. ``suggested``:
+    a member missing on one side only, from the other side's point mirrored (snapped to a clevis on this side when
+    there is one): never high, and the key stays in ``missing``."""
     fr = frame or det.frame
-    out: dict[str, Any] = {"corners": {}, "wheel_of": {}, "notes": list(det.notes)}
+    out: dict[str, Any] = {"corners": {}, "wheel_of": {}, "notes": list(det.notes), "free_steer": {}}
     if fr is None:
         return out
+    if fr.forward_code and fr.up_code:     # the frame used is the CAD axes (as the export uses them)
+        fr = FrameProposal(_CODES[fr.forward_code], np.cross(_CODES[fr.up_code], _CODES[fr.forward_code]),
+                           _CODES[fr.up_code], fr.forward_code, fr.up_code, fr.angle_to_codes_deg, fr.front, fr.rear,
+                           fr.confidence, fr.evidence)
     C = {w.id: w.centre for w in det.wheels}
     mid = np.mean(list(C.values()), axis=0)
     for wid, r in det.roles.items():
@@ -1528,9 +2442,145 @@ def label(det: Detection, frame: FrameProposal | None = None) -> dict[str, Any]:
         left = float((w.centre - mid) @ fr.left) > 0
         corner = ("F" if front else "R") + ("L" if left else "R")
         out["wheel_of"][corner] = wid
-        out["corners"][corner] = _label_corner(det, r, fr, corner)
+        out["corners"][corner] = _label_corner(det, r, fr, corner, front)
+    _free_steer(det, out, fr, toe)
     _mirror_check(det, out, fr)
+    _mirror_fill(det, out, fr)
     return out
+
+
+def _yc(det: Detection, lab: Mapping[str, Any], fr: FrameProposal, L: str, R: str) -> float:
+    """The lateral coordinate of the centre plane between the wheels of an axle (CAD units)."""
+    C = {w.id: w.centre for w in det.wheels}
+    return 0.5 * float((C[lab["wheel_of"][L]] + C[lab["wheel_of"][R]]) @ fr.left)
+
+
+def _free_steer(det: Detection, lab: dict[str, Any], fr: FrameProposal,
+                toe: Mapping[str, float | None] | None) -> None:
+    """Uprights free to steer in the CAD: an axle with no tie rod on either side whose uprights sit turned about the
+    kingpin (the two wheels yawed, not mirror images: nothing holds them). The upright's points (WC, SP and any other
+    proposed point on the upright) are turned about the kingpin (LBJ to UBJ) to the toe asked for (``toe``, default
+    0 deg), exactly (``snap.turn``); the CAD position stays the first alternative. The turned points are medium:
+    the steer angle is a choice, not CAD geometry."""
+    from scipy.optimize import brentq
+
+    from suspkin.cad.pick.snap import turn
+    toe = dict(toe or {})
+    cs = lab["corners"]
+    for axle, (L, R) in (("front", ("FL", "FR")), ("rear", ("RL", "RR"))):
+        a, b = cs.get(L), cs.get(R)
+        if a is None or b is None:
+            continue
+        if any(k in c["proposals"] for c in (a, b) for k in ("TRO", "TRI")):
+            continue
+        need = ("WC", "SP", "LBJ", "UBJ")
+        if not all(k in c["proposals"] for c in (a, b) for k in need):
+            continue
+        yc = _yc(det, lab, fr, L, R)
+        info: dict[str, Any] = {}
+        for c, cc in ((L, a), (R, b)):
+            P = cc["proposals"]
+            wc, sp = P["WC"].point, P["SP"].point
+            outward = fr.left if float(wc @ fr.left) > yc else -fr.left
+            info[c] = {"cad_toe_deg": _toe_in_deg(_unit(wc - sp), outward, fr.forward, fr.up), "outward": outward}
+        steer = 0.5 * abs(info[L]["cad_toe_deg"] - info[R]["cad_toe_deg"])
+        target = toe.get(axle, 0.0)
+        rec = {"corners": {c: {"cad_toe_deg": v["cad_toe_deg"]} for c, v in info.items()}, "steer_deg": steer,
+               "target_toe_deg": target}
+        lab["free_steer"][axle] = rec
+        msg = (f"{axle} uprights: no tie rod holds them in the CAD, so they sit turned about the kingpin ("
+               + ", ".join(f"{c} {v['cad_toe_deg']:+.2f} deg toe" for c, v in info.items())
+               + f", {steer:.1f} deg of steer)")
+        if target is None:
+            lab["notes"].append(msg + ": kept as in the CAD (set a toe in the frame step to turn them)")
+            continue
+        lab["notes"].append(msg + f": WC and SP are turned about the kingpin to {target:+.2f} deg toe each (set "
+                                  "your static toe in the frame step; the CAD position is the first alternative)")
+        for c, cc in ((L, a), (R, b)):
+            P = cc["proposals"]
+            lbj, ubj = P["LBJ"], P["UBJ"]
+
+            def toe_at(ang: float) -> float:
+                w2 = _rot(P["WC"].point, lbj.point, ubj.point, ang)
+                s2 = _rot(P["SP"].point, lbj.point, ubj.point, ang)
+                return _toe_in_deg(_unit(w2 - s2), info[c]["outward"], fr.forward, fr.up) - float(target)
+            if abs(toe_at(0.0)) < 1e-6:
+                continue
+            try:
+                ang = float(brentq(toe_at, -45.0, 45.0, xtol=1e-12))
+            except ValueError:
+                cc["notes"].append("the upright could not be turned to the toe asked for about its kingpin")
+                continue
+            rec["corners"][c]["angle_deg"] = ang
+            for key in ("WC", "SP", "TRO", "PO"):
+                p = P.get(key)
+                if p is None or (key == "PO" and (cc["topology"].get("rod") or {}).get("attach") != "upright"):
+                    continue
+                sn = turn(p.snap, lbj.snap, ubj.snap, ang)
+                if not sn.ok:
+                    continue
+                cad = Proposal(key, c, p.snap, "low", [f"the CAD position (the upright as it sits in the CAD, "
+                                                       f"{info[c]['cad_toe_deg']:+.2f} deg toe)"] + p.evidence,
+                               list(p.faces), p.instance, joint=p.joint)
+                q = Proposal(key, c, sn, min(p.confidence, "medium", key=lambda x: -CONF_ORDER[x]),
+                             p.evidence + [f"turned {ang:+.2f} deg about the kingpin (LBJ to UBJ) from the CAD "
+                                           f"position ({info[c]['cad_toe_deg']:+.2f} deg toe) to "
+                                           f"{float(target):+.2f} deg toe: nothing holds the upright in the CAD"],
+                             list(p.faces), p.instance, [cad] + list(p.alternatives), joint=p.joint)
+                P[key] = q
+
+
+def _mirror_fill(det: Detection, lab: dict[str, Any], fr: FrameProposal) -> None:
+    """A member found on one side and missing on the other (a toe link or a damper mount left out of one side of
+    the CAD): its points are suggested from the other side's, mirrored about the centre plane. Where a clevis or
+    mount with nothing in it sits within 5 mm of the mirror image on this side, its exact point is suggested
+    (medium); otherwise the mirror image itself, typed (low). The key stays missing (the user decides)."""
+    from suspkin.cad.pick.snap import typed_point
+    s = det.scale
+    cs = lab["corners"]
+    used = {p.joint for c in cs.values() for p in c["proposals"].values() if p.joint is not None}
+    free = [j for j in det.joints if j.id not in used and j.kind == "pivot" and len(j.carriers()) >= 2]
+    for L, R in (("FL", "FR"), ("RL", "RR")):
+        a, b = cs.get(L), cs.get(R)
+        if a is None or b is None:
+            continue
+        yc = _yc(det, lab, fr, L, R)
+        for me, other, on in ((a, b, R), (b, a, L)):
+            me.setdefault("suggested", {})
+            for key in list(me["missing"]):
+                po = other["proposals"].get(key)
+                if po is None:
+                    continue
+                q = po.point - 2.0 * (float(po.point @ fr.left) - yc) * fr.left
+                best = None
+                for j in free:
+                    d = float(np.linalg.norm(j.point - q)) * s
+                    if d < 5.0 and (best is None or d < best[0]):
+                        best = (d, j)
+                why = me["missing"][key]
+                if best is not None and det.snaps.get(f"j{best[1].id}") is not None and \
+                        det.snaps[f"j{best[1].id}"].ok:
+                    d, j = best
+                    p = Proposal(key, me_corner(lab, me), det.snaps[f"j{j.id}"], "medium",
+                                 [f"NOT IN THE CAD on this side ({why}): the {j.what} on part "
+                                  f"'{det.displays[j.inst]}', at the mirror image of {key} of the {on} corner "
+                                  f"({d:.2f} mm from it), exact from the clevis", "medium: the member is missing on "
+                                  "this side; its mount is found where the other side's is"],
+                                 list(j.faces), j.inst, joint=j.id)
+                    used.add(j.id)
+                    free = [x for x in free if x.id != j.id]
+                else:
+                    p = Proposal(key, me_corner(lab, me), typed_point(q, None, f"mirror of {on} {key}"), "low",
+                                 [f"NOT IN THE CAD on this side ({why}): the mirror image of {key} of the {on} corner "
+                                  "about the centre plane; nothing in the CAD to snap it to: check, pick or type it"],
+                                 list(po.faces), po.instance)
+                me["suggested"][key] = p
+                me["missing"][key] = why + f"; suggested from the {on} corner (mirrored)"
+
+
+def me_corner(lab: Mapping[str, Any], cc: Mapping[str, Any]) -> str:
+    """The corner name of a labelled corner."""
+    return next(k for k, v in lab["corners"].items() if v is cc)
 
 
 def _lower(p: Proposal, conf: str, why: str) -> None:
@@ -1559,7 +2609,8 @@ def _mirror_check(det: Detection, lab: dict[str, Any], fr: FrameProposal) -> Non
             continue
         wl, wr = lab["wheel_of"][L], lab["wheel_of"][R]
         yc = 0.5 * float((C[wl] + C[wr]) @ fr.left)
-        for key in set(a["proposals"]) | set(b["proposals"]):
+        asym: list[str] = []
+        for key in sorted(set(a["proposals"]) | set(b["proposals"])):
             pl, pr = a["proposals"].get(key), b["proposals"].get(key)
             if pl is None or pr is None:
                 one, other = (pl, R) if pl is not None else (pr, L)
@@ -1567,10 +2618,16 @@ def _mirror_check(det: Detection, lab: dict[str, Any], fr: FrameProposal) -> Non
                 continue
             q = pr.point - 2.0 * (float(pr.point @ fr.left) - yc) * fr.left
             gap = float(np.linalg.norm(pl.point - q)) * s
+            if ASYM_NOTE_MM < gap <= MIRROR_TOL_MM:
+                asym.append(f"{key} {gap:.2f} mm")
             if gap > MIRROR_TOL_MM:
                 for p, o in ((pl, R), (pr, L)):
                     _lower(p, "low", f"the mirror image of {key} of the {o} corner is {gap:.1f} mm away: check "
                                      "both (an asymmetric car, or one of them is wrong)")
+        if asym:
+            lab["notes"].append(f"{L} and {R} are not mirror images by more than {ASYM_NOTE_MM:g} mm at "
+                                + ", ".join(asym) + " (the confidence is not lowered below "
+                                f"{MIRROR_TOL_MM:g} mm; check the CAD if it should be symmetric)")
 
 
 def _alt_joint(det: Detection, key: str, corner: str, k: int, why: str, conf: str = "low") -> Proposal | None:
@@ -1598,7 +2655,7 @@ def _own_alts(det: Detection, key: str, corner: str, k: int) -> list[Proposal]:
     return out
 
 
-def _label_corner(det: Detection, r: Roles, fr: FrameProposal, corner: str) -> dict[str, Any]:
+def _label_corner(det: Detection, r: Roles, fr: FrameProposal, corner: str, is_front: bool = False) -> dict[str, Any]:
     J, s = det.joints, det.scale
     up, fwd = fr.up, fr.forward
     props: dict[str, Proposal] = {}
@@ -1635,8 +2692,48 @@ def _label_corner(det: Detection, r: Roles, fr: FrameProposal, corner: str) -> d
         what = {"sphere": f"sphere centre (radius {j.radius * s:.3f} mm)", "pivot": f"mid-plane of the {j.what} "
                 f"(bore radius {j.radius * s:.3f} mm)"}[j.kind]
         e = [f"{what} on part '{names[j.inst]}', exact"] + ev
-        p = Proposal(key, corner, sn, conf, e, list(j.faces), j.inst, joint=k)
-        p.alternatives = _own_alts(det, key, corner, k)
+        faces, inst = list(j.faces), j.inst
+        cl = j.clevis
+        csn = det.snaps.get(f"j{k}.clevis") if cl is not None else None
+        alt_clevis = None
+        if cl is not None and csn is not None and csn.ok:
+            cev = (f"on the axis of the {'bolt' if cl['bolt'] is not None else 'lugs'} through the clevis (part "
+                   f"'{names[cl['lugs'][0]]}'), midway between its two lugs ({cl['gap']:.1f} mm gap), exact from the "
+                   "clevis")
+            if key in LINK_ENDS:
+                # a rod end's place is the mounting member's clevis (on its bolt, midway between its lugs); where
+                # the CAD ball is elsewhere (a mate that is not exact) the ball is an alternative
+                if cl["offset"] > ON_BALL_MM:
+                    alt_clevis = Proposal(key, corner, sn, "low", [e[0] + f" (the CAD ball, {cl['offset']:.2f} mm "
+                                                                         "from the clevis point)"], faces, inst,
+                                          joint=k)
+                sn, faces = csn, _feature_faces(cl["feature"])
+                inst = cl["lugs"][0]
+                e = [cev + (f"; the CAD rod-end ball is {cl['radial']:.2f} mm off that "
+                            f"{'bolt' if cl['bolt'] is not None else 'axis'} and {cl['offset']:.2f} mm from the clevis "
+                            "point" if cl["offset"] > ON_BALL_MM else
+                            f"; the rod-end ball agrees within {cl['offset']:.3f} mm")] + ev
+                if cl["offset"] > ON_BALL_MM and CONF_ORDER[conf] < CONF_ORDER["medium"]:
+                    conf = "medium"
+                    e.append(f"medium: the ball and its clevis disagree by {cl['offset']:.2f} mm (an assembly mate "
+                             "that is not exact): check")
+            elif cl["radial"] > ON_BALL_MM:
+                alt_clevis = Proposal(key, corner, csn, "low", [cev], _feature_faces(cl["feature"]), cl["lugs"][0],
+                                      joint=k)
+                if CONF_ORDER[conf] < CONF_ORDER["medium"]:
+                    conf = "medium"
+                    e.append(f"medium: the ball is {cl['radial']:.2f} mm off the "
+                             f"{'bolt' if cl['bolt'] is not None else 'axis'} of the clevis it sits in (an assembly "
+                             "mate that is not exact): check")
+            else:
+                e.append(f"the ball is on the bolt of its clevis (within {cl['radial']:.2f} mm)")
+        elif j.kind == "sphere" and j.off_axis is not None and j.off_axis > ON_BALL_MM and \
+                CONF_ORDER[conf] < CONF_ORDER["medium"]:
+            conf = "medium"
+            e.append(f"medium: the ball is {j.off_axis:.2f} mm off the axis of the bolt or bore it sits on and no "
+                     "clevis gap was found around it (an assembly mate that is not exact?): check")
+        p = Proposal(key, corner, sn, conf, e, faces, inst, joint=k)
+        p.alternatives = ([alt_clevis] if alt_clevis is not None else []) + _own_alts(det, key, corner, k)
         for a in alts:
             q = _alt_joint(det, key, corner, a, "another joint of the same kind nearby")
             if q is not None:
@@ -1654,17 +2751,13 @@ def _label_corner(det: Detection, r: Roles, fr: FrameProposal, corner: str) -> d
             continue
         i0, row = got[0]
         f = row[2]
-        inst = f.inst
-        def ffaces(ff: Any) -> list[int]:
-            if isinstance(ff, Pair):
-                return ffaces(ff.a) + ffaces(ff.b)
-            return [ff.face] if isinstance(ff, (Tor, Cyl)) else [ff.face.face]
-
-        p = Proposal(key, corner, det.snaps[f"w{w.id}.{tag}{i0}"], row[0], [row[3] + ", exact"], ffaces(f), inst)
+        ffaces = _feature_faces
+        p = Proposal(key, corner, det.snaps[f"w{w.id}.{tag}{i0}"], row[0], [row[3] + ", exact"], ffaces(f),
+                     _inst_of(f))
         for i, rr in got[1:4]:
             ff = rr[2]
             p.alternatives.append(Proposal(key, corner, det.snaps[f"w{w.id}.{tag}{i}"], "low", [rr[3] + ", exact"],
-                                           ffaces(ff), ff.inst))
+                                           ffaces(ff), _inst_of(ff)))
         props[key] = p
     # ---- arms: lower and upper by the height of their ball joints
     arms = sorted(r.arms, key=lambda a: float(J[a["bj"]].point @ up))
@@ -1720,10 +2813,53 @@ def _label_corner(det: Detection, r: Roles, fr: FrameProposal, corner: str) -> d
         c_rod = "high" if r.rocker is not None else "medium"
         put("PO", po, c_rod, [f"outer end of the {rod_kind} (on the {rod_attach.replace('_', ' ')})"], cap=guess)
         put("PI", pi, c_rod, [f"inner end of the {rod_kind} (a rocker eye)"], cap=guess)
+        # the other designs of the rod (overlapping alternatives in the CAD): their ends as alternatives
+        mem = r.rod.get("member")
+        for key, idx in (("PO", 1), ("PI", 0)):
+            if key not in props:
+                continue
+            seen = [a.point for a in props[key].alternatives]
+            for v in r.rod.get("variants", []):
+                k2 = v[idx]
+                sn2 = det.snaps.get(f"j{k2}")            # that design's own rod-end ball (as the CAD has it)
+                if sn2 is None or not sn2.ok or any(np.linalg.norm(sn2.point - q) * s < 1e-6 for q in seen):
+                    continue
+                seen.append(sn2.point)
+                nm = det.tree.name(v[2]) if det.tree is not None and v[2] else "another sub-assembly"
+                used_nm = det.tree.name(mem) if det.tree is not None else ""
+                props[key].alternatives.append(Proposal(key, corner, sn2, "low", [
+                    f"{key} of another design of the {rod_kind} in the CAD ('{nm}'; '{used_nm}' is used)"],
+                    list(J[k2].faces), J[k2].inst, joint=k2))
     if r.rocker is not None:
         k = r.rocker["pivot"]
         a, b = det.snaps.get(f"j{k}.start"), det.snaps.get(f"j{k}.end")
-        if a is not None and b is not None and a.ok and b.ok:
+        brg = r.rocker.get("bearings")
+        ba, bb = det.snaps.get(f"j{k}.brg0"), det.snaps.get(f"j{k}.brg1")
+        if brg is not None and ba is not None and bb is not None and ba.ok and bb.ok:
+            da, db = float(ba.point @ fwd), float(bb.point @ fwd)
+            if abs(da - db) * s < 1.0:
+                da, db = float(ba.point @ up), float(bb.point @ up)
+            pairs = [(ba, brg[0]), (bb, brg[1])]
+            if da > db:
+                pairs.reverse()
+            c_ra = "high" if (r.rod is not None or r.damper is not None) else "medium"
+            if guess is not None:
+                c_ra = guess[0]
+            for (key, end), (sn, g) in zip((("RA1", "rear"), ("RA2", "front")), pairs):
+                p = Proposal(key, corner, sn, c_ra, [f"mid-plane of the {end} one of the rocker's two pivot bearings "
+                                                     f"(bore radius {g.r_min * s:.3f} mm, {g.length * s:.1f} mm long) "
+                                                     f"on part '{names[g.inst]}', exact"] + r.rocker["evidence"],
+                             [g.face.face], g.inst, joint=k)
+                if a is not None and b is not None and a.ok and b.ok:
+                    for e2, sn2 in (("start", a), ("end", b)):
+                        gi = r.rocker["group"].inst
+                        p.alternatives.append(Proposal(key, corner, sn2, "low", [f"{e2} of the rocker's pivot bore on "
+                                                                                f"part '{names[gi]}'"],
+                                                       [r.rocker["group"].face.face], r.rocker["group"].inst, joint=k))
+                if not r.upright_by_bore:
+                    _lower(p, "medium", "the upright was not identified by its hub bearing bore")
+                props[key] = p
+        elif a is not None and b is not None and a.ok and b.ok:
             da, db = float(a.point @ fwd), float(b.point @ fwd)
             if abs(da - db) * s < 1.0:
                 da, db = float(a.point @ up), float(b.point @ up)
@@ -1752,11 +2888,25 @@ def _label_corner(det: Detection, r: Roles, fr: FrameProposal, corner: str) -> d
     if r.damper is not None:
         on = r.damper["on"]
         c_d = "high" if on == "rocker" and r.rocker is not None or on != "rocker" and arms_ok else "medium"
+        if r.damper.get("fallback") or r.damper.get("chassis") is None:
+            c_d = "medium" if r.damper.get("fallback", 1) == 1 else "low"
+        ev_d = [r.damper["evidence"]] if r.damper.get("evidence") else []
         put("RD", r.damper["moving"], c_d, ["damper end on the " + ("rocker" if on == "rocker" else
-                                                                     arm_of.get(on, on) + " wishbone")], cap=guess)
-        put("DC", r.damper["chassis"], c_d, ["damper chassis end (the coil-over's body and spring run from it to "
-                                             "the rocker)"], cap=guess)
+                                                                     arm_of.get(on, on) + " wishbone")] + ev_d +
+            (["no coil-over in the CAD: the rocker's other eye"] if r.damper.get("chassis") is None else []),
+            cap=guess)
+        if r.damper.get("chassis") is not None:
+            put("DC", r.damper["chassis"], c_d, ["damper chassis end" + (" (the coil-over's body and spring run from "
+                                                                         "it to the rocker)" if not ev_d else "")]
+                + ev_d, cap=guess)
+        else:
+            missing["DC"] = ("no coil-over and no damper chassis mount in the CAD (a chassis eye on its own, parallel "
+                             "to the rocker's free eye)")
     # ---- topology block
+    if r.steer is None and is_front:
+        rack = True                        # the front axle steers: its tie rods and rack are left out of the CAD
+        notes.append("the front axle's tie rods and steering rack are not in the CAD: give TRO and TRI (type them or "
+                     "pick them on the upright's steering arm)")
     steering = {"type": "rack", "axis": [0, 1, 0]} if rack else {"type": "fixed_toe_link"}
     block: dict[str, Any] = {"suspension": "double_wishbone", "steering": steering}
     if rod_kind is not None and r.rocker is not None:
