@@ -233,26 +233,33 @@ function StepFrame() {
   </div>;
 }
 
-/** Uprights the CAD leaves free to steer (no tie rod holds them): the toe their points are turned to. */
+/** Uprights the CAD leaves free to steer (no tie rod or toe link holds them): the toe their points are turned to. */
 function FreeUprights(p: { ax: string; fs: FreeSteer }) {
   const { ax, fs } = p;
   const keep = fs.target_toe_deg === null;
-  const [toe, setToe] = useState(keep ? '0' : String(fs.target_toe_deg));
-  useEffect(() => { if (fs.target_toe_deg !== null) setToe(String(fs.target_toe_deg)); }, [fs.target_toe_deg]);
-  const apply = (v: number | null) => void stepApi.frame({ toe: { [ax]: v } });
+  const used = fs.target_toe_deg ?? fs.default_toe_deg;
+  const [toe, setToe] = useState(used.toFixed(2));
+  useEffect(() => { setToe(used.toFixed(2)); }, [used]);
+  const apply = (v: number | null | 'auto') => void stepApi.frame({ toe: { [ax]: v } });
   const name = ax === 'front' ? 'Front' : 'Rear';
+  const deg = (v: number) => `${v >= 0 ? '+' : ''}${v.toFixed(2)} deg`;
+  const both = fs.free.length === 2;
   return <div class="sw-free" data-testid={`sw-free-${ax}`}>
-    <div class="subhead">{name} uprights free to steer</div>
-    <p class="muted small">No tie rod holds them in the CAD, so they sit turned about the kingpin:{' '}
-      {Object.entries(fs.corners).map(([c, v]) => `${CORNER_LABEL[c] ?? c} ${v.cad_toe_deg >= 0 ? '+' : ''}${v.cad_toe_deg.toFixed(2)} deg`).join(', ')} toe
-      ({fs.steer_deg.toFixed(1)} deg of steer). Their wheel centre and spin axis point are turned about the kingpin (lower to upper ball
-      joint) to the toe below; the CAD position stays an alternative of each point.</p>
+    <div class="subhead">{name} {both ? 'uprights' : 'upright'} free to steer</div>
+    <p class="muted small">No tie rod or toe link holds {both ? 'them' : `the ${CORNER_LABEL[fs.free[0]]?.toLowerCase() ?? fs.free[0]} one`} in
+      the CAD: {Object.entries(fs.corners).map(([c, v]) => `${CORNER_LABEL[c] ?? c} ${deg(v.cad_toe_deg)}`).join(', ')} toe (toe-in positive).{' '}
+      {fs.turned ? (both ? `They sit steered ${fs.steer_deg.toFixed(2)} deg the same way.` : `It sits turned ${fs.steer_deg.toFixed(2)} deg against the other side.`)
+        : (both ? 'They are mirror images (not steered).' : 'It sits as the other side\'s mirror image.')}{' '}
+      {both ? 'Un-steering removes the common turn and keeps the static toe' : 'By default it is turned to the other side\'s toe'} ({deg(fs.default_toe_deg)}).
+      The points of a free upright are at most medium; the CAD position stays an alternative.</p>
     <div class="sw-axes">
       <label>Toe<input class="field num" size={6} value={toe} disabled={keep} data-testid={`sw-toe-${ax}`} aria-label={`${name} toe, deg, toe-in positive`}
         onInput={(e) => setToe((e.target as HTMLInputElement).value)}
         onChange={() => { if (toe.trim() && isFinite(Number(toe))) apply(Number(toe)); }} /> deg, toe-in positive</label>
       <label class="chk"><input type="checkbox" checked={keep} data-testid={`sw-toe-keep-${ax}`}
-        onChange={(e) => apply((e.target as HTMLInputElement).checked ? null : (isFinite(Number(toe)) ? Number(toe) : 0))} />Keep the CAD position</label>
+        onChange={(e) => apply((e.target as HTMLInputElement).checked ? null : 'auto')} />Keep the CAD position</label>
+      <button class="btn tbtn" data-testid={`sw-toe-default-${ax}`} disabled={keep || Math.abs(used - fs.default_toe_deg) < 1e-9}
+        onClick={() => apply('auto')}>Use the default</button>
     </div>
   </div>;
 }

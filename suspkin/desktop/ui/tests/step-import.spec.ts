@@ -187,7 +187,12 @@ test('Import STEP: real CAD habits: free uprights turned to the toe set, missing
   await page.getByTestId('sw-next').click();
   // step 2: the front uprights are free to steer in the CAD; their points follow the toe set here
   await expect(page.getByTestId('sw-free-front')).toContainText('free to steer');
-  await expect(page.getByTestId('sw-free-front')).toContainText('deg of steer');
+  await expect(page.getByTestId('sw-free-front')).toContainText('steered');
+  // by default the steer is removed and the static toe kept: the field shows the toe used
+  const w0 = await wizState(page);
+  const fs0 = w0.st.free_steer.front;
+  expect(fs0.target_toe_deg).toBeCloseTo(fs0.default_toe_deg, 9);
+  await expect(page.getByTestId('sw-toe-front')).toHaveValue(fs0.default_toe_deg.toFixed(2));
   await page.getByTestId('sw-free-front').scrollIntoViewIfNeeded();
   await page.screenshot({ path: path.join(__dirname, '../test-results', 'wizard-habits-frame.png') });
   await page.getByTestId('sw-toe-front').fill(String(HABITS_TOE));
@@ -200,6 +205,9 @@ test('Import STEP: real CAD habits: free uprights turned to the toe set, missing
   w = await wizState(page);
   expect(dist(row(w, 'FL', 'WC').point, truth.points.FL.WC)).toBeGreaterThan(1);
   await page.getByTestId('sw-toe-keep-front').click();
+  await page.waitForFunction(() => (window as any).__wiz.get().st.toe?.front === undefined);
+  await page.getByTestId('sw-toe-front').fill(String(HABITS_TOE));
+  await page.getByTestId('sw-toe-front').press('Tab');
   await page.waitForFunction((t) => (window as any).__wiz.get().st.toe?.front === t, HABITS_TOE);
   await expect(page.getByTestId('sw-steer-front')).toHaveValue('rack');
   await page.getByTestId('sw-lr-front').fill('230');

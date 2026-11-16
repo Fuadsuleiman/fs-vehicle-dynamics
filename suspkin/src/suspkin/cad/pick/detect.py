@@ -55,7 +55,8 @@ import numpy as np
 
 from suspkin.cad.pick.snap import SnapResult
 
-#: a part whose name says it is a concept or sketch geometry (not a design): its faces are left out of recognition
+#: a part whose own name, or its immediate sub-assembly's, says it is a concept or sketch geometry (not a design): its
+#: faces are left out of the recognition (a project or folder named "concept" higher up does not count)
 CONCEPT_NAME = r"concept|sketch|skizze"
 
 #: true-millimetre thresholds (multiplied out of the CAD unit by ``scale``). Features of one part are exact relative to
@@ -219,7 +220,8 @@ def extract(asm: Any, scale: float = 1.0) -> Features:
     lo = np.full((I, 3), np.inf)
     hi = np.full((I, 3), -np.inf)
     neg = [float(np.linalg.det(np.asarray(i.placement, float)[:3, :3])) < 0 for i in asm.instances]
-    clutter = np.array([bool(re.search(CONCEPT_NAME, str(i.path).lower())) for i in asm.instances], bool)
+    clutter = np.array([bool(re.search(CONCEPT_NAME, "/".join(str(i.path).split("/")[-2:]).lower()))
+                        for i in asm.instances], bool)
     for f in asm.faces:
         if clutter[f.instance]:
             continue
@@ -1672,7 +1674,7 @@ def _member_links(J: list[Joint], tree: "_Tree") -> dict[tuple[int, int], tuple[
         parts = {i for i in range(tree.n) if tree.under(i, node)}
         for a in range(len(js)):
             for b in range(a + 1, len(js)):
-                out.setdefault((js[a], js[b]), (node, parts))
+                out.setdefault((js[a], js[b]), []).append((node, parts))   # every sub-assembly holding both
     return out
 
 
@@ -1762,7 +1764,12 @@ def _member_roles(F: Features, asm: Any, J: list[Joint], links: Mapping, w: Whee
             adj.setdefault(b, set()).add(a)
 
     def mlink(a: int, b: int) -> Any:
-        return mlinks.get((min(a, b), max(a, b)))
+        """The deepest sub-assembly holding both joints (with its parts), or None."""
+        m = mlinks.get((min(a, b), max(a, b)))
+        return m[0] if m else None
+
+    def mlink_all(a: int, b: int) -> list[Any]:
+        return list(mlinks.get((min(a, b), max(a, b))) or [])
     arms: list[dict[str, Any]] = []
     for b in uj:
         nb = [k for k in adj.get(b, ()) if k in mine and k not in uj and inboard(k) - inboard(b) > 50.0 / s]
@@ -1892,19 +1899,31 @@ def _member_roles(F: Features, asm: Any, J: list[Joint], links: Mapping, w: Whee
             att, d_att = _attach(P, o, chosen, uj, J, up_parts, s)
             if att is None:
                 continue
-            m = mlink(e, o)
-            vk = _variant_key(tree, m[0], ref) if (tree is not None and m is not None) else (0, 0)
-            rods.append((vk, d_att, e, o, att, m[0] if m is not None else None))
+            ms = mlink_all(e, o) or [None]
+            for m in ms:             # every design (sub-assembly) holding this pair of rod ends
+                vk = _variant_key(tree, m[0], ref) if (tree is not None and m is not None) else (0, 0)
+                rods.append((vk, d_att, e, o, att, m[0] if m is not None else None))
     if rods:
         rods.sort(key=lambda r: (r[0], r[1]))
         _, _, e, o, att, mem = rods[0]
+        variants = [(r[2], r[3], r[5]) for r in rods[1:] if r[5] != mem or (r[2], r[3]) != (e, o)]
+        # the designs' rod ends where the proposals would put them (the clevis point when the ball sits in one)
+        def eff(k: int) -> np.ndarray:
+            return J[k].clevis["point"] if J[k].clevis is not None else J[k].point
+        spread = max([float(np.linalg.norm(eff(v[1]) - eff(o))) * s for v in variants] +
+                     [float(np.linalg.norm(eff(v[0]) - eff(e))) * s for v in variants] + [0.0])
         rod = {"inner": e, "outer": o, "attach": att, "parts": link_parts(e, o), "member": mem,
-               "variants": [(r[2], r[3], r[5]) for r in rods[1:] if r[5] != mem or (r[2], r[3]) != (e, o)]}
-        if rod["variants"] and tree is not None:
-            names = sorted({tree.name(v[2]) for v in rod["variants"] if v[2]} - {tree.name(mem)})
-            notes.append(f"{len(names) + 1} overlapping designs of the rod at this corner "
-                         f"({', '.join([tree.name(mem)] + names)}): '{tree.name(mem)}' is used (the current "
-                         "part-number family, not marked old); the others are listed as alternatives")
+               "variants": variants, "spread": spread}
+        if variants and tree is not None:
+            names = sorted({tree.name(v[2]) for v in variants if v[2]} - {tree.name(mem)})
+            names = [n for n in names if n]
+            if names:
+                notes.append(f"{len(names) + 1} overlapping designs of the rod at this corner "
+                             f"({', '.join([tree.name(mem)] + names)}): '{tree.name(mem)}' is used (chosen by name: "
+                             "one marked old or concept last, then the name nearest the corner's other members); "
+                             + (f"their rod ends differ by up to {spread:.2f} mm, so PO and PI are at most medium: "
+                                "check which design is current" if spread > 0.1 else
+                                "their rod ends agree") + "; the others are listed as alternatives")
         used |= {e, o}
     # coil-over: another rocker eye linked to a joint that is on no moving member
     for e in eyes:
@@ -2146,21 +2165,52 @@ def _frame(F: Features, asm: Any, wheels: list[Wheel], roles: dict[int, Roles], 
             for r in rs:
                 r.steer["rack"] = True
     toe_axle = [ax for ax in (A, B) if any(roles.get(i) is not None and roles[i].steer is not None for i in ax)]
+    # a pair of inner tie-rod balls that are mirror images on one lateral line: the two ends of a rack (the rack
+    # itself not in the CAD)
+    pair_axle = []
+    for axle in (A, B):
+        rs = [roles.get(i) for i in axle]
+        if not all(r is not None and r.steer is not None and r.steer.get("two_ball") for r in rs):
+            continue
+        p, q = J[rs[0].steer["inner"]].point, J[rs[1].steer["inner"]].point
+        m = 0.5 * (C[axle[0]] + C[axle[1]])
+        mp = p - 2.0 * float((p - m) @ lat) * lat
+        if float(np.linalg.norm(mp - q)) * F.scale < MIRROR_TOL_MM and abs(float(_unit(p - q) @ lat)) > \
+                math.cos(math.radians(2.0)):
+            pair_axle.append(axle)
+    # one side's tie rod only: its inner end on a lateral cylinder (the rack bar or housing)
+    rack_one = []
+    for axle in (A, B):
+        tri = [roles[i].steer["inner"] for i in axle if roles.get(i) is not None and roles[i].steer is not None]
+        if len(tri) == 1 and _on_lateral_bar(F, J[tri[0]].point, lat):
+            rack_one.append(axle)
     if rack_axle is not None:
         front, rear = list(rack_axle), list(B if rack_axle == A else A)
         ev.append("front: the axle whose tie rods meet a steering rack (a cylinder on the line through both inner "
                   "tie-rod joints)")
         f_conf = "high"
-    elif len(toe_axle) == 1:
-        # one axle has toe links to the chassis (fixed toe: the rear), the other has none: its tie rods and rack are
-        # left out of the CAD; its wheels turned the same way (steered, nothing holding them) confirm it
+    elif len(toe_axle) == 1 and pair_axle == toe_axle:
+        # the only axle with links has a mirrored pair of inner balls: a rack's two ends (the front, rack left out)
+        # or two toe links (the rear, the front's steering left out) look the same: a guess
         rear = list(toe_axle[0])
         front = list(B if toe_axle[0] == A else A)
-        st = _steer_deg([w for w in wheels if w.id in front], C, lat, fwd0, up0)
-        ev.append("front: the other axle has toe links from its uprights to the chassis (fixed toe: the rear); this "
-                  "one has no tie rod or rack in the CAD" + (f", and its wheels are steered {st:.1f} deg the same way "
-                                                             "(nothing holds them)" if st >= 0.5 else ""))
-        f_conf = "high" if st >= 0.5 else "medium"
+        ev.append("front: only one axle has links from its uprights to inboard joints, a mirrored pair: either a "
+                  "rack's two ends (that axle the front, its rack left out of the CAD) or two toe links (that axle "
+                  "the rear, the front's steering left out); taken as toe links: a guess, check")
+        f_conf = "low"
+    elif len(rack_one) == 1:
+        front, rear = list(rack_one[0]), list(B if rack_one[0] == A else A)
+        ev.append("front: the axle with a tie rod whose inner end is on a lateral bar or housing (the rack; the other "
+                  "side's tie rod is not in the CAD): check")
+        f_conf = "medium"
+    elif len(toe_axle) == 1:
+        # one axle has toe links to the chassis (fixed toe: the rear), the other none: its tie rods and rack are
+        # left out of the CAD. Never more than medium: a rear axle whose toe links are left out looks the same
+        rear = list(toe_axle[0])
+        front = list(B if toe_axle[0] == A else A)
+        ev.append("front: the other axle has toe links from its uprights to the chassis (taken as the rear); this "
+                  "one has no tie rod or rack in the CAD: check")
+        f_conf = "medium"
     else:
         front, rear = list(A), list(B)
         ev.append("front: no steering rack found between either axle's tie rods; the front axle is a guess")
@@ -2171,12 +2221,13 @@ def _frame(F: Features, asm: Any, wheels: list[Wheel], roles: dict[int, Roles], 
 
 
 def _toe_in_deg(d: np.ndarray, outward: np.ndarray, fwd: np.ndarray, up: np.ndarray) -> float:
-    """The toe-in of a wheel (deg, ISO: the wheel's front turned toward the centre plane positive) from its spin axis
-    ``d``, for a wheel whose outboard side is ``outward`` (a lateral vector), in the frame forward / up."""
+    """The toe of a wheel (deg, toe-in positive) from its spin axis ``d``, for a wheel whose outboard side is
+    ``outward`` (a lateral vector), in the frame forward / up: atan2(a.x, a.y) with ``a`` the outward spin axis, as
+    ``outputs.wheel.toe_left`` and the hardpoint loader (the right wheel mirrored)."""
     n = d if float(d @ outward) > 0 else -d
     n = n - float(n @ up) * up
     lat = outward - float(outward @ up) * up - float(outward @ fwd) * fwd
-    return -math.degrees(math.atan2(float(n @ fwd), float(n @ _unit(lat))))
+    return math.degrees(math.atan2(float(n @ fwd), float(n @ _unit(lat))))
 
 
 def _steer_deg(ws: Sequence[Wheel], C: Mapping[int, np.ndarray], lat: np.ndarray, fwd: np.ndarray,
@@ -2188,6 +2239,19 @@ def _steer_deg(ws: Sequence[Wheel], C: Mapping[int, np.ndarray], lat: np.ndarray
     mid = 0.5 * (C[ws[0].id] + C[ws[1].id])
     t = [_toe_in_deg(w.d, _unit(C[w.id] - mid), fwd, up) for w in ws]
     return 0.5 * abs(t[0] - t[1])
+
+
+def _on_lateral_bar(F: Features, p: np.ndarray, lat: np.ndarray) -> bool:
+    """A cylinder on a lateral axis through p, reaching to within 60 mm of it (a rack's bar or housing)."""
+    tol = TOL_LINE_MM / F.scale
+    for cs in F.coax:
+        if abs(float(cs.d @ lat)) < math.cos(math.radians(1.0)):
+            continue
+        dist, t = _line_dist(p[None, :], cs.oc, cs.d)
+        if dist[0] < tol and cs.t0 - 60.0 / F.scale <= t[0] <= cs.t1 + 60.0 / F.scale and \
+                (cs.t1 - cs.t0) * F.scale >= 100.0:
+            return True
+    return False
 
 
 def _rack_between(F: Features, a: np.ndarray, b: np.ndarray) -> bool:
@@ -2417,15 +2481,17 @@ def _hint(name: str, role: str) -> bool:
 
 
 def label(det: Detection, frame: FrameProposal | None = None,
-          toe: Mapping[str, float | None] | None = None) -> dict[str, Any]:
+          toe: Mapping[str, float | None] | None = None, confirmed: bool = False) -> dict[str, Any]:
     """Name every proposal for a frame (default: the proposed one). Returns {corners: {FL: {proposals: {key:
     Proposal}, missing: {key: reason}, suggested: {key: Proposal}, topology: block, notes}}, wheel_of: {corner:
     wheel id}, notes, free_steer}. Plain data: no OpenCascade.
 
     ``toe``: per axle, the toe (deg, toe-in positive) to turn uprights that are free to steer in the CAD (no tie
-    rod holds them) to, about their kingpin; None keeps the CAD position; an axle left out uses 0. ``suggested``:
-    a member missing on one side only, from the other side's point mirrored (snapped to a clevis on this side when
-    there is one): never high, and the key stays in ``missing``."""
+    rod holds them) to, about their kingpin; None keeps the CAD position; an axle left out uses the default (the
+    steer removed, the static toe kept: ``_free_steer``). ``suggested``: a member missing on one side only, from the
+    other side's point mirrored (snapped to a clevis on this side when there is one): never high, and the key stays
+    in ``missing``. ``confirmed``: the user confirmed the frame; until then a frame whose front or up is not certain
+    caps every proposal (a wrong front or up names every point's corner wrong)."""
     fr = frame or det.frame
     out: dict[str, Any] = {"corners": {}, "wheel_of": {}, "notes": list(det.notes), "free_steer": {}}
     if fr is None:
@@ -2446,6 +2512,14 @@ def label(det: Detection, frame: FrameProposal | None = None,
     _free_steer(det, out, fr, toe)
     _mirror_check(det, out, fr)
     _mirror_fill(det, out, fr)
+    if not confirmed and fr.confidence in CONF_ORDER and fr.confidence != "high":
+        why = (f"the frame (which axle is the front, which way is up) is proposed at {fr.confidence} confidence: "
+               "this point's corner is as sure as that, until you confirm the frame")
+        for cc in out["corners"].values():
+            for p in list(cc["proposals"].values()) + list(cc.get("suggested", {}).values()):
+                _lower(p, fr.confidence, why)
+        out["notes"].append(f"the frame is proposed at {fr.confidence} confidence: every point is at most "
+                            f"{fr.confidence} until you confirm the frame in step 2")
     return out
 
 
@@ -2455,69 +2529,118 @@ def _yc(det: Detection, lab: Mapping[str, Any], fr: FrameProposal, L: str, R: st
     return 0.5 * float((C[lab["wheel_of"][L]] + C[lab["wheel_of"][R]]) @ fr.left)
 
 
+#: an axle's free uprights are taken as turned (steered) when half the difference of their toes exceeds this (deg)
+STEER_MIN_DEG = 0.05
+#: one free upright is taken as turned when its toe differs from its partner's by more than this (deg)
+ONE_SIDE_MIN_DEG = 0.25
+#: the points carried by the upright (turned with it about the kingpin)
+UPRIGHT_KEYS = ("WC", "SP", "TRO", "PO")
+
+
 def _free_steer(det: Detection, lab: dict[str, Any], fr: FrameProposal,
                 toe: Mapping[str, float | None] | None) -> None:
-    """Uprights free to steer in the CAD: an axle with no tie rod on either side whose uprights sit turned about the
-    kingpin (the two wheels yawed, not mirror images: nothing holds them). The upright's points (WC, SP and any other
-    proposed point on the upright) are turned about the kingpin (LBJ to UBJ) to the toe asked for (``toe``, default
-    0 deg), exactly (``snap.turn``); the CAD position stays the first alternative. The turned points are medium:
-    the steer angle is a choice, not CAD geometry."""
+    """Uprights free to steer in the CAD: a corner whose upright no tie rod or toe link holds (no TRO or TRI
+    found). Its upright points (WC, SP, and TRO or PO when on the upright) are at most medium: where the upright sits
+    is not CAD geometry. When it sits turned about its kingpin it is turned back (exactly, ``snap.turn`` about
+    LBJ to UBJ; the CAD position stays the first alternative):
+
+    * both uprights of an axle free and steered (half the difference of their toes above ``STEER_MIN_DEG``):
+      steering turns both wheels the same way, so un-steering removes that common turn and keeps the static toe:
+      by default each is turned to the mean of the two toes (the toes then mirror images); ``toe`` overrides it;
+    * one upright free (its partner held by a link) and turned (its toe more than ``ONE_SIDE_MIN_DEG`` off the
+      partner's): turned to the partner's toe, or to ``toe``.
+
+    ``toe``: per axle, the toe (deg, toe-in positive) to turn to; None keeps the CAD position. The corners' turn
+    angles are kept in ``lab['turns']`` (``_mirror_fill`` turns a suggested point on that upright with it)."""
     from scipy.optimize import brentq
 
     from suspkin.cad.pick.snap import turn
     toe = dict(toe or {})
     cs = lab["corners"]
+    lab.setdefault("turns", {})
     for axle, (L, R) in (("front", ("FL", "FR")), ("rear", ("RL", "RR"))):
         a, b = cs.get(L), cs.get(R)
         if a is None or b is None:
             continue
-        if any(k in c["proposals"] for c in (a, b) for k in ("TRO", "TRI")):
-            continue
-        need = ("WC", "SP", "LBJ", "UBJ")
-        if not all(k in c["proposals"] for c in (a, b) for k in need):
+        free = [c for c, cc in ((L, a), (R, b)) if not any(k in cc["proposals"] for k in ("TRO", "TRI"))]
+        if not free:
             continue
         yc = _yc(det, lab, fr, L, R)
         info: dict[str, Any] = {}
         for c, cc in ((L, a), (R, b)):
             P = cc["proposals"]
+            if not all(k in P for k in ("WC", "SP", "LBJ", "UBJ")):
+                continue
             wc, sp = P["WC"].point, P["SP"].point
             outward = fr.left if float(wc @ fr.left) > yc else -fr.left
             info[c] = {"cad_toe_deg": _toe_in_deg(_unit(wc - sp), outward, fr.forward, fr.up), "outward": outward}
-        steer = 0.5 * abs(info[L]["cad_toe_deg"] - info[R]["cad_toe_deg"])
-        target = toe.get(axle, 0.0)
-        rec = {"corners": {c: {"cad_toe_deg": v["cad_toe_deg"]} for c, v in info.items()}, "steer_deg": steer,
-               "target_toe_deg": target}
-        lab["free_steer"][axle] = rec
-        msg = (f"{axle} uprights: no tie rod holds them in the CAD, so they sit turned about the kingpin ("
-               + ", ".join(f"{c} {v['cad_toe_deg']:+.2f} deg toe" for c, v in info.items())
-               + f", {steer:.1f} deg of steer)")
-        if target is None:
-            lab["notes"].append(msg + ": kept as in the CAD (set a toe in the frame step to turn them)")
+        free = [c for c in free if c in info]
+        if not free:
             continue
-        lab["notes"].append(msg + f": WC and SP are turned about the kingpin to {target:+.2f} deg toe each (set "
-                                  "your static toe in the frame step; the CAD position is the first alternative)")
-        for c, cc in ((L, a), (R, b)):
+        if len(free) == 2:
+            steer = 0.5 * (info[L]["cad_toe_deg"] - info[R]["cad_toe_deg"])
+            default = 0.5 * (info[L]["cad_toe_deg"] + info[R]["cad_toe_deg"])
+            turned = abs(steer) > STEER_MIN_DEG
+            how = (f"both {axle} uprights: no tie rod or toe link holds them in the CAD ("
+                   + ", ".join(f"{c} {info[c]['cad_toe_deg']:+.2f} deg toe" for c in (L, R)) + ")")
+            how += (f": they sit steered {abs(steer):.2f} deg the same way" if turned else
+                    ": they are mirror images (not steered)")
+        else:
+            c = free[0]
+            o = R if c == L else L
+            if o not in info:
+                continue
+            steer = info[c]["cad_toe_deg"] - info[o]["cad_toe_deg"]
+            default = info[o]["cad_toe_deg"]
+            turned = abs(steer) > ONE_SIDE_MIN_DEG
+            how = (f"the {c} upright: no tie rod or toe link holds it in the CAD "
+                   f"({info[c]['cad_toe_deg']:+.2f} deg toe, the {o} one held at {info[o]['cad_toe_deg']:+.2f} deg)")
+            how += (f": it sits turned {steer:+.2f} deg against the other side" if turned else
+                    ": it sits as the other side's mirror image")
+        explicit = axle in toe
+        target = toe.get(axle, default) if explicit else (default if turned else None)
+        rec = {"corners": {c: {"cad_toe_deg": v["cad_toe_deg"], "free": c in free} for c, v in info.items()},
+               "free": free, "steer_deg": abs(steer), "turned": turned, "default_toe_deg": default,
+               "target_toe_deg": target, "kept": explicit and toe.get(axle) is None}
+        lab["free_steer"][axle] = rec
+        cap = ("nothing holds this upright in the CAD (no tie rod or toe link): where it sits about its kingpin is not "
+               "CAD geometry; check")
+        if target is None:
+            lab["notes"].append(how + (": kept as in the CAD (the points are at most medium)" if explicit else
+                                       ": left as in the CAD (the points are at most medium)"))
+        else:
+            lab["notes"].append(how + f": WC and SP turned about the kingpin to {float(target):+.2f} deg toe "
+                                      + ("(set in the frame step)" if explicit else
+                                         "(the steer removed, the static toe kept; set your toe in the frame step)")
+                                      + "; the CAD position is the first alternative")
+        for c in free:
+            cc = cs[c]
             P = cc["proposals"]
             lbj, ubj = P["LBJ"], P["UBJ"]
-
-            def toe_at(ang: float) -> float:
-                w2 = _rot(P["WC"].point, lbj.point, ubj.point, ang)
-                s2 = _rot(P["SP"].point, lbj.point, ubj.point, ang)
-                return _toe_in_deg(_unit(w2 - s2), info[c]["outward"], fr.forward, fr.up) - float(target)
-            if abs(toe_at(0.0)) < 1e-6:
-                continue
-            try:
-                ang = float(brentq(toe_at, -45.0, 45.0, xtol=1e-12))
-            except ValueError:
-                cc["notes"].append("the upright could not be turned to the toe asked for about its kingpin")
-                continue
+            ang = 0.0
+            if target is not None:
+                def toe_at(x: float) -> float:
+                    w2 = _rot(P["WC"].point, lbj.point, ubj.point, x)
+                    s2 = _rot(P["SP"].point, lbj.point, ubj.point, x)
+                    return _toe_in_deg(_unit(w2 - s2), info[c]["outward"], fr.forward, fr.up) - float(target)
+                if abs(toe_at(0.0)) > 1e-9:
+                    try:
+                        ang = float(brentq(toe_at, -45.0, 45.0, xtol=1e-12))
+                    except ValueError:
+                        cc["notes"].append("the upright could not be turned to the toe asked for about its kingpin")
+                        ang = 0.0
             rec["corners"][c]["angle_deg"] = ang
-            for key in ("WC", "SP", "TRO", "PO"):
+            lab["turns"][c] = (ang, lbj.snap, ubj.snap, float(target) if target is not None else None)
+            for key in UPRIGHT_KEYS:
                 p = P.get(key)
                 if p is None or (key == "PO" and (cc["topology"].get("rod") or {}).get("attach") != "upright"):
                     continue
+                if ang == 0.0:
+                    _lower(p, "medium", cap)
+                    continue
                 sn = turn(p.snap, lbj.snap, ubj.snap, ang)
                 if not sn.ok:
+                    _lower(p, "medium", cap)
                     continue
                 cad = Proposal(key, c, p.snap, "low", [f"the CAD position (the upright as it sits in the CAD, "
                                                        f"{info[c]['cad_toe_deg']:+.2f} deg toe)"] + p.evidence,
@@ -2525,7 +2648,7 @@ def _free_steer(det: Detection, lab: dict[str, Any], fr: FrameProposal,
                 q = Proposal(key, c, sn, min(p.confidence, "medium", key=lambda x: -CONF_ORDER[x]),
                              p.evidence + [f"turned {ang:+.2f} deg about the kingpin (LBJ to UBJ) from the CAD "
                                            f"position ({info[c]['cad_toe_deg']:+.2f} deg toe) to "
-                                           f"{float(target):+.2f} deg toe: nothing holds the upright in the CAD"],
+                                           f"{float(target):+.2f} deg toe: {cap}"],
                              list(p.faces), p.instance, [cad] + list(p.alternatives), joint=p.joint)
                 P[key] = q
 
@@ -2535,9 +2658,10 @@ def _mirror_fill(det: Detection, lab: dict[str, Any], fr: FrameProposal) -> None
     the CAD): its points are suggested from the other side's, mirrored about the centre plane. Where a clevis or
     mount with nothing in it sits within 5 mm of the mirror image on this side, its exact point is suggested
     (medium); otherwise the mirror image itself, typed (low). The key stays missing (the user decides)."""
-    from suspkin.cad.pick.snap import typed_point
+    from suspkin.cad.pick.snap import turn, typed_point
     s = det.scale
     cs = lab["corners"]
+    turns = lab.get("turns", {})
     used = {p.joint for c in cs.values() for p in c["proposals"].values() if p.joint is not None}
     free = [j for j in det.joints if j.id not in used and j.kind == "pivot" and len(j.carriers()) >= 2]
     for L, R in (("FL", "FR"), ("RL", "RR")):
@@ -2552,25 +2676,37 @@ def _mirror_fill(det: Detection, lab: dict[str, Any], fr: FrameProposal) -> None
                 if po is None:
                     continue
                 q = po.point - 2.0 * (float(po.point @ fr.left) - yc) * fr.left
+                mc = me_corner(lab, me)
+                tn = turns.get(mc) if key in UPRIGHT_KEYS else None
+                # a point on a free upright that was turned: its clevis is where the upright sits in the CAD
+                q_cad = _rot(q, tn[1].point, tn[2].point, -tn[0]) if tn is not None and tn[0] else q
                 best = None
                 for j in free:
-                    d = float(np.linalg.norm(j.point - q)) * s
+                    d = float(np.linalg.norm(j.point - q_cad)) * s
                     if d < 5.0 and (best is None or d < best[0]):
                         best = (d, j)
                 why = me["missing"][key]
                 if best is not None and det.snaps.get(f"j{best[1].id}") is not None and \
                         det.snaps[f"j{best[1].id}"].ok:
                     d, j = best
-                    p = Proposal(key, me_corner(lab, me), det.snaps[f"j{j.id}"], "medium",
-                                 [f"NOT IN THE CAD on this side ({why}): the {j.what} on part "
-                                  f"'{det.displays[j.inst]}', at the mirror image of {key} of the {on} corner "
-                                  f"({d:.2f} mm from it), exact from the clevis", "medium: the member is missing on "
-                                  "this side; its mount is found where the other side's is"],
-                                 list(j.faces), j.inst, joint=j.id)
+                    sn = det.snaps[f"j{j.id}"]
+                    ev = [f"NOT IN THE CAD on this side ({why}): the {j.what} on part '{det.displays[j.inst]}', at "
+                          f"the mirror image of {key} of the {on} corner ({d:.2f} mm from it), exact from the clevis "
+                          "as it sits in the CAD", "medium: the member is missing on this side; its mount is found "
+                          "where the other side's is"]
+                    if tn is not None:
+                        if tn[0]:
+                            sn2 = turn(sn, tn[1], tn[2], tn[0])
+                            if sn2.ok:
+                                sn = sn2
+                                ev.append(f"turned {tn[0]:+.2f} deg about the kingpin with its free upright")
+                        else:
+                            ev.append("on an upright nothing holds in the CAD: where it sits is not CAD geometry")
+                    p = Proposal(key, mc, sn, "medium", ev, list(j.faces), j.inst, joint=j.id)
                     used.add(j.id)
                     free = [x for x in free if x.id != j.id]
                 else:
-                    p = Proposal(key, me_corner(lab, me), typed_point(q, None, f"mirror of {on} {key}"), "low",
+                    p = Proposal(key, mc, typed_point(q, None, f"mirror of {on} {key}"), "low",
                                  [f"NOT IN THE CAD on this side ({why}): the mirror image of {key} of the {on} corner "
                                   "about the centre plane; nothing in the CAD to snap it to: check, pick or type it"],
                                  list(po.faces), po.instance)
@@ -2813,6 +2949,12 @@ def _label_corner(det: Detection, r: Roles, fr: FrameProposal, corner: str, is_f
         c_rod = "high" if r.rocker is not None else "medium"
         put("PO", po, c_rod, [f"outer end of the {rod_kind} (on the {rod_attach.replace('_', ' ')})"], cap=guess)
         put("PI", pi, c_rod, [f"inner end of the {rod_kind} (a rocker eye)"], cap=guess)
+        if r.rod.get("spread", 0.0) > 0.1:
+            for key in ("PO", "PI"):
+                if key in props:
+                    _lower(props[key], "medium", f"overlapping designs of the rod disagree by up to "
+                                                 f"{r.rod['spread']:.2f} mm and the one used is chosen by its name: "
+                                                 "check which design is current")
         # the other designs of the rod (overlapping alternatives in the CAD): their ends as alternatives
         mem = r.rod.get("member")
         for key, idx in (("PO", 1), ("PI", 0)):

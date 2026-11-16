@@ -2,6 +2,28 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
+## Unreleased (2026-11-16): Import STEP, review of the real-CAD reading
+
+- Front and rear: the axle without links when the other has toe links is at most medium; when the only links are a
+  mirrored pair of balls on one lateral line (a rack's ends or two toe links alike) the front is a guess (low); the
+  free uprights' steer is never front evidence. Until the frame is confirmed, a front or up below high caps every
+  point (a front/rear swap was proposed high, 56 points high at the wrong corners); confirming lifts the cap.
+- Free uprights per corner: an upright no tie rod or toe link holds is at most medium (with "Keep the CAD position"
+  too); one free upright turned against its held partner is turned to the partner's toe (was high, up to 2.2 mm
+  off), its suggested TRO turned with it; both free and steered: turned to the mean of their toes, the steer removed
+  and the static toe kept (was 0 deg, overwriting the design's toe); not steered: not turned. The route's toe takes
+  'auto'; the step shows the toe used and "Use the default".
+- Toe sign: toe-in positive as the model (atan2(a.x, a.y) of the outward spin axis): the import showed the opposite
+  sign and the demo's `toe_deg` built toe-out.
+- Overlapping rod designs: chosen by name only, so PO and PI are at most medium when their rod ends disagree (was
+  high 0.8 mm off under another name); a rod end shared by designs counts for each, so every design is named.
+- A turned pick in a revised file whose upright moved is reported changed (the stored angle was re-applied).
+- Picks file: the toe is applied before a new scale and labels again without a frame; a partly bad toe changes
+  nothing; a new toe keeps the confirmations of rows that did not move.
+- Concept parts: by the part's own name or its immediate sub-assembly's, not a folder higher up.
+- Demo: `rod_variant_name`, `rod_variant_offset_mm`; a move and an upright turn compose. Tests: the review cases in
+  `tests/unit/test_step_realcad.py`.
+
 ## Unreleased (2026-11-16): Import STEP reads a team's real CAD
 
 Developed against a team's real Creo assembly (confidential, not in the repository); its habits are reproduced by

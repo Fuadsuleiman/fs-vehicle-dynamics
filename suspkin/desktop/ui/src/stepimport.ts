@@ -10,7 +10,8 @@ export type Row = { key: string; description: string; alias: string; status: 'pr
   reason: string; relocated: string | null; confidence: 'high' | 'medium' | 'low' | null; point: number[] | null; vehicle: number[] | null;
   mode: string | null; exact: boolean; pick_status: string | null; evidence: string[]; faces: number[]; instance: number | null;
   part: string | null; choice: number; alternatives: Alt[]; suggested?: boolean };
-export type FreeSteer = { corners: Record<string, { cad_toe_deg: number; angle_deg?: number }>; steer_deg: number; target_toe_deg: number | null };
+export type FreeSteer = { corners: Record<string, { cad_toe_deg: number; angle_deg?: number; free: boolean }>; free: string[]; steer_deg: number;
+  turned: boolean; default_toe_deg: number; target_toe_deg: number | null; kept: boolean };
 export type CornerState = { axle: 'front' | 'rear'; side: 'left' | 'right'; exported: boolean; found: boolean; rows: Row[]; notes: string[];
   links: [string, string, string][] };
 export type Frame = { forward: number[]; left: number[]; up: number[]; forward_code: string | null; up_code: string | null;
@@ -60,6 +61,7 @@ export const STEP_FILTERS = [{ name: 'STEP', extensions: ['step', 'stp', 'STEP',
 // one call at a time, in order: a field's change on blur and the button clicked next must not answer out of order
 let chain: Promise<unknown> = Promise.resolve();
 let pending = 0;
+let loadsInFlight = 0;          // loads sent and not yet answered
 function run<T>(what: string, fn: () => Promise<T>): Promise<T | null> {
   pending++;
   wiz.set({ busy: what || wiz.get().busy || 'Working', error: '' });
@@ -88,18 +90,27 @@ export const stepApi = {
   close() { wiz.set({ open: false, picking: false, preview: null }); },
   async load(path: string, scale?: number) {
     wiz.set({ reading: true });
+    loadsInFlight++;
     const st = await run('Reading the STEP file and recognising the hardpoints', async () => {
       try { return await api<ImportState>('/api/step/load', { path, ...(scale ? { scale } : {}) }); } catch (e: any) {
         if (/^cancelled/.test(e?.message ?? '')) return null;
         throw e;
       } finally { wiz.set({ reading: false }); }
-    });
+    }).finally(() => { loadsInFlight--; });
     if (st) { adopt(st); wiz.set({ meshVersion: wiz.get().meshVersion + 1, key: null, preview: null }); }
     return st;
   },
   /** Stop the file being read, at once (not queued behind it: the engine kills its worker). */
   async cancel() {
-    try { const st = await api<ImportState>('/api/step/cancel', {}); wiz.set({ st, reading: false, error: '' }); } catch { /* the load's own answer reports it */ }
+    // the cancel can reach the engine before the load it cancels: while that load has not answered, ask again
+    for (let i = 0; i < 60; i++) {
+      try {
+        const st = await api<ImportState>('/api/step/cancel', {});
+        wiz.set({ st, reading: false, error: '' });
+      } catch { return; /* the load's own answer reports it */ }
+      if (loadsInFlight === 0) return;
+      await new Promise((r) => setTimeout(r, 150));
+    }
   },
   async scale(scale: number) {
     const st = await run('Recognising the hardpoints again', () => api<ImportState>('/api/step/scale', { scale }));

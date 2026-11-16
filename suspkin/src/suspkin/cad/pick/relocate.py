@@ -105,6 +105,13 @@ def _relocate_recipe(asm: Assembly, recipe: Mapping[str, Any], tol: Mapping[str,
             new["inputs"].append(sub["result"].recipe)
             methods += sub["methods"]
             motions += sub["motions"]
+        if recipe.get("combine") == "turn" and any(m[0] > 1e-9 or m[1] > float(tol.get("placement_mm", 1e-6))
+                                                   for m in motions):
+            # an upright point turned about its kingpin to a toe: the stored angle belongs to the old upright, and
+            # turning a moved upright by it gives another toe; never re-applied: confirm it again
+            return {"status": "changed", "message": "changed: an upright point turned about the kingpin to a toe; its "
+                                                    "parts moved, so the stored turn no longer gives that toe: "
+                                                    "confirm it again from the fresh proposal"}
         res = resnap(asm, new)
         if not res.ok:
             return {"status": "refused", "message": f"inputs found but the combination failed: {res.message}"}
