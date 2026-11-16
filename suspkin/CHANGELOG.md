@@ -21,6 +21,9 @@ Dated, newest first. Changes to an output definition are flagged **[output defin
 - Picks file: the toe is applied before a new scale and labels again without a frame; a partly bad toe changes
   nothing; a new toe keeps the confirmations of rows that did not move.
 - Concept parts: by the part's own name or its immediate sub-assembly's, not a folder higher up.
+- Cancel: a cancel that reaches the engine before the load it cancels, or before the worker call starts, still
+  stops it (the wizard asks again while the load has not answered; the worker call checks the load is still
+  wanted). Was: the reading went on and the Read button stayed disabled.
 - Demo: `rod_variant_name`, `rod_variant_offset_mm`; a move and an upright turn compose. Tests: the review cases in
   `tests/unit/test_step_realcad.py`.
 

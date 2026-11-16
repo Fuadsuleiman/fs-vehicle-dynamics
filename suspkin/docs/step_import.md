@@ -16,7 +16,8 @@ revised file.
 1. **STEP file.** The native Open dialog in the desktop app (a path field in a browser). The file is read in a
    persistent worker process, outside the import's lock: the server keeps answering (the import state reports
    `loading` with the progress), and **Cancel** (or Escape, or closing the wizard) stops the reading at once, killing
-   the worker; the next file starts a new one. Then the model is recognised. Shown:
+   the worker; the next file starts a new one. A cancel that arrives before the load it cancels is sent again
+   until that load answers. Then the model is recognised. Shown:
    parts, faces, the file's length unit, an override of the unit ("the numbers are in": mm, cm, m, in; a model that
    is not the size of a car gets a suggestion, e.g. a model 1000 times too small was drawn in metres), what was
    found and what was not.
