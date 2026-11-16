@@ -39,7 +39,13 @@ _NOT_FITTED = {"CP"}
 CORNER_NAMES = {"FL": "front left", "FR": "front right", "RL": "rear left", "RR": "rear right"}
 BODY_NAMES = {"upright": "upright and wheel", "lower_wishbone": "lower wishbone", "upper_wishbone": "upper wishbone",
               "tie_rod": "tie rod", "toe_link": "toe link", "pushrod": "pushrod", "pullrod": "pullrod",
-              "rocker": "rocker", "damper": "damper", "rack": "steering rack", "chassis": "chassis"}
+              "rocker": "rocker", "damper": "damper", "damper_body": "damper body", "damper_shaft": "damper shaft",
+              "rack": "steering rack", "chassis": "chassis"}
+
+#: two-point bodies that rotate about their first point instead of moving with the midpoint: a coil-over's body
+#: stays on its chassis eye and its shaft on its moving eye while the damper length changes (the spring and the
+#: whole damper, body "damper", keep the midpoint)
+ANCHORED = {"damper_body", "damper_shaft"}
 
 
 def _f(x: Any, nd: int = 6) -> float | None:
@@ -197,6 +203,8 @@ def body_points(model: Any) -> dict[str, list[str]]:
         out["rocker"] = ["RA1", "RA2", "PI", "RD"]
     if {"RD", "DC"} <= pts:
         out["damper"] = ["RD", "DC"]
+        out["damper_body"] = ["DC", "RD"]
+        out["damper_shaft"] = ["RD", "DC"]
     if top.steering == "rack" and "TRI" in pts:
         out["rack"] = ["TRI"]
     return {k: [p for p in v if p in pts] for k, v in out.items() if all(p in pts for p in v)}
@@ -257,7 +265,10 @@ def body_transforms(bodies: Mapping[str, Sequence[str]], design: Mapping[str, An
         if not (np.all(np.isfinite(A)) and np.all(np.isfinite(B))):
             out[b] = None
             continue
-        out[b] = [float(round(x, 12)) for x in rigid_fit(A, B).ravel()]
+        T = rigid_fit(A, B)
+        if b in ANCHORED and len(A) == 2:
+            T[:3, 3] = B[0] - T[:3, :3] @ A[0]            # the first point stays on its solved point
+        out[b] = [float(round(x, 12)) for x in T.ravel()]
     return out
 
 
@@ -328,15 +339,26 @@ def _tessellate_to(step: str, deflection: float | None, angular: float, out: str
     from suspkin.cad.pick.assembly import _mesh, load_assembly
 
     asm = load_assembly(step, mesh=False)
-    if deflection is None:
-        # 1/4000 of the model's size (face centroids), at least 0.1 mm: about 1 mm for a whole car
-        C = np.array([f.signature.get("centroid", [np.nan] * 3) for f in asm.faces], float).reshape(-1, 3)
-        C = C[np.all(np.isfinite(C), axis=1)]
-        diag = float(np.linalg.norm(C.max(0) - C.min(0))) if len(C) else 1000.0
-        defl = max(0.1, diag / 4000.0)
-    else:
-        defl = float(deflection)
+    defl = auto_deflection(asm) if deflection is None else float(deflection)
     m = _mesh(asm.instances, asm.faces, defl, angular)
+    write_tessellation(asm, m, defl, out)
+
+
+def auto_deflection(asm: Any) -> float:
+    """1/4000 of the model's size (face centroids), at least 0.1 mm: about 1 mm for a whole car."""
+    C = np.array([f.signature.get("centroid", [np.nan] * 3) for f in asm.faces], float).reshape(-1, 3)
+    C = C[np.all(np.isfinite(C), axis=1)]
+    diag = float(np.linalg.norm(C.max(0) - C.min(0))) if len(C) else 1000.0
+    return max(0.1, diag / 4000.0)
+
+
+def cache_file(sha: str, deflection: float | None = None, angular: float = 0.5) -> Path:
+    tag = "auto" if deflection is None else f"{float(deflection):g}"
+    return cache_dir() / f"{sha[:24]}_{tag}_{angular:g}.npz"
+
+
+def write_tessellation(asm: Any, m: Any, defl: float, out: str | Path) -> None:
+    """Write the per-part viewing mesh of a loaded assembly as a cache file (atomic, user-only)."""
     tri_inst = m.face_instance[m.face_id] if len(m.face_id) else np.zeros(0, np.int32)
     order = np.argsort(tri_inst, kind="stable")
     tris = m.triangles[order]
@@ -357,7 +379,7 @@ def _tessellate_to(step: str, deflection: float | None, angular: float, out: str
             "occurrence": np.array([i.occurrence for i in asm.instances], np.int32),
             "t_start": t_start.astype(np.int64), "t_end": t_end.astype(np.int64), "v_start": v_start, "v_end": v_end}
     import tempfile
-    fd, tmp = tempfile.mkstemp(prefix=".tess-", suffix=".npz", dir=os.path.dirname(out))
+    fd, tmp = tempfile.mkstemp(prefix=".tess-", suffix=".npz", dir=os.path.dirname(str(out)))
     try:
         if hasattr(os, "fchmod"):          # POSIX; Windows has no mode bits (mkstemp files are private there)
             os.fchmod(fd, 0o600)
@@ -396,8 +418,7 @@ def tessellate(step: str | Path, deflection: float | None = None, angular: float
                                        DEFLECTION_RANGE[0] <= float(deflection) <= DEFLECTION_RANGE[1]):
         raise ValueError("deflection_mm must be between {:g} and {:g} mm".format(*DEFLECTION_RANGE))
     sha = _sha256(step)
-    tag = "auto" if deflection is None else f"{float(deflection):g}"
-    f = cache_dir() / f"{sha[:24]}_{tag}_{angular:g}.npz"
+    f = cache_file(sha, deflection, angular)
     got = _read_cache(f)
     if got is not None:
         return {**got, "sha256": sha, "cached": True, "path": str(step)}
@@ -441,10 +462,11 @@ def _rows_from(z: Any) -> list[dict[str, Any]]:
              "v": [int(z["v_start"][i]), int(z["v_end"][i])]} for i in range(n)]
 
 
-def frame_matrix(frame: Any = None, origin_offset_mm: Sequence[float] | None = None) -> np.ndarray:
-    """4 x 4 from the STEP file's frame to the ISO 8855 body frame: r = R (r_cad - o). ``frame``: a name of
+def frame_matrix(frame: Any = None, origin_offset_mm: Sequence[float] | None = None,
+                 length_scale: float | None = None) -> np.ndarray:
+    """4 x 4 from the STEP file's frame to the ISO 8855 body frame: r = s R (r_cad - o). ``frame``: a name of
     ``suspkin.model.frames.FRAMES``, ``{forward, up}`` axis codes ('+Z', '-X' ...), a 3 x 3 rotation or None (the
-    STEP is already in the body frame)."""
+    STEP is already in the body frame); ``length_scale`` s: true mm per CAD mm (a unit override, default 1)."""
     from suspkin.model.frames import frame_rotation, rotation_from_axes
 
     if frame is None:
@@ -454,9 +476,10 @@ def frame_matrix(frame: Any = None, origin_offset_mm: Sequence[float] | None = N
     else:
         R = frame_rotation(frame)
     o = np.asarray(origin_offset_mm if origin_offset_mm is not None else (0.0, 0.0, 0.0), float)
+    sc = float(length_scale or 1.0)
     T = np.eye(4)
-    T[:3, :3] = R
-    T[:3, 3] = -R @ o
+    T[:3, :3] = sc * R
+    T[:3, 3] = -sc * (R @ o)
     return T
 
 
@@ -497,7 +520,7 @@ class CadParts:
         return self.vertices[self.triangles[p["t"][0]:p["t"][1]]].astype(np.float64)
 
     def propose(self, corners: Mapping[str, Mapping[str, Any]], rules: Mapping[str, str] | None = None,
-                tol_mm: float = 15.0) -> None:
+                tol_mm: float = 15.0, reasons: Mapping[str, str] | None = None) -> None:
         """Proposals for every part. ``corners``: corner -> {"points": {key: xyz body frame at design},
         "bodies": {body: [keys]}, "chassis": [keys], "wc": key of the wheel centre}.
 
@@ -511,10 +534,13 @@ class CadParts:
         rules = dict(rules or {})
         for p in self.parts:
             i = p["id"]
-            rule = next((b for pat, b in rules.items()
-                         if fnmatch.fnmatch(p["path"], pat) or fnmatch.fnmatch(p["display"], pat)), None)
-            if rule:
-                self.proposal[i] = {"body": rule, "hits": [], "reason": f"rule {rule!r}"}
+            occ = f"{p['path']}#{p.get('occurrence', 1)}"
+            pat = next((pt for pt in rules if fnmatch.fnmatch(p["path"], pt) or fnmatch.fnmatch(occ, pt)
+                        or fnmatch.fnmatch(p["display"], pt)), None)
+            if pat is not None:
+                rule = rules[pat]
+                why = (reasons or {}).get(pat)
+                self.proposal[i] = {"body": rule, "hits": [], "reason": why or f"rule {rule!r}"}
                 continue
             lo, hi = np.asarray(p["bbox"][0]), np.asarray(p["bbox"][1])
             small = float(np.linalg.norm(hi - lo)) < 900.0
@@ -571,6 +597,14 @@ class CadParts:
                                     "touches no hardpoint"}
         self.assignment = {i: v["body"] for i, v in self.proposal.items()}
         self.confirmed = False
+        # a STEP file whose parts touch none of the car's hardpoints is in another frame, or of another car
+        self.warning = ""
+        n = len(self.proposal)
+        touched = sum(1 for v in self.proposal.values() if v.get("hits") or not v["reason"].startswith("touches no"))
+        if n >= 5 and touched <= max(1, n // 20) and not rules:
+            self.warning = (f"{n - touched} of the {n} CAD parts touch none of this car's hardpoints: the STEP file "
+                            "is in another frame (set the STEP frame and origin), or it is of another car. Use "
+                            "Import STEP to take the hardpoints from the STEP file itself.")
 
     def assign(self, changes: Mapping[Any, str], valid: set[str], confirm: bool) -> None:
         """Change assignments ({part id: body}) and optionally confirm them all; ValueError for an unknown body."""
@@ -594,7 +628,7 @@ class CadParts:
                          "proposal": self.proposal.get(i), "body": self.assignment.get(i, "chassis")})
         return {"parts": rows, "sha256": self.sha256, "cached": self.cached, "deflection_mm": self.deflection_mm,
                 "vertices": int(len(self.vertices)), "triangles": int(len(self.triangles)),
-                "confirmed": self.confirmed, "source": self.source}
+                "confirmed": self.confirmed, "source": self.source, "warning": getattr(self, "warning", "")}
 
     def mesh_bytes(self, lod: int = 0) -> bytes:
         """Binary mesh: 'SKM1', vertex count, triangle count (uint32 each), float32 xyz, uint32 indices; for
@@ -773,7 +807,7 @@ def valid_bodies(s: Any) -> set[str]:
 
 def cad_load(s: Any, step: str | None = None, frame: Any = None, origin_offset_mm: Any = None,
              deflection_mm: float | None = None, rules: Mapping[str, str] | None = None,
-             progress: Any = None) -> dict[str, Any]:
+             progress: Any = None, reasons: Mapping[str, str] | None = None) -> dict[str, Any]:
     """Load (or reload) the CAD parts of the open car: the given STEP file or the project's ``cad`` block."""
     s._need()
     spec = s.cad_spec() or {}
@@ -795,11 +829,15 @@ def cad_load(s: Any, step: str | None = None, frame: Any = None, origin_offset_m
     defl = deflection_mm if deflection_mm is not None else spec.get("deflection_mm")
     import time
     t0 = time.perf_counter()
+    sc = spec.get("length_scale") if step == spec.get("step") or frame is None else None
     tess = tessellate(step, defl, progress=progress)
-    cp = CadParts(tess, frame_matrix(frame, off), {"step": str(step), "frame": frame, "origin_offset_mm": off})
+    src = {"step": str(step), "frame": frame, "origin_offset_mm": off}
+    if sc:
+        src["length_scale"] = sc
+    cp = CadParts(tess, frame_matrix(frame, off, sc), src)
     if progress:
         progress(0.9, "proposing part-to-body assignments")
-    cp.propose(_corner_info(s), rules)
+    cp.propose(_corner_info(s), rules, reasons=reasons)
     s.cad = cp
     out = cp.describe()
     out["load_s"] = round(time.perf_counter() - t0, 3)

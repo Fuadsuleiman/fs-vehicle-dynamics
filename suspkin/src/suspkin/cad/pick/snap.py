@@ -82,7 +82,7 @@ class SnapResult:
     @property
     def ok(self) -> bool:
         """True for an exact snap or a fit (a point is available)."""
-        return self.status in ("exact", "fit") and self.point is not None
+        return self.status in ("exact", "fit", "typed") and self.point is not None
 
     @property
     def exact(self) -> bool:
@@ -805,10 +805,25 @@ def recipe_status(recipe: Mapping[str, Any]) -> str | None:
         return None if None in sub else ("fit" if "fit" in sub else "exact")
     if "csys" in recipe:
         return "exact"
+    if recipe.get("mode") == "typed" and "face" not in recipe:
+        return "typed"
     if "face" not in recipe:
         return None
     m = recipe.get("mode")
     return "fit" if m in FIT_MODES else "exact" if m in EXACT_MODES else None
+
+
+def typed_point(xyz: Sequence[float], step_sha256: str | None, note: str = "") -> SnapResult:
+    """Coordinates the user typed (mm, CAD frame of the STEP file): status 'typed', neither exact nor a fit. Its
+    recipe holds the point itself, so it survives a revised STEP file unchanged (``relocate``)."""
+    p = np.asarray(xyz, float).reshape(3)
+    if not np.all(np.isfinite(p)):
+        return _refused("typed", "typed coordinates must be three finite numbers (mm)")
+    rec: dict[str, Any] = {"mode": "typed", "point": [float(c) for c in p], "step_sha256": step_sha256}
+    if note:
+        rec["note"] = str(note)
+    return SnapResult("typed", "typed", "coordinates typed by the user (not from the CAD geometry)", point=p,
+                      recipe=rec)
 
 
 def resnap(assembly: Assembly, recipe: Mapping[str, Any], hit_shift: Arr | None = None) -> SnapResult:
@@ -829,6 +844,8 @@ def resnap(assembly: Assembly, recipe: Mapping[str, Any], hit_shift: Arr | None 
             return _refused(str(kind), f"unknown combination '{kind}'")
         if "csys" in recipe:
             return csys_point(assembly, recipe["csys"], recipe.get("instance"), recipe.get("occurrence"))
+        if recipe.get("mode") == "typed" and "face" not in recipe:
+            return typed_point(recipe["point"], getattr(assembly, "sha256", None), recipe.get("note", ""))
         hit = recipe.get("hit")
         if hit is not None and hit_shift is not None:
             hit = np.asarray(hit, float) + hit_shift

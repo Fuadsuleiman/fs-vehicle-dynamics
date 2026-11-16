@@ -217,7 +217,10 @@ def validate_project(doc: Any, base_dir: Path, source: str = "<project>", check_
             issues.append("cad must be {step: file.step, frame?, origin_offset_mm?, deflection_mm?, assign?}")
         else:
             file_ok("cad.step", cad["step"])
-            unknown = set(cad) - {"step", "frame", "origin_offset_mm", "deflection_mm", "assign"}
+            unknown = set(cad) - {"step", "frame", "origin_offset_mm", "deflection_mm", "assign", "length_scale"}
+            ls = cad.get("length_scale")
+            if ls is not None and (isinstance(ls, bool) or not isinstance(ls, (int, float)) or not ls > 0):
+                issues.append("cad.length_scale must be a positive number (true mm per STEP mm)")
             if unknown:
                 issues.append(f"cad: unknown keys {sorted(unknown)}")
             off = cad.get("origin_offset_mm")

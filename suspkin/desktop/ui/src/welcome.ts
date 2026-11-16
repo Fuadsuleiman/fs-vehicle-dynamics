@@ -86,16 +86,6 @@ export async function refreshCadAvailable() {
   } catch { store.set({ cadAvailable: null }); }
 }
 
-/** Import from STEP: open the car the parts belong to, then load the parts around it. */
-export async function importStep(step: string, frame: string, car: { example?: string; front?: string; rear?: string }) {
-  if (!(await openCar(car))) return false;
-  // the car is open now and the start screen has gone: a failure from here on is shown as a notice
-  const { visuals } = await import('./visuals');
-  await visuals.loadCad(step, frame || undefined);
-  if (!store.get().cad) store.set({ notice: `The car opened, but the STEP file did not load. ${store.get().message.replace(/^CAD parts not loaded: /, '')}` });
-  return true;
-}
-
 // ------------------------------------------------------------------ tour
 export const tourDone = () => !!load('tourDone', false);
 export const tourOffered = () => !!load('tourOffered', false);

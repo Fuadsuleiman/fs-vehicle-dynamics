@@ -11,7 +11,8 @@ desktop/
   sidecar/                PyInstaller entry point and build script for the engine sidecar
   .github-workflow-template.yml   CI that builds Windows, macOS and Linux installers
   DESIGN.md               design tokens (both themes), type, spacing, icons, link colours
-  docs/screenshots/       light, dark, drag in progress, checker, 2D views, clearance, forces, measure, CAD parts
+  docs/screenshots/       light, dark, drag in progress, checker, 2D views, clearance, forces, measure, CAD parts,
+                          the STEP import checklist and part bodies
                           (deviceScaleFactor 2; generic examples only for the visuals)
 src/suspkin/server/       the engine server: session.py (engine calls), http.py (routes, token, events)
 ```
@@ -121,6 +122,17 @@ rebinding); request bodies are limited to 16 MB (413), and a bad `Content-Length
   `wheel.rim` (rims-library parameters or a preset, plus `spokes` and `offset`) or `wheel.rim_preset`; otherwise a
   default sized from the loaded radius, labelled in the legend. Each wheel sits at the engine's wheel centre with its
   axis on the engine's outboard spin axis, so camber and toe at every pose are the engine's (a test compares them).
+- **Import STEP** (ribbon, Kinematics, Model, or the start screen's Import from STEP; needs OpenCascade): a
+  full-window wizard. 1 choose the STEP file (native dialog; a path field in a browser): it is read in a worker
+  process and the engine proposes every hardpoint from the exact faces (ball joints, bearings, rod ends, bushes, the
+  rocker bore, hub bearing, rim and tyre), with a unit override when the file's unit is wrong. 2 confirm the proposed
+  forward and up (triad in the view; swap front and rear, flip up), the loaded radius of each axle and the topology
+  of each axle. 3 the checklist per corner: status, confidence, coordinates; a selected row highlights its face and
+  part and dims (or hides) the rest; Confirm (Enter), Confirm all high-confidence, alternatives, Pick a face (exact
+  snap preview), Enter coordinates (typed), your own name; arrow keys move through the rows. 4 the checks (errors
+  block saving), every CAD part with its body and the reason (per part, selected parts or a name pattern), Save
+  hardpoints and project: the hardpoint files, the project with the CAD block and a picks file (a revised STEP file
+  re-locates the picks) are written and the car opens with its parts on their bodies. `docs/step_import.md`.
 - **CAD parts**: a project's `cad: {step: car.step, frame?, origin_offset_mm?, deflection_mm?, assign?}` (or Model >
   CAD parts > a STEP path) is tessellated on the server (`suspkin.cad.pick` loader; about 1/4000 of the model size,
   cached by the file's SHA-256 in `~/.cache/suspkin/cad` or `SUSPKIN_CACHE`, user-only, written atomically and rebuilt
@@ -170,6 +182,11 @@ cd suspkin && python -m pytest tests/unit/test_server.py         # server API (p
 cd desktop/ui && npm run build && npx playwright test             # starts the server on 8777 itself
 cd desktop/ui && npm run screenshots                              # regenerates docs/screenshots on purpose
 ```
+
+`tests/unit/test_step_import.py` covers the STEP import (recognition on synthetic assemblies in several CAD frames,
+units and namings, missing members, a revised file, part bodies, the routes end to end with the opened car's
+kinematics); `ui/tests/step-import.spec.ts` runs the whole wizard on a synthetic unnamed STEP (with a face pick, at
+1024 x 640 in both themes) and checks the opened car's kinematics against the known car and every part's body.
 
 `tests/unit/test_server_visuals.py` covers the server additions (wheel sizes, transforms per pose, the CAD mesh
 endpoint and proposals on a synthetic STEP generated in the test and on the bundled example, clearance against
@@ -243,7 +260,8 @@ change files outside it).
   sidecar, opens and draws a car, shows the Engine stopped dialog when the sidecar is killed, restarts it, and leaves
   no engine process behind when the app is terminated. Windows and macOS installers come only from the workflow
   template, which has not been run.
-- Hardpoint picking from STEP (the ribbon entry is disabled; v2).
+- Import STEP recognises double wishbone corners only, on synthetic assemblies in the tests; other topologies and
+  anti-roll bars are picked by hand (`docs/step_import.md`, Limits).
 - Only the double-wishbone family (push / pullrod, rocker, damper, rack or toe link) is drawn with named links; other
   topologies open but show points and the upright only.
 - Calipers are not drawn (rims and tyres are, parametric).

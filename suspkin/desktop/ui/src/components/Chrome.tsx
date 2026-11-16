@@ -8,6 +8,7 @@ import { SimRibbon } from './SimRibbon';
 import { visuals } from '../visuals';
 import { runTour } from './Tour';
 import { confirmDiscard, files, openPath, save, saveAs, useFiles } from '../files';
+import { openStepImport } from './StepImport';
 
 function RB(p: { icon: string; label: string; onClick?: () => void; pressed?: boolean; disabled?: boolean; cls?: string; title?: string; testid?: string }) {
   return <button class="rb" aria-pressed={p.pressed} onClick={p.onClick} disabled={p.disabled}
@@ -57,7 +58,9 @@ export function Ribbon(p: { covered?: boolean } = {}) {
       {s.tab === 'kinematics' && <>
         <Group cap="Model">
           <RB icon="folder-open" label="Open car" onClick={() => store.set({ openDialog: true })} />
-          <RB icon="file-import" label="Import STEP" disabled title="Hardpoint picking from a STEP file comes in v2" />
+          <RB icon="file-import" label="Import STEP" testid="rb-import-step" disabled={s.cadAvailable === false}
+            title={s.cadAvailable === false ? 'STEP import needs OpenCascade (the suspkin[cad] extra)' : 'Import a car from a STEP assembly: the hardpoints are found in its geometry'}
+            onClick={() => openStepImport()} />
           <RB icon="list-check" label="Check setup" disabled={!has} onClick={() => { store.set({ tab: 'checks' }); void kin.check(); }} />
           <RB icon="box-multiple" label={s.cadLoading ? 'Loading CAD' : 'CAD parts'} disabled={!has || s.cadLoading} pressed={!!s.cad && s.showCad}
             title={s.cad ? 'Show or hide the CAD parts' : 'Load the CAD parts of a STEP file'} testid="cad-parts"

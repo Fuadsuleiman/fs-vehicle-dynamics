@@ -1,6 +1,8 @@
 # CAD pick engine (`suspkin.cad.pick`)
 
-The headless engine behind a click-to-pick GUI. The user picks every hardpoint by clicking on a 3D STEP assembly.
+The headless engine behind a click-to-pick GUI. The desktop app's Import STEP wizard adds automatic recognition on
+top of it (`suspkin.cad.pick.detect`, `docs/step_import.md`): every hardpoint is proposed from the exact faces and
+the user confirms it; `PickSession` still assigns only what the user confirmed. The user picks every hardpoint by clicking on a 3D STEP assembly.
 **Automation is off**: the software never assigns a hardpoint on its own. A click lands on a mesh triangle, the
 triangle's face ID names an exact B-rep face, and `snap` takes the coordinates from that face's analytic surface or
 edge (`BRepAdaptor_Surface` / `BRepAdaptor_Curve`). They never come from the mesh. The hardpoint YAML stays the single
@@ -83,7 +85,7 @@ from the face is refused ("wrong face or wrong frame?"). **`snap` never raises.*
 
 | field | meaning |
 |---|---|
-| `status` | `exact` (analytic geometry), `fit` (least squares: labelled fit, **not** exact), `refused` (the mode does not apply: `message` says why, `suggestion` gives the mode to use instead), `error` (an unexpected OpenCascade failure, as text) |
+| `status` | `exact` (analytic geometry), `fit` (least squares: labelled fit, **not** exact), `typed` (coordinates the user typed: `typed_point`, `PickSession.assign_typed`; kept by `relocate`), `refused` (the mode does not apply: `message` says why, `suggestion` gives the mode to use instead), `error` (an unexpected OpenCascade failure, as text) |
 | `ok`, `exact`, `status_code` | a point is available; status is `exact`; the s12 status (OK, INPUT_OUT_OF_RANGE for refused, SUBROUTINE_FAILED for error) |
 | `point` | mm, global STEP frame |
 | `axis` | (origin, unit direction) for the axis modes, cone, torus and circle |

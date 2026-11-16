@@ -32,7 +32,7 @@ export function useFiles<T>(sel: (s: FileState) => T): T {
   return v;
 }
 
-const MUTATING = /^\/api\/(edit|open|save|cad\/assign|cad\/load|sim\/setup|sim\/car|sim\/tyre|sim\/save)$/;
+const MUTATING = /^\/api\/(edit|open|save|cad\/assign|cad\/load|sim\/setup|sim\/car|sim\/tyre|sim\/save|step\/export)$/;
 let timer: any = 0;
 // set at once by a change that may leave unsaved work, until the engine's answer replaces it: a close in between
 // still asks

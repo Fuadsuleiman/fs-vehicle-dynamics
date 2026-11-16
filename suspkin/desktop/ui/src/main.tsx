@@ -20,6 +20,7 @@ import { CompareDialog, ComparePanel, ReportDialog } from './components/Compare'
 import { useCmp } from './compare';
 import { StartScreen, useStartShown } from './components/Start';
 import { runTour, Tour, TourOffer } from './components/Tour';
+import { StepImport } from './components/StepImport';
 import { offerTourOnce, refreshCadAvailable } from './welcome';
 
 function applyTheme() {
@@ -117,6 +118,7 @@ function App() {
     <StatusBar />
     </div>
     <StartScreen />
+    <StepImport />
     <OpenDialog />
     <FileMenu />
     <CompareDialog />

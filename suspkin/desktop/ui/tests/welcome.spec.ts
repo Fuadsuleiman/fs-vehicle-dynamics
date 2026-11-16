@@ -7,7 +7,6 @@ import { freshEngine, SUSPKIN, tmpDir, type Engine } from './fresh-engine';
 
 const FRONT = path.join(SUSPKIN, 'data/examples/generic_fs_car/front.yaml');
 const REAR = path.join(SUSPKIN, 'data/examples/generic_fs_car/rear.yaml');
-const STEP = path.join(SUSPKIN, 'data/examples/generic_fs_car_cad/car.step');
 
 let eng: Engine;
 // the spotlight moves without animation, so its box can be measured at once
@@ -150,24 +149,21 @@ test('Import from STEP: unavailable CAD support is explained, with the hardpoint
   await expect(page.getByTestId('new-car-dialog')).toBeVisible();
 });
 
-test('Import from STEP: the parts load around the template car; a bad file is reported', async ({ page }) => {
+test('Import from STEP: the card opens the Import STEP wizard; a bad file is reported there', async ({ page }) => {
   await launch(page);
   const avail = await page.evaluate(async () => { for (let i = 0; i < 50 && (window as any).__store.get().cadAvailable === null; i++) await new Promise((r) => setTimeout(r, 100)); return (window as any).__store.get().cadAvailable; });
   test.skip(avail !== true, 'this engine cannot read STEP files');
   await page.getByTestId('card-step').click();
-  await page.getByTestId('step-file').fill(path.join(SUSPKIN, 'data/examples/no_such.step'));
-  await page.getByTestId('step-load').click();
-  // the car opens; the STEP failure is then a notice over the workspace
-  await expect(page.getByTestId('notice')).toContainText('did not load', { timeout: 120_000 });
-  await page.getByRole('button', { name: 'Close the message' }).click();
-  await page.getByTestId('file-menu').click();
-  await page.getByTestId('fm-start').click();
-  await page.getByTestId('card-step').click();
-  await page.getByTestId('step-file').fill(STEP);
-  await page.getByTestId('step-load').click();
-  await page.waitForFunction(() => !!(window as any).__store.get().cad, null, { timeout: 180_000 });
-  expect((await store(page)).model).toBe('generic FS car');
-  await expect(page.getByTestId('start-screen')).toBeHidden();
+  await expect(page.getByTestId('step-wizard')).toBeVisible();
+  await expect(page.getByTestId('sw-path')).toBeFocused();
+  await page.getByTestId('sw-path').fill(path.join(SUSPKIN, 'data/examples/no_such.step'));
+  await page.getByTestId('sw-read').click();
+  await expect(page.getByTestId('sw-error')).toContainText('no such file');
+  // no car was opened behind it (the old flow loaded the parts around the example car)
+  expect((await store(page)).model).toBeNull();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('step-wizard')).toBeHidden();
+  await expect(page.getByTestId('start-screen')).toBeVisible();
 });
 
 test('Recent projects: newest first, missing files flagged, removable, and open', async ({ page }) => {

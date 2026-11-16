@@ -2,6 +2,32 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
+## Unreleased (2026-11-16): Import STEP, hardpoints found in the geometry
+
+- **Import STEP** (ribbon and start screen; it was disabled): a four-step wizard that reads a STEP assembly, finds
+  the wheels, joints and members from OpenCascade's exact faces and **proposes** every hardpoint of a double wishbone
+  car (push or pullrod, rocker, coil-over, rack or toe link) with confidence, evidence and alternatives; the user
+  confirms them (one by one or every high-confidence one), picks another face (exact snap preview; a fit only when
+  accepted, labelled), types coordinates (labelled typed) or renames them. Frame (forward, up, which axle is the
+  front), loaded radius and topology are proposed and confirmed; the checks (pick-session validation, assembly and
+  travel solve, mobility, symmetry) gate saving; the hardpoint files, the project and a picks file are written and
+  the car opens with every CAD part assigned to its body. No naming in CAD is needed. `docs/step_import.md`.
+- `suspkin.cad.pick.detect`: feature extraction, wheel and joint recognition, member roles, frame proposal, labelling
+  for any confirmed frame, and part-to-body proposals from the confirmed hardpoints' features.
+- `server.step_import`: `/api/step/*` routes; OpenCascade runs in a persistent worker process (progress on the event
+  stream, a hung file can be stopped); it also seeds the CAD parts cache.
+- Picks: a `typed` status for coordinates the user types (`typed_point`, `PickSession.assign_typed`; kept by
+  `relocate`), `PickSession.length_scale` for a unit override (export in ISO 8855, scaled). Project `cad.length_scale`.
+- CAD parts: new bodies `damper_body` and `damper_shaft` (each rotates about its own eye, so the body stays on the
+  chassis eye and the shaft on the rocker eye); assignment rules may name an occurrence (`path#2`) so identically
+  named parts keep their bodies; the parts layer warns when almost no part touches the car's hardpoints (the cause
+  of every part proposed as "Chassis: touches no hardpoint"). The start screen's Import from STEP no longer loads the
+  parts around the example car.
+- `suspkin.cad.demo.realistic_car` (and `python -m suspkin.cad.demo --realistic`): a synthetic car whose members are
+  built from parts (bushes, spherical bearings, rod ends, rocker, coil-over, upright, hub, rim, tyre), in any CAD
+  frame, unit and naming, with members left out or moved, for the tests. Tests: `tests/unit/test_step_import.py`,
+  `desktop/ui/tests/step-import.spec.ts`.
+
 ## Unreleased (2026-11-12): desktop start screen and guided tour
 
 - Start screen at launch when no car is open (it replaces the bare "Open a car" dialog, which stays in File and the

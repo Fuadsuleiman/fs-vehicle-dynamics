@@ -250,6 +250,9 @@ class PickSession:
         self.step_file: str | None = None
         self.step_sha256: str | None = None
         self.units: dict[str, Any] = {}
+        #: true mm per CAD mm: a unit override for a file whose declared length unit is wrong (1.0: none). With a
+        #: scale the export is written in ISO 8855 (the points converted and scaled)
+        self.length_scale: float = 1.0
         if step is not None:
             self.set_step(step)
 
@@ -314,6 +317,16 @@ class PickSession:
             return (f"{key}: nothing assigned: the pick was made on another STEP file (sha256 {sha[:12]}) than this "
                     f"session's ({self.step_sha256[:12]}); relocate the picks to the new file first")
         return None
+
+    def assign_typed(self, key: str, xyz: Sequence[float], note: str = "") -> dict[str, Any]:
+        """Assign coordinates the user typed (CAD frame of the STEP file, mm): status 'typed', recorded as such in
+        the export's provenance (neither exact nor a fit). Never raises."""
+        from suspkin.cad.pick.snap import typed_point
+
+        r = typed_point(xyz, self.step_sha256, note)
+        if not r.ok:
+            return {"ok": False, "message": f"{key}: nothing assigned: {r.message}"}
+        return self.assign(key, r)
 
     def assign_extra(self, key: str, result: SnapResult) -> dict[str, Any]:
         """Assign an extra point (anti-roll bar pickups, sensors: written under ``extra_points``). The key must not
@@ -557,7 +570,8 @@ class PickSession:
         R = f.R
         block = copy.deepcopy(self.block)
         pts = self.points()
-        if f.forward is not None:
+        sc = float(self.length_scale)
+        if f.forward is not None and sc == 1.0:
             conv = {"frame": "CAD_AXES", "cad_axes": {"forward": f.forward, "up": f.up}, "units": "mm",
                     "origin": "ground plane, mid-track, front-axle line (s01), from the pick session's frame",
                     "origin_offset": [float(c) + 0.0 for c in o]}
@@ -569,16 +583,19 @@ class PickSession:
         else:
             conv = {"frame": "ISO8855", "units": "mm",
                     "origin": "ground plane, mid-track, front-axle line (s01); points converted from the CAD "
-                              "frame with the session's custom rotation (provenance.frame)"}
-            out_pts = {k: [float(c) + 0.0 for c in R @ (v - o)] for k, v in pts.items()}
+                              "frame with the session's " + ("custom rotation" if f.forward is None else
+                                                             "frame") + " (provenance.frame)"
+                              + (f" and scaled by {sc:g} (unit override)" if sc != 1.0 else "")}
+            out_pts = {k: [float(c) + 0.0 for c in sc * (R @ (v - o))] for k, v in pts.items()}
         ordered = {k: out_pts[k] for k in self.required + self.optional if k in out_pts}
         corner: dict[str, Any] = {"id": self.corner_id, "side": self.side}
         if self.symmetric_partner:
             corner["symmetric_partner"] = self.symmetric_partner
         corner.update(topology=block, points=ordered)
         if self.extra:
-            corner["extra_points"] = {k: ([float(c) + 0.0 for c in r.point] if f.forward is not None else
-                                          [float(c) + 0.0 for c in R @ (r.point - o)]) for k, r in self.extra.items()}
+            corner["extra_points"] = {k: ([float(c) + 0.0 for c in r.point] if f.forward is not None and sc == 1.0
+                                          else [float(c) + 0.0 for c in sc * (R @ (r.point - o))])
+                                      for k, r in self.extra.items()}
         if self.loaded_radius is not None:
             corner["wheel"] = {"loaded_radius": float(self.loaded_radius)}
         if self.alignment:
@@ -593,7 +610,8 @@ class PickSession:
                "axle": self.axle, "conventions": conv, "corners": [corner],
                **({"vehicle": copy.deepcopy(self.vehicle)} if self.vehicle else {}),
                "provenance": {"importer": "suspkin.cad.pick", "step_file": sfile, "step_sha256": self.step_sha256,
-                              "units": dict(self.units), "frame": f.to_dict(), "origin_note": omsg}}
+                              "units": dict(self.units), "frame": f.to_dict(), "origin_note": omsg,
+                              **({"length_scale": sc} if sc != 1.0 else {})}}
         return doc, []
 
     def provenance(self) -> dict[str, Any]:
@@ -640,7 +658,7 @@ class PickSession:
 
         out: dict[str, Any] = {"errors": [], "warnings": [], "checks": {}, "not_run": {}, "findings": []}
         cm = CadMap()
-        P = self.points()
+        P = {k: float(self.length_scale) * v for k, v in self.points().items()}
         rep = CadImportReport()
         _unit_hint({(k, "left"): v for k, v in P.items()}, rep)
         out["errors"] += [i.message for i in rep.issues]
@@ -664,7 +682,7 @@ class PickSession:
                 out["not_run"]["link_lengths"] = f"{n_pairs} link(s) not checked: an end point is missing"
             o, _ = self.origin_offset()
             if o is not None and "WC" in P:
-                track = 2.0 * float((self.frame.R @ (P["WC"] - o))[1])
+                track = 2.0 * float((self.frame.R @ (P["WC"] - float(self.length_scale) * o))[1])
                 out["checks"]["track_mm"] = round(track, 3)
                 tlo, thi = (float(v) for v in DEFAULT_CHECKS["track_mm"])
                 if not tlo <= track <= thi:
@@ -709,13 +727,13 @@ class PickSession:
         if right and rep.ok:
             pts = {(k, "left"): np.asarray(v, float) for k, v in P.items()}
             pts.update(right)
-            if self.frame.forward is not None:
+            if self.frame.forward is not None and self.length_scale == 1.0:
                 srep = CadImportReport(documents={self.axle: doc})
                 _symmetry(pts, srep, cm)
                 out["warnings"] += srep.warnings
                 out["checks"].update(srep.checks)
             else:
-                out["not_run"]["symmetry"] = "custom-rotation frame: points exported in ISO 8855"
+                out["not_run"]["symmetry"] = "custom-rotation frame or unit override: points exported in ISO 8855"
         elif not right:
             out["not_run"]["symmetry"] = "no right-side point picked (KEY_R)"
         if checker and self.axle in files:
@@ -743,7 +761,8 @@ class PickSession:
                 "frame": self.frame.to_dict() if self.frame is not None else None,
                 "wheel": {"loaded_radius": self.loaded_radius}, "vehicle": copy.deepcopy(self.vehicle) or None,
                 "alignment": dict(self.alignment) or None, "lengths": dict(self.lengths) or None,
-                "points": pts, "extra_points": {k: pick_to_dict(r) for k, r in self.extra.items()} or None}
+                "points": pts, "extra_points": {k: pick_to_dict(r) for k, r in self.extra.items()} or None,
+                **({"length_scale": float(self.length_scale)} if self.length_scale != 1.0 else {})}
 
     @staticmethod
     def from_picks(doc: Mapping[str, Any]) -> "PickSession":
@@ -760,6 +779,7 @@ class PickSession:
                         symmetric_partner=c.get("symmetric_partner"), vehicle=doc.get("vehicle"))
         st = doc.get("step") or {}
         s.step_file, s.step_sha256, s.units = st.get("file"), st.get("sha256"), dict(st.get("units") or {})
+        s.length_scale = float(doc.get("length_scale") or 1.0)
         bad = []
         for k, p in (doc.get("points") or {}).items():
             r = s.assign(k, pick_from_dict(p))
@@ -799,7 +819,7 @@ class PickSession:
 
 _PICK_KEYS = {"point", "status", "mode", "residual_rms_mm", "residual_max_mm", "recipe", "axis", "plane", "radius"}
 _TOP_KEYS = {"schema", "step", "corner", "topology", "frame", "wheel", "vehicle", "alignment", "lengths", "points",
-             "extra_points"}
+             "extra_points", "length_scale"}
 
 
 def pick_to_dict(r: SnapResult) -> dict[str, Any]:
@@ -825,18 +845,20 @@ def _check_pick(p: Any, where: str) -> list[str]:
     if _vec3(p.get("point")) is None:
         errs.append(f"{where}: point must be 3 finite numbers")
     st = p.get("status")
-    if st not in ("exact", "fit"):
-        errs.append(f"{where}: status must be 'exact' or 'fit', got {st!r}")
+    if st not in ("exact", "fit", "typed"):
+        errs.append(f"{where}: status must be 'exact', 'fit' or 'typed', got {st!r}")
     if not isinstance(p.get("recipe"), Mapping):
         errs.append(f"{where}: recipe missing")
         return errs
     want = recipe_status(p["recipe"])
     if want is None:
         errs.append(f"{where}: the recipe names no known mode")
-    elif st in ("exact", "fit") and st != want:
+    elif st in ("exact", "fit", "typed") and st != want:
         errs.append(f"{where}: status '{st}' does not match its recipe ({want}): a fit can never be exact")
     m = p.get("mode")
     rm = p["recipe"].get("combine") or p["recipe"].get("mode") or ("csys_origin" if "csys" in p["recipe"] else None)
+    if st == "typed" and _vec3(p["recipe"].get("point")) is None:
+        errs.append(f"{where}: a typed point must carry its coordinates in the recipe")
     if m != rm:
         errs.append(f"{where}: mode {m!r} differs from the recipe's {rm!r}")
     if st == "fit" and p.get("residual_rms_mm") is None:

@@ -5,9 +5,10 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { Icon } from '../icons';
 import { store, useStore } from '../store';
 import { askPath, files } from '../files';
+import { openStepImport } from './StepImport';
 import {
-  checkExisting, HARDPOINT_FILTER, importStep, newFromTemplate, openCar, openProjectDialog, recentProjects,
-  refreshCadAvailable, startTour, STEP_FILTER, type RecentProject,
+  checkExisting, HARDPOINT_FILTER, newFromTemplate, openCar, openProjectDialog, recentProjects,
+  refreshCadAvailable, startTour, type RecentProject,
 } from '../welcome';
 
 /** True while the start screen covers the workspace (the workspace behind it is then inert). */
@@ -94,54 +95,17 @@ function NewCarDialog(p: { onClose: () => void }) {
   </Modal>;
 }
 
+/** Import from STEP where this engine cannot read STEP files: what to do instead. (With OpenCascade the card opens the
+ *  Import STEP wizard, components/StepImport.tsx.) */
 function StepDialog(p: { onClose: () => void; onHardpoints: () => void }) {
-  const avail = useStore((s) => s.cadAvailable);
-  const ex = useStore((s) => s.examples);
-  const [step, setStep] = useState('');
-  const [frame, setFrame] = useState('');
-  const [car, setCar] = useState<'template' | 'own'>('template');
-  const [front, setFront] = useState('');
-  const [rear, setRear] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState('');
-  if (avail === false) {
-    return <Modal title="Import from STEP" onClose={p.onClose} testid="step-dialog"
-      footer={<><button class="btn" onClick={p.onClose}>Close</button>
-        <button class="btn primary" data-testid="step-to-hardpoints" onClick={p.onHardpoints}>New car from hardpoints</button></>}>
-      <div role="alert" data-testid="step-unavailable"><b>STEP import is not available in this installation.</b> Reading
-        STEP files needs OpenCascade (the suspkin[cad] extra), which this engine does not have.</div>
-      <div class="muted">suspkin does not need CAD to work: the kinematics, checks and simulation all run from the
-        hardpoints. Take the pickup point coordinates from your CAD model into a front and a rear hardpoint file (or
-        start from the template and edit its points in the app), then use New car from hardpoints.</div>
-    </Modal>;
-  }
-  const tid = ex.generic_fs_car ? 'generic_fs_car' : Object.keys(ex)[0];
-  const ready = !!step.trim() && (car === 'template' ? !!tid : !!front.trim() && !!rear.trim());
-  const go = async () => {
-    setBusy(true); setErr('');
-    try {
-      const req = car === 'template' ? { example: tid } : { front: front.trim(), rear: rear.trim() };
-      if (await importStep(step.trim(), frame, req)) p.onClose();
-    } catch (e: any) { setErr(e.message || String(e)); } finally { setBusy(false); }
-  };
   return <Modal title="Import from STEP" onClose={p.onClose} testid="step-dialog"
-    footer={<><button class="btn" onClick={p.onClose}>Cancel</button>
-      <button class="btn primary" disabled={busy || !ready} data-testid="step-load" onClick={go}>Load CAD parts</button></>}>
-    <div class="muted">The STEP parts are shown around a car's hardpoints and move with the body each one belongs to.
-      The hardpoints themselves come from hardpoint files, not from the STEP file.</div>
-    <PathField label="STEP file" value={step} set={setStep} placeholder="assembly.step" testid="step-file" filters={STEP_FILTER} />
-    <label>STEP frame<select value={frame} data-testid="step-frame" onChange={(e) => setFrame((e.target as HTMLSelectElement).value)}>
-      <option value="">ISO 8855 (x forward, y left, z up)</option><option value="Z_FORWARD_Y_UP">z forward, y up, x left</option>
-      <option value="SAE">SAE (x forward, y right, z down)</option></select></label>
-    <label>Hardpoints<select value={car} data-testid="step-car" onChange={(e) => setCar((e.target as HTMLSelectElement).value as any)}>
-      <option value="template">The generic FS car, until you open your own</option><option value="own">My front and rear hardpoint files</option></select></label>
-    {car === 'own' && <>
-      <PathField label="Front hardpoints" value={front} set={setFront} placeholder="front.yaml" testid="step-front" filters={HARDPOINT_FILTER} />
-      <PathField label="Rear hardpoints" value={rear} set={setRear} placeholder="rear.yaml" testid="step-rear" filters={HARDPOINT_FILTER} />
-    </>}
-    {avail === null && <div class="muted">The engine did not say whether it can read STEP files; loading will tell.</div>}
-    {busy && <div class="muted" role="status">Opening the car and loading the CAD parts…</div>}
-    {err && <div class="err" role="alert" data-testid="step-error">{err}</div>}
+    footer={<><button class="btn" onClick={p.onClose}>Close</button>
+      <button class="btn primary" data-testid="step-to-hardpoints" onClick={p.onHardpoints}>New car from hardpoints</button></>}>
+    <div role="alert" data-testid="step-unavailable"><b>STEP import is not available in this installation.</b> Reading
+      STEP files needs OpenCascade (the suspkin[cad] extra), which this engine does not have.</div>
+    <div class="muted">suspkin does not need CAD to work: the kinematics, checks and simulation all run from the
+      hardpoints. Take the pickup point coordinates from your CAD model into a front and a rear hardpoint file (or
+      start from the template and edit its points in the app), then use New car from hardpoints.</div>
   </Modal>;
 }
 
@@ -206,8 +170,8 @@ export function StartScreen() {
         <Card icon="folder-open" title="Open project" testid="card-open" busy={busy === 'open'}
           text="A suspkin project file (.yaml) you saved before." onClick={() => act('open', openProjectDialog)} />
         <Card icon="file-import" title="Import from STEP" testid="card-step"
-          text="Show your CAD parts around the hardpoints and check clearances."
-          note={avail === false ? 'Not available in this installation' : undefined} onClick={() => setSub('step')} />
+          text="Your assembly's hardpoints are found in its geometry; you confirm them, and the CAD parts move with their bodies."
+          note={avail === false ? 'Not available in this installation' : undefined} onClick={() => { if (avail === false) setSub('step'); else openStepImport(); }} />
       </div>
       {err && <div class="err" role="alert" data-testid="start-error">{err}</div>}
       {busy && busy !== 'open' && <div class="muted" role="status">{busy === 'tour' ? 'Opening the example for the tour…' : 'Opening and solving the design pose…'}</div>}

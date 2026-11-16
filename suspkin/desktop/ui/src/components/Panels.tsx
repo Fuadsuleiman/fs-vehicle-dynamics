@@ -6,7 +6,7 @@ import { cornerIC, icRows } from '../geometry2d';
 import { visuals } from '../visuals';
 
 const BODY_LABEL: Record<string, string> = { upright: 'upright and wheel', lower_wishbone: 'lower wishbone', upper_wishbone: 'upper wishbone',
-  tie_rod: 'tie rod', toe_link: 'toe link', pushrod: 'pushrod', pullrod: 'pullrod', rocker: 'rocker', damper: 'damper', rack: 'steering rack' };
+  tie_rod: 'tie rod', toe_link: 'toe link', pushrod: 'pushrod', pullrod: 'pullrod', rocker: 'rocker', damper: 'damper', damper_body: 'damper body', damper_shaft: 'damper shaft', rack: 'steering rack' };
 export function bodyLabel(b: string): string {
   if (b === 'chassis') return 'Chassis';
   const [c, n] = b.split(':');

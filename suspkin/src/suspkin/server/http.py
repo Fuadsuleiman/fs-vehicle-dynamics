@@ -32,6 +32,8 @@ POST /api/check       ``{preset}`` -> checker report (findings with pose and are
 GET  /api/status      residual and condition number of the last exact solve
 /api/sim/*            the Simulation workspace (``server.sim``: setup, tyre, track, run with progress and cancel,
                       runs, channels, replay, compare, sweep)
+/api/step/*           the STEP import wizard (``server.step_import``: load, detect, frame, checklist, snap,
+                      validate, part bodies, export and open, picks file)
 POST /api/cad/load    ``{step?, frame?, origin_offset_mm?, deflection_mm?}`` -> CAD parts with body proposals
 GET  /api/cad/parts   the loaded CAD parts (no vertex data)
 GET  /api/cad/mesh    binary mesh of every part (``visuals.CadParts.mesh_bytes``)
@@ -113,6 +115,8 @@ class App:
         self.events = Events()
         self.sim = SimSession(self.events.publish, self._opened_car)
         self.compare: Session | None = None        # the design compared with the open one (File, Compare with…)
+        from suspkin.server.step_import import StepImport
+        self.step = StepImport()                   # the STEP import wizard (server.step_import)
         self.ui_dir = ui_dir
 
     def dirty(self) -> dict[str, Any]:
@@ -205,6 +209,9 @@ class App:
         if path.startswith("/api/sim/"):
             from suspkin.server.sim import route as sim_route
             return sim_route(self.sim, method, path, body)
+        if path.startswith("/api/step/"):
+            from suspkin.server.step_import import route as step_route
+            return step_route(self, method, path, body)
         if method == "GET" and path == "/api/health":
             from suspkin.server.welcome import cad_available
             return {"ok": True, "version": __version__, "cad": cad_available()}

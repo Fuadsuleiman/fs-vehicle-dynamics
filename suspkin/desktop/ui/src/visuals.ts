@@ -91,7 +91,7 @@ class Visuals {
       measureMode: null });
     this.lastCad = null;
     this.drawClearance();
-    if (model?.cad) void this.loadCad();
+    if (model?.cad) void this.loadCad(undefined, undefined, !!model.cad_loaded);
   }
 
   private sync() {
@@ -113,11 +113,13 @@ class Visuals {
   }
 
   /** Load the car's CAD parts (the project's cad block, or ``step``) and draw them. */
-  async loadCad(step?: string, frame?: any) {
+  async loadCad(step?: string, frame?: any, loaded = false) {
     if (!this.vp) return;
     store.set({ cadLoading: true, message: 'Loading the CAD parts…' });
     try {
-      const cad = await api<CadState>('/api/cad/load', step ? { step, ...(frame ? { frame } : {}) } : {});
+      // ``loaded``: the engine already holds this car's parts (the STEP import opened it with its assignment)
+      const cad = loaded ? await api<CadState>('/api/cad/parts')
+        : await api<CadState>('/api/cad/load', step ? { step, ...(frame ? { frame } : {}) } : {});
       const t0 = performance.now();
       const c = await token();
       const r = await fetch(`${c.base}/api/cad/mesh`, { headers: { 'X-Suspkin-Token': c.token } });

@@ -321,7 +321,7 @@ class Session:
         base = Path(self.project.path).parent if self.project.path else Path(".")
         return {"step": str((base / str(c["step"])).resolve()), "frame": c.get("frame"),
                 "origin_offset_mm": c.get("origin_offset_mm"), "deflection_mm": c.get("deflection_mm"),
-                "rules": dict(c.get("assign") or {})}
+                "rules": dict(c.get("assign") or {}), "length_scale": c.get("length_scale")}
 
     # ------------------------------------------------------------------ corner poses
     def _sweep(self, axle: str, bump: tuple[float, float, float], steer: tuple[float, float, float] | None,

@@ -245,15 +245,21 @@ def check_hardpoint_text(text: str, edits: Mapping[str, Any], source: str = "<sa
 
 # ------------------------------------------------------------------ project files
 def _cad_rules(cad: Any) -> dict[str, str]:
-    """Per-part rules ({exact instance path: body}) that reproduce the CAD part-to-body assignment on reload."""
+    """Per-part rules ({exact instance path: body}) that reproduce the CAD part-to-body assignment on reload; a path
+    shared by several parts (identical names) gets ``#occurrence``."""
     def esc(s: str) -> str:
-        return re.sub(r"([\[\]*?])", r"[\1]", s)
+        return re.sub(r"([\[\]*?#])", r"[\1]", s)
     out: dict[str, str] = {}
+    count: dict[str, int] = {}
+    for p in cad.parts:
+        count[str(p.get("path"))] = count.get(str(p.get("path")), 0) + 1
     for p in cad.parts:
         b = cad.assignment.get(p["id"])
         if b is None:
             continue
         key = esc(str(p.get("path") or p.get("name") or p["id"]))
+        if count.get(str(p.get("path")), 0) > 1:
+            key += f"#{int(p.get('occurrence', 1))}"
         out[key] = b
     return out
 
@@ -281,7 +287,7 @@ def project_document(project: Any, new_path: Path, corners: Mapping[str, Path], 
             c["step"] = _rel(step, Path(new_path).parent)
         elif cad is not None and cad.source.get("step"):
             c["step"] = _rel(Path(str(cad.source["step"])), Path(new_path).parent)
-            for k in ("frame", "origin_offset_mm"):
+            for k in ("frame", "origin_offset_mm", "length_scale"):
                 if cad.source.get(k) is not None:
                     c[k] = cad.source[k]
         if cad is not None:

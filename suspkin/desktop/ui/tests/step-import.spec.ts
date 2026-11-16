@@ -1,0 +1,147 @@
+// The Import STEP wizard end to end against the real engine (playwright.config.ts): a synthetic, unnamed STEP
+// assembly of the generic FS car (suspkin.cad.demo --realistic, CAD frame +Z forward, +Y up, origin offset) is
+// read, every hardpoint is proposed, the frame and loaded radius are confirmed, one point is picked again on its
+// face in the 3D view, the checks pass, the car is saved and opened, and its kinematics and CAD part bodies are
+// compared with the known car (to 1e-6).
+import { expect, test } from '@playwright/test';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { api, makeStep, openWizard, OUT, readAndFrame, store, TRUTH, wizState } from './step-import-helpers';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+test.beforeAll(makeStep);
+
+test('Import STEP: an unnamed assembly becomes the known car, its parts on their bodies', async ({ page }) => {
+  const truth = JSON.parse(fs.readFileSync(TRUTH, 'utf-8'));
+  await openWizard(page);
+  // the wizard is keyboard reachable and closes with Escape before anything is read
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('step-wizard')).toBeHidden();
+  if (await page.getByTestId('start-screen').isVisible()) await page.getByTestId('card-step').click();
+  else await page.getByTestId('rb-import-step').click();
+  await readAndFrame(page);
+
+  // step 3: every proposal is exact and at the known point (vehicle frame) before anything is confirmed
+  let w = await wizState(page);
+  for (const [c, cs] of Object.entries<any>(w.st.corners)) {
+    for (const r of cs.rows) {
+      expect(r.status, `${c} ${r.key}`).toBe('proposed');
+      expect(r.exact, `${c} ${r.key}`).toBe(true);
+      const want = truth.iso[c][r.key];
+      for (let i = 0; i < 3; i++) expect(Math.abs(r.vehicle[i] - want[i]), `${c} ${r.key}`).toBeLessThan(1e-6);
+    }
+  }
+  await page.getByTestId('sw-confirm-high').click();
+  await expect(page.getByTestId('sw-progress')).toHaveText('64 of 64 confirmed');
+
+  // pick one point again by clicking its face in the view: undo LBJ, find a screen point on its bearing, snap, use
+  await page.getByTestId('sw-row-LBJ').click();
+  await expect(page.getByTestId('sw-detail')).toContainText('sphere centre');
+  await page.getByTestId('sw-undo').click();
+  await expect(page.getByTestId('sw-row-LBJ')).toContainText('Proposed');
+  await page.getByTestId('sw-focus').click();
+  await page.getByTestId('sw-isolate').click();
+  await page.getByTestId('sw-pick').click();
+  await page.waitForFunction(() => { const v = (window as any).__stepvp; return !!v.iso && !v.mesh.visible; });
+  w = await wizState(page);
+  const lbj = w.st.corners.FL.rows.find((r: any) => r.key === 'LBJ');
+  const at = await page.evaluate(({ p, faces }) => {
+    const vp = (window as any).__stepvp;
+    const r = vp.renderer.domElement.getBoundingClientRect();
+    const c = vp.toScreen(p);
+    let best: any = null;
+    const seen: Record<number, number> = {};
+    for (let x = 2; x < r.width; x += 4) for (let y = 2; y < r.height; y += 4) {
+      const h = vp.pickAt(r.left + x, r.top + y);
+      if (h) seen[h.face] = (seen[h.face] ?? 0) + 1;
+      if (h && faces.includes(h.face)) { const d = Math.hypot(x - c.x, y - c.y); if (!best || d < best.d) best = { x: r.left + x, y: r.top + y, d }; }
+    }
+    return best ?? { seen, faces, iso: !!vp.iso };
+  }, { p: lbj.point, faces: lbj.faces });
+  expect(at.x, `a screen point on the LBJ bearing: ${JSON.stringify(at)}`).toBeDefined();
+  await page.mouse.click(at!.x, at!.y);
+  await expect(page.getByTestId('sw-pickbox')).toContainText('Sphere centre');
+  await page.getByTestId('sw-use-sphere_centre').click();
+  await expect(page.getByTestId('sw-row-LBJ')).toContainText('Confirmed');
+  w = await wizState(page);
+  const back = w.st.corners.FL.rows.find((r: any) => r.key === 'LBJ');
+  expect(back.source).toBe('picked');
+  await page.getByTestId('sw-isolate').click();
+  for (let i = 0; i < 3; i++) expect(Math.abs(back.vehicle[i] - truth.iso.FL.LBJ[i])).toBeLessThan(1e-9);
+  // keyboard: arrow keys move through the rows
+  await page.getByTestId('sw-row-LBJ').focus();
+  await page.keyboard.press('ArrowDown');
+  expect((await wizState(page)).key).not.toBe('LBJ');
+
+  // step 4: the checks pass and every part is proposed on its body
+  await page.getByTestId('sw-next').click();
+  await expect(page.getByTestId('sw-validation')).toContainText('Every check passed', { timeout: 120_000 });
+  await expect(page.getByTestId('sw-part').first()).toBeVisible({ timeout: 60_000 });
+  w = await wizState(page);
+  const wrong = w.parts.filter((p: any) => p.body && p.body !== truth.bodies[p.path]);
+  expect(wrong, JSON.stringify(wrong.slice(0, 3))).toEqual([]);
+  // save: the path field (browser), then the car opens with its CAD parts
+  const proj = path.join(OUT, `imported_${Date.now()}.yaml`);
+  await page.getByTestId('sw-save').click();
+  await page.getByTestId('path-field').fill(proj);
+  await page.getByTestId('path-ok').click();
+  await expect(page.getByTestId('step-wizard')).toBeHidden({ timeout: 180_000 });
+  await page.waitForFunction(() => { const s = (window as any).__store.get(); return s.model && s.cad && s.readoutSource.FL === 'exact'; }, null, { timeout: 180_000 });
+  const s = await store(page);
+  expect(s.model.name).toBe(path.basename(proj, '.yaml'));
+  expect(fs.existsSync(proj.replace(/\.yaml$/, '_front.yaml'))).toBeTruthy();
+  expect(fs.existsSync(proj.replace(/\.yaml$/, '.picks.yaml'))).toBeTruthy();
+  // every CAD part on its body (the frame tubes too: no hardpoint feature, so the nearest-hardpoint proposal, chassis)
+  const bad = s.cad.parts.filter((p: any) => p.body !== truth.bodies[p.path]);
+  expect(bad.map((p: any) => [p.path, p.body, truth.bodies[p.path]])).toEqual([]);
+  expect(s.cad.parts.length).toBe(Object.keys(truth.bodies).length);
+  const reasons = s.cad.parts.filter((p: any) => /spin axis|carries|line|bush|bearing|bolt|bracket|rack/.test(p.proposal?.reason ?? '')).length;
+  expect(reasons).toBeGreaterThan(150);
+
+  // kinematics: camber, toe, roll centre and motion ratio over bump (and rack) equal the known car's to 1e-6
+  await api(page, '/api/compare/open', { example: 'generic_fs_car' });
+  try {
+    for (const [kind, axle] of [['bump', 'front'], ['bump', 'rear'], ['rack', 'front']] as const) {
+      const q = { kind, axle, at: 0, lo: kind === 'bump' ? -25 : -15, hi: kind === 'bump' ? 25 : 15, step: 2.5 };
+      const a = await api(page, '/api/table', q);
+      const b = await api(page, '/api/compare/table', q);
+      expect(a.x).toEqual(b.x);
+      for (const k of ['camber_deg', 'toe_deg', 'krc_y_mm', 'krc_z_mm', 'motion_ratio', 'damper_length_mm']) {
+        const A = a.columns[k], B = b.columns[k];
+        expect(A.length, k).toBe(B.length);
+        for (let i = 0; i < A.length; i++) {
+          if (A[i] === null && B[i] === null) continue;
+          expect(Math.abs(A[i] - B[i]), `${kind} ${axle} ${k} at ${a.x[i]}`).toBeLessThan(1e-6);
+        }
+      }
+    }
+  } finally { await api(page, '/api/compare/close', {}); }
+});
+
+test('Import STEP: a bad path is reported, and the wizard works at 1024 x 640 in both themes', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 640 });
+  await openWizard(page);
+  await page.getByTestId('sw-path').fill(path.join(OUT, 'no_such.step'));
+  await page.getByTestId('sw-read').click();
+  await expect(page.getByTestId('sw-error')).toContainText('no such file');
+  await readAndFrame(page);
+  for (const theme of ['light', 'dark'] as const) {
+    await page.evaluate((t) => (window as any).__store.set({ theme: t }), theme);
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    await page.getByTestId('sw-row-UBJ').click();
+    // nothing overflows the window: the footer buttons and the detail are on screen
+    for (const id of ['sw-next', 'sw-back', 'sw-detail', 'sw-confirm-high']) {
+      const b = await page.getByTestId(id).boundingBox();
+      expect(b, id).not.toBeNull();
+      expect(b!.x + b!.width, id).toBeLessThanOrEqual(1024);
+      expect(b!.y + b!.height, id).toBeLessThanOrEqual(640);
+    }
+    const sideOverflow = await page.evaluate(() => { const e = document.querySelector('.sw-side') as HTMLElement; return e.scrollWidth - e.clientWidth; });
+    expect(sideOverflow).toBeLessThanOrEqual(1);
+    await page.screenshot({ path: path.join(__dirname, '../test-results', `wizard-1024-${theme}.png`) });
+  }
+  await page.evaluate(() => (window as any).__store.set({ theme: 'light' }));
+  await page.getByTestId('sw-close').click();
+  await page.getByRole('button', { name: /OK|Yes/ }).click({ timeout: 2000 }).catch(() => null);
+});

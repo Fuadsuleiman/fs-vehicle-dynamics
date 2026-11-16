@@ -1,0 +1,153 @@
+// The STEP import wizard's state and its calls to the engine (server/step_import.py). The engine reads the STEP
+// file, proposes every hardpoint from the exact B-rep faces and keeps the checklist; this module holds what the
+// wizard shows (step, selection, the clicked face's snap preview) and asks the engine for every change.
+import { useEffect, useState } from 'preact/hooks';
+import { api, EngineDown } from './api';
+import { store } from './store';
+
+export type Alt = { point: number[]; vehicle: number[] | null; confidence: string; evidence: string[]; faces: number[]; mode: string; part: string | null };
+export type Row = { key: string; description: string; alias: string; status: 'proposed' | 'confirmed' | 'missing'; source: string;
+  reason: string; relocated: string | null; confidence: 'high' | 'medium' | 'low' | null; point: number[] | null; vehicle: number[] | null;
+  mode: string | null; exact: boolean; pick_status: string | null; evidence: string[]; faces: number[]; instance: number | null;
+  part: string | null; choice: number; alternatives: Alt[] };
+export type CornerState = { axle: 'front' | 'rear'; side: 'left' | 'right'; exported: boolean; found: boolean; rows: Row[]; notes: string[];
+  links: [string, string, string][] };
+export type Frame = { forward: number[]; left: number[]; up: number[]; forward_code: string | null; up_code: string | null;
+  angle_to_codes_deg: number; front: number[]; rear: number[]; confidence: string; evidence: string[]; source: string; confirmed: boolean;
+  proposed: any };
+export type ImportState = { loaded: boolean; worker?: boolean; path?: string; sha256?: string; units?: any; scale?: number;
+  unit_hint?: { ok: boolean; size_mm: number; suggest_scale: number; message: string }; n_parts?: number; n_faces?: number;
+  warnings?: string[]; notes?: string[]; frame?: Frame | null; origin?: number[] | null; origin_note?: string;
+  loaded_radius?: { front: number | null; rear: number | null }; tyre_radius?: { front: number | null; rear: number | null };
+  wheels?: { id: number; centre: number[]; axis: number[]; corner: string | null; tyre_radius_mm: number | null }[];
+  topology?: Record<string, any>; topology_proposed?: Record<string, any>; corners?: Record<string, CornerState>;
+  summary?: { confirmed: number; proposed: number; missing: number; high: number }; use_right?: boolean; relocation?: any; message?: string };
+export type SnapPreview = { face: number; surface: string; part: string; path: string; hit: number[];
+  results: { status: string; mode: string; message: string; point: number[] | null; exact: boolean; radius: number | null;
+    residual_rms_mm: number | null; suggestion: string | null; end?: string }[] };
+export type PartRow = { index: number; path: string; display: string; occurrence: number; proposal: { body: string; reason: string } | null;
+  body: string | null; changed: boolean };
+
+export type Wiz = {
+  open: boolean; step: 1 | 2 | 3 | 4; st: ImportState; busy: string; error: string; corner: string; key: string | null;
+  picking: boolean; preview: SnapPreview | null; validation: any; parts: PartRow[] | null; bodies: string[];
+  partSel: number[]; meshVersion: number; done: string;
+};
+
+type L = () => void;
+class WizStore {
+  s: Wiz = { open: false, step: 1, st: { loaded: false }, busy: '', error: '', corner: 'FL', key: null, picking: false, preview: null,
+    validation: null, parts: null, bodies: [], partSel: [], meshVersion: 0, done: '' };
+  private ls = new Set<L>();
+  get() { return this.s; }
+  set(p: Partial<Wiz>) { this.s = { ...this.s, ...p }; this.ls.forEach((l) => l()); }
+  sub(l: L) { this.ls.add(l); return () => { this.ls.delete(l); }; }
+}
+export const wiz = new WizStore();
+(window as any).__wiz = wiz;
+
+export function useWiz<T>(sel: (s: Wiz) => T): T {
+  const [v, setV] = useState(() => sel(wiz.get()));
+  useEffect(() => wiz.sub(() => { const n = sel(wiz.get()); setV((o) => (Object.is(o, n) ? o : n)); }), []);
+  return v;
+}
+
+export const STEP_FILTERS = [{ name: 'STEP', extensions: ['step', 'stp', 'STEP', 'STP'] }];
+
+// one call at a time, in order: a field's change on blur and the button clicked next must not answer out of order
+let chain: Promise<unknown> = Promise.resolve();
+let pending = 0;
+function run<T>(what: string, fn: () => Promise<T>): Promise<T | null> {
+  pending++;
+  wiz.set({ busy: what || wiz.get().busy || 'Working', error: '' });
+  const p = chain.then(async () => {
+    try { return await fn(); } catch (e: any) {
+      wiz.set({ error: e instanceof EngineDown ? 'The engine is not answering.' : e.message || String(e) });
+      return null;
+    } finally { if (--pending === 0) wiz.set({ busy: '' }); }
+  });
+  chain = p.catch(() => null);
+  return p;
+}
+
+function adopt(st: ImportState) {
+  const w = wiz.get();
+  const corner = st.corners && !st.corners[w.corner] ? Object.keys(st.corners)[0] ?? 'FL' : w.corner;
+  wiz.set({ st, corner, parts: null, validation: null });
+  if (st.message) store.set({ message: st.message });
+}
+
+export const stepApi = {
+  async open() {
+    wiz.set({ open: true, error: '' });
+    try { const st = await api<ImportState>('/api/step/state'); adopt(st); if (!st.loaded) wiz.set({ step: 1 }); } catch { /* shown when loading */ }
+  },
+  close() { wiz.set({ open: false, picking: false, preview: null }); },
+  async load(path: string, scale?: number) {
+    const st = await run('Reading the STEP file and recognising the hardpoints', () => api<ImportState>('/api/step/load', { path, ...(scale ? { scale } : {}) }));
+    if (st) { adopt(st); wiz.set({ meshVersion: wiz.get().meshVersion + 1, key: null, preview: null }); }
+    return st;
+  },
+  async scale(scale: number) {
+    const st = await run('Recognising the hardpoints again', () => api<ImportState>('/api/step/scale', { scale }));
+    if (st) adopt(st);
+  },
+  async frame(body: any) {
+    const st = await run('Setting the frame', () => api<ImportState>('/api/step/frame', body));
+    if (st) adopt(st);
+    return st;
+  },
+  async topology(body: any) { const st = await run('Changing the topology', () => api<ImportState>('/api/step/topology', body)); if (st) adopt(st); },
+  async confirm(body: any) { const st = await run('Confirming', () => api<ImportState>('/api/step/confirm', body)); if (st) adopt(st); return st; },
+  async unconfirm(corner: string, key: string) { const st = await run('Undoing', () => api<ImportState>('/api/step/unconfirm', { corner, key })); if (st) adopt(st); },
+  async choose(corner: string, key: string, index: number) { const st = await run('Choosing', () => api<ImportState>('/api/step/choose', { corner, key, index })); if (st) adopt(st); },
+  async coords(corner: string, key: string, xyz: number[]) { const st = await run('Setting the coordinates', () => api<ImportState>('/api/step/coords', { corner, key, xyz })); if (st) adopt(st); },
+  async alias(corner: string, key: string, alias: string) { const st = await run('Renaming', () => api<ImportState>('/api/step/alias', { corner, key, alias })); if (st) adopt(st); },
+  async right(use: boolean) { const st = await run('', () => api<ImportState>('/api/step/right', { use })); if (st) adopt(st); },
+  async snap(face: number, hit: number[]) {
+    const r = await run('Snapping to the exact face', () => api<SnapPreview>('/api/step/snap', { face, hit }));
+    if (r) wiz.set({ preview: { ...r, hit } });
+  },
+  async assign(corner: string, key: string, face: number, hit: number[], mode: string, end?: string, acceptFit = false) {
+    const st = await run('Assigning', () => api<ImportState>('/api/step/assign', { corner, key, face, hit, mode, end, accept_fit: acceptFit }));
+    if (st) { adopt(st); wiz.set({ picking: false, preview: null }); }
+  },
+  async validate() {
+    const v = await run('Checking the imported hardpoints', () => api<any>('/api/step/validate', {}));
+    if (v) wiz.set({ validation: v });
+    return v;
+  },
+  async parts(body: any = {}) {
+    const r = await run('Proposing the body of every CAD part', () => api<{ parts: PartRow[]; bodies: string[] }>('/api/step/parts', body));
+    if (r) wiz.set({ parts: r.parts, bodies: r.bodies });
+    return r;
+  },
+  async exportOpen(path: string, overwrite = false): Promise<any> {
+    wiz.set({ busy: 'Writing the hardpoint files and opening the car', error: '' });
+    try {
+      const out = await api<any>('/api/step/export', { path, overwrite, open: true });
+      wiz.set({ busy: '', done: out.path });
+      return out;
+    } catch (e: any) {
+      wiz.set({ busy: '' });
+      throw e;
+    }
+  },
+  async savePicks(path: string) { return run('Saving the picks file', () => api<any>('/api/step/picks/save', { path })); },
+  async loadPicks(path: string) { const st = await run('Reading the picks file', () => api<ImportState>('/api/step/picks/load', { path })); if (st) adopt(st); return st; },
+};
+
+/** The engine's mesh of the loaded STEP file. */
+export async function fetchStepMesh(): Promise<ArrayBuffer> {
+  const w = window as any;
+  let base = '', token = 'dev';
+  if (w.SUSPKIN_SERVER) ({ base, token } = w.SUSPKIN_SERVER);
+  else { try { token = sessionStorage.getItem('suspkin.token') ?? token; } catch { /* */ } }
+  const r = await fetch(`${base}/api/step/mesh`, { headers: { 'X-Suspkin-Token': token } });
+  if (!r.ok) throw new Error(`the engine answered HTTP ${r.status} for the STEP mesh`);
+  return r.arrayBuffer();
+}
+
+export const FAMILY: Record<string, string> = { LF: 'lower', LR: 'lower', LBJ: 'lower', UF: 'upper', UR: 'upper', UBJ: 'upper',
+  TRI: 'tierod', TRO: 'tierod', PO: 'rod', PI: 'rod', RA1: 'rod', RA2: 'rod', RD: 'rod', DC: 'rod', WC: 'wheel', SP: 'wheel', CP: 'wheel' };
+export const CORNER_LABEL: Record<string, string> = { FL: 'Front left', FR: 'Front right', RL: 'Rear left', RR: 'Rear right' };
