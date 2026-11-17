@@ -217,7 +217,7 @@ def scan(points: Mapping[str, Sequence[float]], top: Any, travel_mm: float = 30.
         return {"lock": None, "at_mm": round(s, 1)}
 
     out: dict[str, Any] = {"bump": {"up": follow(1.0), "down": follow(-1.0)}, "lengths": lengths,
-                           "margin_mm": margin, "tie": tie, "rod": rod_kind}
+                           "margin_mm": margin, "tie": tie, "rod": rod_kind, "rod_on": rod_on}
     if getattr(top, "steering", "rack") == "rack":
         out["rack"] = {"left": steer(1.0), "right": steer(-1.0)}
     return out
@@ -225,9 +225,22 @@ def scan(points: Mapping[str, Sequence[float]], top: Any, travel_mm: float = 30.
 
 # ------------------------------------------------------------------------------------------------ the words
 
-#: the end points of each link the scan can name
-LINK_KEYS = {"tie rod": ("TRO", "TRI"), "toe link": ("TRO", "TRI"), "pushrod": ("PO", "PI"),
-             "pullrod": ("PO", "PI"), "wishbones": ("UBJ", "LBJ", "UF", "UR", "LF", "LR")}
+#: the points that decide whether each link the scan can name reaches: its two ends and what they turn about (the
+#: tie rod's outer end turns about the kingpin LBJ-UBJ; the rocker end PI about RA1-RA2)
+LINK_KEYS = {"tie rod": ("TRO", "TRI", "LBJ", "UBJ"), "toe link": ("TRO", "TRI", "LBJ", "UBJ"),
+             "pushrod": ("PO", "PI", "RA1", "RA2"), "pullrod": ("PO", "PI", "RA1", "RA2"),
+             "wishbones": ("UBJ", "LBJ", "UF", "UR", "LF", "LR")}
+#: the points of the body that carries the rod's outer end PO (they move it)
+CARRIER_KEYS = {"lower_wishbone": ("LF", "LR", "LBJ"), "upper_wishbone": ("UF", "UR", "UBJ"),
+                "upright": ("LBJ", "UBJ", "TRO")}
+
+
+def link_keys(link: str, sc: Mapping[str, Any] | None = None) -> tuple[str, ...]:
+    """Every point that decides whether ``link`` reaches (its ends first)."""
+    keys = LINK_KEYS[link]
+    if link in ("pushrod", "pullrod") and sc is not None and sc.get("rod_on") in CARRIER_KEYS:
+        keys = keys + tuple(k for k in CARRIER_KEYS[sc["rod_on"]] if k not in keys)
+    return keys
 LINK_NAME = {"tie rod": "the tie rod (TRO to TRI)", "toe link": "the toe link (TRO to TRI)",
              "pushrod": "the pushrod (PO to PI)", "pullrod": "the pullrod (PO to PI)",
              "wishbones": "the wishbones (they cannot both reach the upright)"}
@@ -239,9 +252,12 @@ def rank(keys: Sequence[str], sources: Mapping[str, Mapping[str, Any]]) -> list[
 
 
 def _who(keys: Sequence[str], sources: Mapping[str, Mapping[str, Any]]) -> tuple[list[str], str]:
-    """The suspects among ``keys`` (the most suspect ones, at most two) and why, in words."""
+    """The suspects among ``keys`` (the most suspect ones, at most two) and why, in words; none when every one of
+    them is exact CAD geometry (a CAD point is never named as probably wrong)."""
     r = rank(keys, sources)
     top = int((sources.get(r[0]) or {}).get("score", 0))
+    if top <= 0:
+        return [], ""
     sus = [k for k in r if int((sources.get(k) or {}).get("score", 0)) == top][:2]
     why = []
     for k in sus:
@@ -277,7 +293,7 @@ def explain(corner: str, sc: Mapping[str, Any] | None, failing: Mapping[str, Any
     if lock is not None:
         _, part, side, r = lock
         link = r["lock"]
-        keys = LINK_KEYS[link]
+        keys = link_keys(link, sc)
         sus, why = _who(keys, sources)
         at = float(r["at_mm"])
         if part == "bump":
@@ -293,11 +309,14 @@ def explain(corner: str, sc: Mapping[str, Any] | None, failing: Mapping[str, Any
         head = LINK_NAME[link]
         if L is not None:
             head += f" is {L:.0f} mm long and"
-        if not sus:
-            sus = list(keys[:2])
-        text = f"{head} locks at {where}: {' or '.join(sus)} is probably wrong"
-        if why:
-            text += f" ({why})"
+        if sus:
+            text = f"{head} locks at {where}: {' or '.join(sus)} is probably wrong"
+            if why:
+                text += f" ({why})"
+        else:
+            text = (f"{head} locks at {where}; every point that decides it ({', '.join(keys)}) is from the CAD "
+                    "geometry, so no typed or uncertain point is suspected: check the spring path and steering in "
+                    "step 2, and the CAD itself")
         hints = []
         if L is not None and other and link in other and abs(other[link] - L) > 2.0:
             hints.append(f"the {other_corner or 'other'} side's is {other[link]:.0f} mm")
@@ -307,7 +326,12 @@ def explain(corner: str, sc: Mapping[str, Any] | None, failing: Mapping[str, Any
                 hints.append(f"a usual {link} is {lo:.0f} to {hi:.0f} mm")
         if hints:
             text += "; " + "; ".join(hints)
-        culprits = rank(list(dict.fromkeys(list(sus) + list(keys))), sources)
+        culprits = [k for k in rank(list(dict.fromkeys(list(sus) + list(keys))), sources)
+                     if int((sources.get(k) or {}).get("score", 0)) > 0]
+        if not sus:
+            return {"corner": corner, "text": text, "culprits": [], "key": None, "link": link,
+                    "fix": "Check the spring path and steering in step 2; if they are right, the CAD itself does not "
+                           "move."}
         return {"corner": corner, "text": text, "culprits": culprits, "key": sus[0], "link": link,
                 "fix": f"Check {' and '.join(sus)}: pick {'it' if len(sus) == 1 else 'them'} on a face, enter "
                        f"{'it' if len(sus) == 1 else 'them'} again, mirror from the other side, or fill from a "

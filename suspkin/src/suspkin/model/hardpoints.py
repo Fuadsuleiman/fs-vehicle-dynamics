@@ -224,6 +224,8 @@ def _parse_topology(t: Any, issues: list[Issue], frame: str) -> Topology | None:
         else:
             axis = direction_to_reference(a / np.linalg.norm(a), frame)
     rod_t = t.get("rod")
+    if isinstance(rod_t, Mapping) and rod_t.get("type") in (None, "none") and not rod_t.get("attach"):
+        rod_t = None                    # {type: none}: no rod (as the STEP import's topology block writes it)
     rod: RodSpec | None = None
     if rod_t not in (None, "none", False):
         if not isinstance(rod_t, Mapping) or rod_t.get("type") not in ("pushrod", "pullrod") \

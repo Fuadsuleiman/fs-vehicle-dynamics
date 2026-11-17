@@ -32,7 +32,7 @@ POST /api/step/snap        ``{face, hit?, mode?, end?}`` -> exact snap previews 
 POST /api/step/assign      ``{corner, key, face, mode, hit?, end?, accept_fit?}``
 POST /api/step/coords      ``{corner, key, xyz, frame?}`` (typed, mm; ``frame`` 'cad' (default) or 'vehicle')
 POST /api/step/mirror      ``{corner, key}``: the other side's point mirrored about the centre plane (typed)
-POST /api/step/fill        ``{path, accept_poor?}``: the missing points from a hardpoint file, project or team
+POST /api/step/fill        ``{path, accept_poor?, accept_shift?}``: the missing points from a hardpoint file, project or team
                            workbook, aligned on the points both hold (rigid fit, RMS); see ``fill``
 POST /api/step/express     ``{loaded_radius?}``: confirm the proposed frame, accept every proposal, check (``express``)
 POST /api/step/alias       ``{corner, key, alias}``
@@ -771,13 +771,21 @@ class StepImport:
         st["message"] = f"{corner} {key}: {note}"
         return st
 
-    def fill(self, path: Any, accept_poor: bool = False, progress: Callable | None = None) -> dict[str, Any]:
+    def fill(self, path: Any, accept_poor: bool = False, progress: Callable | None = None,
+             accept_shift: bool = False) -> dict[str, Any]:
         """'Fill missing from a hardpoint file': every point the file has is brought into the STEP file's axes (the
         confirmed frame and origin), aligned by the points both hold (a least-squares rigid fit on the points found
-        in the CAD), and only the missing rows are filled: typed, medium confidence, citing the file. A fit with an
-        RMS above ``FIT_RMS_MAX_MM`` fills nothing (``fill.ok`` False, with the worst points) unless
-        ``accept_poor``. Checked at once (``live``)."""
-        from suspkin.cad.pick.fill import FIT_RMS_MAX_MM, FillError, read_source, rigid_fit
+        in the CAD, ``fill.rigid_fit``, in mm), and only the missing rows are filled: typed, medium confidence,
+        citing the file.
+
+        Nothing is filled (``fill.ok`` False, the reason in words, the worst points always listed) when the shared
+        points cannot tell a wrong file apart (fewer than six unless they are on two corners, on a line or in a
+        plane, a mirror image, a turn above 3 deg), when the alignment is poor (RMS above ``FIT_RMS_MAX_MM`` or one
+        residual above ``FIT_MAX_MM``, or the error it puts on the farthest filled point above ``FILL_ERR_MAX_MM``):
+        ``accept_poor`` fills anyway, at low confidence, the RMS in the note; or when the file's origin is more than
+        ``MAX_SHIFT_MM`` from ours: ``accept_shift`` fills (an origin of its own is no error in itself)."""
+        from suspkin.cad.pick.fill import (FILL_ERR_MAX_MM, FIT_MAX_MM, FIT_RMS_MAX_MM, MAX_SHIFT_MM, FillError,
+                                           read_source, rigid_fit)
         from suspkin.cad.pick.snap import typed_point
         self._need()
         if not isinstance(path, str) or not path.strip():
@@ -792,8 +800,9 @@ class StepImport:
             src = read_source(path.strip())
         except FillError as exc:
             raise StepImportError(str(exc)) from None
+        sc = float(self.scale)
         by = {(c["axle"], c["side"]): c for c in src["corners"]}
-        pairs: list[tuple[str, str, np.ndarray, np.ndarray]] = []
+        pairs: list[tuple[str, str, np.ndarray, np.ndarray]] = []        # (corner, key, file mm, STEP mm)
         todo: list[tuple[str, str, np.ndarray]] = []
         absent: list[str] = []
         for c, rows in self.rows.items():
@@ -802,60 +811,80 @@ class StepImport:
                 fp = None if fc is None else fc["points"].get(k)
                 cad = self._cad_point(row)
                 if fp is not None:
-                    fp_cad = self.from_vehicle(fp)
+                    fp_mm = self.from_vehicle(fp) * sc
                     if cad is not None:
-                        pairs.append((c, k, fp_cad, cad))
+                        pairs.append((c, k, fp_mm, cad * sc))
                     if row["status"] == "missing":
-                        todo.append((c, k, fp_cad))
+                        todo.append((c, k, fp_mm))
                 elif row["status"] == "missing":
                     absent.append(f"{c} {k}")
         rep: dict[str, Any] = {"file": src["name"], "kind": src["kind"], "notes": list(src["notes"]),
-                               "absent": absent, "filled": [], "ok": False}
+                               "absent": absent, "filled": [], "ok": False, "poor": False, "shifted": False}
+
+        def answer(msg: str) -> dict[str, Any]:
+            if rep["notes"]:
+                msg += ". The file's own warnings: " + "; ".join(rep["notes"][:3])
+            rep["message"] = msg
+            st = self.state()
+            st["fill"] = rep
+            st["message"] = msg
+            return st
         if not todo:
-            rep["message"] = (f"{src['name']} has none of the missing points" + (f" ({', '.join(absent)})" if absent
-                                                                               else "") if absent else
-                              "nothing is missing: nothing to fill")
-            st = self.state()
-            st["fill"] = rep
-            return st
-        fit = rigid_fit([p[2] for p in pairs], [p[3] for p in pairs])
+            return answer(f"{src['name']} has none of the missing points ({', '.join(absent)})" if absent else
+                          "nothing is missing: nothing to fill")
+        corners_shared = sorted({c for c, *_ in pairs})
+        if len(pairs) < 6 and len(corners_shared) < 2:
+            return answer(f"{src['name']} shares only {len(pairs)} point(s) of the CAD with the STEP file "
+                          f"({', '.join(f'{c} {k}' for c, k, _, _ in pairs) or 'none'}): too few to place its points "
+                          "safely (six, or points on two corners): nothing was filled")
+        fit = rigid_fit([p[2] for p in pairs], [p[3] for p in pairs], [p[2] for p in todo])
+        if "residuals" in fit:
+            worst = sorted(zip(fit["residuals"], [f"{c} {k}" for c, k, _, _ in pairs]), reverse=True)[:3]
+            rep.update(rms_mm=fit["rms_mm"], max_mm=fit["max_mm"], n_shared=fit["n"],
+                       worst=[{"point": nm, "mm": float(d)} for d, nm in worst], angle_deg=fit["angle_deg"],
+                       shift_mm=fit["shift_mm"], fill_err_mm=fit.get("fill_err_mm"))
+        worst_txt = ("; worst: " + ", ".join(f"{w['point']} {w['mm']:.2f} mm" for w in rep["worst"])
+                     if rep.get("worst") else "")
         if not fit["ok"]:
-            rep["message"] = f"{src['name']} cannot be aligned with the STEP file: {fit['why']}"
-            st = self.state()
-            st["fill"] = rep
-            return st
-        res = fit["residuals"] * self.scale
-        worst = sorted(zip(res, [f"{c} {k}" for c, k, _, _ in pairs]), reverse=True)[:3]
-        rep.update(rms_mm=float(np.sqrt(np.mean(res ** 2))), max_mm=float(res.max()), n_shared=fit["n"],
-                   worst=[{"point": n, "mm": float(d)} for d, n in worst], angle_deg=fit["angle_deg"],
-                   shift_mm=float(np.linalg.norm(fit["t"] + fit["R"] @ np.mean([p[2] for p in pairs], axis=0)
-                                                 - np.mean([p[2] for p in pairs], axis=0)) * self.scale))
-        if rep["rms_mm"] > FIT_RMS_MAX_MM and not accept_poor:
-            rep["poor"] = True
-            rep["message"] = (f"{src['name']} does not match the STEP file: the {fit['n']} points both hold are "
-                              f"{rep['rms_mm']:.1f} mm apart (RMS) after the best alignment, more than "
-                              f"{FIT_RMS_MAX_MM:g} mm (worst: " + ", ".join(f"{w['point']} {w['mm']:.1f} mm"
-                                                                          for w in rep["worst"]) +
-                              "). It may be another car or another version: nothing was filled")
-            st = self.state()
-            st["fill"] = rep
-            return st
-        note = f"from {src['name']} (aligned on {fit['n']} points, RMS {rep['rms_mm']:.2f} mm)"
-        for c, k, fp_cad in todo:
-            q = fit["R"] @ fp_cad + fit["t"]
-            self.rows[c][k].update(pick=typed_point(q, self.info["sha256"], note), status="confirmed",
-                                   source="typed", choice=-1, conf="medium", note=f"from {src['name']}", how="file")
+            rep["refused"] = fit.get("code")
+            return answer(f"{src['name']} cannot be aligned with the STEP file safely: {fit['why']}{worst_txt}: "
+                          "nothing was filled")
+        poor = []
+        if fit["rms_mm"] > FIT_RMS_MAX_MM:
+            poor.append(f"the {fit['n']} shared points are {fit['rms_mm']:.1f} mm apart (RMS) after the best "
+                        f"alignment, more than {FIT_RMS_MAX_MM:g} mm")
+        if fit["max_mm"] > FIT_MAX_MM:
+            poor.append(f"one is {fit['max_mm']:.1f} mm off, more than {FIT_MAX_MM:g} mm")
+        if (fit.get("fill_err_mm") or 0.0) > FILL_ERR_MAX_MM:
+            poor.append(f"the filled points, up to {fit['lever_mm']:.0f} mm from the shared ones, may be "
+                        f"{fit['fill_err_mm']:.1f} mm off")
+        rep["poor"] = bool(poor)
+        rep["shifted"] = fit["shift_mm"] > MAX_SHIFT_MM
+        if poor and not accept_poor:
+            return answer(f"{src['name']} does not match the STEP file well enough: " + "; ".join(poor) +
+                          f"{worst_txt}. It may be another car or another version: nothing was filled")
+        if rep["shifted"] and not accept_shift:
+            return answer(f"{src['name']} has its origin {fit['shift_mm']:.0f} mm from the STEP import's (more than "
+                          f"{MAX_SHIFT_MM:g} mm; it fits with RMS {fit['rms_mm']:.2f} mm{worst_txt}): check it is "
+                          "this car, then fill it with its own origin: nothing was filled yet")
+        conf = "low" if poor else "medium"
+        note = (f"from {src['name']}" + (f", a poor alignment (RMS {fit['rms_mm']:.1f} mm, max {fit['max_mm']:.1f} mm)"
+                                          if poor else ""))
+        for c, k, fp_mm in todo:
+            q = (fit["R"] @ fp_mm + fit["t"]) / sc
+            self.rows[c][k].update(pick=typed_point(q, self.info["sha256"], f"{note}, aligned on {fit['n']} points, "
+                                                                            f"RMS {fit['rms_mm']:.2f} mm"),
+                                   status="confirmed", source="typed", choice=-1, conf=conf, note=note, how="file")
             rep["filled"].append(f"{c} {k}")
         rep["ok"] = True
-        rep["poor"] = rep["rms_mm"] > FIT_RMS_MAX_MM
-        rep["message"] = (f"{len(todo)} point(s) filled from {src['name']}: " + ", ".join(rep["filled"]) +
-                          f" (aligned on {fit['n']} points of the CAD, RMS {rep['rms_mm']:.2f} mm)" +
-                          (f"; not in the file: {', '.join(absent)}" if absent else ""))
+        rep["confidence"] = conf
         self._live_start(sorted({CORNER_AXLE[c] for c, _, _ in todo}))
-        st = self.state()
-        st["fill"] = rep
-        st["message"] = rep["message"]
-        return st
+        return answer(f"{len(todo)} point(s) filled from {src['name']}: " + ", ".join(rep["filled"]) +
+                      f" (aligned on {fit['n']} points of the CAD on {len(corners_shared)} corner(s), RMS "
+                      f"{fit['rms_mm']:.2f} mm, max {fit['max_mm']:.2f} mm" +
+                      (f", origin {fit['shift_mm']:.0f} mm away" if rep["shifted"] else "") + ")" +
+                      (f", at low confidence: {'; '.join(poor)}" if poor else "") +
+                      (f"; not in the file: {', '.join(absent)}" if absent else ""))
 
     def _cad_point(self, row: Mapping[str, Any]) -> np.ndarray | None:
         """The row's point when it is CAD geometry as it sits (exact or a fit; not typed, suggested or turned)."""
@@ -2184,7 +2213,7 @@ def _route(app: Any, si: "StepImport", method: str, path: str, body: Mapping[str
         return si.mirror(body.get("corner"), body.get("key"))
     if path == "/api/step/fill":
         return app._task("Filling the missing points from the file", lambda p: si.fill(
-            body.get("path"), bool(body.get("accept_poor", False)), p))
+            body.get("path"), bool(body.get("accept_poor", False)), p, bool(body.get("accept_shift", False))))
     if path == "/api/step/express":
         return app._task("Accepting the proposals and checking the car", lambda p: si.express(
             body.get("loaded_radius"), p))
