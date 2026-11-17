@@ -1650,6 +1650,7 @@ class StepImport:
             lr = self.loaded_radius.get(ax)
             if lr:
                 s.set_wheel(float(lr))
+            s.damper_skipped = "damper" in self.skipped.get(ax, {})
             out[ax] = s
             if msgs and require_complete:
                 raise StepImportError("; ".join(msgs))

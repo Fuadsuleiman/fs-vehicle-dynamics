@@ -253,6 +253,8 @@ class PickSession:
         #: true mm per CAD mm: a unit override for a file whose declared length unit is wrong (1.0: none). With a
         #: scale the export is written in ISO 8855 (the points converted and scaled)
         self.length_scale: float = 1.0
+        #: the STEP import's "skip: not designed yet" of this axle's damper (written to the provenance)
+        self.damper_skipped = False
         if step is not None:
             self.set_step(step)
 
@@ -605,10 +607,17 @@ class PickSession:
         corner["provenance"] = {"cad_pick": self.provenance()}
         assumed = sorted(k for k, r in self.assignments.items() if not k.endswith("_R") and r.recipe.get("assumed"))
         if assumed:
-            from suspkin.cad.pick.assume import LABEL, NOTE
-            # read by the app (point properties), the setup checker (an info item; the steering checks not run)
+            from suspkin.cad.pick.assume import LABEL, NOTE, signature
+            # read by the app (point properties), the setup checker (an info item; the steering checks not run while
+            # the points are as placed: ``assume.assumed_status`` compares the signature with the current points)
             corner["provenance"]["points"] = {k: {"source": LABEL, "note": NOTE} for k in assumed}
-            corner["provenance"]["assumed"] = {"steering": assumed, "note": NOTE}
+            mm = {k: float(self.length_scale) * v for k, v in pts.items()}
+            corner["provenance"]["assumed"] = {"steering": assumed, "note": NOTE,
+                                               "values": {k: list(ordered[k]) for k in assumed if k in ordered},
+                                               "signature": signature(mm, assumed)}
+        if self.damper_skipped:
+            corner["provenance"]["skipped"] = {"damper": "damper not designed yet: left out of the model (no wheel "
+                                                         "rate); skipped in the STEP import"}
         sfile = Path(self.step_file).name if self.step_file else None
         doc = {"schema": "suspkin.hardpoints/1", "name": self.name or f"{self.corner_id} picked from {sfile or 'CAD'}",
                "source": f"{sfile or 'STEP file'} (sha256 {(self.step_sha256 or '')[:16]}), hardpoints picked by "
