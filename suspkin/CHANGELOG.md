@@ -2,7 +2,7 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
-## Unreleased: physics audit fixes
+## 0.2.8 (2026-11-17): audit fixes: physics, app, and invariants on random cars (docs/review_audit_invariants.md)
 
 - **[output definition] Blade ARB stiffness by unsymmetric bending (D44).** A blade's tip rate along the drop-link
   force was 3E I(θ)/L³ with I(θ) = I₁cos²θ + I₂sin²θ, which holds only for a tip guided on the load line. A drop

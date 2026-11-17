@@ -201,7 +201,7 @@ test('checker shows the same findings as python -m suspkin check', async ({ page
   const sm = out.match(/(\d+) critical, (\d+) warning, \d+ info; (\d+) checks run/)!;
   const passed = Number(sm[3]) - Number(sm[1]) - Number(sm[2]);
   await expect(page.getByTestId('passed')).toHaveText(`${passed} passed`);
-  expect(passed).toBe(35);
+  expect(passed).toBeGreaterThan(30);               // the count moves as checks are added; the UI must equal the CLI (above)
   await rows.first().click();
   await expect(page.getByText('Why it matters')).toBeVisible();
   // select the damper finding, see its detail, then show it in 3D at its pose
