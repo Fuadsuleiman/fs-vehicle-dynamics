@@ -485,6 +485,20 @@ table.cmptab tbody tr.sel td { background: var(--accent-selected); }
 .sw-snap { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 6px; align-items: center; }
 .sw-xyz { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .sw-xyz label { display: inline-flex; gap: 4px; align-items: center; }
+.sw-xyzbox { display: flex; flex-direction: column; gap: 4px; border: 1px solid var(--border-subtle); padding: 5px 6px; }
+.sw-seg { display: flex; }
+.sw-seg .tbtn { margin-left: 0; border-radius: 0; }
+.sw-seg .tbtn:first-child { border-radius: 2px 0 0 2px; }
+.sw-seg .tbtn:last-child { border-radius: 0 2px 2px 0; margin-left: -1px; }
+.sw-seg .tbtn[aria-pressed="true"] { background: var(--accent-selected); border-color: var(--accent-selected-border); }
+.sw-express { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--border-subtle); padding: 6px 8px; background: var(--section); }
+.sw-express p { margin: 0; line-height: 1.4; }
+.sw-issues { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; line-height: 1.4; }
+.sw-issue { display: flex; gap: 6px; align-items: flex-start; }
+.sw-issue svg { flex: none; margin-top: 2px; }
+.sw-issue .tbtn { margin-left: 0; }
+.sw-blame { margin-left: 4px; }
+.sw-blame svg { vertical-align: -2px; }
 .sw-alts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .sw-alts li { display: flex; gap: 6px; align-items: baseline; }
 .sw-alts .tbtn { margin-left: 0; flex: none; }

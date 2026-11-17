@@ -6,7 +6,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/ho
 import { Icon } from '../icons';
 import { store, useStore } from '../store';
 import { ask, askPath, files } from '../files';
-import { CORNER_LABEL, FAMILY, STEP_FILTERS, fetchStepMesh, stepApi, useWiz, wiz, type FreeSteer, type ImportState, type Row } from '../stepimport';
+import { CORNER_LABEL, FAMILY, STEP_FILTERS, fetchStepMesh, stepApi, useWiz, wiz, type FreeSteer, type ImportState, type Issue, type Live, type Row } from '../stepimport';
 import { parseStepMesh, StepView, type StepLine, type StepPoint } from '../viewport/stepview';
 import { bodyLabel } from './Panels';
 
@@ -32,6 +32,12 @@ const SPRING_PATHS: [string, string, any][] = [
   ['none:upper_wishbone', 'Direct-acting damper on the upper wishbone', { rod: 'none', damper: 'upper_wishbone' }],
   ['none:upright', 'Direct-acting damper on the upright', { rod: 'none', damper: 'upright' }],
 ];
+// the files a missing point can be filled from: suspkin hardpoint files and projects, and the team workbook
+const FILL_FILTERS = [{ name: 'Hardpoints, project or workbook', extensions: ['yaml', 'yml', 'xlsx'] }];
+async function askFill(): Promise<void> {
+  const p = await askPath('Fill missing from a hardpoint file', 'Hardpoint file, project or team workbook (any frame, units and origin)', '', 'open', FILL_FILTERS);
+  if (p) await stepApi.fill(p);
+}
 const pathKey = (t: any) => (t?.rod?.type && t.rod.type !== 'none' ? `${t.rod.type}:${t.rod.attach}` : `none:${t?.damper?.attach ?? 'lower_wishbone'}`);
 const n3 = (v: number | null | undefined, d = 3) => (v === null || v === undefined || !isFinite(v) ? '-' : v.toFixed(d));
 
@@ -124,7 +130,8 @@ function StepFile() {
       <button type="button" class="btn" data-testid="sw-browse" aria-label="Browse for the STEP file"
         onClick={async () => { const v = await askPath('Import STEP', 'STEP file (.step, .stp)', path, 'open', STEP_FILTERS); if (v) { setPath(v); void stepApi.load(v); } }}>Browse…</button>
     </span></label>
-    <div class="actions"><button class="btn primary" disabled={!path.trim() || !!busy} data-testid="sw-read" onClick={() => void stepApi.load(path.trim())}>Read the file</button></div>
+    <div class="actions"><button class={`btn${st.loaded ? '' : ' primary'}`} disabled={!path.trim() || !!busy} data-testid="sw-read" onClick={() => void stepApi.load(path.trim())}>Read the file</button></div>
+    {st.loaded && <Express />}
     {st.loaded && <>
       <div class="grid2 sw-grid" data-testid="sw-fileinfo">
         <span class="gc l">Parts</span><span class="gc num">{st.n_parts}</span>
@@ -143,6 +150,37 @@ function StepFile() {
       {(st.notes ?? []).map((m) => <div class="sw-note"><Icon name="info-circle" size={15} /><span>{m}</span></div>)}
       {!st.frame && <div class="sw-note warn"><Icon name="alert-triangle" size={15} class="sev-warning" /><span>The vehicle frame could not be proposed: set forward and up by hand in the next step.</span></div>}
     </>}
+  </div>;
+}
+
+/** 'Accept and check': the proposed frame, every proposal and the checks in one click, with the loaded radius. */
+function Express() {
+  const st = useWiz((w) => w.st);
+  const busy = useWiz((w) => w.busy);
+  const start = (ax: 'front' | 'rear') => { const v = st.loaded_radius?.[ax] ?? st.tyre_radius?.[ax]; return v ? String(Math.round(v * 10) / 10) : ''; };
+  const [lr, setLr] = useState({ front: start('front'), rear: start('rear') });
+  useEffect(() => { setLr({ front: start('front'), rear: start('rear') }); }, [st.sha256]);
+  const s = st.summary;
+  const total = s ? s.proposed + s.confirmed + s.missing : 0;
+  const ok = (v: string) => v.trim() !== '' && isFinite(Number(v)) && Number(v) > 0;
+  const fromCad = !st.loaded_radius?.front && !!st.tyre_radius?.front && lr.front === start('front');
+  return <div class="sw-express" data-testid="sw-express-box">
+    <div class="subhead">Quick import</div>
+    <p class="muted small">Accept the proposed frame and every proposed hardpoint, then check the car. Points accepted at less than high
+      confidence are listed for you to look at{s && s.missing ? `; the ${s.missing} point${s.missing === 1 ? '' : 's'} not in the CAD are asked for next` : ''}.
+      Or go through the steps with Next.</p>
+    <div class="sw-axes">
+      <span>Loaded radius</span>
+      {(['front', 'rear'] as const).map((ax) => <label>{ax === 'front' ? 'Front' : 'Rear'}<input class="field num" size={7} value={lr[ax]} data-testid={`sw-express-lr-${ax}`}
+        aria-label={`${ax} loaded radius, mm`} onInput={(e) => setLr({ ...lr, [ax]: (e.target as HTMLInputElement).value })} /> mm</label>)}
+    </div>
+    {fromCad && <p class="muted small">From the tyre in the CAD, which is usually drawn unloaded: type your loaded radius if you know it.</p>}
+    <div class="actions">
+      <button class="btn primary" data-testid="sw-express" disabled={!!busy || !st.frame || !ok(lr.front) || !ok(lr.rear)}
+        onClick={() => void stepApi.express({ front: Number(lr.front), rear: Number(lr.rear) })}><Icon name="checks" size={14} />Accept and check</button>
+      <span class="muted small">{total} hardpoints{s && s.missing ? `, ${s.missing} not in the CAD` : ''}</span>
+    </div>
+    {!st.frame && <span class="muted small">No frame could be proposed: set it in step 2.</span>}
   </div>;
 }
 
@@ -281,10 +319,16 @@ function StatusIcon(p: { r: Row }) {
 function StepPoints() {
   const w = useWiz((x) => x);
   const st = w.st;
-  const corners = Object.keys(st.corners ?? {});
+  // the express path stopped here for the points the CAD does not hold: only those rows (and what was given for them)
+  const asked = new Set((w.express?.missing ?? []).map((m) => `${m.corner} ${m.key}`));
+  const keep = (c: string, r: Row) => !w.onlyMissing || r.status === 'missing' || asked.has(`${c} ${r.key}`);
+  const allCorners = Object.keys(st.corners ?? {});
+  const corners = w.onlyMissing ? allCorners.filter((c) => st.corners![c].rows.some((r) => keep(c, r))) : allCorners;
   const cs = st.corners?.[w.corner];
   const tbl = useRef<HTMLTableSectionElement>(null);
-  const rows = cs?.rows ?? [];
+  const rows = (cs?.rows ?? []).filter((r) => keep(w.corner, r));
+  const live: Live | undefined = st.live?.[w.corner];
+  const blame = new Set((live?.problems ?? []).flatMap((p) => p.key ? [p.key] : []));
   const sel = rows.find((r) => r.key === w.key) ?? null;
   const move = (d: number) => {
     const i = rows.findIndex((r) => r.key === w.key);
@@ -299,9 +343,9 @@ function StepPoints() {
   const high = rows.filter((r) => r.status === 'proposed' && r.confidence === 'high' && r.choice < 0).length;
   const allHigh = st.summary?.high ?? 0;
   // what the CAD does not hold: every missing point is asked for (picked or typed), suggested ones are checked
-  const missing = corners.flatMap((c) => (st.corners![c].rows.filter((r) => r.status === 'missing').map((r) => [c, r.key] as const)));
-  const suggested = corners.flatMap((c) => (st.corners![c].rows.filter((r) => r.status === 'proposed' && r.suggested).map((r) => [c, r.key] as const)));
-  const byCorner = (xs: readonly (readonly [string, string])[]) => corners.filter((c) => xs.some(([k]) => k === c))
+  const missing = allCorners.flatMap((c) => (st.corners![c].rows.filter((r) => r.status === 'missing').map((r) => [c, r.key] as const)));
+  const suggested = allCorners.flatMap((c) => (st.corners![c].rows.filter((r) => r.status === 'proposed' && r.suggested).map((r) => [c, r.key] as const)));
+  const byCorner = (xs: readonly (readonly [string, string])[]) => allCorners.filter((c) => xs.some(([k]) => k === c))
     .map((c) => `${c} ${xs.filter(([k]) => k === c).map(([, key]) => key).join(', ')}`).join('; ');
   const goTo = (c: string, key: string) => wiz.set({ corner: c, key, picking: false, preview: null });
   return <div class="sw-points">
@@ -311,18 +355,28 @@ function StepPoints() {
           {c} <span class="muted small">&nbsp;{d}/{k.rows.length}</span></button>; })}
     </div>
     <div class="atools">
-      <button class="btn primary" disabled={!allHigh || !!w.busy} data-testid="sw-confirm-high" title="Confirm every proposal with high confidence, in every corner"
+      <button class={`btn${allHigh ? ' primary' : ''}`} disabled={!allHigh || !!w.busy} data-testid="sw-confirm-high" title="Confirm every proposal with high confidence, in every corner"
         onClick={() => void stepApi.confirm({ all_high: true })}><Icon name="checks" size={14} />Confirm all high-confidence ({allHigh})</button>
       <span class="muted small" data-testid="sw-progress">{st.summary?.confirmed ?? 0} of {(st.summary?.confirmed ?? 0) + (st.summary?.proposed ?? 0) + (st.summary?.missing ?? 0)} confirmed</span>
       {high > 0 && high !== allHigh && <button class="btn" onClick={() => void stepApi.confirm({ corner: w.corner, all_high: true })}>This corner ({high})</button>}
     </div>
+    <div class="atools">
+      <button class="btn" disabled={!!w.busy || !st.frame?.confirmed} data-testid="sw-fill" title="Bring the points of another file into the STEP file's axes and fill the missing rows"
+        onClick={() => void askFill()}><Icon name="file-import" size={14} />Fill missing from a hardpoint file…</button>
+      {(w.onlyMissing || w.express) && <label class="chk small"><input type="checkbox" checked={w.onlyMissing} data-testid="sw-only-missing"
+        onChange={(e) => wiz.set({ onlyMissing: (e.target as HTMLInputElement).checked })} />Only the points not in the CAD</label>}
+      {missing.length === 0 && <button class="btn primary" data-testid="sw-to-check" disabled={!!w.busy}
+        onClick={() => wiz.set({ step: 4, picking: false, preview: null, onlyMissing: false })}>Check and save<Icon name="arrow-right" size={14} /></button>}
+    </div>
+    {w.fill && <FillNote />}
+    {live && <LiveNote live={live} />}
     {cs && !cs.exported && <div class="sw-note small"><Icon name="info-circle" size={14} /><span>The right side is used for the symmetry check only: the hardpoint files
       describe each axle's left corner, mirrored to the right.<label class="chk"><input type="checkbox" checked={st.use_right} onChange={(e) => void stepApi.right((e.target as HTMLInputElement).checked)} />Check the symmetry</label></span></div>}
     {st.frame_change && st.frame_change.reset.length > 0 && <div class="sw-note warn small"><Icon name="alert-triangle" size={14} class="sev-warning" /><span>Frame changed:
       pick again {st.frame_change.reset.join(', ')}</span></div>}
     {cs && !cs.found && <div class="sw-note warn"><Icon name="alert-triangle" size={14} class="sev-warning" /><span>This corner was not found in the STEP file.</span></div>}
     {missing.length > 0 && <div class="sw-note warn small" data-testid="sw-missing"><Icon name="alert-triangle" size={14} class="sev-warning" /><span>Not in the
-      CAD: {byCorner(missing)}. Give each one: pick its face in the view or enter its coordinates.{' '}
+      CAD: {byCorner(missing)}. Give each one: pick its face in the view, enter its coordinates, mirror it from the other side or fill the missing points from a hardpoint file.{' '}
       <button class="btn tbtn" data-testid="sw-missing-next" onClick={() => goTo(missing[0][0], missing[0][1])}>Go to {missing[0][0]} {missing[0][1]}</button></span></div>}
     {suggested.length > 0 && <div class="sw-note small" data-testid="sw-suggested"><Icon name="info-circle" size={14} /><span>Suggested from the other
       side (a member the CAD holds on one side only): {byCorner(suggested)}. Check each one before you confirm it.</span></div>}
@@ -332,42 +386,83 @@ function StepPoints() {
         <tbody ref={tbl}>{rows.map((r) => <tr class={r.key === w.key ? 'sel' : ''} tabIndex={0} data-key={r.key} data-testid={`sw-row-${r.key}`}
           aria-selected={r.key === w.key} onClick={() => wiz.set({ key: r.key, picking: false, preview: null })} onFocus={() => { if (wiz.get().key !== r.key) wiz.set({ key: r.key, picking: false, preview: null }); }}>
           <td class="st"><StatusIcon r={r} /><span>{statusWord(r)}</span></td>
-          <td title={r.description}><b>{r.key}</b>{r.alias ? <span class="muted"> {r.alias}</span> : null}</td>
+          <td title={r.description}><b>{r.key}</b>{r.alias ? <span class="muted"> {r.alias}</span> : null}
+            {blame.has(r.key) && <span class="sw-blame" title="Probably wrong: see the check above"><Icon name="alert-triangle" size={13} class="sev-warning" /></span>}</td>
           <td class={r.confidence === 'high' ? '' : r.confidence ? 'vwarn' : ''}>{r.confidence ?? '-'}</td>
           <td class="num">{n3(r.vehicle?.[0], 2)}</td><td class="num">{n3(r.vehicle?.[1], 2)}</td><td class="num">{n3(r.vehicle?.[2], 2)}</td>
         </tr>)}</tbody>
       </table>
     </div>
-    {sel ? <PointDetail r={sel} corner={w.corner} /> : <div class="sw-detail muted">Select a hardpoint to see its evidence and alternatives, or to pick it on another face.
+    {sel ? <PointDetail r={sel} corner={w.corner} problem={(live?.problems ?? []).find((p) => p.key === sel.key) ?? null} /> : <div class="sw-detail muted">Select a hardpoint to see its evidence and alternatives, or to pick it on another face.
       Arrow keys move through the list; Enter confirms.</div>}
     {cs && cs.notes.length > 0 && <div class="sw-notes small muted">{cs.notes.map((n) => <div>{n}</div>)}</div>}
   </div>;
 }
 
-function PointDetail(p: { r: Row; corner: string }) {
+/** What the last fill did (or why it filled nothing), with Fill anyway for a poor alignment. */
+function FillNote() {
+  const f = useWiz((w) => w.fill)!;
+  const busy = useWiz((w) => w.busy);
+  const warn = !f.ok || f.poor;
+  return <div class={`sw-note small${warn ? ' warn' : ''}`} data-testid="sw-fill-report" role="status">
+    <Icon name={f.ok ? 'circle-check' : 'alert-triangle'} size={14} class={f.ok ? 'sev-ok' : 'sev-warning'} />
+    <span>{f.message}.{f.poor && !f.ok && f.path && <> <button class="btn tbtn" data-testid="sw-fill-anyway" disabled={!!busy}
+      onClick={() => void stepApi.fill(f.path!, true)}>Fill anyway</button></>}</span></div>;
+}
+
+/** The corner's live check: the step 4 kinematic check, run as soon as a point is typed, filled or mirrored. */
+function LiveNote(p: { live: Live }) {
+  const l = p.live;
+  if (l.state === 'incomplete') return <div class="sw-note small" data-testid="sw-live"><Icon name="info-circle" size={14} />
+    <span>Checked as soon as every point of this corner is given ({l.text}).</span></div>;
+  if (l.state === 'running') return <div class="sw-note small" data-testid="sw-live"><Icon name="loader-2" size={14} />
+    <span>Checking this corner over bump and rack travel…</span></div>;
+  if (l.state === 'ok') return <div class="sw-note small" data-testid="sw-live"><Icon name="circle-check" size={14} class="sev-ok" />
+    <span>This corner {l.text}{l.proposed?.length ? ` (with ${l.proposed.length} proposal${l.proposed.length === 1 ? '' : 's'} not yet confirmed)` : ''}.
+      {(l.notes ?? []).map((n) => <> {n[0].toUpperCase() + n.slice(1)}.</>)}</span></div>;
+  const pr = l.problems?.[0];
+  return <div class="sw-note small warn" data-testid="sw-live" role="alert"><Icon name="circle-x" size={14} class="sev-critical" />
+    <span>{l.text[0].toUpperCase() + l.text.slice(1)}.{!l.exported && ' This side is used for the symmetry check only.'}
+      {pr?.key && <> <button class="btn tbtn" data-testid="sw-live-goto" onClick={() => wiz.set({ key: pr.key, picking: false, preview: null })}>Go to {pr.key}</button></>}</span></div>;
+}
+
+function PointDetail(p: { r: Row; corner: string; problem?: any }) {
   const { r, corner } = p;
   const picking = useWiz((w) => w.picking);
   const preview = useWiz((w) => w.preview);
   const busy = useWiz((w) => w.busy);
   const [xyz, setXyz] = useState<string[] | null>(null);
+  const [inVehicle, setInVehicle] = useState(false);
   const [alias, setAlias] = useState(r.alias);
   const [fit, setFit] = useState(false);
+  const axes = useWiz((w) => w.st.axes);
   useEffect(() => { setAlias(r.alias); setXyz(null); setFit(false); }, [r.key, corner]);
+  const fmt = (v: number[] | null) => (v ?? [0, 0, 0]).map((x) => x.toFixed(3));
+  const openXyz = (veh: boolean) => { setInVehicle(veh); setXyz(fmt(veh ? r.vehicle : r.point)); };
+  // what the numbers mean: the STEP file's axes in words (from the confirmed frame), or the vehicle frame
+  const axesText = inVehicle ? 'in the vehicle frame, mm: x forward, y left, z up, from the origin on the ground, the centre plane and the front axle line'
+    : axes?.aligned ? `in the STEP file's axes, mm: ${['X', 'Y', 'Z'].map((a) => `${a} ${axes.axes[a]}`).join(', ')}`
+      : "in the STEP file's axes, mm (the car is not along them: the vehicle frame may be easier)";
+  const p0 = p.problem;
   return <div class="sw-detail" data-testid="sw-detail">
     <div class="sw-dhead"><b>{r.key}</b><span class="muted">{r.description}</span></div>
-    {r.status === 'missing' && <div class="sw-note warn small" data-testid="sw-ask"><Icon name="alert-triangle" size={14} class="sev-warning" /><span>{r.reason}.
-      Pick it on a face in the view, or enter its coordinates (mm, the STEP file's frame).</span></div>}
+    {r.status === 'missing' && <div class="sw-note warn small" data-testid="sw-ask"><Icon name="alert-triangle" size={14} class="sev-warning" /><span>{r.reason ? r.reason[0].toUpperCase() + r.reason.slice(1) : ''}.
+      Pick it on a face in the view, enter its coordinates{r.mirror ? `, mirror it from ${r.mirror}` : ''} or fill it from a hardpoint file.</span></div>}
+    {p0 && <div class="sw-note small warn" data-testid="sw-culprit"><Icon name="alert-triangle" size={14} class="sev-warning" /><span>{p0.text[0].toUpperCase() + p0.text.slice(1)}. {p0.fix}</span></div>}
     {r.suggested && r.status !== 'missing' && <div class="sw-note small"><Icon name="info-circle" size={14} /><span>Suggested, not found in the CAD on this
       side: {r.reason}. Check it, pick it or enter it.</span></div>}
     {r.relocated && <div class="sw-note small"><Icon name="info-circle" size={14} /><span>{/^frame changed/.test(r.relocated) ? `${r.relocated[0].toUpperCase()}${r.relocated.slice(1)}: the point is kept where it was picked`
       : `Revised STEP file: ${r.relocated}${r.reason ? `. ${r.reason}` : ''}`}</span></div>}
-    {r.point && <div class="small">CAD {r.point.map((v) => v.toFixed(3)).join(', ')} mm{r.mode ? `, ${MODE_LABEL[r.mode] ?? r.mode}` : ''}{r.exact ? ', exact' : r.pick_status === 'fit' ? ', a least-squares fit' : r.source === 'typed' ? ', typed' : ''}</div>}
+    {r.point && <div class="small">CAD {r.point.map((v) => v.toFixed(3)).join(', ')} mm{r.mode && r.source !== 'typed' ? `, ${MODE_LABEL[r.mode] ?? r.mode}` : ''}{r.exact ? ', exact' : r.pick_status === 'fit' ? ', a least-squares fit' : r.source === 'typed' ? `, typed${r.note && r.note !== 'typed by hand' ? ` (${r.note})` : ' by hand'}` : ''}{r.source === 'typed' && r.confidence ? `, ${r.confidence} confidence` : ''}</div>}
     {r.evidence.length > 0 && <ul class="sw-ev small">{r.evidence.map((e) => <li>{e}</li>)}</ul>}
     <div class="actions">
       {r.status === 'proposed' && <button class="btn primary" data-testid="sw-confirm" disabled={!!busy} onClick={() => void stepApi.confirm({ corner, keys: [r.key] })}><Icon name="check" size={14} />Confirm</button>}
       {r.status === 'confirmed' && <button class="btn" data-testid="sw-undo" disabled={!!busy} onClick={() => void stepApi.unconfirm(corner, r.key)}><Icon name="arrow-back-up" size={14} />Undo</button>}
       <button class="btn" aria-pressed={picking} data-testid="sw-pick" onClick={() => wiz.set({ picking: !picking, preview: null })}><Icon name="hand-click" size={14} />Pick a face</button>
-      <button class="btn" aria-pressed={!!xyz} data-testid="sw-type" onClick={() => setXyz(xyz ? null : (r.point ?? [0, 0, 0]).map((v) => v.toFixed(3)))}><Icon name="pencil" size={14} />Enter coordinates</button>
+      <button class="btn" aria-pressed={!!xyz} data-testid="sw-type" onClick={() => (xyz ? setXyz(null) : openXyz(inVehicle))}><Icon name="pencil" size={14} />Enter coordinates</button>
+      {r.mirror && <button class="btn" data-testid="sw-mirror" disabled={!!busy} title={`The ${r.mirror} point mirrored about the centre plane`}
+        onClick={() => void stepApi.mirror(corner, r.key)}><Icon name="flip-horizontal" size={14} />Mirror from {r.mirror}</button>}
+      {r.status === 'missing' && <button class="btn" data-testid="sw-fill-row" disabled={!!busy} onClick={() => void askFill()}><Icon name="file-import" size={14} />Fill from a file…</button>}
     </div>
     {picking && <div class="sw-pickbox" data-testid="sw-pickbox">
       {!preview ? <div class="muted small">Click the face that carries {r.key} in the view (a sphere, bush, bore or edge). The point is snapped to the exact face.</div> : <>
@@ -383,10 +478,16 @@ function PointDetail(p: { r: Row; corner: string }) {
           Accept a fit (labelled fit in the files, not exact)</label>}
       </>}
     </div>}
-    {xyz && <div class="sw-xyz">
-      {['x', 'y', 'z'].map((a, i) => <label>{a}<input class="field num" size={9} value={xyz[i]} data-testid={`sw-xyz-${a}`} onInput={(e) => { const n = [...xyz]; n[i] = (e.target as HTMLInputElement).value; setXyz(n); }} /></label>)}
-      <span class="muted small">mm, STEP frame</span>
-      <button class="btn" data-testid="sw-xyz-apply" disabled={xyz.some((v) => !isFinite(Number(v)) || v.trim() === '')} onClick={() => { void stepApi.coords(corner, r.key, xyz.map(Number)); setXyz(null); }}>Apply</button>
+    {xyz && <div class="sw-xyzbox">
+      <div class="sw-seg" role="group" aria-label="Axes of the coordinates">
+        <button class="btn tbtn" aria-pressed={!inVehicle} data-testid="sw-xyz-cad" onClick={() => openXyz(false)}>STEP file axes</button>
+        <button class="btn tbtn" aria-pressed={inVehicle} data-testid="sw-xyz-vehicle" onClick={() => openXyz(true)}>Vehicle frame</button>
+      </div>
+      <div class="sw-xyz">
+        {(inVehicle ? ['x', 'y', 'z'] : ['X', 'Y', 'Z']).map((a, i) => <label>{a}<input class="field num" size={9} value={xyz[i]} data-testid={`sw-xyz-${'xyz'[i]}`} onInput={(e) => { const n = [...xyz]; n[i] = (e.target as HTMLInputElement).value; setXyz(n); }} /></label>)}
+        <button class="btn" data-testid="sw-xyz-apply" disabled={xyz.some((v) => !isFinite(Number(v)) || v.trim() === '')} onClick={() => { void stepApi.coords(corner, r.key, xyz.map(Number), inVehicle ? 'vehicle' : 'cad'); setXyz(null); }}>Apply</button>
+      </div>
+      <span class="muted small" data-testid="sw-xyz-axes">{axesText[0].toUpperCase() + axesText.slice(1)}. Checked at once.</span>
     </div>}
     {r.alternatives.length > 0 && <>
       <div class="subhead small">Alternatives</div>
@@ -407,7 +508,8 @@ function StepSave() {
   const [pattern, setPattern] = useState('');
   const [bulk, setBulk] = useState('chassis');
   const [filter, setFilter] = useState('');
-  useEffect(() => { void stepApi.validate().then(() => stepApi.parts()); }, []);
+  // the express path ran the checks already: they are not run twice
+  useEffect(() => { if (wiz.get().validation) void stepApi.parts(); else void stepApi.validate().then(() => stepApi.parts()); }, []);
   // grouped by body (each member's parts together), then by name
   const shown = useMemo(() => (parts ?? []).filter((p) => !filter || p.display.toLowerCase().includes(filter.toLowerCase()) || (p.body ?? '').toLowerCase().includes(filter.toLowerCase()))
     .sort((a, b) => (a.body ?? '~').localeCompare(b.body ?? '~') || a.display.localeCompare(b.display)), [parts, filter]);
@@ -450,13 +552,15 @@ function StepSave() {
       : <div data-testid="sw-validation">
       {v.ok ? <div class="sw-ok"><Icon name="circle-check" size={15} class="sev-ok" />Every check passed: the corners assemble and move through bump and steer</div>
         : <div class="sw-note warn"><Icon name="circle-x" size={15} class="sev-critical" /><span>{v.errors.length} problem{v.errors.length === 1 ? '' : 's'} to fix before saving</span></div>}
-      <ul class="sw-ev small">{v.errors.map((e: string) => <li class="vcrit">{e}</li>)}{v.warnings.map((e: string) => <li class="vwarn">{e}</li>)}</ul>
+      {v.issues ? <ul class="sw-issues small" data-testid="sw-issues">{(v.issues as Issue[]).map((i) => <IssueRow i={i} />)}</ul>
+        : <ul class="sw-ev small">{v.errors.map((e: string) => <li class="vcrit">{e}</li>)}{v.warnings.map((e: string) => <li class="vwarn">{e}</li>)}</ul>}
       {Object.entries<any>(v.axles ?? {}).map(([ax, a]) => <div class="small sw-axcheck">
         <b>{ax === 'front' ? 'Front' : 'Rear'}</b> {a.kinematics?.bump_ok ?? ''}{a.kinematics?.rack_ok ? `; ${a.kinematics.rack_ok}` : ''}
         {a.kinematics?.mobility ? `; mobility ${a.kinematics.mobility.numerical} (Grübler ${a.kinematics.mobility.grubler.mobility})` : ''}
         {a.kinematics?.design ? `; camber ${n3(a.kinematics.design.camber_deg, 2)} deg, toe ${n3(a.kinematics.design.toe_deg, 2)} deg at design` : ''}</div>)}
       <div class="actions"><button class="btn" onClick={() => void stepApi.validate()}><Icon name="refresh" size={14} />Run the checks again</button></div>
     </div>}
+    {w.express && w.express.accepted.length > 0 && <Accepted />}
     <div class="subhead">CAD parts and their bodies</div>
     <p class="muted small">Each part follows the body that carries its features in bump and steer. Change one, the selected ones, or every part
       whose name matches a pattern; the assignment is saved in the project.</p>
@@ -484,6 +588,40 @@ function StepSave() {
       <button class="btn" data-testid="sw-load-picks" onClick={async () => { const p = await askPath('Load a picks file', 'Picks file of this car', '', 'open'); if (p) void stepApi.loadPicks(p); }}>Load picks…</button>
       <button class="btn primary" data-testid="sw-save" disabled={!v?.ok || !!w.busy} onClick={() => void save()}><Icon name="device-floppy" size={14} />Save hardpoints and project…</button>
     </div>
+  </div>;
+}
+
+function where(g: { step: number; corner: string | null; key: string | null }) {
+  if (g.corner && g.key) return `${g.corner} ${g.key}`;
+  if (g.corner) return g.corner;
+  return ['', 'step 1', 'step 2', 'step 3', 'step 4'][g.step] ?? 'there';
+}
+
+/** One check message: what is wrong, what to do, and a Go to for the point, corner or step it is about. */
+function IssueRow(p: { i: Issue }) {
+  const i = p.i;
+  const err = i.severity === 'error';
+  const note = !err && /^Only a note/.test(i.fix);
+  return <li class="sw-issue" data-testid="sw-issue">
+    <Icon name={err ? 'circle-x' : note ? 'info-circle' : 'alert-triangle'} size={14} class={err ? 'sev-critical' : note ? '' : 'sev-warning'} />
+    <span><span class={err ? 'vcrit' : ''}>{i.axle ? `${i.axle === 'front' ? 'Front' : 'Rear'}: ` : ''}{i.text}.</span> <span class="muted">{i.fix}</span>
+      {' '}<button class="btn tbtn" data-testid="sw-issue-goto" onClick={() => stepApi.goTo(i.goto)}>Go to {where(i.goto)}</button></span></li>;
+}
+
+/** What 'Accept and check' accepted at less than high confidence, to look at. */
+function Accepted() {
+  const ex = useWiz((w) => w.express)!;
+  const [all, setAll] = useState(false);
+  const xs = ex.accepted;
+  const shown = all ? xs : xs.slice(0, 8);
+  return <div data-testid="sw-accepted">
+    <div class="subhead">Accepted for you at less than high confidence ({xs.length})</div>
+    <p class="muted small">Every other point was found at high confidence. These are probably right; look at them if you want to be sure.</p>
+    <ul class="sw-issues small">{shown.map((a) => <li class="sw-issue">
+      <Icon name="circle-dashed" size={14} />
+      <span><b>{a.corner ? `${a.corner} ${a.key}` : 'Frame'}</b> <span class="muted">{a.suggested ? 'suggested from the other side, ' : ''}{a.confidence}{a.what ? `: ${a.what.replace(/;\s*check$/, '')}` : ''}</span>
+        {' '}<button class="btn tbtn" data-testid="sw-accepted-goto" onClick={() => stepApi.goTo({ step: a.step, corner: a.corner, key: a.key })}>Go to</button></span></li>)}</ul>
+    {xs.length > 8 && <button class="btn tbtn" data-testid="sw-accepted-all" onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${xs.length}`}</button>}
   </div>;
 }
 
