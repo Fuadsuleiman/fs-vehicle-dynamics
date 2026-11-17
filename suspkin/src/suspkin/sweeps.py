@@ -47,7 +47,7 @@ UNITS: dict[str, str] = {
     "bump_camber_deg_per_m": "deg/m", "bump_steer_deg_per_m": "deg/m", "bump_caster_deg_per_m": "deg/m",
     "camber_quadratic_deg_per_m2": "deg/m^2", "toe_quadratic_deg_per_m2": "deg/m^2",
     "swing_arm_slope": "-", "pitch_arm_slope": "-", "recession_rate": "mm/mm",
-    "fvic_y_mm": "mm", "fvic_z_mm": "mm", "fvic_at_infinity": "bool", "wheel_outputs_ok": "bool", "svic_x_mm": "mm", "svic_z_mm": "mm",
+    "fvic_y_mm": "mm", "fvic_z_mm": "mm", "fvic_at_infinity": "bool", "svic_x_mm": "mm", "svic_z_mm": "mm",
     "svic_at_infinity": "bool",
     "damper_length_mm": "mm", "motion_ratio": "-", "motion_ratio_sq": "-", "dmr_dz_per_m": "1/m",
     "rocker_angle_deg": "deg", "rocker_rate_deg_per_mm": "deg/mm", "pushrod_length_mm": "mm",
@@ -202,7 +202,6 @@ def _wheel_columns(pose: Pose, c: dict[str, float], anti: AntiConfig | None, axl
     """The wheel-output columns of a solved pose; returns the row's wheel-output placards (a status other than OK,
     e.g. DIVIDE_BY_ZERO: a spin axis nearly vertical or a horizontal steering axis, the affected outputs NaN)."""
     w = pose.wheel()
-    c["wheel_outputs_ok"] = float(w.status is Status.OK)
     plac = [] if w.status is Status.OK else [
         f"D {w.status.value}: wheel outputs (spin axis nearly vertical or steering axis horizontal): the affected "
         "outputs are NaN"]

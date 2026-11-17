@@ -179,6 +179,8 @@ def anti_config_from_vehicle(vehicle: Mapping[str, Any] | None, cg_height_mm: fl
     brakes, bgiven = _reaction(v.get("brake_reaction"), "brake_reaction")
     react, rgiven = _reaction(v.get("drive_reaction"), "drive_reaction")
     dkey = _unwrap(v.get("drive"))
+    if not (dkey is None or isinstance(dkey, str)):
+        dkey = None                       # an axle file's drive description ({type: live_axle, ...}): no axle named
     agiven = dkey is not None
     dkey = "rear" if dkey is None else str(dkey).lower()
     if dkey not in DRIVE_AXLES:

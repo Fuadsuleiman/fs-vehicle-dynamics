@@ -37,7 +37,7 @@ Dated, newest first. Changes to an output definition are flagged **[output defin
 - **Non-finite values no longer pass the checker.** A NaN or infinite value in a range check is a warning saying the
   limit could not be checked. An FVIC at infinity is judged like a finite swing arm past the range (a warning; it
   was info), except on a pure trailing arm. A wheel-output status other than OK (DIVIDE_BY_ZERO) reaches the sweep
-  row as a `D` placard and the new column `wheel_outputs_ok`.
+  row as a `D` placard.
 - **Dynamics runs say when the corner maps are not the kinematics.** A `map_failed_points` warning at t = 0 when a
   map grid point did not solve and was filled. A `map_extrapolation` event when the wheel travel passes the last
   solved node (`maps.solved_range`, `maps.MapWatch`). Both show in the simulation results' events.

@@ -243,6 +243,9 @@ def test_anti_config_from_vehicle_layouts_and_defaults():
     fwd = anti_config_from_vehicle({"cg_height_mm": 300, "wheelbase_mm": 1600, "drive": "front"})
     assert fwd.drive == {"front": "outboard", "rear": "none"} and fwd.drive_front_fraction == 1.0
     assert anti_config_from_vehicle({"cg_height_mm": 300}) is None
+    # an axle file's drive description (a mapping, not a driven-axle word) names no axle: the default layout
+    ax = anti_config_from_vehicle({"cg_height_mm": 300, "wheelbase_mm": 1600, "drive": {"type": "live_axle"}})
+    assert ax.drive == old.drive and "driven axle not given" in ax.layout_text()
     with pytest.raises(ValueError, match="brake_reaction"):
         anti_config_from_vehicle({"cg_height_mm": 300, "wheelbase_mm": 1600, "brake_reaction": {"front": "hub"}})
     with pytest.raises(ValueError, match="brake_front_fraction"):
@@ -333,8 +336,8 @@ def test_trailing_arm_fvic_at_infinity_stays_info():
 
 def test_wheel_output_status_reaches_the_sweep_rows(monkeypatch):
     """A wheel-output status other than OK (DIVIDE_BY_ZERO: spin axis nearly vertical, steering axis horizontal)
-    used to vanish: the row said OK with NaN outputs. It is now a D placard and the column wheel_outputs_ok = 0, the
-    assembly status unchanged (the pose did solve)."""
+    used to vanish: the row said OK with NaN outputs. It is now a D placard on the row, the assembly status unchanged
+    (the pose did solve)."""
     from suspkin.outputs import pose as pose_mod
     from suspkin.status import Status
     from suspkin.sweeps import sweep
@@ -345,10 +348,10 @@ def test_wheel_output_status_reaches_the_sweep_rows(monkeypatch):
         w.status = Status.DIVIDE_BY_ZERO
         return w
     t0 = sweep(os.path.join(GEN, "front.yaml"), bump=(0.0, 0.0, 1.0))
-    assert t0["wheel_outputs_ok"][0] == 1.0 and "DIVIDE_BY_ZERO" not in t0.placards[0]
+    assert "DIVIDE_BY_ZERO" not in t0.placards[0]
     monkeypatch.setattr(pose_mod.Pose, "wheel", wheel)
     t = sweep(os.path.join(GEN, "front.yaml"), bump=(0.0, 0.0, 1.0))
-    assert t["wheel_outputs_ok"][0] == 0.0 and "D DIVIDE_BY_ZERO: wheel outputs" in t.placards[0]
+    assert "D DIVIDE_BY_ZERO: wheel outputs" in t.placards[0]
     assert t.status[0] is Status.OK
 
 

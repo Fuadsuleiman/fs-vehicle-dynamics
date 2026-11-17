@@ -89,7 +89,6 @@ _TABLE: list[tuple[str, str, str, str, str, str, str]] = [
     ("fvic_y_mm", "mm", _B, _C, "+ left", "front-view instant centre y (NaN at infinity)", "s02 s03"),
     ("fvic_z_mm", "mm", _B, _C, "+ up", "front-view instant centre z", "s02 s03"),
     ("fvic_at_infinity", "bool", _N, _C, "1 = at infinity", "FVIC farther than 1e5 mm from the contact point (D14)", "s03"),
-    ("wheel_outputs_ok", "bool", _N, _C, "1 = OK", "wheel-output status of the solved pose (0: DIVIDE_BY_ZERO, outputs NaN; the row's D placard says why)", "s02 s12"),
     ("svic_x_mm", "mm", _B, _C, "+ forward", "side-view instant centre x (NaN at infinity)", "s02 s03"),
     ("svic_z_mm", "mm", _B, _C, "+ up", "side-view instant centre z", "s02 s03"),
     ("svic_at_infinity", "bool", _N, _C, "1 = at infinity", "SVIC farther than 1e5 mm", "s03"),

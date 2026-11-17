@@ -104,7 +104,7 @@ takes about 1–4 s; the clean car's whole project (four corners and the vehicle
 
 A value a range check gets as NaN or ±inf (an output that could not be computed at a solved pose) is a warning that
 says the limit could not be checked, never a silent pass; the sweep row carries a wheel-output status other than OK
-as a `D` placard and `wheel_outputs_ok = 0`.
+as a `D` placard.
 
 Thresholds: `library/thresholds.yaml` (`common` + presets `fs`, `club_race`, `road`; design-practice ranges, stated
 as such), the preset chosen by `--preset`, else `vehicle.category`, else fs; overrides from `--thresholds FILE` (or the
