@@ -175,3 +175,22 @@ def test_transmission_thresholds_validation_levels_and_sources():
                  ([1.0, 0, 0], [0.0, 0, 0])):
         assert math.isnan(angle_between_link_and_motion(e, v))
     assert DEFAULT_CRITICAL_DEG <= DEFAULT_WARNING_DEG
+
+
+def test_steer_state_beyond_the_rack_travel_fails_cleanly(pushrod_pair):
+    """A rack travel the linkage cannot reach gives a failed SteerState (status from the pose, every angle NaN),
+    not an exception; inside the travel the Ackermann law of the s04 definition holds (ideal outer angle: 100 %)."""
+    from suspkin.outputs.steering import ackermann_percent, ideal_outer_angle, steer_state
+    mz, _ = pushrod_pair
+    bad = steer_state(mz, 400.0, wheelbase=1550.0, c_factor=90.0)
+    assert bad.status is not Status.OK and math.isnan(bad.delta_left_deg) and math.isnan(bad.ackermann_pct)
+    ok = steer_state(mz, 10.0, wheelbase=1550.0, c_factor=90.0)
+    assert ok.status is Status.OK and ok.delta_left_deg > 0 and ok.delta_right_deg > 0     # a left turn
+    di = math.radians(20.0)
+    do = ideal_outer_angle(di, 1200.0, 1550.0)
+    assert 1.0 / math.tan(do) - 1.0 / math.tan(di) == pytest.approx(1200.0 / 1550.0)
+    assert ackermann_percent(di, do, 1200.0, 1550.0) == pytest.approx(100.0)
+    assert ackermann_percent(-do, -di, 1200.0, 1550.0) == pytest.approx(100.0)               # right turn
+    assert ackermann_percent(di, di, 1200.0, 1550.0) == pytest.approx(0.0)
+    assert math.isnan(ackermann_percent(math.radians(0.5), math.radians(0.5), 1200.0, 1550.0))
+    assert math.isnan(ackermann_percent(0.1, -0.1, 1200.0, 1550.0))
