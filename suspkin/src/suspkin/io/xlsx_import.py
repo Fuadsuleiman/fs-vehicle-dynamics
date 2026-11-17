@@ -123,6 +123,10 @@ class SuspensionSheet:
     sha256: str
     points: dict[str, SheetPoint]
     setup: list[SetupItem]
+    #: IDs given on more than one row (the first row is kept; the import refuses the sheet)
+    duplicates: dict[str, list[int]] = field(default_factory=dict)
+    #: rows with some of X, Y, Z filled: ID -> the blank or non-numeric columns
+    incomplete: dict[str, list[str]] = field(default_factory=dict)
 
     def item(self, prefix: str) -> SetupItem | None:
         """First Setup row whose Item text starts with ``prefix`` (case-insensitive), as the team MATLAB does."""
@@ -182,14 +186,22 @@ def read_suspension_sheet(path: str | Path) -> SuspensionSheet:
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
     wb = openpyxl.load_workbook(path, data_only=True, read_only=True)
     pts: dict[str, SheetPoint] = {}
-    for row in wb["Hardpoints"].iter_rows(values_only=True):
+    rows_of: dict[str, list[int]] = {}
+    incomplete: dict[str, list[str]] = {}
+    for n_row, row in enumerate(wb["Hardpoints"].iter_rows(values_only=True), 1):
         row = tuple(row) + (None,) * 11
         pid = _text(row[0])
         if not re.fullmatch(r"[FR]\d\d", pid):
             continue
+        rows_of.setdefault(pid, []).append(n_row)
+        if pid in pts:
+            continue                                     # a duplicate ID: the first row is kept, the import refuses
         xyz = tuple(_num(c) for c in row[5:8])
+        blank = [a for a, v in zip("XYZ", xyz) if v is None]
+        if blank and len(blank) < 3:
+            incomplete[pid] = blank
         pts[pid] = SheetPoint(pid, _text(row[1]), _text(row[2]), _text(row[3]),
-                              None if any(v is None for v in xyz) else xyz,  # type: ignore[arg-type]
+                              None if blank else xyz,  # type: ignore[arg-type]
                               _text(row[8]), _text(row[9]))
     setup: list[SetupItem] = []
     section = ""
@@ -201,7 +213,8 @@ def read_suspension_sheet(path: str | Path) -> SuspensionSheet:
         if _text(row[1]) and _text(row[1]) != "Item":
             setup.append(SetupItem(section, _text(row[1]), row[2], _text(row[3]), _text(row[4]), _text(row[5])))
     wb.close()
-    return SuspensionSheet(str(path), digest, pts, setup)
+    return SuspensionSheet(str(path), digest, pts, setup, {k: v for k, v in rows_of.items() if len(v) > 1},
+                           incomplete)
 
 
 # ---------------------------------------------------------------------------------------------- helpers
@@ -217,10 +230,41 @@ def _numbers(v: Any) -> list[float] | None:
     return None if not parts or any(p is None for p in parts) else parts  # type: ignore[return-value]
 
 
-def _setup_entry(it: SetupItem | None, unit: str, axle_index: int | None = None) -> dict[str, Any] | None:
+#: Setup-sheet units the importer converts to the unit it writes: (sheet unit, written unit) -> factor
+UNIT_FACTORS: dict[tuple[str, str], float] = {
+    ("m", "mm"): 1000.0, ("cm", "mm"): 10.0, ("in", "mm"): 25.4, ("g", "kg"): 1e-3, ("t", "kg"): 1000.0,
+    ("n/m", "n/mm"): 1e-3, ("kn/m", "n/mm"): 1.0, ("kn/mm", "n/mm"): 1000.0, ("m/rev", "mm/rev"): 1000.0,
+    ("cm/rev", "mm/rev"): 10.0}
+
+
+def _unit_key(u: str) -> str:
+    return re.sub(r"\s+", "", str(u or "")).lower().replace("°", "deg").replace("per", "/")
+
+
+def _setup_entry(it: SetupItem | None, unit: str, axle_index: int | None = None,
+                 c: "_Collector | None" = None) -> dict[str, Any] | None:
+    """A Setup row as a vehicle-block entry in ``unit``. The row's Unit column is honoured: the same unit (or none)
+    as written, a known other unit converted (mm from m, cm or in; kg from g; N/mm from N/m ...), any other unit an
+    import error (a value is never written in a unit it was not typed in)."""
     if it is None:
         return None
     nums = _numbers(it.value)
+    # 'mm / mm' for a 'bump / rebound' pair is one unit per number: the same unit for all
+    parts = {_unit_key(p) for p in re.split(r"\s+/\s+", str(it.unit or "")) if p.strip()}
+    su = parts.pop() if len(parts) == 1 else _unit_key(it.unit)
+    factor = 1.0
+    if unit and su and su != _unit_key(unit) and nums is not None:
+        f = UNIT_FACTORS.get((su, _unit_key(unit)))
+        if f is None:
+            if c is not None:
+                c.error(f"Setup '{it.item}' is given in '{it.unit}', but the importer needs {unit}: type the value "
+                        f"in {unit} or in a unit it converts (s01 units)")
+            return None
+        factor = f
+        if c is not None:
+            c.warn(f"Setup '{it.item}': converted from {it.unit} to {unit}")
+    if nums is not None:
+        nums = [v * factor for v in nums]
     if nums is None:
         value: Any = _text(it.value)
     elif axle_index is not None and len(nums) == 2:
@@ -282,6 +326,10 @@ def _corner_points(sheet: SuspensionSheet, axle: str, c: _Collector) -> tuple[di
         if sp is None:
             c.error(f"Hardpoints row {sid} ({key}) is missing: the sheet layout changed")
             continue
+        if sid in sheet.incomplete:
+            c.error(f"Hardpoints row {sid} ({key}) is incomplete: {', '.join(sheet.incomplete[sid])} "
+                    f"{'is' if len(sheet.incomplete[sid]) == 1 else 'are'} blank or not a number; fill X, Y and Z "
+                    "or leave all three blank")
         grp, txt = EXPECTED_LABELS[key]
         if (grp and grp not in sp.group.lower()) or txt not in sp.point.lower():
             c.error(f"Hardpoints row {sid} is '{sp.group} / {sp.point}', expected '{grp} / ...{txt}...' for {key}: "
@@ -370,7 +418,10 @@ def _corner_doc(sheet: SuspensionSheet, axle: str, R: Arr, units: str, axes: dic
     top = _topology(sheet, axle, raw, R, c)
     extra = _arb(sheet, axle, raw, c)
     needed = ["LF", "LR", "UF", "UR", "LBJ", "UBJ", "TRO", "TRI", "WC", "SP", "PO", "PI", "RA1", "RA2", "RD", "DC"]
-    missing = [k for k in needed if k not in raw]
+    # a partly filled row is reported as incomplete (above), not as missing
+    missing = [k for k in needed if k not in raw and prov.get(k, {}).get("sheet_id") not in sheet.incomplete]
+    if any(k not in raw for k in needed) and not missing:
+        return None
     if missing:
         c.error(f"{axle}: points missing on the sheet: "
                 f"{[prov.get(k, {}).get('sheet_id', k) + ' (' + k + ')' for k in missing]}")
@@ -430,7 +481,7 @@ def _corner_doc(sheet: SuspensionSheet, axle: str, R: Arr, units: str, axes: dic
                                   f"{prov.get('GROUND', {}).get('sheet_id', '?')}, CAD centreline, CAD forward-axis "
                                   "zero (the sheet's front axle line)",
                         "origin_offset": _flow(o_src)},
-        "vehicle": _vehicle_block(sheet, axle),
+        "vehicle": _vehicle_block(sheet, axle, c),
         "provenance": {"importer": "suspkin.io.xlsx_import", "workbook": Path(sheet.path).name,
                        "sha256": sheet.sha256, "cad_origin_note": _text(sheet.item("Where is the CAD origin").value)
                        if sheet.item("Where is the CAD origin") else ""},
@@ -444,16 +495,17 @@ def _vehicle_name(sheet: SuspensionSheet) -> str:
     return "ULM019" if stem == "FS_Car_Suspension_Input" else stem
 
 
-def _vehicle_block(sheet: SuspensionSheet, axle: str) -> dict[str, Any]:
+def _vehicle_block(sheet: SuspensionSheet, axle: str, c: "_Collector | None" = None) -> dict[str, Any]:
     out: dict[str, Any] = {}
     idx = 0 if axle == "front" else 1
     for key, (prefix, unit) in VEHICLE_ITEMS.items():
+        # the vehicle rows are the same for both axles: their unit problems are reported once (front)
         e = _setup_entry(sheet.item(prefix), unit, idx if key in ("unsprung_mass_kg", "loaded_radius_stated_mm")
-                         else None)
+                         else None, c if axle == "front" else None)
         if e is not None:
             out[key] = e
     for key, (prefix, unit) in AXLE_ITEMS.items():
-        e = _setup_entry(sheet.item(prefix.format(A=axle.capitalize())), unit)
+        e = _setup_entry(sheet.item(prefix.format(A=axle.capitalize())), unit, None, c)
         if e is not None:
             out[key] = e
     return out
@@ -519,6 +571,9 @@ def sheet_to_documents(sheet: SuspensionSheet, alignment: str = "setup") -> Impo
         raise ValueError("alignment must be 'setup' or 'cad'")
     rep = ImportReport()
     c = _Collector(rep)
+    for sid, rows in sorted((getattr(sheet, "duplicates", None) or {}).items()):
+        c.error(f"Hardpoints ID {sid} is on {len(rows)} rows ({', '.join(str(r) for r in rows)}): every point needs "
+                "its own ID, so the sheet is not imported")
     R, units, axes = _frame(sheet, c)
     if R is None or units not in UNITS:
         return rep

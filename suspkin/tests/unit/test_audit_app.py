@@ -360,3 +360,122 @@ def test_the_step_export_refuses_the_bundled_folder(monkeypatch):
     assert not target.exists() and not target.with_name("imported_front.yaml").exists()
     with pytest.raises(StepImportError, match="bundled example"):
         si.save_picks(str(bundled_root() / "x.picks.yaml"))
+
+
+# ------------------------------------------------------------------ 11. xlsx import, convert, templates
+def _sheet_from_generic(incomplete_key: str | None = None):
+    """A complete synthetic team sheet (ISO axes, mm) built from the generic car's front corner."""
+    from suspkin.io.xlsx_import import EXPECTED_LABELS, POINT_ROWS, SetupItem, SheetPoint, SuspensionSheet
+    gen = yaml.safe_load((GENERIC / "front.yaml").read_text(encoding="utf-8"))["corners"][0]["points"]
+    gen = dict(gen, GROUND=[0.0, 600.0, 0.0])
+    pts, inc = {}, {}
+    for key, num in POINT_ROWS["front"].items():
+        sid = f"F{num:02d}"
+        grp, txt = EXPECTED_LABELS[key]
+        xyz = tuple(float(x) for x in gen[key]) if key in gen else None
+        if key == incomplete_key:
+            xyz, inc[sid] = None, ["Y"]
+        pts[sid] = SheetPoint(sid, "FL", grp, txt, xyz, "CAD", "")
+    for key, num in POINT_ROWS["rear"].items():
+        sid = f"R{num:02d}"
+        grp, txt = EXPECTED_LABELS[key]
+        pts[sid] = SheetPoint(sid, "RL", grp, txt, tuple(float(x) for x in gen[key]) if key in gen else None, "CAD", "")
+    setup = [SetupItem("", "Units of the coordinates", "mm", "", "", ""),
+             SetupItem("", "CAD axis pointing FORWARD", "+X", "", "", ""),
+             SetupItem("", "CAD axis pointing UP", "+Z", "", "", ""), SetupItem("", "Side you measured", "Left", "", "", ""),
+             SetupItem("", "Front layout", "Pushrod", "", "", ""),
+             SetupItem("", "Front push/pullrod attaches to", "Lower wishbone", "", "", ""),
+             SetupItem("", "Rear layout", "Pushrod", "", "", ""),
+             SetupItem("", "Rear push/pullrod attaches to", "Lower wishbone", "", "", ""),
+             SetupItem("", "Front static camber", -1.0, "deg", "", ""), SetupItem("", "Front static toe", 0.0, "deg", "", ""),
+             SetupItem("", "Rear static camber", -1.0, "deg", "", ""), SetupItem("", "Rear static toe", 0.0, "deg", "", "")]
+    return SuspensionSheet("synthetic.xlsx", "0" * 64, pts, setup, {}, inc)
+
+
+def test_xlsx_partly_filled_row_is_incomplete_not_missing():
+    from suspkin.io.xlsx_import import sheet_to_documents
+    rep = sheet_to_documents(_sheet_from_generic("LR"))
+    msgs = [i.message for i in rep.issues]
+    assert any("F05 (LR) is incomplete: Y is blank" in m for m in msgs), msgs
+    assert not any("missing" in m and "LR" in m for m in msgs), msgs
+
+
+def test_xlsx_duplicate_row_ids_are_an_error(tmp_path):
+    openpyxl = pytest.importorskip("openpyxl")
+    from suspkin.io.xlsx_import import read_suspension_sheet, sheet_to_documents
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Hardpoints"
+    ws.append(["ID", "Corner", "Group", "Point", "How", "X", "Y", "Z", "Source", "Notes"])
+    ws.append(["F01", "FL", "Reference", "Wheel centre", "", 0, 600, 230, "CAD", ""])
+    ws.append(["F02", "FL", "Reference", "Spin axis", "", 0, 550, None, "CAD", ""])
+    ws.append(["F01", "FL", "Reference", "Wheel centre", "", 1, 601, 231, "CAD", ""])
+    st = wb.create_sheet("Setup")
+    st.append(["Section", "Item", "Value", "Unit", "Source", "Notes"])
+    wb.save(tmp_path / "w.xlsx")
+    sh = read_suspension_sheet(tmp_path / "w.xlsx")
+    assert sh.duplicates == {"F01": [2, 4]} and sh.points["F01"].xyz == (0.0, 600.0, 230.0)
+    assert sh.incomplete == {"F02": ["Z"]}
+    rep = sheet_to_documents(sh)
+    assert any("F01 is on 2 rows (2, 4)" in i.message for i in rep.issues)
+
+
+def test_xlsx_setup_unit_column_is_honoured():
+    from suspkin.io.xlsx_import import ImportReport, SetupItem, _Collector, _setup_entry
+    rep = ImportReport()
+    c = _Collector(rep)
+    e = _setup_entry(SetupItem("", "Front spring rate", 45000, "N/m", "", ""), "N/mm", None, c)
+    assert e["value"] == pytest.approx(45.0) and e["unit"] == "N/mm" and any("converted" in w for w in rep.warnings)
+    e = _setup_entry(SetupItem("", "CG height above ground", 0.28, "m", "", ""), "mm", None, c)
+    assert e["value"] == pytest.approx(280.0)
+    assert _setup_entry(SetupItem("", "Front damper travel", "30 / 25", "mm / mm", "", ""), "mm", None, c)["value"] == [30, 25]
+    assert not rep.issues
+    assert _setup_entry(SetupItem("", "Front spring rate", 250, "lbf/in", "", ""), "N/mm", None, c) is None
+    assert any("lbf/in" in i.message for i in rep.issues)
+
+
+def test_read_points_applies_a_hardpoint_files_frame_and_units(tmp_path):
+    from suspkin.io.convert import read_points
+    from suspkin.io.templates import template_document
+    from suspkin.model.hardpoints import load_hardpoints_dict
+    doc, _ = template_document("double_wishbone", units="m", forward="+Z", up="+Y", origin=(0.1, 0.0, 0.0))
+    (tmp_path / "hp.yaml").write_text(yaml.safe_dump(doc), encoding="utf-8")
+    got = read_points(tmp_path / "hp.yaml")
+    want = next(iter(load_hardpoints_dict(yaml.safe_load(yaml.safe_dump(doc))).corners.values())).points
+    assert set(got) >= {"WC", "LBJ"}
+    for k in ("WC", "LBJ", "UF"):
+        assert got[k] == pytest.approx(np.asarray(want[k], float))
+    assert abs(got["WC"][1]) > 100                          # mm in the reference frame, not CAD metres
+
+
+@pytest.mark.parametrize("ext", [".csv", ".xlsx"])
+def test_templates_keep_the_vehicle_block(tmp_path, ext):
+    if ext == ".xlsx":
+        pytest.importorskip("openpyxl")
+    from suspkin.io.templates import read_template, write_template
+    from suspkin.model.hardpoints import load_hardpoints_dict
+    p = write_template(tmp_path / f"t{ext}", "double_wishbone", category="club_race")
+    doc = read_template(p)
+    assert doc["vehicle"]["category"] == "club_race" and "wheelbase_mm" in doc["vehicle"]
+    load_hardpoints_dict(doc)
+
+
+def test_a_partly_filled_template_row_is_a_convert_error(tmp_path):
+    openpyxl = pytest.importorskip("openpyxl")
+    from suspkin.io.convert import ConvertError
+    from suspkin.io.templates import read_template, write_template
+    p = write_template(tmp_path / "t.xlsx", "double_wishbone")
+    wb = openpyxl.load_workbook(p)
+    wb["Hardpoints"].cell(3, 4).value = None              # y of the second point
+    wb.save(p)
+    with pytest.raises(ConvertError, match=r"row 3 \(\w+\): y is blank"):
+        read_template(p)
+    q = write_template(tmp_path / "t.csv", "double_wishbone")
+    lines = q.read_text(encoding="utf-8").splitlines()
+    i = next(j for j, ln in enumerate(lines) if ln.startswith("name,"))
+    parts = lines[i + 1].split(",")
+    parts[4] = ""
+    lines[i + 1] = ",".join(parts)
+    q.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    with pytest.raises(ConvertError, match="z is blank"):
+        read_template(q)
