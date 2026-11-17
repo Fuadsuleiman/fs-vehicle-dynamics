@@ -970,21 +970,55 @@ def chk_roll_split(ctx: VehicleContext) -> list[Finding]:
 @check("vehicle.roll_gradient", "vehicle", "roll gradient, with and without the tyres", "s05 roll gradient (D42)")
 def chk_roll_gradient(ctx: VehicleContext) -> list[Finding]:
     rs = _roll_stiffness(ctx)
-    out = _range(ctx, "vehicle.roll_gradient", float(rs.roll_gradient_suspension_deg_per_g if
-                                                     math.isfinite(rs.roll_gradient_suspension_deg_per_g) else
-                                                     rs.roll_gradient_deg_per_g),
-                 "roll_gradient_suspension_deg_per_g", "deg/g", "suspension roll gradient outside the preset range",
-                 "Body roll per g relative to the axles (rigid tyres): it sets how far the camber and roll-steer curves "
-                 "are used, the driver's feel and the transient load transfer.",
-                 ["change spring rates or anti-roll bars", "raise the roll centres (less roll moment arm)"],
-                 {"corner": "vehicle", "pose": "suspension (rigid tyres)"})
+    where = {"corner": "vehicle", "pose": "suspension (rigid tyres)"}
+    margin = float(rs.stiffness_margin)
+    # s05 "Singularity": K_φ <= W_s h₂ has no roll gradient at all (audit physics #2: it used to pass as NaN)
+    passed = [w for w in rs.warnings if not w.startswith("stiffness margin")]
+    out = [Finding("vehicle.roll_gradient", "info", "roll stiffness model note", None, "", "",
+                   {"corner": "vehicle", "pose": "design"}, w, [], CHECKS["vehicle.roll_gradient"].reference)
+           for w in passed]
+    data = {"stiffness_margin": margin, "k_phi_Nmm_per_rad": float(rs.k_phi_front_Nmm_per_rad +
+                                                                     rs.k_phi_rear_Nmm_per_rad),
+            "Ws_h2_Nmm": float(rs.k_phi_front_Nmm_per_rad + rs.k_phi_rear_Nmm_per_rad) / margin
+            if math.isfinite(margin) and margin != 0 else math.nan}
+    if not margin > 1.0 + 1e-9:
+        return out + [Finding(
+            "vehicle.roll_gradient", "critical",
+            "the body has no roll restoring moment: springs or bars far too soft, or a unit mistake",
+            margin, "-", "stiffness margin K_phi/(W_s h2) > 1 (warning below 2)", where,
+            "The roll stiffness of the springs and bars (K_phi) is not larger than the overturning moment of the "
+            "sprung weight about the roll axis per radian (W_s h2): the s05 roll gradient W_s h2/(K_phi - W_s h2) has "
+            "no positive value, so the body would fall over in roll at the smallest lateral acceleration. On a real "
+            "car this is almost always a spring rate in the wrong unit (N/mm against lbf/in or N/m), a missing anti-"
+            "roll bar or a CG or roll-centre height typed wrong." + ("" if math.isfinite(margin) else
+                                                                    " The margin is not a finite number: "
+                                                                    "a spring rate, mass or height is missing or NaN."),
+            ["check the spring rates and their unit (vehicle.spring_rate_N_per_mm)",
+             "check the anti-roll bar stiffness and the CG and roll-centre heights",
+             "stiffen the springs or bars"], CHECKS["vehicle.roll_gradient"].reference, data)]
+    if margin < 2.0:
+        out.append(Finding("vehicle.roll_gradient", "warning", "roll stiffness margin below 2: the roll gradient is "
+                           "very sensitive to the roll stiffness", margin, "-", "stiffness margin K_phi/(W_s h2) >= 2",
+                           where, "Below a margin of 2 a small change of the roll stiffness moves the roll gradient "
+                           "a lot (s05 'Singularity'): the roll response is close to unstable.",
+                           ["stiffen the springs or bars", "lower the CG or raise the roll axis"],
+                           CHECKS["vehicle.roll_gradient"].reference, data))
+    g = float(rs.roll_gradient_suspension_deg_per_g if math.isfinite(rs.roll_gradient_suspension_deg_per_g) else
+              rs.roll_gradient_deg_per_g)
+    out += _range(ctx, "vehicle.roll_gradient", g,
+                  "roll_gradient_suspension_deg_per_g", "deg/g", "suspension roll gradient outside the preset range",
+                  "Body roll per g relative to the axles (rigid tyres): it sets how far the camber and roll-steer curves "
+                  "are used, the driver's feel and the transient load transfer.",
+                  ["change spring rates or anti-roll bars", "raise the roll centres (less roll moment arm)"],
+                  where, critical_key="roll_gradient_suspension_critical_deg_per_g")
     if math.isfinite(rs.roll_gradient_body_ground_deg_per_g):
         out += _range(ctx, "vehicle.roll_gradient", float(rs.roll_gradient_body_ground_deg_per_g), "roll_gradient_deg_per_g",
                       "deg/g", "roll gradient with tyres outside the preset range",
                       "Body roll relative to the ground per g, with the tyres' vertical compliance in series: what a "
                       "logger or the driver sees. Soft tyres can double the suspension figure.",
                       ["stiffer roll springs/bars; check the tyre vertical stiffness value"],
-                      {"corner": "vehicle", "pose": "body to ground (with tyres)"})
+                      {"corner": "vehicle", "pose": "body to ground (with tyres)"},
+                      critical_key="roll_gradient_critical_deg_per_g")
     return out
 
 

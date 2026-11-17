@@ -12,6 +12,14 @@ Dated, newest first. Changes to an output definition are flagged **[output defin
   blades from 11.50 to 4.74 N·m/deg. Bar sizing for a wheel target (`arb.study`, `size_bar_for_target`) now gives a
   stiffer torsion part. Flat (0°) and edge-on (90°) blades are unchanged. No shipped example uses a blade.
 
+- **A roll stiffness margin at or below 1 is critical.** `vehicle.roll_gradient` passed a car whose springs and bars
+  cannot hold the body in roll (margin K_φ/(W_s h₂) ≤ 1, a NaN gradient) with no finding. It is now critical ("the
+  body has no roll restoring moment: springs or bars far too soft, or a unit mistake"); a margin below 2 warns
+  (s05); the roll model's other notes come through as info. New critical bands `roll_gradient_suspension_critical_
+  deg_per_g` and `roll_gradient_critical_deg_per_g` (fs 2.5 and 3.0 deg/g, club 4 and 5, road 10 and 12). A roll
+  axis at or above the sprung CG now has an infinite margin and a (negative) gradient instead of no gradient, as
+  `mixed_roll_split` already did.
+
 ## Unreleased: the assumed steering follows its geometry
 
 - **The assumed label never outlives its geometry.** The hardpoint file stores the assumed tie-rod points and a

@@ -99,7 +99,7 @@ takes about 1–4 s; the clean car's whole project (four corners and the vehicle
 | `input.plausibility` | far points, units, side swap, very short links, coincident points, ground vs R_L | `plausible_coordinate_mm`, `short_link_warning_mm`, `wheel_centre_vs_radius_mm` |
 | `vehicle.symmetry` | max left/right point difference | `asymmetry_*_mm` |
 | `vehicle.roll_stiffness_split` | front share (with tyres) | `roll_stiffness_front_pct` |
-| `vehicle.roll_gradient` | suspension and body-to-ground gradients | `roll_gradient_suspension_deg_per_g`, `roll_gradient_deg_per_g` |
+| `vehicle.roll_gradient` | s05 stiffness margin K_φ/(W_s h₂) (critical at or below 1, or not finite: no roll restoring moment; warning below 2), suspension and body-to-ground gradients, the roll model's notes as info | `roll_gradient_suspension_deg_per_g`, `roll_gradient_deg_per_g`, their `_critical_` bands (fs 2.5 / 3.0 deg/g: at 1.5 g ≈ 40 mm of wheel travel at a 600 mm half track, past the checked travel) |
 | `axle.mobility`, `.assembly`, `.roll_centre`, `.roll_steer`, `.bump_steer`, `.motion_ratio` | the axle topologies | as above, `axle_roll_steer_deg_per_deg` |
 
 Thresholds: `library/thresholds.yaml` (`common` + presets `fs`, `club_race`, `road`; design-practice ranges, stated
