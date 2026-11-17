@@ -2,6 +2,28 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
+## Unreleased: the assumed steering follows its geometry
+
+- **The assumed label never outlives its geometry.** The hardpoint file stores the assumed tie-rod points and a
+  frame-free signature of the points they rest on. The setup checker, the point properties, the readouts, the toe
+  plot, the report (PDF and xlsx: bump steer, steer curves, points, Assumed section), the simulation runs and
+  compare check it against the current points: unchanged is assumed; a wishbone, upright or wheel point moved is
+  stale (`steering.assumed` a warning, the bump steer measured and checked); the tie-rod points moved is designed.
+- In the wizard the assumed steering is placed again after every point change (pick, typed, mirrored, fill, undo,
+  alternative, relabel, toe or origin change, picks file on a revised STEP file, which keeps how, note and
+  confidence and the typed points' recipe). Put back and Undo give the rows back as missing for good. Skipping one
+  corner never replaces the other corner's tie rod from the CAD; `cad.assumed` names the corners and points.
+- `zero_bump_steer` raises (with the reason) instead of a silent 0, refuses a tie rod outside 100 to 700 mm and
+  notes the brake disc and rim.
+- The clevis rule raises a rod end to high only when the bolt's axis is on its lug bores and the ball is centred
+  along the bolt, each within 0.1 mm (a ball 0.8 mm along its bolt, a bolt 0.5 mm off its bores: medium).
+- A skipped damper is in the hardpoint provenance, the checker (`topology.skipped`, info), the report and the wizard
+  with "Put the damper back" (back on what it was attached to); a topology change ends a stale skip; a relabel keeps
+  the symmetry skips; the wizard's undo snapshot holds the skips.
+- Corner diagram: the points' states told apart (found, proposed below high, typed, mirrored, filled, assumed,
+  skipped, missing), the rod and damper on the body named by their attach, tie rod or toe link from the topology, a
+  group role for screen readers. The "found automatically" count leaves out picked and typed points.
+
 ## 0.2.7 (2026-11-17): Import STEP for a car still in design
 
 - **Skip: not designed yet.** A steering not designed yet (no rack in the CAD) is assumed for zero bump steer at

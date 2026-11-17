@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { freshEngine } from './fresh-engine';
-import { api, FRONT_YAML, HABITS_STEP, HABITS_TOE, HABITS_TRUTH, makeHabitsStep, makeNoTieStep, makeStep, NOTIE_STEP, openWizard, OUT, readAndFrame, STEP, store, TRUTH, wizState } from './step-import-helpers';
+import { api, FRONT_YAML, HABITS_STEP, HABITS_TOE, HABITS_TRUTH, makeHabitsStep, makeNoDamperStep, makeNoTieStep, makeStep, NODAMPER_STEP, NOTIE_STEP, openWizard, OUT, readAndFrame, STEP, store, TRUTH, wizState } from './step-import-helpers';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 test.beforeAll(() => { makeStep(); makeHabitsStep(); });
@@ -309,6 +309,8 @@ test('Import STEP: points not in the CAD are filled from a hardpoint file and ch
   await expect(page.getByTestId('sw-validation')).toContainText('Every check passed', { timeout: 120_000 });
   await expect(page.getByTestId('sw-found-line')).toContainText('4 filled from front.yaml');
   const w = await wizState(page);
+  // the count of points found automatically leaves out the filled (typed) ones
+  await expect(page.getByTestId('sw-found-line')).toContainText(`${w.st.summary.confirmed - 4} points found automatically`);
   const tro = w.st.corners.FL.rows.find((r: any) => r.key === 'TRO');
   expect(tro.source).toBe('typed');
   expect(tro.confidence).toBe('medium');
@@ -402,4 +404,104 @@ test('Import STEP: a car with no steering designed yet saves in four clicks, the
   const front = fs.readFileSync(proj.replace(/\.yaml$/, '_front.yaml'), 'utf-8');
   expect(front).toContain('assumed: steering not designed');
   await page.screenshot({ path: path.join(__dirname, '../test-results', 'wizard-skip-saved.png') });
+  // the design moves on in the main app: a ball joint edited, the assumed steering no longer zero by construction
+  const lbj = s.model.axles.front.points.LBJ.xyz as number[];
+  expect(await page.evaluate((x) => (window as any).__kin.edit('front', 'LBJ', x), [lbj[0], lbj[1], lbj[2] + 20])).toBe(true);
+  await expect(page.getByTestId('plot-toe-assumed')).toHaveText('(assumed, moved)');
+  await expect(page.getByTestId('plot-toe-assumed')).toHaveAttribute('title', /no longer gives zero bump steer/);
+  await expect(page.getByTestId('prop-assumed-bump_steer_deg_per_m')).toHaveText('(assumed, moved)');
+  expect((await store(page)).model.axles.front.assumed.state).toBe('stale');
+  await page.screenshot({ path: path.join(__dirname, '../test-results', 'wizard-skip-edited.png') });
+});
+
+test('Import STEP: parts selected on one file are not selected on the next; the diagram says where each point came from', async ({ page }) => {
+  makeNoTieStep();
+  await openWizard(page);
+  await page.getByTestId('sw-path').fill(STEP);
+  await page.getByTestId('sw-read').click();
+  await expect(page.getByTestId('sw-found')).toContainText('4 corners, 64 hardpoints', { timeout: 180_000 });
+  await page.getByTestId('sw-express-lr-front').fill('230');
+  await page.getByTestId('sw-express-lr-rear').fill('230');
+  await page.getByTestId('sw-express').click();
+  await expect(page.getByTestId('sw-validation')).toContainText('Every check passed', { timeout: 120_000 });
+  await page.getByTestId('sw-advanced').locator('summary').click();
+  await expect(page.getByTestId('sw-part').first()).toBeVisible({ timeout: 60_000 });
+  for (let i = 0; i < 3; i++) await page.getByTestId('sw-part').nth(i).locator('input[type=checkbox]').check();
+  await expect(page.getByTestId('sw-bulk-apply')).toHaveText('Assign selected (3)');
+  // another file: nothing selected
+  await page.getByTestId('sw-step-1').click();
+  await page.getByTestId('sw-path').fill(NOTIE_STEP);
+  await page.getByTestId('sw-read').click();
+  await page.getByRole('button', { name: /OK|Yes/ }).click({ timeout: 2000 }).catch(() => null);
+  await expect(page.getByTestId('sw-found')).toContainText('4 not found', { timeout: 180_000 });
+  expect((await wizState(page)).partSel).toEqual([]);
+  await page.getByTestId('sw-express-lr-front').fill('230');
+  await page.getByTestId('sw-express-lr-rear').fill('230');
+  await page.getByTestId('sw-express').click();
+  await page.getByTestId('sw-express-skip-steering').click();
+  await expect(page.getByTestId('sw-validation')).toContainText('Every check passed', { timeout: 120_000 });
+  await page.getByTestId('sw-advanced').locator('summary').click();
+  await expect(page.getByTestId('sw-part').first()).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByTestId('sw-bulk-apply')).toHaveText('Assign selected (0)');
+  expect(await page.getByTestId('sw-parts').locator('input[type=checkbox]:checked').count()).toBe(0);
+  // the count of points found automatically leaves out the four assumed ones
+  const w = await wizState(page);
+  await expect(page.getByTestId('sw-found-line')).toContainText(`${w.st.summary.confirmed - 4} points found automatically`);
+  // the diagram: a group of buttons; assumed and found told apart, in words and in the drawing
+  await page.getByTestId('sw-step-3').click();
+  await page.getByTestId('sw-corner-FL').click();
+  await page.getByTestId('sw-view-diagram').click();
+  await expect(page.getByTestId('sw-diagram').locator('svg')).toHaveAttribute('role', 'group');
+  await expect(page.getByTestId('sw-dp-TRO')).toHaveAttribute('data-state', 'assumed');
+  await expect(page.getByTestId('sw-dp-TRO')).toHaveClass(/assumed/);
+  await expect(page.getByTestId('sw-dp-LBJ')).toHaveAttribute('data-state', 'found');
+  await expect(page.getByTestId('sw-diagram').locator('.member.tierod text')).toHaveText('Tie rod');
+  await page.getByTestId('sw-dp-TRO').click();
+  await expect(page.getByTestId('sw-diagram-state')).toContainText('Assumed: the steering is not designed yet.');
+  await page.screenshot({ path: path.join(__dirname, '../test-results', 'wizard-diagram-assumed.png') });
+  await page.getByTestId('sw-corner-RL').click();
+  await expect(page.getByTestId('sw-diagram').locator('.member.tierod text')).toHaveText('Toe link');
+  await page.screenshot({ path: path.join(__dirname, '../test-results', 'wizard-diagram-states.png') });
+  await page.getByTestId('sw-close').click();
+  await page.getByRole('button', { name: /OK|Yes/ }).click({ timeout: 2000 }).catch(() => null);
+});
+
+test('Import STEP: a damper not designed yet is skipped, put back, and its skip is kept in the saved car', async ({ page }) => {
+  makeNoDamperStep();
+  await openWizard(page);
+  await page.getByTestId('sw-path').fill(NODAMPER_STEP);
+  await page.getByTestId('sw-read').click();
+  await expect(page.getByTestId('sw-express')).toBeVisible({ timeout: 180_000 });
+  await page.getByTestId('sw-express-lr-front').fill('230');
+  await page.getByTestId('sw-express-lr-rear').fill('230');
+  await page.getByTestId('sw-express').click();
+  if (await page.getByTestId('sw-express-continue').isVisible({ timeout: 60_000 }).catch(() => false)) await page.getByTestId('sw-express-continue').click();
+  await expect(page.getByTestId('sw-missing')).toBeVisible({ timeout: 120_000 });
+  await page.getByTestId('sw-corner-RL').click();
+  await page.getByTestId('sw-row-DC').click();
+  await page.getByTestId('sw-skip').click();
+  await expect(page.getByTestId('sw-damper-skipped-rear')).toContainText('The rear damper is left out (not designed yet)');
+  await expect(page.getByTestId('sw-row-DC')).toHaveCount(0);
+  await page.screenshot({ path: path.join(__dirname, '../test-results', 'wizard-damper-skipped.png') });
+  await page.getByTestId('sw-damper-putback-rear').click();
+  await expect(page.getByTestId('sw-row-DC')).toBeVisible();
+  await expect(page.getByTestId('sw-damper-skipped-rear')).toHaveCount(0);
+  await page.getByTestId('sw-row-DC').click();
+  await page.getByTestId('sw-skip').click();
+  await expect(page.getByTestId('sw-damper-skipped-rear')).toBeVisible();
+  await page.getByTestId('sw-step-4').click();
+  await expect(page.getByTestId('sw-validation')).toContainText('Every check passed', { timeout: 120_000 });
+  await expect(page.getByTestId('sw-assumed-line')).toContainText('rear damper is left out');
+  await expect(page.getByTestId('sw-damper-putback-rear')).toBeVisible();
+  const proj = path.join(OUT, `nodamper_${Date.now()}.yaml`);
+  await page.getByTestId('sw-save').click();
+  await page.getByTestId('path-field').fill(proj);
+  await page.getByTestId('path-ok').click();
+  await expect(page.getByTestId('step-wizard')).toBeHidden({ timeout: 180_000 });
+  await page.waitForFunction(() => !!(window as any).__store.get().model, null, { timeout: 180_000 });
+  expect((await store(page)).model.axles.rear.skipped).toBeTruthy();
+  const rear = fs.readFileSync(proj.replace(/\.yaml$/, '_rear.yaml'), 'utf-8');
+  expect(rear).toContain('skipped');
+  const rep = await api(page, '/api/check', { preset: 'fs' });
+  expect(rep.findings.some((f: any) => f.id === 'topology.skipped' && f.severity === 'info')).toBeTruthy();
 });

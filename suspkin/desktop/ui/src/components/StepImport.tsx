@@ -348,7 +348,9 @@ function StepPoints() {
   const asked = new Set((w.express?.missing ?? []).map((m) => `${m.corner} ${m.key}`));
   const keep = (c: string, r: Row) => !w.onlyMissing || r.status === 'missing' || asked.has(`${c} ${r.key}`);
   const allCorners = Object.keys(st.corners ?? {});
-  const corners = w.onlyMissing ? allCorners.filter((c) => st.corners![c].rows.some((r) => keep(c, r))) : allCorners;
+  const asking = allCorners.filter((c) => st.corners![c].rows.some((r) => keep(c, r)));
+  // nothing left to ask for (every point given, or skipped): the corners stay reachable
+  const corners = w.onlyMissing && asking.length ? asking : allCorners;
   const cs = st.corners?.[w.corner];
   const tbl = useRef<HTMLTableSectionElement>(null);
   const rows = (cs?.rows ?? []).filter((r) => keep(w.corner, r));
@@ -411,6 +413,8 @@ function StepPoints() {
     {cs && st.skipped?.[cs.axle]?.damper && <DamperSkipped axle={cs.axle} />}
     {suggested.length > 0 && <div class="sw-note small" data-testid="sw-suggested"><Icon name="info-circle" size={14} /><span>Suggested from the other
       side (a member the CAD holds on one side only): {byCorner(suggested)}. Check each one before you confirm it.</span></div>}
+    {w.onlyMissing && cs && rows.length === 0 && <div class="sw-note small" data-testid="sw-none-left"><Icon name="circle-check" size={14} class="sev-ok" />
+      <span>Nothing left to give in this corner.{' '}<button class="btn tbtn" onClick={() => wiz.set({ onlyMissing: false })}>Show every point</button></span></div>}
     <div class="sw-table" onKeyDown={onKey}>
       <table class="cmptab sw-rows" data-testid="sw-rows" aria-label={`Hardpoints of the ${CORNER_LABEL[w.corner] ?? w.corner} corner`}>
         <thead><tr><th>Status</th><th>Point</th><th>Confidence</th><th class="num">x</th><th class="num">y</th><th class="num">z</th></tr></thead>

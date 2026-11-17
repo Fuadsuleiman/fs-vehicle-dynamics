@@ -177,6 +177,11 @@ def test_t4_main_app_edit_makes_the_assumed_steering_stale_and_measured(env, tmp
     cells = " ".join(str(c.value) for ws in wb for row in ws.iter_rows() for c in row if c.value is not None)
     assert "Bump steer (assumed)" in cells or "(assumed)" in cells
     assert "assumed for zero bump steer" in cells
+    # the simulation setup and compare say it too
+    from suspkin.app.compare import _assumptions
+    from suspkin.cad.pick.assume import file_assumptions
+    assert any("front steering assumed" in x for x in file_assumptions(tmp / "t4_front.yaml", tmp / "t4_rear.yaml"))
+    assert any("steering assumed" in x for x in _assumptions(s)["front"]) and not _assumptions(s)["rear"]
     # the design moves on: the lower ball joint 20 mm up
     lbj = d["axles"]["front"]["points"]["LBJ"]["xyz"]
     s.edit("front", "LBJ", [lbj[0], lbj[1], lbj[2] + 20.0])
@@ -192,6 +197,7 @@ def test_t4_main_app_edit_makes_the_assumed_steering_stale_and_measured(env, tmp
     static = {x["key"]: x for x in rd["axles"]["front"]["static"]}
     assert "moved" in static["bump_steer_deg_per_m"]["label"] and abs(static["bump_steer_deg_per_m"]["value"]) > 1.0
     assert any(a["what"].startswith("Front steering") and a["value"] == "assumed, then moved" for a in rd["assumed"])
+    assert any("assumed steering moved" in x for x in _assumptions(s)["front"])
 
 
 @pytest.mark.parametrize("mode", ["ubj", "tro"])

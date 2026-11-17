@@ -96,7 +96,7 @@ export function CornerDiagram(p: { rows: Row[]; selected: string | null; corner:
   const side = p.corner.endsWith('L') ? 'left' : 'right';
   return <div class="sw-diagram" data-testid="sw-diagram">
     <div class="sw-dcap small">
-      <b>{front ? 'Front' : 'Rear'} {side} corner</b><span class="muted">, a generic double wishbone seen from the front of the car{side === 'right' ? ' (drawn as the left one)' : ''}</span>
+      <span><b>{front ? 'Front' : 'Rear'} {side} corner</b><span class="muted">, a generic double wishbone seen from the front of the car{side === 'right' ? ' (drawn as the left one)' : ''}</span></span>
       {missing > 0 && <span class="sw-dmiss" data-testid="sw-diagram-missing">{missing} missing, in red</span>}
     </div>
     <svg viewBox="0 0 720 470" role="group" aria-label={`Diagram of the ${front ? 'front' : 'rear'} ${side} corner: click a point to select it`}>

@@ -121,7 +121,7 @@ export function Plots() {
       <div class="pt">{p.title}{p.key === 'krc_z_mm' && rack !== 0 ? ', at rack 0' : ''}{p.key === 'toe_deg' && model?.axles[AXLE_OF[active]]?.assumed
         ? (model.axles[AXLE_OF[active]].assumed!.state === 'assumed'
           ? <span class="muted" data-testid="plot-toe-assumed" title={`Steering assumed (not designed yet): bump steer zero by construction, not measured. ${model.axles[AXLE_OF[active]].assumed!.note}`}> (assumed)</span>
-          : <span class="vwarn" data-testid="plot-toe-assumed" title={model.axles[AXLE_OF[active]].assumed!.note}> (assumed steering moved: measured)</span>) : ''}
+          : <span class="vwarn" data-testid="plot-toe-assumed" title={model.axles[AXLE_OF[active]].assumed!.note}> (assumed, moved)</span>) : ''}
         {cmpDiff && <span class="cmplegend" data-testid={`plot-legend-${p.key}`}><span class="sw a" />A {cmpDiff.a.name}<span class="sw b" />B {cmpDiff.b.name}{rack !== 0 ? ', at rack 0' : ''}</span>}</div>
       <div class="pv num" ref={(el) => { vals.current[i] = el; }} data-testid={`plot-value-${p.key}`} />
       <div class="host" ref={(el) => { hosts.current[i] = el; }} />
