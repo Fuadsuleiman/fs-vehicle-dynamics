@@ -177,8 +177,8 @@ def test_newton_converges_quadratically_on_a_regular_root():
 def test_a_start_exactly_at_a_lock_up_root_is_a_solution():
     """Haug Ex 4.3.1 at the lock-up angle t = π/4: the root x = cos t has Φ_q = 0 exactly, so the first LU pivot is
     zero and the solve goes to LM. The start already satisfies Φ = 0 (|Φ| ~ 1e-16): that is a solution, not
-    NO_SOLUTION (the bug this audit fixed: LM's converged test required a previous step). The singularity is still
-    reported by the diagnostics (σ_min = 0)."""
+    NO_SOLUTION (the bug this audit fixed: no LM step can reduce a zero merit, and LM's converged test needed a
+    previous small step). The singularity is still reported by the diagnostics (σ_min = 0)."""
     t = math.pi / 4
     pb = GenericProblem(lambda q: [(q[0] - math.cos(t)) ** 2 + math.sin(t) ** 2 - 0.5],
                         lambda q: [[2.0 * (q[0] - math.cos(t))]], 1)
@@ -188,6 +188,10 @@ def test_a_start_exactly_at_a_lock_up_root_is_a_solution():
     # x² = 0 from x = 0: the same situation in its simplest form
     res = solve_position(GenericProblem(lambda x: [x[0] ** 2], lambda x: [[2.0 * x[0]]], 1), [0.0], {})
     assert res.status is Status.OK and res.residual_inf == 0.0
+    # landing exactly on a root whose Jacobian is singular after a Newton step: also OK (was NO_SOLUTION)
+    pb = GenericProblem(lambda x: [x[0] - 1.0], lambda x: [[0.0 if x[0] == 1.0 else 1.0]], 1)
+    res = solve_position(pb, [3.0], {})
+    assert res.status is Status.OK and res.q[0] == 1.0 and [h.method for h in res.history] == ["N"]
     # a start at a point with no root and a zero pivot is still NO_SOLUTION / SINGULAR_JACOBIAN
     res = solve_position(GenericProblem(lambda x: [x[0] ** 2 + 1.0], lambda x: [[2.0 * x[0]]], 1), [0.0], {})
     assert res.status in (Status.NO_SOLUTION, Status.SINGULAR_JACOBIAN)
