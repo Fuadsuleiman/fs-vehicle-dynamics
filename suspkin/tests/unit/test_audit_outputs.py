@@ -100,3 +100,48 @@ def test_damper_length_rate_is_the_derivative_of_the_damper_length(pushrod_pair)
     assert w.damper_length_mm == pytest.approx(float(mz.system.state(solve_pose(mz, wheel_centre_z=8.0).q).sc("s_d")))
     # and the empty case: no rates, nothing to convert
     assert solve_pose(mz, wheel_centre_z=8.0).wheel("no_such_driver").rates_per_wheel_travel() == {}
+
+
+def test_heave_roll_centre_height_above_the_contact_line(pushrod_pair):
+    """Dixon's 'relative to ground' KRC height is Z_K − Z_P with P the displaced disc contact point; the homogeneous
+    construction and the velocity form h = Z_P + Y_P v_y/v_z agree to round-off."""
+    from suspkin.outputs.axle import heave_roll_centre
+    mz, _ = pushrod_pair
+    for heave in (-15.0, 0.0, 20.0):
+        h = heave_roll_centre(mz, heave)
+        P = solve_pose(mz, wheel_centre_z=heave).wheel().contact_point
+        assert h.status is Status.OK
+        assert h.z_above_ground_line_mm == pytest.approx(h.krc.z - P[2], abs=1e-9)
+        assert h.krc.z == pytest.approx(h.z_velocity_form_mm, abs=1e-8)
+        assert h.track_contact_mm == pytest.approx(2.0 * P[1], abs=1e-9)
+
+
+def test_roll_state_beyond_assembly_is_a_failure_with_nan_outputs(pushrod_pair):
+    from suspkin.outputs.axle import roll_state
+    mz, _ = pushrod_pair
+    ok = roll_state(mz, 1.0)
+    assert ok.status is Status.OK
+    bad = roll_state(mz, 60.0)                 # far beyond the linkage's travel
+    assert bad.status is not Status.OK
+    vals = [v for v in vars(bad).values() if isinstance(v, float)]
+    assert sum(math.isnan(v) for v in vals) >= 15
+
+
+def test_instant_centre_classification_and_direction_at_infinity():
+    """D14: a front-view IC farther than 1e5 mm from the contact point is 'at infinity' and then carries the unit
+    direction of the swing-arm line instead of a point; ω_x = 0 (pure translation in the view) is at infinity."""
+    from suspkin.outputs.instant import INFINITY_MM, fvic
+    P = np.array([0.0, 600.0, 0.0])
+    near = fvic(P, np.array([0.0, 0.3, 1.0]), np.array([1.0 / 2000.0, 0.0, 0.0]))       # IC 2 m inboard
+    assert not near.at_infinity and near.direction is None
+    np.testing.assert_allclose(near.point, [600.0 - 2000.0, 0.0 + 0.3 * 2000.0])
+    assert near.distance_mm == pytest.approx(math.hypot(2000.0, 600.0))
+    far = fvic(P, np.array([0.0, 0.3, 1.0]), np.array([1.0 / 150000.0, 0.0, 0.0]))     # 1.5e5 mm away
+    assert INFINITY_MM == 1e5 and far.at_infinity and far.point is None
+    assert np.linalg.norm(far.direction) == pytest.approx(1.0)
+    par = fvic(P, np.array([0.0, 0.3, 1.0]), np.zeros(3))
+    assert par.at_infinity and par.distance_mm == math.inf
+    assert np.linalg.norm(par.direction) == pytest.approx(1.0)
+    # the direction is the swing-arm line, normal to the contact point's velocity (v_y, v_z) in the view
+    for ic in (far, par):
+        np.testing.assert_allclose(ic.direction, np.array([-1.0, 0.3]) / math.hypot(1.0, 0.3), atol=1e-12)
