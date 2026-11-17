@@ -14,19 +14,23 @@ export function ClearancePanel() {
   const active = useStore((s) => s.active);
   const report = useStore((s) => s.report);
   const model = useStore((s) => s.model);
+  const rack = useStore((s) => s.rack);
   const [adding, setAdding] = useState<{ a: string; b: string }>({ a: '', b: '' });
   useEffect(() => { if (model && (!c || c.corner !== active)) void visuals.openClearance(active); }, [active, model]);
   useEffect(() => { visuals.drawClearance(); return () => { visuals.drawClearance(); }; }, [c?.rows, c?.threshold]);
   if (!c) return <div class="empty">Open a car to measure clearance.</div>;
   const findings = (report?.findings ?? []).filter((f) => f.id.startsWith('clearance') && (!f.where.corner || f.where.corner === c.corner));
   const label = (n: string) => c.items.find((i) => i.name === n)?.label ?? n;
+  // sweep minima only for the geometry, rack and travel they were measured at (an edit or a rack change drops them)
+  const sa = c.sweepAt;
+  const swept = !!(c.sweep && sa && model && sa.generation === model.generation && sa.rack === rack && sa.travel === kin.travel());
   return <div class="apanel" data-testid="clearance-panel">
     <div class="atools">
       <span>{CORNER_NAME[c.corner]}</span>
       <label>Threshold <input class="field num" style={{ width: '56px' }} aria-label="Clearance threshold in mm" data-testid="clr-threshold" value={String(c.threshold)}
         onChange={(e) => { const v = parseFloat((e.target as HTMLInputElement).value); if (isFinite(v) && v >= 0) visuals.setThreshold(v); }} /> mm</label>
       <button class="btn" disabled={c.busy} data-testid="clr-sweep" onClick={() => visuals.measureClearance(true)}>Over the sweep</button>
-      <span class="muted">{c.busy ? 'Measuring…' : c.sweep ? `Sweep: bump -${kin.travel()} to ${kin.travel()} mm at rack ${fmt(store.get().rack, 1)} mm` : 'Current pose'}</span>
+      <span class="muted" data-testid="clr-sweep-label">{c.busy ? 'Measuring…' : swept && sa ? `Sweep: bump -${sa.travel} to ${sa.travel} mm at rack ${fmt(sa.rack, 1)} mm` : 'Current pose'}</span>
       <span class="muted" style={{ marginLeft: 'auto' }}>Rim: {c.rim}</span>
     </div>
     {c.error && <div class="err" style={{ padding: '0 8px' }}>{c.error}</div>}
@@ -34,7 +38,8 @@ export function ClearancePanel() {
       <table class="findings" data-testid="clr-table">
         <thead><tr><th>Pair</th><th style={{ textAlign: 'right' }}>Now (mm)</th><th style={{ textAlign: 'right' }}>Sweep min (mm)</th><th>At</th><th>Status</th><th /></tr></thead>
         <tbody>
-          {c.rows.map((r) => {
+          {c.rows.map((row) => {
+            const r = swept ? row : { ...row, sweep: null };
             const lv = Visuals.level(r.now.mm, c.threshold), lvs = Visuals.level(r.sweep?.min_mm, c.threshold);
             const worst = lvs === 'bad' || lv === 'bad' ? 'bad' : lvs === 'near' || lv === 'near' ? 'near' : lv;
             const f = findings.find((x) => x.data?.pair === r.pair);

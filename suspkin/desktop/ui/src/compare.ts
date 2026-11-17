@@ -11,6 +11,8 @@ export type CmpTravel = { axle: string; key: string; label: string; unit: string
 export type CmpDiff = {
   a: { name: string; edited: boolean }; b: { name: string; path: string };
   hardpoints: { axle: string; key: string; a: number[] | null; b: number[] | null; d: number[] | null; dist: number | null; changed: boolean; only: string | null }[];
+  /** wheelbase (numbers) and each axle's origin offset (x, y, z), body frame, mm */
+  layout?: { axle: string; key: string; label: string; a: number | number[] | null; b: number | number[] | null; d: number | number[] | null; changed: boolean }[];
   results: { design: CmpRow[]; travel: CmpTravel[]; travel_mm: [number, number] };
   curves: { a: Record<string, Record<string, (number | null)[]>>; b: Record<string, Record<string, (number | null)[]>> };
   checks?: { fixed: any[]; new: any[]; unchanged: any[]; counts: any; preset: string };

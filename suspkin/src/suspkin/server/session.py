@@ -72,6 +72,17 @@ REFUSE = {Status.COLLINEAR_POINTS, Status.INPUT_OUT_OF_RANGE, Status.REDUNDANT_C
 
 PRESETS = {"fs": "Formula Student", "club_race": "Club race", "road": "Road"}
 
+#: most rows a corner or roll table may have (as ``visuals.SWEEP_MAX_POSES`` for the clearance sweep): a request
+#: for more is refused before any solve, so one call cannot tie up the engine
+TABLE_MAX_ROWS = 2001
+
+
+def _check_rows(what: str, lo: float, hi: float, step: float, unit: str) -> None:
+    n = math.floor((hi - lo) / step + 1e-9) + 1
+    if n > TABLE_MAX_ROWS:
+        raise SessionError(f"a {what} table has at most {TABLE_MAX_ROWS} rows; {lo:g} to {hi:g} {unit} in steps of "
+                           f"{step:g} {unit} is {n} rows: use a larger step or a shorter range")
+
 
 def data_dir() -> Path:
     """The bundled ``data`` folder (examples): next to ``src`` in a checkout, or ``SUSPKIN_DATA``."""
@@ -121,6 +132,22 @@ def _assumed_of(hp: Any) -> dict[str, Any] | None:
 
 class SessionError(ValueError):
     """A request the session cannot serve (no car open, unknown corner, bad value); the message is for the user."""
+
+
+class NoRoute(LookupError):
+    """No handler for this method and path (the server answers 404). Any other ``LookupError`` (a ``KeyError`` or an
+    ``IndexError`` from a handler) is a bad request (400) with its message, never a missing route."""
+
+
+def _xyz(xyz: Any) -> list[float]:
+    """Exactly three finite numbers (a list, tuple or array; never a string, a bool or a scalar), as floats."""
+    if isinstance(xyz, np.ndarray):
+        xyz = xyz.tolist()
+    ok = isinstance(xyz, (list, tuple)) and len(xyz) == 3 and all(
+        isinstance(x, (int, float, np.integer, np.floating)) and not isinstance(x, (bool, np.bool_)) for x in xyz)
+    if not ok or not all(math.isfinite(float(x)) for x in xyz):
+        raise SessionError(f"a point needs exactly three finite numbers [x, y, z] in mm, got {xyz!r}"[:200])
+    return [float(x) for x in xyz]
 
 
 def _left(hf: HardpointFile) -> CornerHardpoints:
@@ -456,6 +483,7 @@ class Session:
         vals = [float(x) for x in (at, lo, hi, step)]
         if not all(math.isfinite(x) for x in vals) or step <= 0 or hi <= lo:
             raise SessionError("a table needs finite lo < hi and step > 0")
+        _check_rows(kind, lo, hi, step, "mm")
         with self._lock:
             gen = self.generation
             if kind == "rack" and "rack_travel" not in self.models[axle].drivers:
@@ -564,8 +592,9 @@ class Session:
         from suspkin.vehicle import Cancelled, VehicleMotion, motion_sweep  # noqa: F401
         import time
         self._need()
-        if not (step > 0 and hi > lo):
-            raise SessionError("a roll table needs lo < hi and step > 0")
+        if not all(math.isfinite(float(x)) for x in (rack, lo, hi, step)) or not (step > 0 and hi > lo):
+            raise SessionError("a roll table needs finite lo < hi and step > 0")
+        _check_rows("roll", lo, hi, step, "deg")
         with self._lock:
             vm, gen = self._vm, self.generation
             key = (gen, "roll", round(rack, 6), round(lo, 6), round(hi, 6), round(step, 6))
@@ -703,9 +732,7 @@ class Session:
             if xyz is None:
                 self.edits[axle].pop(key, None)
             else:
-                v = [float(x) for x in xyz]
-                if len(v) != 3 or not all(math.isfinite(x) for x in v):
-                    raise SessionError("a point needs three finite coordinates (mm)")
+                v = _xyz(xyz)
                 orig = np.asarray(hp.points[key], float)
                 if np.allclose(orig, v, atol=1e-12, rtol=0):
                     self.edits[axle].pop(key, None)

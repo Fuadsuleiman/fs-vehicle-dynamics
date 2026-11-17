@@ -159,13 +159,27 @@ const RESULTS: [string, string, string, number][] = [
   ['Half-track change', 'half_track_change_mm', 'mm', 2],
 ];
 
+/** A coordinate as the field shows it: at least 3 decimals, more (up to 6, the files' 1e-6 mm) when the value needs
+ * them, so what is shown reads back as the value. */
+export function posText(v: number): string {
+  for (let d = 3; d < 6; d++) if (Math.abs(parseFloat(v.toFixed(d)) - v) < 1e-9) return v.toFixed(d);
+  return v.toFixed(6);
+}
+
 function PosInput(p: { value: number; edited: boolean; disabled: boolean; label: string; onCommit: (v: number) => void; testid: string }) {
   const [v, setV] = useState<string | null>(null);
+  const shown = posText(p.value);
   return <input class={'gin num' + (p.edited ? ' edited' : '')} aria-label={p.label} data-testid={p.testid} disabled={p.disabled}
-    value={v ?? p.value.toFixed(2)} onFocus={() => setV(p.value.toFixed(2))} onInput={(e) => setV((e.target as HTMLInputElement).value)}
+    value={v ?? shown} onFocus={() => setV(shown)} onInput={(e) => setV((e.target as HTMLInputElement).value)}
     onBlur={() => setV(null)}
     onKeyDown={(e) => {
-      if (e.key === 'Enter') { const x = parseFloat((e.target as HTMLInputElement).value); if (isFinite(x) && Math.abs(x - p.value) > 1e-9) p.onCommit(x); setV(null); (e.target as HTMLInputElement).blur(); }
+      if (e.key === 'Enter') {
+        // an unchanged field commits nothing: the text is compared with what was shown, never a rounded value
+        const t = (e.target as HTMLInputElement).value.trim();
+        const x = parseFloat(t);
+        if (t !== shown && isFinite(x) && x !== p.value) p.onCommit(x);
+        setV(null); (e.target as HTMLInputElement).blur();
+      }
       if (e.key === 'Escape') { setV(null); (e.target as HTMLInputElement).blur(); }
     }} />;
 }
@@ -209,7 +223,7 @@ export function Properties() {
       </>)}
       <div class="gh">Source</div>
       <span class="gc l">Sheet</span><span class="gc wrap">{p.sheet_id || '-'}{(p as any).sheet_label ? `, ${(p as any).sheet_label}` : ''}{p.source ? ` (${p.source})` : ''}</span>
-      <span class="gc l">Frame</span><span class="gc">ISO 8855, {SIDE_OF[corner] === 'right' ? 'mirrored from the left' : 'left template'}{AXLE_OF[corner] === 'rear' && ax.offset[2] ? `, axle offset z ${ax.offset[2]}` : ''}</span>
+      <span class="gc l">Frame</span><span class="gc wrap" data-testid="pos-frame">ISO 8855, {SIDE_OF[corner] === 'right' ? 'mirrored from the left' : 'left template'}{ax.offset[0] || ax.offset[2] ? `, axle offset x ${fmt(ax.offset[0], 1)} mm, z ${fmt(ax.offset[2], 1)} mm (added in the body frame)` : ''}</span>
       {p.note && <><span class="gc l">Note</span><span class="gc wrap">{p.note}</span></>}
       {SIDE_OF[corner] === 'right' && <span class="gc wrap muted" style={{ gridColumn: '1 / -1' }}>An edit moves both corners of the axle (the car is symmetric).</span>}
     </div>;

@@ -103,7 +103,9 @@ export type State = {
   forceVehicle: Record<string, number>;
   forces: ForceResult | null;
   clearance: { corner: Corner; rows: ClearanceRow[]; threshold: number; items: { name: string; label: string; kind: string; body: string }[];
-    pairs: string[][]; sweep: boolean; busy: boolean; error: string | null; rim: string } | null;
+    pairs: string[][]; sweep: boolean; busy: boolean; error: string | null; rim: string;
+    /** the pose the sweep minima were measured for (model generation, rack, travel); null: no sweep shown */
+    sweepAt?: { generation: number; rack: number; travel: number } | null } | null;
   measureMode: Measurement['type'] | null;
   measurements: Measurement[];
   section: { on: boolean; axis: 'x' | 'y' | 'z'; offset: number };

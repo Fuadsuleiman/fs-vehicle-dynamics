@@ -64,6 +64,8 @@ from typing import Any, Callable, Mapping
 import numpy as np
 import yaml
 
+from suspkin.server.session import NoRoute
+
 BUNDLE_SCHEMA = "suspkin.stepimport/1"
 STEP_TIMEOUT_S = 1800.0
 CORNER_AXLE = {"FL": "front", "FR": "front", "RL": "rear", "RR": "rear"}
@@ -2610,7 +2612,7 @@ def _route(app: Any, si: "StepImport", method: str, path: str, body: Mapping[str
         if path == "/api/step/mesh":
             si._need()
             return si.mesh
-        raise LookupError(path)
+        raise NoRoute(path)
     if path == "/api/step/scale":
         return app._task("Recognising the hardpoints again", lambda p: si.set_scale(body.get("scale"), p))
     if path == "/api/step/frame":
@@ -2662,4 +2664,4 @@ def _route(app: Any, si: "StepImport", method: str, path: str, body: Mapping[str
         return si.save_picks(body.get("path"), body.get("overwrite", False))
     if path == "/api/step/picks/load":
         return app._task("Reading the picks file", lambda p: si.load_picks(body.get("path"), p))
-    raise LookupError(path)
+    raise NoRoute(path)

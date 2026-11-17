@@ -62,7 +62,7 @@ from urllib.parse import parse_qs, urlparse
 
 from suspkin import __version__
 from suspkin.server import visuals
-from suspkin.server.session import Session, SessionError, examples
+from suspkin.server.session import NoRoute, Session, SessionError, examples
 
 #: origins of the desktop shell and the Vite dev server (the token still guards every call)
 #: largest accepted request body (bytes)
@@ -253,7 +253,7 @@ class App:
         if method == "GET" and path == "/api/forces/cases":
             return {"cases": visuals.force_cases()}
         if method != "POST":
-            raise LookupError(path)
+            raise NoRoute(path)
         if path == "/api/new_from_template":
             from suspkin.server import welcome
             return self._task("Copying the template car", lambda p: welcome.new_from_template(
@@ -377,7 +377,7 @@ class App:
         if path == "/api/check":
             preset = str(body.get("preset", "fs"))
             return self._task(f"Running the setup checks ({preset})", lambda p: s.check(preset))
-        raise LookupError(path)
+        raise NoRoute(path)
 
     def _task(self, name: str, fn: Callable[[Callable[[float, str], None]], Any]) -> Any:
         """Run ``fn`` on this request's thread, publishing start / progress / done events."""
@@ -434,7 +434,8 @@ def make_handler(app: App) -> type[BaseHTTPRequestHandler]:
 
         def _authorised(self, query: dict[str, list[str]]) -> bool:
             tok = self.headers.get("X-Suspkin-Token") or (query.get("token") or [""])[0]
-            return secrets.compare_digest(tok, app.token)
+            # bytes: compare_digest refuses a str with non-ASCII characters (a TypeError, so a 500 before this)
+            return secrets.compare_digest(tok.encode("utf-8", "surrogateescape"), app.token.encode("utf-8"))
 
         def do_OPTIONS(self) -> None:  # noqa: N802 - CORS preflight
             if not self._host_ok():
@@ -492,8 +493,11 @@ def make_handler(app: App) -> type[BaseHTTPRequestHandler]:
             from suspkin.model.hardpoints import HardpointError
             try:
                 out = app.route(method, path, body)
-            except LookupError:
+            except NoRoute:
                 return self._send(404, {"error": f"no route {method} {path}"})
+            except LookupError as exc:              # a KeyError or IndexError in a handler: the request is at fault
+                msg = str(exc.args[0]) if exc.args else type(exc).__name__
+                return self._send(400, {"error": f"missing or unknown value: {msg}", "kind": type(exc).__name__})
             except (SessionError, ProjectError, HardpointError, ValueError, OSError, ImportError) as exc:
                 return self._send(400, {"error": str(exc), "kind": type(exc).__name__})
             except Exception as exc:  # noqa: BLE001 - never crash the server on one request

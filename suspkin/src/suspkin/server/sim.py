@@ -36,7 +36,7 @@ import numpy as np
 
 from suspkin.dynamics.labels import label as field_label, run_label, value_text
 from suspkin.server import sim_powertrain as _pt
-from suspkin.server.session import FAMILY, LINKS, SessionError, data_dir, finite
+from suspkin.server.session import FAMILY, LINKS, NoRoute, SessionError, data_dir, finite
 
 #: editor fields: (group, dotted key, label, unit, kind, options)
 FIELDS: list[tuple[str, str, str, str, str, Any]] = [
@@ -872,7 +872,7 @@ class SimSession:
         return {"ok": True}
 
 
-class _NoRoute(LookupError):
+class _NoRoute(NoRoute):
     pass
 
 
@@ -907,7 +907,7 @@ def _route(sim: SimSession, method: str, path: str, body: dict[str, Any]) -> Any
         from suspkin.server.sim_loads import route_loads
         try:
             return route_loads(sim, method, path, body)
-        except LookupError as exc:
+        except NoRoute as exc:
             raise _NoRoute(path) from exc
     if method == "GET":
         if path == "/api/sim/setup":

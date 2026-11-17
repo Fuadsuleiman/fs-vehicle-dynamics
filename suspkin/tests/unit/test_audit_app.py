@@ -199,3 +199,108 @@ def test_a_cancelled_sweep_says_how_many_runs_finished(tmp_path, monkeypatch):
     done = [e for e in events if e.get("type") == "done" and e.get("job") == j]
     assert done and done[-1]["message"] == "Sweep cancelled after 1 of 3 runs."
     assert all(m and "geometry" in m for m in calls)
+
+
+# ------------------------------------------------------------------ 4. compare in the body frame
+def test_compare_hardpoints_are_in_the_body_frame(tmp_path):
+    from suspkin.app.compare import compare, hardpoint_diff, layout_diff
+    p = generic_copy(tmp_path / "b")
+    r = tmp_path / "b" / "rear.yaml"
+    t = r.read_text(encoding="utf-8")
+    old = "origin: 'ground, centreline, front axle line'}"
+    assert old in t
+    r.write_text(t.replace(old, "origin: 'ground, centreline, front axle line', origin_offset: [100, 0, 0]}"),
+                 encoding="utf-8")
+    a, b = Session(), Session()
+    a.open(str(generic_copy(tmp_path / "a")))
+    b.open(str(p))
+    rows = hardpoint_diff(a, b)
+    assert not [x for x in rows if x["changed"]]          # the same car, its rear points in another frame
+    lay = {(x["axle"], x["key"]): x for x in layout_diff(a, b)}
+    assert lay[("rear", "offset")]["d"] == pytest.approx([-100.0, 0.0, 0.0]) and lay[("rear", "offset")]["changed"]
+    assert lay[("vehicle", "wheelbase")]["d"] == pytest.approx(0.0)
+    nudge(a, "rear", "WC", 2.0)
+    ch = [x for x in hardpoint_diff(a, b) if x["changed"]]
+    assert [(x["axle"], x["key"]) for x in ch] == [("rear", "WC")] and ch[0]["d"] == pytest.approx([2.0, 0, 0])
+    # the description the ghost is drawn from (points + offset) agrees with the table's B
+    d = b.describe()["axles"]["rear"]
+    wc_b = [d["points"]["WC"]["xyz"][i] + d["offset"][i] for i in range(3)]
+    assert ch[0]["b"] == pytest.approx(wc_b)
+    assert "layout" in compare(a, b, with_checks=False)
+
+
+# ------------------------------------------------------------------ server robustness (6, 7, 8)
+@pytest.fixture(scope="module")
+def server():
+    from suspkin.server.http import start_in_thread
+    httpd, app, port = start_in_thread(TOKEN)
+    yield f"http://127.0.0.1:{port}", app
+    httpd.shutdown()
+
+
+def call(base, path, body=None, token=TOKEN, headers=None):
+    data = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(base + path, data=data, method="GET" if body is None else "POST")
+    if token is not None:
+        req.add_header("X-Suspkin-Token", token)
+    for k, v in (headers or {}).items():
+        req.add_header(k, v)
+    req.add_header("Content-Type", "application/json")
+    try:
+        with urllib.request.urlopen(req, timeout=300) as r:
+            return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read())
+
+
+def test_tables_have_a_row_cap(server):
+    base, _ = server
+    assert call(base, "/api/open", {"example": "generic_fs_car"})[0] == 200
+    code, out = call(base, "/api/table", {"kind": "bump", "axle": "front", "lo": -400, "hi": 400, "step": 0.01})
+    assert code == 400 and "at most 2001 rows" in out["error"]
+    code, out = call(base, "/api/roll_table", {"rack": 0, "lo": -40, "hi": 40, "step": 0.001})
+    assert code == 400 and "at most 2001 rows" in out["error"]
+    code, out = call(base, "/api/compare/open", {"example": "generic_fs_car"})
+    code, out = call(base, "/api/compare/table", {"kind": "rack", "axle": "front", "lo": -30, "hi": 30, "step": 0.001})
+    assert code == 400 and "at most 2001 rows" in out["error"]
+    code, out = call(base, "/api/table", {"kind": "bump", "axle": "front", "lo": -5, "hi": 5, "step": 0.5})
+    assert code == 200 and out["rows"] == 21
+
+
+def test_only_a_missing_route_is_a_404(server, monkeypatch):
+    base, app = server
+    assert call(base, "/api/nowhere", {})[0] == 404
+    assert call(base, "/api/sim/nowhere", {})[0] == 404
+    assert call(base, "/api/step/nowhere", {})[0] == 404
+
+    def boom(*a, **k):
+        raise KeyError("front_weight_fraction")
+    monkeypatch.setattr(app.session, "check", boom)
+    code, out = call(base, "/api/check", {"preset": "fs"})
+    assert code == 400 and "front_weight_fraction" in out["error"] and out["kind"] == "KeyError"
+
+    def idx(*a, **k):
+        return [][1]
+    monkeypatch.setattr(app.session, "vehicle_pose", idx)
+    code, out = call(base, "/api/vehicle", {"roll": 0, "rack": 0})
+    assert code == 400 and out["kind"] == "IndexError"
+
+
+def test_a_non_ascii_token_is_refused_not_a_crash(server):
+    base, _ = server
+    req = urllib.request.Request(base + "/api/health?token=%C3%A9t%C3%A9", method="GET")
+    with pytest.raises(urllib.error.HTTPError) as e:
+        urllib.request.urlopen(req, timeout=30)
+    assert e.value.code == 401
+    raw = "été".encode("latin-1").decode("latin-1")          # a header byte above 0x7f
+    assert call(base, "/api/health", token=raw)[0] == 401
+    assert call(base, "/api/health")[0] == 200
+
+
+@pytest.mark.parametrize("xyz", ["123", 5, [1, 2], [1, 2, 3, 4], [1, "2", 3], [True, 2, 3], {"x": 1}, [1, 2, None]])
+def test_an_edit_needs_exactly_three_finite_numbers(server, xyz):
+    base, app = server
+    assert call(base, "/api/open", {"example": "generic_fs_car"})[0] == 200
+    code, out = call(base, "/api/edit", {"axle": "front", "key": "TRO", "xyz": xyz})
+    assert code == 400 and "three finite numbers" in out["error"], (xyz, out)
+    assert not any(app.session.edits.values())

@@ -386,7 +386,11 @@ def write_xlsx(data: Mapping[str, Any], path: str | Path) -> Path:
     if cmp:
         sheet("Compare points", ["Axle", "Point", "dx (mm)", "dy (mm)", "dz (mm)", "Distance (mm)"],
               [(r["axle"], r["key"], *(r["d"] or [None] * 3), r["dist"]) for r in cmp["hardpoints"] if r["changed"]],
-              f"A = {cmp['a']['name']}, B = {cmp['b']['name']}; A − B".replace("−", "-"))
+              f"A = {cmp['a']['name']}, B = {cmp['b']['name']}; A − B, left corner in the body frame (axle origin "
+              "offsets added, as the app draws it; see Compare layout)".replace("−", "-"))
+        sheet("Compare layout", ["Axle", "Quantity", "A (mm)", "B (mm)", "A - B (mm)"],
+              [(r["axle"], r["label"], _vec(r["a"]), _vec(r["b"]), _vec(r["d"])) for r in cmp.get("layout") or []],
+              "Wheelbase and where each axle's hardpoint frame sits in the body frame (x, y, z).")
         sheet("Compare results", ["Axle", "Quantity", "Unit", "A at design", "B at design", "A − B at design".replace("−", "-"),
                                   "Change over travel, A", "Change over travel, B", "Largest A - B over travel"],
               [(dsg["axle"], dsg["label"], dsg["unit"], dsg["a"], dsg["b"], dsg["d"], tr["a_change"], tr["b_change"],
@@ -705,6 +709,15 @@ def write_pdf(data: Mapping[str, Any], path: str | Path) -> Path:
             story.append(table(["Axle", "Point", "dx", "dy", "dz", "Distance"],
                                [(r["axle"], r["key"], *[_n(v, 2) for v in (r["d"] or [None] * 3)], _n(r["dist"], 2))
                                 for r in ch_], [20, 20, 24, 24, 24, 24], (2, 3, 4, 5)))
+        story.append(P("Points in the body frame, each axle's origin offset added (as the app draws them).", "small"))
+        lay = cmp.get("layout") or []
+        if lay:
+            story.append(P("Axle layout", "h2"))
+            story.append(table(["Axle", "Quantity", "A (mm)", "B (mm)", "A − B (mm)"],
+                               [(r["axle"], r["label"], _vec(r["a"]) if isinstance(r["a"], list) else _n(r["a"], 1),
+                                 _vec(r["b"]) if isinstance(r["b"], list) else _n(r["b"], 1),
+                                 _vec(r["d"]) if isinstance(r["d"], list) else _n(r["d"], 1)) for r in lay],
+                               [20, 46, 36, 36, 36], (2, 3, 4)))
         story.append(P("Results at design and over the travel", "h2"))
         story.append(table(["Axle", "Result", "A", "B", "A − B", "Largest A − B on the travel"],
                            [(dsg["axle"], dsg["label"], _n(dsg["a"], dsg["decimals"]), _n(dsg["b"], dsg["decimals"]),
@@ -780,6 +793,13 @@ def write_pdf(data: Mapping[str, Any], path: str | Path) -> Path:
 
 
 PRESET_NAMES = {"fs": "Formula Student", "club_race": "Club race", "road": "Road"}
+
+
+def _vec(v: Any) -> Any:
+    """A number as it is, a vector as 'x, y, z' text (a workbook cell holds one value)."""
+    if isinstance(v, (list, tuple)):
+        return ", ".join(_n(x, 2).replace("−", "-") for x in v)
+    return v
 
 
 def _rod(r: Any) -> str:
