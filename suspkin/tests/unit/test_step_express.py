@@ -68,7 +68,7 @@ def _other_frame_file(path, shift=(12.0, 0.0, -7.0), turn_deg=0.4, drop=()):
 
 def test_rigid_fit_recovers_a_motion_and_refuses_a_line():
     rng = np.random.default_rng(3)
-    A = rng.normal(0.0, 300.0, (12, 3))
+    A = rng.normal(0.0, 280.0, (12, 3))
     R = _rotz(17.0) @ rotation_from_axes("+Z", "+Y")
     B = A @ R.T + [10.0, -20.0, 5.0]
     f = rigid_fit(A, B)
@@ -189,7 +189,7 @@ def test_missing_tie_rods_filled_from_a_file_in_another_frame_then_pass(si_env, 
     app, tmp = si_env
     si = app.step
     tr = realistic_car(FRONT, REAR, tmp / "notie.step", layout="creo", naming="unnamed",
-                       origin=(5.0, -20.0, 300.0), omit=NO_FRONT_TIE_RODS)
+                       origin=(5.0, -20.0, 320.0), omit=NO_FRONT_TIE_RODS)
     _load(si, tr["path"])
     st = si.express({"front": 230.0, "rear": 230.0})
     ex = st["express"]

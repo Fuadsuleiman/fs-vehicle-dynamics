@@ -1334,20 +1334,7 @@ class StepImport:
             if st["fits"]:
                 add("warning", ax, f"{', '.join(st['fits'])} from a least-squares fit (labelled fit in the files)",
                     "Fine when the face is not exact; pick an exact face if there is one.", 3, L, st["fits"][0])
-            groups: dict[str, list[str]] = {}
-            for c in (L, Rc):
-                for k, r in (self.rows.get(c) or {}).items():
-                    if r["status"] == "confirmed" and r["source"] == "typed":
-                        how = r.get("how") or "hand"
-                        lab = {"hand": "typed by hand", "mirror": "mirrored from the other side"}.get(
-                            how, f"filled {r.get('note') or 'from a file'}")
-                        groups.setdefault(lab, []).append(f"{c} {k}")
-            for lab, keys in groups.items():
-                c0, k0 = keys[0].split()
-                add("warning", ax, f"{', '.join(keys)} {lab} (not from the CAD geometry)",
-                    "Only a note: with them the corner solves over the whole bump and rack travel"
-                    if all((self.live.get(x.split()[0]) or {}).get("state") == "ok" for x in keys)
-                    else "Check them in step 3.", 3, c0, k0)
+            kin_ok = False
             doc, why = s.to_document()
             if doc is not None:
                 rep = CadImportReport(documents={ax: doc})
@@ -1373,6 +1360,23 @@ class StepImport:
                     for w in kin["warnings"]:
                         if not w.startswith("the corner does not"):
                             self._classified(add, "warning", ax, w)
+                    kin_ok = not (f["bump"] or f["rack"] or f["design"] or kin["errors"])
+            else:
+                kin_ok = False
+            groups: dict[str, list[str]] = {}
+            for c in (L, Rc):
+                for k, r in (self.rows.get(c) or {}).items():
+                    if r["status"] == "confirmed" and r["source"] == "typed":
+                        how = r.get("how") or "hand"
+                        lab = {"hand": "typed by hand", "mirror": "mirrored from the other side"}.get(
+                            how, f"filled {r.get('note') or 'from a file'}")
+                        groups.setdefault(lab, []).append(f"{c} {k}")
+            for lab, keys in groups.items():
+                c0, k0 = keys[0].split()
+                add("warning", ax, f"{', '.join(keys)} {lab} (not from the CAD geometry)",
+                    "Only a note: with them the corner solves over the whole bump and rack travel"
+                    if kin_ok
+                    else "Check them in step 3.", 3, c0, k0)
             out["axles"][ax] = a
         for ax in ("front", "rear"):
             if ax not in ss:
