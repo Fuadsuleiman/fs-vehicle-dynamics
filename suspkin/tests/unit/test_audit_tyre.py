@@ -429,3 +429,24 @@ def test_scaling_factor_meanings():
     slope = float(lc.forces(Fz, h, 0, 0, combined=False).Fx - lc.forces(Fz, -h, 0, 0, combined=False).Fx) / (2 * h)
     assert slope == pytest.approx(float(f0.Kx), rel=1e-6)
     assert float(lc.forces(Fz, 0.3, 0, 0).Fx) != pytest.approx(float(base.forces(Fz, 0.3, 0, 0).Fx), rel=1e-3)
+
+
+def test_linear_verification_tyre():
+    """The verification tyre: Fx = C_κ κ, Fy = −C_α α on a loaded tyre and nothing on an unloaded one, no moments,
+    a linear-spring rolling radius R0 − Fz/Cz and constant relaxation lengths."""
+    from suspkin.tyre.linear import LinearTyre
+    t = LinearTyre(C_alpha=31000.0, C_kappa=52000.0, R0=0.25, Cz=120000.0, relax_m=0.2)
+    Fz = np.array([900.0, 0.0, 1500.0, -10.0])
+    k, a = np.array([0.02, 0.05, -0.03, 0.1]), np.array([-0.01, 0.02, 0.04, 0.1])
+    fx, fy, mz, mx, my = t.forces4(Fz, k, a, np.zeros(4), np.full(4, 10.0))
+    np.testing.assert_allclose(fx, [52000.0 * 0.02, 0.0, 52000.0 * -0.03, 0.0])
+    np.testing.assert_allclose(fy, [-31000.0 * -0.01, 0.0, -31000.0 * 0.04, 0.0])
+    assert not mz.any() and not mx.any() and not my.any()
+    np.testing.assert_allclose(t.fy0(Fz, a, 0 * a)["Fy0"], fy)
+    np.testing.assert_allclose(t.fx0(Fz, k, 0 * k)[0], fx)
+    np.testing.assert_allclose(t.effective_radius(Fz), [0.25 - 900.0 / 120000.0, 0.25, 0.25 - 1500.0 / 120000.0, 0.25])
+    sk, sa = t.relaxation_lengths(Fz)
+    np.testing.assert_allclose(sk, 0.2) and np.testing.assert_allclose(sa, 0.2)
+    d = LinearTyre()
+    assert (d.C_alpha, d.C_kappa, d.R0, d.Cz, d.Kz, d.relax_m, d.LMUX, d.LMUY) == (20000.0, 40000.0, 0.24, 105000.0,
+                                                                                   0.0, 0.15, 1.0, 1.0)
