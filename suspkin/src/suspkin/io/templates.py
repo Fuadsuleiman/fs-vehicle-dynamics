@@ -102,7 +102,9 @@ def write_template(path: str | Path, topology: str, axle: str = "front", side: s
     setup = {"topology": yaml.safe_dump(blk["topology"], default_flow_style=True, width=1000).strip(),
              "axle": axle, "side": side, "units": units, "forward": forward, "up": up,
              "origin_offset": " ".join(f"{x:g}" for x in origin), "loaded_radius": blk["wheel"]["loaded_radius"],
-             "name": doc["name"]}
+             "name": doc["name"],
+             # the vehicle block (category: fs | club_race | road; null = not chosen) survives the table round trip
+             "vehicle": yaml.safe_dump(doc["vehicle"], default_flow_style=True, width=1000).strip()}
     rows = [(k, names.get(k, ""), *v) for k, v in blk["points"].items()]
     if ext == ".csv":
         with p.open("w", newline="", encoding="utf-8") as fh:
@@ -160,18 +162,19 @@ def read_template(path: str | Path) -> dict[str, Any]:
             else:
                 body.append(ln)
         rd = csv.DictReader(body)
-        for r in rd:
+        for i, r in enumerate(rd, 2):
             if r.get("name"):
-                rows.append((r["name"].strip(), [float(r["x"]), float(r["y"]), float(r["z"])]))
+                rows.append((r["name"].strip(), _xyz(p, i, r["name"].strip(), (r.get("x"), r.get("y"), r.get("z")))))
     elif p.suffix.lower() == ".xlsx":
         from openpyxl import load_workbook
         wb = load_workbook(p, data_only=True)
         for r in list(wb["Setup"].iter_rows(values_only=True))[1:]:
             if r[0]:
                 setup[str(r[0])] = "" if r[1] is None else str(r[1])
-        for r in list(wb["Hardpoints"].iter_rows(values_only=True))[1:]:
-            if r[0] and r[2] is not None:
-                rows.append((str(r[0]), [float(r[2]), float(r[3]), float(r[4])]))
+        for i, r in enumerate(list(wb["Hardpoints"].iter_rows(values_only=True))[1:], 2):
+            r = tuple(r) + (None,) * 5
+            if r[0] and any(v not in (None, "") for v in r[2:5]):
+                rows.append((str(r[0]), _xyz(p, i, str(r[0]), r[2:5])))
     else:
         raise ConvertError(f"{p}: read_template takes .csv or .xlsx")
     try:
@@ -181,13 +184,33 @@ def read_template(path: str | Path) -> dict[str, Any]:
                 "units": setup["units"], "origin": "template origin",
                 "origin_offset": [float(x) for x in setup.get("origin_offset", "0 0 0").split()]}
         R_L = float(setup["loaded_radius"])
+        veh = yaml.safe_load(setup["vehicle"]) if setup.get("vehicle") else None
+        if veh is not None and not isinstance(veh, dict):
+            raise ValueError("vehicle must be a mapping")
     except (KeyError, ValueError, yaml.YAMLError) as exc:
         raise ConvertError(f"{p}: Setup entry missing or bad ({exc}): need topology, side, axle, units, forward, up, "
                            "origin_offset, loaded_radius") from exc
     blk = {"id": ("F" if axle == "front" else "R") + ("L" if side == "left" else "R"), "side": side,
            "symmetric_partner": ("F" if axle == "front" else "R") + ("R" if side == "left" else "L"),
            "topology": top, "points": {k: v for k, v in rows}, "wheel": {"loaded_radius": R_L}}
-    return {"schema": SCHEMA, "name": setup.get("name", p.stem), "axle": axle, "conventions": conv, "corners": [blk]}
+    out = {"schema": SCHEMA, "name": setup.get("name", p.stem), "axle": axle, "conventions": conv, "corners": [blk]}
+    if veh is not None:
+        out["vehicle"] = veh
+    return out
+
+
+def _xyz(p: Path, row: int, name: str, vals: Sequence[Any]) -> list[float]:
+    """x, y, z of a template row: three numbers, or a ConvertError naming the row (a partly filled row included)."""
+    out = []
+    for axis, v in zip("xyz", vals):
+        try:
+            if v is None or (isinstance(v, str) and not v.strip()) or isinstance(v, bool):
+                raise ValueError("blank")
+            out.append(float(v))
+        except (TypeError, ValueError):
+            raise ConvertError(f"{p} row {row} ({name}): {axis} is {'blank' if v in (None, '') else repr(v)}; "
+                               "fill x, y and z with numbers (or remove the row)") from None
+    return out
 
 
 __all__ = ["template_document", "write_template", "read_template"]

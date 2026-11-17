@@ -231,6 +231,60 @@ def hardpoints_with_edits(path: str | Path, edits: Mapping[str, Any]) -> tuple[s
     return head + body, False
 
 
+def _file_refs(doc: Any) -> list[str]:
+    """Every ``tyre_file`` value of a hardpoint document (the wheel specs of its corners), as written."""
+    out: list[str] = []
+    if isinstance(doc, Mapping):
+        for k, v in doc.items():
+            if k == "tyre_file" and isinstance(v, str) and v:
+                out.append(v)
+            else:
+                out += _file_refs(v)
+    elif isinstance(doc, list):
+        for v in doc:
+            out += _file_refs(v)
+    return out
+
+
+def _set_file_refs(doc: Any, new: Mapping[str, str]) -> None:
+    if isinstance(doc, Mapping):
+        for k, v in list(doc.items()):
+            if k == "tyre_file" and isinstance(v, str) and v in new:
+                doc[k] = new[v]
+            else:
+                _set_file_refs(v, new)
+    elif isinstance(doc, list):
+        for v in doc:
+            _set_file_refs(v, new)
+
+
+def rebase_hardpoint_text(text: str, old_dir: Path, new_dir: Path) -> str:
+    """The hardpoint file's text for a copy in ``new_dir``: every relative ``wheel.tyre_file`` rebased from
+    ``old_dir`` (the original's folder), so the copy reads the same tyre file. The line is edited in place (comments
+    kept); a value the text edit cannot place is written through the parsed document instead."""
+    doc = yaml.safe_load(text)
+    refs = sorted({r for r in _file_refs(doc) if not Path(r).is_absolute()})
+    if not refs or Path(old_dir).resolve() == Path(new_dir).resolve():
+        return text
+    new = {r: _rel(Path(old_dir) / r, Path(new_dir)) for r in refs}
+    out = text
+    for r, n in new.items():
+        rep = n if re.fullmatch(r"[A-Za-z0-9_./\\:~+-]+", n) else json.dumps(n)
+        pat = r"(tyre_file\s*:\s*)(?:'" + re.escape(r.replace("'", "''")) + r"'|\"" + re.escape(r) + r"\"|" + \
+            re.escape(r) + r"(?=\s*(?:[,}#\r\n]|$)))"
+        out = re.sub(pat, lambda m: m.group(1) + rep, out)
+    try:
+        ok = sorted(_file_refs(yaml.safe_load(out))) == sorted(new.get(v, v) for v in _file_refs(doc))
+    except yaml.YAMLError:
+        ok = False
+    if ok:
+        return out
+    _set_file_refs(doc, new)
+    head = "".join(ln for ln in text.splitlines(keepends=True)[:40] if ln.startswith("#"))
+    body = yaml.safe_dump(doc, sort_keys=False, allow_unicode=True)
+    return head + (body.replace("\n", "\r\n") if _eol(text) == "\r\n" else body)
+
+
 def check_hardpoint_text(text: str, edits: Mapping[str, Any], source: str = "<saved>") -> None:
     """The saved text loads and its left-template points equal the edits (within 1e-4 mm; the numbers are written
     to 1e-6 mm or finer in any unit); SaveError otherwise."""
@@ -275,9 +329,15 @@ def project_document(project: Any, new_path: Path, corners: Mapping[str, Path], 
     rd = raw.get("results_dir", "runs")
     doc["results_dir"] = rd if isinstance(rd, str) and not Path(rd).is_absolute() and ".." not in Path(rd).parts \
         else "runs"
-    for k in ("notes", "check_thresholds"):
-        if k in raw:
-            doc[k] = copy.deepcopy(raw[k])
+    if "notes" in raw:
+        doc["notes"] = copy.deepcopy(raw["notes"])
+    ct = raw.get("check_thresholds")
+    if isinstance(ct, str) and ct:
+        # the checker limits file stays where it is: its path is rebased to the new folder (as cad.step)
+        q = Path(ct)
+        doc["check_thresholds"] = _rel(q if q.is_absolute() else (project.base_dir / q), Path(new_path).parent)
+    elif ct is not None:
+        doc["check_thresholds"] = copy.deepcopy(ct)
     c = raw.get("cad")
     if isinstance(c, Mapping) or cad is not None:
         c = dict(c or {})
@@ -390,7 +450,7 @@ def save_kinematics(s: Any, path: str | Path | None = None, overwrite: bool = Fa
         # Save as
         p = Path(path).expanduser().resolve()
         if p.suffix.lower() not in (".yaml", ".yml", ".json"):
-            p = p.with_suffix(".yaml")
+            p = p.with_name(p.name + ".yaml")             # car_v1.5 -> car_v1.5.yaml, never car_v1.yaml
         split = not same or one is None
         if split:
             outs = {"front": p.with_name(f"{p.stem}_front.yaml"), "rear": p.with_name(f"{p.stem}_rear.yaml")}
@@ -408,6 +468,7 @@ def save_kinematics(s: Any, path: str | Path | None = None, overwrite: bool = Fa
         texts = {}
         for ax in ("front", "rear"):
             text, kept = hardpoints_with_edits(proj.corners[ax], edits[ax])
+            text = rebase_hardpoint_text(text, Path(proj.corners[ax]).parent, outs[ax].parent)
             if edits[ax]:
                 check_hardpoint_text(text, edits[ax], str(outs[ax]))
             if not kept:
@@ -485,7 +546,7 @@ def save_setup(sim: Any, path: str | Path | None = None, project: str | Path | N
     else:
         p = Path(path).expanduser().resolve()
         if p.suffix.lower() not in (".yaml", ".yml"):
-            p = p.with_suffix(".yaml")
+            p = p.with_name(p.name + ".yaml")             # car_v1.5 -> car_v1.5.yaml, never car_v1.yaml
         _refuse_bundled([p])
     doc = setup_document(sim.raw, Path(sim.base_dir), p.parent)
     if project is not None:

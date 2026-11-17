@@ -64,6 +64,8 @@ from typing import Any, Callable, Mapping
 import numpy as np
 import yaml
 
+from suspkin.server.session import NoRoute
+
 BUNDLE_SCHEMA = "suspkin.stepimport/1"
 STEP_TIMEOUT_S = 1800.0
 CORNER_AXLE = {"FL": "front", "FR": "front", "RL": "rear", "RR": "rear"}
@@ -1958,6 +1960,11 @@ class StepImport:
                                   (f" (+{len(v['errors']) - 6} more)" if len(v["errors"]) > 6 else ""))
         files = {"front": pp.with_name(f"{pp.stem}_front.yaml"), "rear": pp.with_name(f"{pp.stem}_rear.yaml"),
                  "picks": pp.with_name(f"{pp.stem}.picks.yaml"), "project": pp}
+        from suspkin.app.saving import SaveError, _refuse_bundled
+        try:
+            _refuse_bundled(list(files.values()))           # the bundled examples are never written into
+        except SaveError as exc:
+            raise StepImportError(str(exc)) from None
         exist = [str(f) for f in files.values() if f.exists()]
         if exist and not overwrite:
             raise StepImportError("already exist: " + ", ".join(exist) + ". Replace them?")
@@ -2063,6 +2070,11 @@ class StepImport:
         if not p.is_absolute():
             raise StepImportError("give the picks file's full path")
         p = _yaml_path(p)
+        from suspkin.app.saving import SaveError, _refuse_bundled
+        try:
+            _refuse_bundled([p])
+        except SaveError as exc:
+            raise StepImportError(str(exc)) from None
         if p.exists() and not overwrite:
             raise StepImportError(f"already exist: {p.name}. Replace them?")
         write_atomic(p, self._picks_text())
@@ -2610,7 +2622,7 @@ def _route(app: Any, si: "StepImport", method: str, path: str, body: Mapping[str
         if path == "/api/step/mesh":
             si._need()
             return si.mesh
-        raise LookupError(path)
+        raise NoRoute(path)
     if path == "/api/step/scale":
         return app._task("Recognising the hardpoints again", lambda p: si.set_scale(body.get("scale"), p))
     if path == "/api/step/frame":
@@ -2662,4 +2674,4 @@ def _route(app: Any, si: "StepImport", method: str, path: str, body: Mapping[str
         return si.save_picks(body.get("path"), body.get("overwrite", False))
     if path == "/api/step/picks/load":
         return app._task("Reading the picks file", lambda p: si.load_picks(body.get("path"), p))
-    raise LookupError(path)
+    raise NoRoute(path)

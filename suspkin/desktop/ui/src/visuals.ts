@@ -231,7 +231,7 @@ class Visuals {
       const it = await api<any>('/api/clearance/items', { corner });
       const keep = cur && cur.corner === corner ? cur.pairs : null;
       store.set({ clearance: { corner, rows: [], threshold: cur?.threshold ?? 5, items: it.items, pairs: keep ?? it.pairs,
-        sweep: false, busy: false, error: null, rim: it.rim } });
+        sweep: false, busy: false, error: null, rim: it.rim, sweepAt: null } });
       await this.measureClearance(true);
     } catch (e: any) { if (!(e instanceof EngineDown)) store.set({ message: e.message }); }
   }
@@ -253,12 +253,18 @@ class Visuals {
     store.set({ clearance: { ...c, busy: true } });
     try {
       const travel = kin.travel();
+      // the sweep minima belong to one geometry, rack and travel: an edit or a rack change drops them (the label
+      // never describes a sweep that was not run)
+      const at = { generation: s.model.generation, rack: s.rack, travel };
       const body: any = { corner: c.corner, bump: s.bump[c.corner], rack: s.rack, pairs: c.pairs };
       if (sweep) body.sweep = { bump: [-travel, travel, 2.5] };
       const r = await api<any>('/api/clearance', body);
       const cur = store.get().clearance!;
-      const rows = sweep ? r.pairs : r.pairs.map((row: any) => ({ ...row, sweep: cur.rows.find((x) => x.pair === row.pair)?.sweep ?? null }));
-      store.set({ clearance: { ...cur, rows, busy: false, error: null, sweep: cur.sweep || sweep } });
+      const same = (a: typeof at | null | undefined) => !!a && a.generation === at.generation && a.rack === at.rack && a.travel === at.travel;
+      const keep = !sweep && same(cur.sweepAt);
+      const rows = sweep ? r.pairs : r.pairs.map((row: any) => ({ ...row, sweep: keep ? cur.rows.find((x) => x.pair === row.pair)?.sweep ?? null : null }));
+      const sweepAt = sweep ? at : keep ? cur.sweepAt! : null;
+      store.set({ clearance: { ...cur, rows, busy: false, error: null, sweep: !!sweepAt, sweepAt } });
     } catch (e: any) {
       const cur = store.get().clearance;
       if (cur) store.set({ clearance: { ...cur, busy: false, error: e.message } });

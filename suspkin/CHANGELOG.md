@@ -71,6 +71,42 @@ Dated, newest first. Changes to an output definition are flagged **[output defin
   skipped, missing), the rod and damper on the body named by their attach, tie rod or toe link from the topology, a
   group role for screen readers. The "found automatically" count leaves out picked and typed points.
 
+### App review fixes
+
+- **The checker keeps the project's `check_thresholds` after an edit** (the Checks tab, the Properties flags, Compare
+  and the report): an edited car is checked against the same limits file as the unedited one. Save as rebases the
+  limits file's path to the new folder (as `cad.step`), and a project whose limits file is missing does not load.
+- **A simulation run of the open car simulates its unsaved Kinematics edits.** The edited hardpoint files are
+  snapshotted into the run store and the run's setup points at them, so the corner maps (cached by the files' bytes)
+  are of the edited geometry. The setup panel says which geometry the next run simulates, each run stores and shows
+  the geometry it simulated, and the report repeats it per run. The report lists only runs of its own car (others are
+  named as left out) and a rig run's report lists no lap KPIs.
+- **Compare diffs the hardpoints in the body frame**, each axle's origin offset added (as the 3D ghost and the report
+  draw them): two files that give the same point in different origins no longer show every point moved. A new axle
+  layout table (and the report's "Compare layout" sheet) gives the wheelbase and each axle's origin offset.
+- **Clearance sweep minima are dropped after an edit or a rack change**, and the label never describes a sweep that
+  was not run.
+- Corner and roll tables refuse more than 2001 rows (400, with the reason), as the clearance sweep does.
+- The server answers 404 only for a missing route (`NoRoute`); a `KeyError` or `IndexError` in a handler is a 400
+  with its message. A non-ASCII token is a 401, not a 500. `/api/edit` takes exactly three finite numbers (`"123"`
+  was read as [1, 2, 3], `5` gave a 500). `/api/sim/save` is reachable.
+- **Paths**: Save, Save as, the setup save and the report need a full path, and the browser's path field starts with
+  one (the car's folder, or the home folder for a bundled example). The report asks before replacing its files and
+  keeps dots in the name ("car_v1.5" gives `car_v1.5.pdf`, as Save as now gives `car_v1.5.yaml`). The STEP export and
+  the picks file refuse the bundled folder. Save as rebases relative `wheel.tyre_file` paths in the copied hardpoint
+  files.
+- **Properties**: Enter on an unchanged coordinate commits nothing (the text is compared with what was shown); values
+  show at least 3 decimals, up to 6 when they have them; the frame line names the axle's x and z origin offset.
+- **xlsx import, convert and templates**: the Setup sheet's Unit column is honoured (m, cm, in, g, N/m ... converted;
+  any other unit refused); a Hardpoints ID on two rows is an error; a partly filled row is "incomplete", not missing.
+  `convert.read_points` of a hardpoint file applies that file's frame, units and origin. CSV and XLSX templates keep
+  the `vehicle` block (and its `category`) through the round trip, and a partly filled template row is a
+  `ConvertError` naming the row.
+- **Keyboard**: the model tree rows, the finding and area rows and the view-cube faces are reached with Tab, moved
+  through with the arrow keys and activated with Enter or Space.
+- The Simulation tab shortens Windows paths too; the report summary names the rod ("pushrod on the lower wishbone")
+  and the damper ("on the rocker") in words; a cancelled sweep says "Sweep cancelled after N of M runs."
+
 ## 0.2.7 (2026-11-17): Import STEP for a car still in design
 
 - **Skip: not designed yet.** A steering not designed yet (no rack in the CAD) is assumed for zero bump steer at

@@ -223,6 +223,8 @@ def validate_project(doc: Any, base_dir: Path, source: str = "<project>", check_
                 file_ok(f"tolerance_specs.{name}.file", v["file"])
             else:
                 file_ok(f"{sec}.{name}", v)
+    if doc.get("check_thresholds") is not None:
+        file_ok("check_thresholds", doc["check_thresholds"])
     cad = doc.get("cad")
     if cad is not None:
         if not isinstance(cad, Mapping) or "step" not in cad:

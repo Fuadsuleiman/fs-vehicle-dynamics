@@ -153,9 +153,12 @@ function DamperEditor(p: { axle: 'front' | 'rear'; fields: Field[] }) {
 }
 
 /** Which car the setup simulates, and the switch between the opened car and the generic example. */
-function CarLine(p: { car: { name?: string; front: string; rear: string; mode?: string; bundled?: boolean; opened?: string; message?: string; unsupported?: string } }) {
+function CarLine(p: { car: { name?: string; front: string; rear: string; mode?: string; bundled?: boolean; opened?: string; message?: string; unsupported?: string };
+  geometry?: { edited: boolean; label: string } }) {
   const c = p.car;
-  const files = `${c.front.split('/').slice(-2).join('/')}, ${c.rear.split('/').pop()}`;
+  // a Windows path splits on backslashes too
+  const parts = (f: string) => f.split(/[\\/]+/).filter(Boolean);
+  const files = `${parts(c.front).slice(-2).join('/')}, ${parts(c.rear).pop() ?? ''}`;
   return <>
     <div class="carline small"><span>Car: <b data-testid="sim-car">{c.name || files}</b></span>
       {c.mode === 'car' && !c.bundled && <button class="linkbtn small" data-testid="sim-use-generic" onClick={() => void simApi.useCar('generic')}>Use generic example car</button>}
@@ -164,6 +167,7 @@ function CarLine(p: { car: { name?: string; front: string; rear: string; mode?: 
     {c.mode === 'generic' && c.message && <div class="carwarn small" data-testid="sim-car-warning">{c.message}</div>}
     {c.mode === 'car' && c.message && <div class="carnote small" data-testid="sim-car-note">{c.message}</div>}
     <div class="muted small" title={`${c.front}\n${c.rear}`}>Files: {files}</div>
+    {p.geometry && <div class={(p.geometry.edited ? 'carnote' : 'muted') + ' small'} data-testid="sim-geometry">Runs simulate {p.geometry.label}.</div>}
   </>;
 }
 
@@ -184,7 +188,7 @@ function SetupPanel() {
           <option value="">Load an example setup…</option>
           {Object.keys(setup.examples).map((k) => <option value={k}>{k}</option>)}
         </select></div>
-        <CarLine car={setup.car as any} />
+        <CarLine car={setup.car as any} geometry={(setup as any).geometry} />
         <button class="linkbtn small" data-testid="sim-assumed-toggle" onClick={() => setShowAssumed(!showAssumed)}>
           {setup.assumed.length + ((setup as any).car_assumed?.length ?? 0)} values assumed{showAssumed ? '' : ': show'}</button>
         {((setup as any).car_assumed ?? []).length > 0 && <div class="small muted" data-testid="sim-car-assumed">The car: {(setup as any).car_assumed.join('; ')}.</div>}
@@ -328,6 +332,13 @@ function RunPanel() {
   </aside>;
 }
 
+/** Which geometry the run simulated (stored with the run; a run of an earlier version says nothing). */
+function RunGeometry(p: { d: RunData }) {
+  const g = p.d.meta?.geometry;
+  if (!g?.label) return null;
+  return <div class={'gc span3 small' + (g.edited ? ' carnote' : ' muted')} data-testid="sim-run-geometry">Geometry: {g.label}.</div>;
+}
+
 function RunSummary(p: { d: RunData }) {
   const d = p.d;
   const t = d.timing ?? {};
@@ -341,11 +352,13 @@ function RunSummary(p: { d: RunData }) {
   const cones = d.events.filter((e) => e.kind === 'track_limit').length;
   if (d.meta?.track_kind === 'rig4') return <div class="grid-sim" data-testid="sim-summary">
     <div class="gh">Result: <span class={'st-' + d.status}>{d.status.replace('_', ' ')}</span></div>
+    <RunGeometry d={d} />
     <RigSummary s={s} />
     <div class="gc l">Sim speed</div><div class="gc v num">{fmt(d.perf?.realtime_factor, 2)}</div><div class="gc u">× real time</div>
   </div>;
   return <div class="grid-sim" data-testid="sim-summary">
     <div class="gh">Result: <span class={'st-' + d.status}>{d.status.replace('_', ' ')}</span></div>
+    <RunGeometry d={d} />
     {rows.filter((r) => r[1] !== null && r[1] !== undefined).map((r) => <><div class="gc l">{r[0]}</div><div class="gc v num">{fmt(r[1], r[3])}</div><div class="gc u">{r[2]}</div></>)}
     {grads.map((r) => <><div class="gc l">{r[0]}</div><div class="gc v num" data-testid={`sim-kpi-${r[0].split(' ')[0].toLowerCase()}`}>{r[1] === null || r[1] === undefined ? 'not available' : fmt(r[1], r[3])}</div><div class="gc u">{r[1] === null || r[1] === undefined ? '' : r[2]}</div></>)}
     {s.gradients_method && <div class="gc span3 small muted" data-testid="sim-gradient-method">Gradients: {s.gradients_method}</div>}
@@ -591,7 +604,8 @@ function RigOrPlots() {
 }
 
 export function Simulation() {
-  const carKey = useStore((s) => (s.model ? `${s.model.path}|${s.model.name}` : ''));
+  // an edit (a new generation) changes the geometry a run simulates: the setup panel says which one
+  const carKey = useStore((s) => (s.model ? `${s.model.path}|${s.model.name}|${(s.model as any).generation ?? 0}` : ''));
   // the setup follows the car opened in the kinematics workspace (the engine decides which setup that is)
   useEffect(() => { void simApi.loadSetup(); }, [carKey]);
   useEffect(() => {

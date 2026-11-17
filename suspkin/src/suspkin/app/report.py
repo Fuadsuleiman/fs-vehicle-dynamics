@@ -143,7 +143,8 @@ def report_data(s: Any, preset: str = "fs", sim: Any = None, runs: Sequence[str]
                 steer = {"error": str(exc)}
         axles[ax] = {"label": "Front" if ax == "front" else "Rear", "file": a.get("file", ""),
                      "topology": {"suspension": topo.get("suspension", ""), "steering": topo.get("steering", ""),
-                                  "rod": topo.get("rod", ""), "damper": topo.get("damper", "")},
+                                  "rod": topo.get("rod", ""), "damper": _damper(topo.get("damper_on"),
+                                                                                (a.get("skipped") or {}).get("damper"))},
                      "offset": a["offset"], "points": pts, "static": static, "assumed_steering": steer_note,
                      "bump": {"x": x, "cols": {k: cols[k] for k, *_ in BUMP_CURVES if k in cols}, "limits": bt.get("limits")},
                      "steer": steer, "anti": a.get("anti"), "spring_rate": a.get("spring_rate_N_per_mm"),
@@ -201,7 +202,7 @@ def report_data(s: Any, preset: str = "fs", sim: Any = None, runs: Sequence[str]
     sim_raw = None
     if sim is not None:
         prog(0.88, "simulation")
-        out["simulation"], sim_raw = _sim_section(sim, runs)
+        out["simulation"], sim_raw = _sim_section(sim, runs, [s.project.corners["front"], s.project.corners["rear"]])
         for a in out["simulation"].get("assumed", []):
             assumed.append({"what": a, "value": "", "why": "simulation setup: generic default or marked assumed"})
     out["assumed"] = assumed
@@ -210,7 +211,22 @@ def report_data(s: Any, preset: str = "fs", sim: Any = None, runs: Sequence[str]
     return out
 
 
-def _sim_section(sim: Any, runs: Sequence[str]) -> tuple[dict[str, Any], Any]:
+#: KPIs of a lap or a manoeuvre on a track: a 4-post rig run has none of them
+LAP_KPIS = {"time_s", "v_max_kmh", "ay_peak_g", "ax_peak_g", "ax_min_g", "roll_gradient_deg_per_g",
+            "understeer_gradient_deg_per_g", "lltd_front", "qss_time_s", "sim_vs_qss_pct", "energy_kWh", "soc_end_pct"}
+
+
+def _run_car(run: Any, doc: Mapping[str, Any]) -> list[str]:
+    """The (front, rear) hardpoint files of the car a stored run simulated: the files the Kinematics edits were
+    snapshotted from, else the files its setup named."""
+    g = (run.meta or {}).get("geometry") or {}
+    files = g.get("car_files") or [(doc.get("setup") or {}).get(k) for k in ("front_file", "rear_file")]
+    return [str(Path(str(f)).resolve()) if f else "" for f in files]
+
+
+def _sim_section(sim: Any, runs: Sequence[str], car: Sequence[Any] | None = None) -> tuple[dict[str, Any], Any]:
+    """The simulation part of the report: the setup, and the given runs of the report's car (``car``: its front and
+    rear hardpoint files; a run of another car is left out and named in ``left_out``)."""
     from suspkin.dynamics.runs import KPIS, compare as compare_runs, load_run
     from suspkin.server.sim import store_dir
     desc = sim.describe()
@@ -231,27 +247,38 @@ def _sim_section(sim: Any, runs: Sequence[str]) -> tuple[dict[str, Any], Any]:
     # the tyre is named by its file only: its coefficients never go into a report
     if out["tyre"].get("file"):
         out["tyre"]["file"] = Path(str(out["tyre"]["file"])).name
+    want = [str(Path(str(f)).resolve()) for f in car] if car else None
+    out["left_out"] = []
+    kept: list[str] = []
     for rid in runs:
         run, doc = load_run(store_dir(), rid)
+        if want is not None and _run_car(run, doc) != want:
+            out["left_out"].append(run.name)
+            continue
+        kept.append(rid)
         ch = run.channels
         n = len(ch.get("time", []))
         step = max(1, n // 400)
+        rig = (run.meta or {}).get("track_kind") == "rig4"
+        kp = [{"key": k, "label": lab, "unit": u,
+               "value": _f(run.timing.get("time_s") if k == "time_s" else run.summary.get(k))}
+              for k, u, lab in KPIS if not (rig and k in LAP_KPIS)]
         out["runs"].append({"id": rid, "name": run.name, "status": run.status, "timing": run.timing,
-                            "kpis": [{"key": k, "label": lab, "unit": u,
-                                      "value": _f(run.timing.get("time_s") if k == "time_s" else run.summary.get(k))}
-                                     for k, u, lab in KPIS],
+                            "geometry": ((run.meta or {}).get("geometry") or {}).get("label", ""),
+                            "kpis": [k for k in kp if k["value"] is not None],
                             "channels": {k: [_f(v) for v in ch[k][::step]] for k in ("time", "distance", "speed", "ay", "ax",
                                                                                     "roll", "steer") if k in ch},
                             "events": [e.to_dict() for e in run.events][:20]})
-    if len(runs) >= 2:
-        c = compare_runs(store_dir(), list(runs))
+    if len(kept) >= 2:
+        c = compare_runs(store_dir(), kept)
         setup_rows = []
         for row in c["setup_deltas"]:
             if row.get("key") == "tyre.file":
                 row = {**row, "values": [Path(str(v)).name if v else v for v in row["values"]],
                        "texts": [Path(str(v)).name if v else str(v) for v in row["values"]]}
             setup_rows.append(row)
-        out["deltas"] = {"names": c["names"], "kpis": c["kpis"], "setup": setup_rows}
+        kpis = [k for k in c["kpis"] if any(v is not None and v != [] for v in k["values"])]
+        out["deltas"] = {"names": c["names"], "kpis": kpis, "setup": setup_rows}
     return out, sim.raw
 
 
@@ -311,7 +338,8 @@ def write_xlsx(data: Mapping[str, Any], path: str | Path) -> Path:
         a = data["axles"][ax]
         t = a["topology"]
         rows += [(f"{a['label']} suspension", t.get("suspension")), (f"{a['label']} steering", t.get("steering") or "none"),
-                 (f"{a['label']} rod", str(t.get("rod") or "")), (f"{a['label']} hardpoint file", a["file"])]
+                 (f"{a['label']} rod", _rod(t.get("rod")) or "none"), (f"{a['label']} damper", t.get("damper") or "none"),
+                 (f"{a['label']} hardpoint file", a["file"])]
     for i, (k, v) in enumerate(rows, 1):
         ws.cell(i, 1, k).font = bold
         ws.cell(i, 2, v)
@@ -360,7 +388,11 @@ def write_xlsx(data: Mapping[str, Any], path: str | Path) -> Path:
     if cmp:
         sheet("Compare points", ["Axle", "Point", "dx (mm)", "dy (mm)", "dz (mm)", "Distance (mm)"],
               [(r["axle"], r["key"], *(r["d"] or [None] * 3), r["dist"]) for r in cmp["hardpoints"] if r["changed"]],
-              f"A = {cmp['a']['name']}, B = {cmp['b']['name']}; A − B".replace("−", "-"))
+              f"A = {cmp['a']['name']}, B = {cmp['b']['name']}; A − B, left corner in the body frame (axle origin "
+              "offsets added, as the app draws it; see Compare layout)".replace("−", "-"))
+        sheet("Compare layout", ["Axle", "Quantity", "A (mm)", "B (mm)", "A - B (mm)"],
+              [(r["axle"], r["label"], _vec(r["a"]), _vec(r["b"]), _vec(r["d"])) for r in cmp.get("layout") or []],
+              "Wheelbase and where each axle's hardpoint frame sits in the body frame (x, y, z).")
         sheet("Compare results", ["Axle", "Quantity", "Unit", "A at design", "B at design", "A − B at design".replace("−", "-"),
                                   "Change over travel, A", "Change over travel, B", "Largest A - B over travel"],
               [(dsg["axle"], dsg["label"], dsg["unit"], dsg["a"], dsg["b"], dsg["d"], tr["a_change"], tr["b_change"],
@@ -377,6 +409,12 @@ def write_xlsx(data: Mapping[str, Any], path: str | Path) -> Path:
         if sim["runs"]:
             sheet("Sim KPIs", ["Run", "KPI", "Value", "Unit"],
                   [(r["name"], k["label"], k["value"], k["unit"]) for r in sim["runs"] for k in r["kpis"]])
+            sheet("Sim runs", ["Run", "Status", "Geometry simulated"],
+                  [(r["name"], r["status"], r.get("geometry") or "not recorded (a run of an earlier version)")
+                   for r in sim["runs"]])
+        if sim.get("left_out"):
+            sheet("Sim runs left out", ["Run"], [(n,) for n in sim["left_out"]],
+                  "Runs of another car: not part of this car's report.")
             for j, r in enumerate(sim["runs"][:4], 1):
                 keys = list(r["channels"])
                 n = len(r["channels"].get("time", []))
@@ -578,7 +616,7 @@ def write_pdf(data: Mapping[str, Any], path: str | Path) -> Path:
         t = a["topology"]
         desc = ", ".join(x for x in (str(t.get("suspension") or "").replace("_", " "),
                                      f"{str(t.get('steering')).replace('_', ' ')} steering" if t.get("steering") else "",
-                                     _rod(t.get("rod"))) if x)
+                                     _rod(t.get("rod")), f"damper {t['damper']}" if t.get("damper") else "") if x)
         rows.append((f"{a['label']} axle", f"{desc}; {Path(str(a['file'])).name}"))
     story.append(table(["Item", "Value"], rows, [42, W / mm - 42]))
 
@@ -673,6 +711,15 @@ def write_pdf(data: Mapping[str, Any], path: str | Path) -> Path:
             story.append(table(["Axle", "Point", "dx", "dy", "dz", "Distance"],
                                [(r["axle"], r["key"], *[_n(v, 2) for v in (r["d"] or [None] * 3)], _n(r["dist"], 2))
                                 for r in ch_], [20, 20, 24, 24, 24, 24], (2, 3, 4, 5)))
+        story.append(P("Points in the body frame, each axle's origin offset added (as the app draws them).", "small"))
+        lay = cmp.get("layout") or []
+        if lay:
+            story.append(P("Axle layout", "h2"))
+            story.append(table(["Axle", "Quantity", "A (mm)", "B (mm)", "A − B (mm)"],
+                               [(r["axle"], r["label"], _vec(r["a"]) if isinstance(r["a"], list) else _n(r["a"], 1),
+                                 _vec(r["b"]) if isinstance(r["b"], list) else _n(r["b"], 1),
+                                 _vec(r["d"]) if isinstance(r["d"], list) else _n(r["d"], 1)) for r in lay],
+                               [20, 46, 36, 36, 36], (2, 3, 4)))
         story.append(P("Results at design and over the travel", "h2"))
         story.append(table(["Axle", "Result", "A", "B", "A − B", "Largest A − B on the travel"],
                            [(dsg["axle"], dsg["label"], _n(dsg["a"], dsg["decimals"]), _n(dsg["b"], dsg["decimals"]),
@@ -703,8 +750,13 @@ def write_pdf(data: Mapping[str, Any], path: str | Path) -> Path:
         story.append(table(["Group", "Value", "Number", "Unit", "Source"],
                            [(f["group"], f["label"], _short(f["value"]), f["unit"], f["source"]) for f in sim["fields"]],
                            [30, 62, 34, 18, 20]))
+        if sim.get("left_out"):
+            story.append(P("Left out, because they are runs of another car: " + "; ".join(sim["left_out"]) + ".",
+                           "small"))
         for r in sim["runs"]:
             story.append(P(f"{r['name']} ({r['status'].replace('_', ' ')})", "h2"))
+            story.append(P("Geometry simulated: " + (r.get("geometry") or "not recorded (a run of an earlier version)")
+                           + ".", "small"))
             story.append(table(["KPI", "Value", "Unit"], [(k["label"], _n(k["value"], 3), k["unit"]) for k in r["kpis"]
                                                           if k["value"] is not None], [60, 30, 20], (1,)))
             chn = r["channels"]
@@ -745,10 +797,27 @@ def write_pdf(data: Mapping[str, Any], path: str | Path) -> Path:
 PRESET_NAMES = {"fs": "Formula Student", "club_race": "Club race", "road": "Road"}
 
 
+def _vec(v: Any) -> Any:
+    """A number as it is, a vector as 'x, y, z' text (a workbook cell holds one value)."""
+    if isinstance(v, (list, tuple)):
+        return ", ".join(_n(x, 2).replace("−", "-") for x in v)
+    return v
+
+
 def _rod(r: Any) -> str:
+    """The push / pullrod as words ('pushrod on the lower wishbone'); '' for none."""
     if isinstance(r, Mapping):
-        return f"{r.get('type', '')} on the {str(r.get('attach', '')).replace('_', ' ')}".strip()
-    return str(r or "")
+        kind = str(r.get("kind") or r.get("type") or "rod").replace("_", " ")
+        at = str(r.get("attach") or "").replace("_", " ")
+        return f"{kind} on the {at}" if at else kind
+    return str(r or "").replace("_", " ")
+
+
+def _damper(on: Any, skipped: Any = None) -> str:
+    """Where the damper acts, as words ('on the rocker'); why it is left out; or 'none'."""
+    if on:
+        return f"on the {str(on).replace('_', ' ')}"
+    return "left out (not designed yet)" if skipped else "none"
 
 
 def _short(v: Any) -> str:
@@ -771,18 +840,29 @@ def _pairs(items: Sequence[Any], Table: Any, cw: float) -> Any:
     return t
 
 
-def build_report(s: Any, out: str | Path, preset: str = "fs", sim: Any = None, runs: Sequence[str] = (),
-                 compare_with: Any = None, progress: Any = None) -> dict[str, Any]:
-    """Write ``<out>.pdf`` and ``<out>.xlsx`` (``out`` without its suffix); returns their paths and the data."""
-    _need("reportlab", "reportlab")
-    _need("openpyxl", "openpyxl")
-    from suspkin.app.saving import is_bundled
+def report_paths(out: str | Path) -> tuple[Path, Path]:
+    """The PDF and the workbook for ``out``: a .pdf or .xlsx suffix is dropped, any other dot stays part of the
+    name ('car_v1.5' gives 'car_v1.5.pdf', never 'car_v1.pdf')."""
     base = Path(out).expanduser().resolve()
     if base.suffix.lower() in (".pdf", ".xlsx"):
         base = base.with_suffix("")
-    if is_bundled(base):
+    return base.with_name(base.name + ".pdf"), base.with_name(base.name + ".xlsx")
+
+
+def build_report(s: Any, out: str | Path, preset: str = "fs", sim: Any = None, runs: Sequence[str] = (),
+                 compare_with: Any = None, progress: Any = None, overwrite: bool = True) -> dict[str, Any]:
+    """Write ``<out>.pdf`` and ``<out>.xlsx`` (``out`` without a .pdf / .xlsx suffix); returns their paths and the
+    data. ``overwrite`` False: existing files there are an error that asks whether to replace them."""
+    _need("reportlab", "reportlab")
+    _need("openpyxl", "openpyxl")
+    from suspkin.app.saving import is_bundled
+    pdf_p, xlsx_p = report_paths(out)
+    if is_bundled(pdf_p):
         raise ReportError("the report cannot be written into the bundled examples folder: pick another folder")
+    exist = [p.name for p in (pdf_p, xlsx_p) if p.exists()]
+    if exist and not overwrite:
+        raise ReportError(f"already exist: {', '.join(exist)}. Replace them?")
     data = report_data(s, preset, sim, runs, compare_with, progress)
-    pdf = write_pdf(data, base.with_suffix(".pdf"))
-    xlsx = write_xlsx(data, base.with_suffix(".xlsx"))
+    pdf = write_pdf(data, pdf_p)
+    xlsx = write_xlsx(data, xlsx_p)
     return {"pdf": str(pdf), "xlsx": str(xlsx), "data": data}

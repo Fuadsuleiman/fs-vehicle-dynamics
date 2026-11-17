@@ -47,9 +47,12 @@ rebinding); request bodies are limited to 16 MB (413), and a bad `Content-Length
   the team's hardpoint pair) and the generic FS car. A project file or a front / rear hardpoint YAML pair can be
   opened by path.
 - **Model tree**: axles, corners and hardpoints; squares are inboard (chassis-side) points, circles outboard ones,
-  coloured by link family. Selecting a point shows its design position; type a new value and press Enter: the car
-  is rebuilt and re-solved. Ctrl+Z / Ctrl+Y undo and redo edits. An edit moves the left template, so both corners of
-  the axle follow (the car is symmetric).
+  coloured by link family. Selecting a point shows its design position (at least 3 decimals, up to 6 when the value
+  has them, so what is shown reads back as the value); type a new value and press Enter: the car is rebuilt and
+  re-solved. Enter on a field whose text was not changed edits nothing. The frame line names the axle's origin offset
+  (x and z) that the body frame adds. Ctrl+Z / Ctrl+Y undo and redo edits. An edit moves the left template, so both
+  corners of the axle follow (the car is symmetric). The tree works from the keyboard: Tab reaches it, the arrow
+  keys move between rows and open or close a group, Enter or Space selects.
 - **3D view**: drag a tyre with the left button to move that corner in bump: 0.2 mm of bump per pixel of mouse
   movement along the wheel's travel on screen, whatever the zoom; hold Shift for fine (0.05 mm/px) or Ctrl for coarse
   (1 mm/px). While a corner is away from its design pose, its design pose is drawn as thin lines. The readout next to the
@@ -76,7 +79,10 @@ rebinding); request bodies are limited to 16 MB (413), and a bad `Content-Length
   setup saved with a project (`<name>.dynsetup.yaml`) is used whenever the project opens, also when it simulates the
   generic car (a topology the simulator cannot drive, or the user's choice); Save as keeps such a setup on the
   generic car. Paths in saved files are relative within one project tree and absolute when they would climb to the
-  filesystem root or above the home folder. The
+  filesystem root or above the home folder; Save as rebases the project's `check_thresholds` and each corner's
+  relative `wheel.tyre_file`, so the copy reads the same files. Save, Save as and the report take a full path only (a
+  relative one would land wherever the engine runs); the browser's path field starts with one, in the car's folder
+  or, for a bundled example, the home folder. A dot in the name stays ("car_v1.5" gives `car_v1.5.yaml`). The
   title bar shows unsaved changes as "ULM019* - suspkin"; opening another car, or closing the window, asks first. The
   desktop app uses the native save, open and confirm dialogs (tauri-plugin-dialog); a browser gets a path field. File
   lists the recent files.
@@ -84,7 +90,9 @@ rebinding); request bodies are limited to 16 MB (413), and a bad `Content-Length
   with its unsaved edits, is A, and every difference is A − B, computed by the engine (`suspkin.app.compare`). B is
   drawn as a dashed ghost at its design pose in the 3D view and in the 2D front and side views, its bump curves are
   overlaid on the plots (legend A / B), and the bottom Compare tab lists the hardpoint differences (dx, dy, dz per
-  point, "Changed points only"), the results at design and over the travel (camber, toe, caster, KPI, scrub, trail,
+  point in the body frame, each axle's origin offset added as for the ghost, "Changed points only"; two files that
+  give the same point in different origins show no difference), the axle layout (wheelbase and each axle's origin
+  offset, A, B and A − B), the results at design and over the travel (camber, toe, caster, KPI, scrub, trail,
   roll centre, motion ratio, bump steer, camber gain, half-track change, anti %: both ends, the change across the
   travel and the largest A − B on it) and the checker findings side by side (fixed: in B only; new: in A only;
   unchanged). An edit of A re-runs the comparison.
@@ -94,7 +102,10 @@ rebinding); request bodies are limited to 16 MB (413), and a bad `Content-Length
   draws, the checker findings with their reasons and remedies, optionally the comparison and the simulation (setup,
   KPIs, channel plots of the selected or compared runs, run deltas), the assumed values, and the engine version with
   a SHA-256 of the inputs. The workbook has one sheet per section with real numbers and units; the PDF is set in
-  Source Sans 3 with vector charts and page numbers. Without reportlab the engine says which package to install.
+  Source Sans 3 with vector charts and page numbers. Without reportlab the engine says which package to install. The
+  checker uses the project's `check_thresholds`, edited or not. Only runs of this car are reported (a run of another
+  car is named as left out), each with the geometry it simulated; a rig run lists no lap KPIs. Existing report files
+  are replaced only after the app asks.
 - **Engine stopped**: if the engine stops answering, a dialog says so and the view keeps the last solved pose.
   Restart starts a new sidecar (desktop) or reconnects to a restarted `python -m suspkin serve` (browser) and
   reopens the car from its files.
@@ -115,7 +126,9 @@ rebinding); request bodies are limited to 16 MB (413), and a bad `Content-Length
 - **Checks**: Checks > Run checks runs `suspkin.diagnostics` with the Formula Student, club race or road limits. The
   list is the same as `python -m suspkin check` (an end-to-end test compares them). Selecting a finding shows why it
   matters and the remedies; "Show at …" (or a click in the bottom Checks tab) moves the car to the pose of the
-  finding and highlights the corner.
+  finding and highlights the corner. The project's `check_thresholds` apply before and after an edit. Finding and
+  area rows are reached with Tab, moved through with the arrow keys and picked with Enter or Space; so are the faces
+  of the view cube.
 - **Wheels and rims**: a parametric tyre (section width, aspect ratio, rim diameter) and rim (diameter, width, offset,
   spokes) from the corner's wheel spec: `wheel.tyre_file` (a `.tir` file's UNLOADED_RADIUS, WIDTH, RIM_RADIUS),
   `wheel.tyre` (`unloaded_radius_mm` or `outer_diameter_mm`, `section_width_mm`, `aspect_ratio`, `rim_diameter_mm`),
@@ -159,7 +172,9 @@ rebinding); request bodies are limited to 16 MB (413), and a bad `Content-Length
   current pose and, with "Over the sweep", over the bump travel, with the pose of the minimum. It uses
   `suspkin.clearance` (the project's clearance envelope or the defaults; CAD parts are meshes on their bodies). Red
   below the threshold, amber within twice it, with a dimension line and the value in 3D. A checker clearance finding
-  links to its pair, and "Show at" on such a finding opens this tab.
+  links to its pair, and "Show at" on such a finding opens this tab. The sweep minima belong to the geometry, rack and
+  travel they were measured at: an edit or a rack change drops them (the label then says "Current pose") until the
+  sweep is run again.
 - **Forces** (Analysis > Forces or the bottom tab): links coloured by axial force under braking, cornering, bump or
   combined (the `suspkin.forces` standard cases; the g values are editable), each corner at its current pose, with a
   purple-to-orange tension / compression ramp, a legend in N and a hover readout. Vehicle values come from the project

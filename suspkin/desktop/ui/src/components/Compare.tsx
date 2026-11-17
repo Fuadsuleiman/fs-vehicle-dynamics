@@ -3,7 +3,7 @@
 // reference, so every delta is A − B.
 import { useState } from 'preact/hooks';
 import { cmp, cmpApi, useCmp, type CmpDiff } from '../compare';
-import { askPath, useFiles } from '../files';
+import { ask, askPath, fullPath, useFiles } from '../files';
 import { Icon } from '../icons';
 import { fmt, store, useStore } from '../store';
 
@@ -54,12 +54,18 @@ function signed(v: number | null | undefined, d: number) {
   return v > 0 && !t.startsWith('+') ? '+' + t : t;
 }
 
+function vec(v: number | number[] | null | undefined, d: number) { return Array.isArray(v) ? v.map((x) => fmt(x, d)).join(', ') : num(v, d); }
+
 function Hardpoints(p: { d: CmpDiff }) {
   const only = useCmp((s) => s.changedOnly);
   const rows = p.d.hardpoints.filter((r) => !only || r.changed);
   return <div class="cmpsec">
     <div class="cmptools"><label><input type="checkbox" checked={only} data-testid="cmp-changed-only" onChange={(e) => cmp.set({ changedOnly: (e.target as HTMLInputElement).checked })} />Changed points only</label>
-      <span class="muted small">{p.d.hardpoints.filter((r) => r.changed).length} of {p.d.hardpoints.length} points differ; left template, reference frame, mm</span></div>
+      <span class="muted small">{p.d.hardpoints.filter((r) => r.changed).length} of {p.d.hardpoints.length} points differ; left corner, body frame (axle origin offsets added), mm</span></div>
+    {(p.d.layout ?? []).length > 0 && <table class="cmptab" data-testid="cmp-layout"><thead><tr><th>Axle</th><th>Layout</th><th>A</th><th>B</th><th>A − B</th></tr></thead>
+      <tbody>{(p.d.layout ?? []).map((r) => <tr class={r.changed ? 'chg' : ''} data-testid={`cmp-layout-${r.axle}-${r.key}`}>
+        <td>{r.axle === 'vehicle' ? 'Car' : AXLE[r.axle]}</td><td>{r.label}</td>
+        <td class="num">{vec(r.a, 1)}</td><td class="num">{vec(r.b, 1)}</td><td class="num">{Array.isArray(r.d) ? r.d.map((x) => signed(x, 2)).join(', ') : signed(r.d, 2)}</td></tr>)}</tbody></table>}
     <table class="cmptab" data-testid="cmp-hardpoints"><thead><tr><th>Axle</th><th>Point</th><th>dx</th><th>dy</th><th>dz</th><th>Distance</th><th>B (x, y, z)</th></tr></thead>
       <tbody>{rows.map((r) => <tr class={r.changed ? 'chg' : ''}>
         <td>{AXLE[r.axle]}</td><td title={r.key}>{POINT[r.key] ?? r.key}</td>
@@ -142,7 +148,14 @@ export function ReportDialog() {
       const ss = sim.get();
       const runs = ss.compareIds.length ? ss.compareIds : ss.selected ? [ss.selected] : [];
       const { api } = await import('../api');
-      setRes(await api('/api/report', { path: p, preset, compare: comparing && withCmp, simulation: withSim, runs: withSim ? runs : [] }));
+      const body = { path: p, preset, compare: comparing && withCmp, simulation: withSim, runs: withSim ? runs : [] };
+      try { setRes(await api('/api/report', body)); }
+      catch (e: any) {
+        // a report already there is replaced only when the user says so (as Save as and the STEP export)
+        if (!/^already exist/.test(e.message)) throw e;
+        if (!(await ask(e.message, 'Export report'))) return;
+        setRes(await api('/api/report', { ...body, overwrite: true }));
+      }
     } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
   };
   return <div class="backdrop" onClick={(e) => { if (e.target === e.currentTarget && !busy) close(); }}>
@@ -156,7 +169,7 @@ export function ReportDialog() {
           Simulation: the setup, and the selected or compared runs</label>
         <label>File<input class="field" value={path} placeholder={`/path/to/${name.replace(/[^\w.-]+/g, '_')} report`} data-testid="report-path" onInput={(e) => setPath((e.target as HTMLInputElement).value)} /></label>
         <div class="row" style={{ padding: 0, border: 0 }}>
-          <button class="btn" disabled={busy} onClick={async () => { const p = await askPath('Export report', 'Report file (PDF; the .xlsx is written beside it)', `${name.replace(/[^\w.-]+/g, '_')} report.pdf`, 'save', [{ name: 'PDF', extensions: ['pdf'] }]); if (p) { setPath(p); void go(p); } }}>Browse…</button>
+          <button class="btn" disabled={busy} onClick={async () => { const p = await askPath('Export report', 'Report file (PDF; the .xlsx is written beside it)', fullPath(`${name.replace(/[^\w.-]+/g, '_')} report.pdf`), 'save', [{ name: 'PDF', extensions: ['pdf'] }]); if (p) { setPath(p); void go(p); } }}>Browse…</button>
           <button class="btn primary" disabled={busy || !path} data-testid="report-go" onClick={() => void go(path)}>{busy ? 'Writing…' : 'Export'}</button></div>
         {busy && <div class="muted">Computing the curves and the checker, then writing the PDF and the workbook…</div>}
         {res && <div class="small" data-testid="report-done">Written:<div class="num">{res.pdf}</div><div class="num">{res.xlsx}</div></div>}

@@ -13,10 +13,14 @@
   ``[::1]:<port>``), so a page on another name that resolves to 127.0.0.1 (DNS rebinding) gets nothing; request
   bodies are limited to ``MAX_BODY`` bytes (413) and a missing, negative or non-numeric ``Content-Length`` is a 400.
 
-Routes (POST bodies and answers are JSON; errors are ``{"error": message}`` with status 400 / 401 / 404 / 500):
+Routes (POST bodies and answers are JSON; errors are ``{"error": message}`` with status 400 / 401 / 404 / 500; 404
+only for a route that does not exist, a bad request (a missing key included) is a 400). Every file path a route
+writes to (Save as, the report, the STEP export) must be a full path:
 
 ====================  ==========================================================================================
-GET  /api/health      ``{"ok": true, "version", "cad"}`` (``cad``: STEP files can be read)
+GET  /api/health      ``{"ok": true, "version", "cad", "home", "bundled"}`` (``cad``: STEP files can be read)
+POST /api/save        ``{path?, overwrite?}``: Save (no path) or Save as a project file
+POST /api/report      ``{path, preset?, compare?, simulation?, runs?, overwrite?}`` -> the PDF and the workbook
 POST /api/new_from_template  ``{path, template?, overwrite?}`` -> a copy of a bundled car at ``path``
                       (``server.welcome``; the start screen's "New car from hardpoints")
 POST /api/exists      ``{paths}`` -> ``{exists: [bool]}`` (the start screen's recent projects)
@@ -24,7 +28,8 @@ GET  /api/examples    bundled example cars
 POST /api/open        ``{path}`` | ``{front, rear}`` | ``{example}`` -> the model description
 GET  /api/model       the model description of the open car
 POST /api/solve       ``{corner, bump, rack}`` -> exact corner pose (readouts, points, status, residual, cond)
-POST /api/table       ``{kind: bump|rack, axle, at, lo, hi, step}`` -> precomputed table (fast drag path)
+POST /api/table       ``{kind: bump|rack, axle, at, lo, hi, step}`` -> precomputed table (fast drag path, at most
+                      2001 rows)
 POST /api/roll_table  ``{rack, lo, hi, step}`` -> precomputed roll table
 POST /api/vehicle     ``{roll, rack}`` -> exact vehicle pose
 POST /api/edit        ``{axle, key, xyz | null}`` -> the model description after the edit
@@ -62,7 +67,7 @@ from urllib.parse import parse_qs, urlparse
 
 from suspkin import __version__
 from suspkin.server import visuals
-from suspkin.server.session import Session, SessionError, examples
+from suspkin.server.session import NoRoute, Session, SessionError, examples
 
 #: origins of the desktop shell and the Vite dev server (the token still guards every call)
 #: largest accepted request body (bytes)
@@ -113,7 +118,7 @@ class App:
         self.session = Session()
         self.token = token
         self.events = Events()
-        self.sim = SimSession(self.events.publish, self._opened_car)
+        self.sim = SimSession(self.events.publish, self._opened_car, self._kin_geometry)
         self.compare: Session | None = None        # the design compared with the open one (File, Compare with…)
         from suspkin.server.step_import import StepImport
         self.step = StepImport()                   # the STEP import wizard (server.step_import)
@@ -195,6 +200,16 @@ class App:
         out["dirty"] = self.dirty()
         return out
 
+    def _kin_geometry(self) -> dict[str, Any] | None:
+        """The Kinematics car's hardpoint files and its unsaved edits (left template, reference frame, mm), for the
+        Simulation: a run of this car simulates the edited geometry."""
+        s = self.session
+        with s._lock:
+            if s.project is None:
+                return None
+            return {"files": (str(s.project.corners["front"]), str(s.project.corners["rear"])),
+                    "edits": {ax: {k: [float(x) for x in v] for k, v in s.edits[ax].items()} for ax in ("front", "rear")}}
+
     def _opened_car(self) -> dict[str, Any] | None:
         """The car open in the kinematics workspace, for the Simulation setup."""
         p = self.session.project
@@ -206,6 +221,15 @@ class App:
     # every handler takes the JSON body and returns a JSON-able answer
     def route(self, method: str, path: str, body: dict[str, Any]) -> Any:
         s = self.session
+        if method == "POST" and path == "/api/sim/save":   # the setup alone (before the /api/sim/* routes)
+            from suspkin.app.saving import SaveError, add_recent, save_setup
+            sp = body.get("path")
+            try:
+                out = save_setup(self.sim, None if sp is None else _full_path(sp, "the setup file's path"))
+            except SaveError as exc:
+                raise SessionError(str(exc)) from None
+            add_recent(out["path"], "setup")
+            return {**out, "dirty": self.dirty()}
         if path.startswith("/api/sim/"):
             from suspkin.server.sim import route as sim_route
             return sim_route(self.sim, method, path, body)
@@ -213,8 +237,10 @@ class App:
             from suspkin.server.step_import import route as step_route
             return step_route(self, method, path, body)
         if method == "GET" and path == "/api/health":
+            from suspkin.app.saving import bundled_root
             from suspkin.server.welcome import cad_available
-            return {"ok": True, "version": __version__, "cad": cad_available()}
+            return {"ok": True, "version": __version__, "cad": cad_available(), "home": str(Path.home()),
+                    "bundled": str(bundled_root())}
         if method == "GET" and path == "/api/examples":
             return {"examples": examples()}
         if method == "GET" and path == "/api/model":
@@ -243,7 +269,7 @@ class App:
         if method == "GET" and path == "/api/forces/cases":
             return {"cases": visuals.force_cases()}
         if method != "POST":
-            raise LookupError(path)
+            raise NoRoute(path)
         if path == "/api/new_from_template":
             from suspkin.server import welcome
             return self._task("Copying the template car", lambda p: welcome.new_from_template(
@@ -287,9 +313,10 @@ class App:
             return self._task("Comparing the designs", lambda p: compare(s, b, preset, bool(body.get("checks", True))))
         if path == "/api/report":
             from suspkin.app.report import ReportError, build_report
-            out_path = body.get("path")
-            if not isinstance(out_path, str) or not out_path.strip():
-                raise SessionError("give the report's file path (the .pdf and .xlsx are written there)")
+            out_path = _full_path(body.get("path"), "the report's file path (the .pdf and .xlsx are written there)")
+            overwrite = body.get("overwrite", False)
+            if not isinstance(overwrite, bool):
+                raise SessionError("overwrite must be true or false")
             runs = body.get("runs") or []
             if not isinstance(runs, list) or not all(isinstance(r, str) for r in runs):
                 raise SessionError("runs must be a list of run ids")
@@ -298,21 +325,15 @@ class App:
 
             def _rep(p: Any) -> Any:
                 try:
-                    r = build_report(s, out_path, str(body.get("preset", "fs")), sim, runs, cmp_, p)
+                    r = build_report(s, out_path, str(body.get("preset", "fs")), sim, runs, cmp_, p, overwrite)
                 except ReportError as exc:
                     raise SessionError(str(exc)) from None
                 return {"pdf": r["pdf"], "xlsx": r["xlsx"], "inputs_sha256": r["data"]["inputs_sha256"]}
             return self._task("Writing the design report", _rep)
         if path == "/api/save":
-            return self.save(body.get("path"), bool(body.get("overwrite", False)))
-        if path == "/api/sim/save":
-            from suspkin.app.saving import SaveError, add_recent, save_setup
-            try:
-                out = save_setup(self.sim, body.get("path"))
-            except SaveError as exc:
-                raise SessionError(str(exc)) from None
-            add_recent(out["path"], "setup")
-            return {**out, "dirty": self.dirty()}
+            sp = body.get("path")
+            return self.save(None if sp is None else _full_path(sp, "the project file's path"),
+                             bool(body.get("overwrite", False)))
         if path == "/api/solve":
             return s.solve(str(body.get("corner", "")), _num(body, "bump", 0.0), _num(body, "rack", 0.0))
         if path == "/api/table":
@@ -367,7 +388,7 @@ class App:
         if path == "/api/check":
             preset = str(body.get("preset", "fs"))
             return self._task(f"Running the setup checks ({preset})", lambda p: s.check(preset))
-        raise LookupError(path)
+        raise NoRoute(path)
 
     def _task(self, name: str, fn: Callable[[Callable[[float, str], None]], Any]) -> Any:
         """Run ``fn`` on this request's thread, publishing start / progress / done events."""
@@ -381,6 +402,18 @@ class App:
             raise
         self.events.publish({"type": "done", "task": name, "ok": True, "seconds": round(time.perf_counter() - t0, 3)})
         return out
+
+
+def _full_path(p: Any, what: str) -> str:
+    """A file path from a request: text naming a full path (``~`` is the home folder). A relative path would land
+    wherever the engine happens to run, so it is refused (as the STEP routes do)."""
+    if not isinstance(p, str) or not p.strip():
+        raise SessionError(f"give {what}")
+    q = Path(p.strip()).expanduser()
+    if not q.is_absolute():
+        raise SessionError(f"give the full path of the file, not '{p.strip()}' (a relative path would be written "
+                           "wherever the engine runs)")
+    return str(q)
 
 
 def _num(body: dict[str, Any], key: str, default: float) -> float:
@@ -424,7 +457,8 @@ def make_handler(app: App) -> type[BaseHTTPRequestHandler]:
 
         def _authorised(self, query: dict[str, list[str]]) -> bool:
             tok = self.headers.get("X-Suspkin-Token") or (query.get("token") or [""])[0]
-            return secrets.compare_digest(tok, app.token)
+            # bytes: compare_digest refuses a str with non-ASCII characters (a TypeError, so a 500 before this)
+            return secrets.compare_digest(tok.encode("utf-8", "surrogateescape"), app.token.encode("utf-8"))
 
         def do_OPTIONS(self) -> None:  # noqa: N802 - CORS preflight
             if not self._host_ok():
@@ -482,8 +516,11 @@ def make_handler(app: App) -> type[BaseHTTPRequestHandler]:
             from suspkin.model.hardpoints import HardpointError
             try:
                 out = app.route(method, path, body)
-            except LookupError:
+            except NoRoute:
                 return self._send(404, {"error": f"no route {method} {path}"})
+            except LookupError as exc:              # a KeyError or IndexError in a handler: the request is at fault
+                msg = str(exc.args[0]) if exc.args else type(exc).__name__
+                return self._send(400, {"error": f"missing or unknown value: {msg}", "kind": type(exc).__name__})
             except (SessionError, ProjectError, HardpointError, ValueError, OSError, ImportError) as exc:
                 return self._send(400, {"error": str(exc), "kind": type(exc).__name__})
             except Exception as exc:  # noqa: BLE001 - never crash the server on one request

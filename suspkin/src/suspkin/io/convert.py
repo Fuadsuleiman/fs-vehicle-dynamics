@@ -71,7 +71,8 @@ def from_iso(points: Mapping[str, Sequence[float]], forward: str = "+X", up: str
 
 
 def read_points(path: str | Path) -> dict[str, Arr]:
-    """A point table: CSV (name,x,y,z) or YAML {name: [x, y, z]} (or a hardpoint file's first corner points)."""
+    """A point table: CSV (name,x,y,z) or YAML {name: [x, y, z]}, or a hardpoint file: its first corner's points in
+    the reference frame (ISO 8855, mm), the file's own frame, units and origin applied (``load_hardpoints``)."""
     p = Path(path)
     if not p.is_file():
         raise ConvertError(f"{p}: file not found")
@@ -96,7 +97,14 @@ def read_points(path: str | Path) -> dict[str, Arr]:
     except yaml.YAMLError as exc:
         raise ConvertError(f"{p}: YAML error {exc}") from exc
     if isinstance(doc, Mapping) and "corners" in doc:
-        doc = doc["corners"][0]["points"]
+        from suspkin.model.hardpoints import HardpointError, load_hardpoints_dict
+        try:
+            first = str((doc["corners"] or [{}])[0].get("id"))
+            hf = load_hardpoints_dict(doc, str(p))
+        except (HardpointError, KeyError, IndexError, TypeError, AttributeError) as exc:
+            raise ConvertError(f"{p}: not a valid hardpoint file ({exc})") from exc
+        c = hf.corners.get(first) or next(iter(hf.corners.values()))
+        return {str(k): np.asarray(v, float) for k, v in c.points.items()}
     if not isinstance(doc, Mapping):
         raise ConvertError(f"{p}: expected a mapping name -> [x, y, z]")
     return {str(k): np.asarray(v, float) for k, v in doc.items()}

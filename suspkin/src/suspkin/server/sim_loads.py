@@ -52,4 +52,5 @@ def route_loads(sim: Any, method: str, path: str, body: dict[str, Any]) -> Any:
                     "filename": f"{rid}_{'fea_load_cases' if kind == 'fea' else 'rainflow'}.csv"}
     except (KeyError, RunIdError, ValueError) as exc:
         raise SessionError(str(exc).strip("'\"")) from exc
-    raise LookupError(path)
+    from suspkin.server.session import NoRoute
+    raise NoRoute(path)

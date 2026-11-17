@@ -50,6 +50,21 @@ export async function refreshRecent() {
   try { const r = (await api<{ recent?: Recent[] }>('/api/recent')).recent; files.set({ recent: Array.isArray(r) ? r : [] }); } catch { /* */ }
 }
 
+/** ``name`` in the folder a save starts in: ``dir`` (a file's folder), else the open car's folder, else the home
+ * folder; never the bundled examples (never written). The engine refuses a relative path, so the field starts full. */
+export function fullPath(name: string, dir?: string): string {
+  const s = store.get();
+  const bundled = (s.bundledDir ?? '').replace(/[\\/]+$/, '');
+  const ok = (d?: string) => !!d && !(bundled && (d === bundled || d.startsWith(bundled + '/') || d.startsWith(bundled + '\\')));
+  const d = [dir, (s.model as any)?.default_dir, s.homeDir].find(ok);
+  if (!d) return name;
+  const sep = d.includes('\\') && !d.includes('/') ? '\\' : '/';
+  return d.replace(/[\\/]+$/, '') + sep + name;
+}
+
+/** The folder of a file path ('' for a bare name). */
+export const dirOf = (p: string) => { const i = Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\')); return i > 0 ? p.slice(0, i) : ''; };
+
 /** A path from the user: the native dialog in Tauri, a path field in a browser. */
 export async function askPath(title: string, label: string, value: string, kind: 'save' | 'open', filters = [{ name: 'suspkin YAML', extensions: ['yaml', 'yml'] }]): Promise<string | null> {
   if (inTauri()) {
@@ -116,7 +131,7 @@ export async function save(): Promise<void> {
 export async function saveAs(): Promise<void> {
   const m = store.get().model;
   const base = (m?.name ?? 'car').replace(/[^\w.-]+/g, '_');
-  const p = await askPath('Save as', 'Project file (the hardpoint files and the simulation setup are written beside it)', `${base}.yaml`, 'save');
+  const p = await askPath('Save as', 'Project file (the hardpoint files and the simulation setup are written beside it)', fullPath(`${base}.yaml`), 'save');
   if (!p) return;
   try {
     let out: any;

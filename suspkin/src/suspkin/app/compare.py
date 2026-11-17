@@ -1,6 +1,6 @@
 """Compare two designs: A (the car open in the app, with its unsaved edits) and B (a second car, or a saved
-version of the same one). Everything comes from the engine: the hardpoint differences on each axle's left
-template, the kinematic results at design and over the wheel travel (bump sweeps of both axles, a steer sweep of
+version of the same one). Everything comes from the engine: the hardpoint differences of each axle's left corner in
+the body frame (axle offsets added) and the axle layout (wheelbase, offsets), the kinematic results at design and over the wheel travel (bump sweeps of both axles, a steer sweep of
 the front), and the checker findings of both, matched as fixed (in B, not in A), new (in A, not in B) and
 unchanged. B is the reference: every delta is A − B."""
 from __future__ import annotations
@@ -39,19 +39,43 @@ def _left(hf: Any) -> Any:
     return next((c for c in hf.corners.values() if c.side == "left"), next(iter(hf.corners.values())))
 
 
+def _offset(s: Any, ax: str) -> list[float]:
+    vm = getattr(s, "_vm", None)
+    return [float(x) for x in vm.offsets[ax]] if vm is not None else [0.0, 0.0, 0.0]
+
+
 def hardpoint_diff(a: Any, b: Any) -> list[dict[str, Any]]:
-    """Per axle and point of the left template (reference frame, mm): A, B, A − B and its length."""
+    """Per axle and point of the left corner, in the body frame (each axle's origin offset added, as the 3D ghost
+    and the report draw them; mm): A, B, A − B and its length. Two files that place the same point in different
+    reference frames (another ``origin_offset``, compensated by the axle offset) give no difference."""
     rows = []
     for ax in ("front", "rear"):
         pa, pb = _left(a.edited(ax)).points, _left(b.edited(ax)).points
+        oa, ob = _offset(a, ax), _offset(b, ax)
         for k in list(pa) + [k for k in pb if k not in pa]:
-            va = None if k not in pa else [float(x) for x in pa[k]]
-            vb = None if k not in pb else [float(x) for x in pb[k]]
+            va = None if k not in pa else [float(pa[k][i]) + oa[i] for i in range(3)]
+            vb = None if k not in pb else [float(pb[k][i]) + ob[i] for i in range(3)]
             d = None if va is None or vb is None else [va[i] - vb[i] for i in range(3)]
             dist = None if d is None else float(np.linalg.norm(d))
             rows.append({"axle": ax, "key": k, "a": va, "b": vb, "d": d, "dist": dist,
                          "changed": d is None or dist > 1e-6,
                          "only": None if d is not None else ("a" if vb is None else "b")})
+    return rows
+
+
+def layout_diff(a: Any, b: Any) -> list[dict[str, Any]]:
+    """The axle layout of A and B: the wheelbase (mm) and each axle's origin offset (body frame, mm), with A − B.
+    The offsets are where each axle's hardpoint frame sits in the body frame; the points above already include them."""
+    rows: list[dict[str, Any]] = []
+    wa, wb = (_f(getattr(getattr(s, "_vm", None), "wheelbase_mm", None)) for s in (a, b))
+    rows.append({"axle": "vehicle", "key": "wheelbase", "label": "Wheelbase", "a": wa, "b": wb,
+                 "d": None if wa is None or wb is None else wa - wb,
+                 "changed": wa is None or wb is None or abs(wa - wb) > 1e-6})
+    for ax in ("front", "rear"):
+        oa, ob = _offset(a, ax), _offset(b, ax)
+        d = [oa[i] - ob[i] for i in range(3)]
+        rows.append({"axle": ax, "key": "offset", "label": f"{ax.capitalize()} axle origin offset", "a": oa, "b": ob,
+                     "d": d, "changed": float(np.linalg.norm(d)) > 1e-6})
     return rows
 
 
@@ -160,7 +184,8 @@ def compare(a: Any, b: Any, preset: str = "fs", with_checks: bool = True) -> dic
     ca, cb = curves(a), curves(b)
     out: dict[str, Any] = {"a": {"name": a.project.name, "edited": any(a.edits.values())},
                            "b": {"name": b.project.name, "path": str(b.project.path or b.project.corners["front"])},
-                           "hardpoints": hardpoint_diff(a, b), "results": results_diff(ca, cb),
+                           "hardpoints": hardpoint_diff(a, b), "layout": layout_diff(a, b),
+                           "results": results_diff(ca, cb),
                            "curves": {"a": ca, "b": cb}, "quantities": [list(q) for q in QUANTITIES]}
     # a steering assumed by the STEP import (or a damper left out): the steering results of that car are not
     # measured, and the comparison says so per car and per row
