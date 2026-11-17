@@ -1,0 +1,125 @@
+"""Audit (docs/review_audit_mutation.md): the anti-roll bar by closed forms and statics, on the generic FS car's
+example bar (made-up geometry) and the pushrod reference corner.
+
+* blade: rotational rate seen at the bar = k_tip a² = 3EI/a (cantilever of length a), torsion G J/L, springs in
+  series, the tube diameter for a stiffness (round trip with ID/OD ≠ 0);
+* the drop link: its length, the lever equilibrium N ê·(ρ × û) = ∓K θ_tw on both sides, the point load put on the
+  rocker and the bearing reaction (equal and opposite);
+* sizing with blades: the sized bar gives the wheel-roll target back through the closed-form summary;
+* the spec's dictionary form round-trips, blade included.
+"""
+import math
+import os
+
+import numpy as np
+import pytest
+
+from suspkin.arb import arb_summary, lever_state, size_bar_for_target, torsion_rate
+from suspkin.arb.kinematics import drop_link_forces
+from suspkin.arb.loads import drop_link_point_load
+from suspkin.arb.model import (NMDEG_TO_NMMRAD, Blade, BarStiffness, arb_from_dict, load_arb, series,
+                               solid_diameter_for)
+from suspkin.model import load_hardpoints
+from suspkin.model.corner import build_corner
+from suspkin.outputs.pose import solve_pose
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+CAR = os.path.join(ROOT, "data", "examples", "generic_fs_car")
+
+
+@pytest.fixture(scope="module")
+def bar_and_corner():
+    spec = load_arb(os.path.join(CAR, "dynamics", "arb_front.yaml"))
+    spec = spec.with_stiffness(BarStiffness(15.0 * NMDEG_TO_NMMRAD, "test"))
+    hf = load_hardpoints(os.path.join(CAR, "front.yaml"))
+    return spec, build_corner([c for c in hf.corners.values() if c.side == "left"][0])
+
+
+def test_blade_and_bar_rates_closed_form():
+    E = 210_000.0
+    b, t, a = 25.0, 4.0, 90.0
+    I_flat, I_edge = b * t ** 3 / 12.0, t * b ** 3 / 12.0
+    flat, edge = Blade(b, t, a, 0.0, E), Blade(b, t, a, 90.0, E)
+    assert flat.tip_rate_N_per_mm() == pytest.approx(3 * E * I_flat / a ** 3, rel=1e-14)
+    assert flat.rotational_rate_Nmm_per_rad() == pytest.approx(3 * E * I_flat / a, rel=1e-14)   # k_tip a²
+    assert edge.rotational_rate_Nmm_per_rad() == pytest.approx(3 * E * I_edge / a, rel=1e-12)
+    G = 79_300.0
+    assert torsion_rate(20.0, 12.0, 400.0, G) == pytest.approx(G * math.pi * (20 ** 4 - 12 ** 4) / 32 / 400, rel=1e-14)
+    assert series(100.0, 100.0) == pytest.approx(50.0) and series(3.0, 6.0) == pytest.approx(2.0)
+    assert series(40.0, math.inf) == 40.0 and series(math.inf) == math.inf and series(0.5, 0.5) == 0.25
+    for ratio in (0.0, 0.6):
+        k = 2.5e6
+        od = solid_diameter_for(k, 450.0, G, ratio)
+        assert torsion_rate(od, ratio * od, 450.0, G) == pytest.approx(k, rel=1e-12)
+
+
+def test_drop_link_geometry_and_lever_equilibrium(bar_and_corner):
+    spec, m = bar_and_corner
+    assert spec.drop_link_length_mm == pytest.approx(float(np.linalg.norm(spec.lever_end - spec.rocker_end)))
+    K = spec.stiffness.k_Nmm_per_rad
+    pl_, pr_ = solve_pose(m, wheel_centre_z=12.0), solve_pose(m, wheel_centre_z=-9.0)
+    L, R = lever_state(spec, m, pl_.q), lever_state(spec, m, pr_.q)
+    assert L.ok and R.ok
+    nl, nr = drop_link_forces(spec, L, R)
+    th = L.theta - R.theta
+    e = spec.axis
+    # moment of the link force N(−û) (on the lever, from D toward... the link pulls the lever end toward D) about ê
+    assert nl * float(e @ np.cross(L.rho, -L.u)) == pytest.approx(K * th, rel=1e-12)
+    assert nr * float(e @ np.cross(R.rho, -R.u)) == pytest.approx(-K * th, rel=1e-12)
+    # the point load on the left rocker and its bearing reaction
+    pl, info = drop_link_point_load(spec, m, pl_.q, R.theta, "left")
+    assert info["twist"] == pytest.approx(th) and info["torque_Nmm"] == pytest.approx(K * th)
+    assert info["axial_N"] == pytest.approx(nl)
+    np.testing.assert_allclose(pl.force, nl * L.u)
+    np.testing.assert_allclose(pl.reaction_force, -nl * L.u)
+    np.testing.assert_allclose(pl.position, L.D) and np.testing.assert_allclose(pl.other_end, L.L)
+    assert pl.body == spec.attach
+    # the right corner (template pose, mirrored into its vehicle frame): the opposite twist, mirrored vectors
+    pr, info_r = drop_link_point_load(spec, m, pr_.q, L.theta, "right")
+    assert info_r["twist"] == pytest.approx(th)
+    np.testing.assert_allclose(pr.force, (nr * R.u) * [1, -1, 1])
+    np.testing.assert_allclose(pr.position, R.D * [1, -1, 1])
+
+
+def _blade_spec(spec, thickness=4.0):
+    d = {k: v for k, v in spec.to_dict().items() if k != "stiffness"}
+    return arb_from_dict({**d, "type": "blade", "stiffness": {"at_bar_Nm_per_deg": 1.0},
+                          "blade": {"width_mm": 25.0, "thickness_mm": thickness, "length_mm": 90.0, "angle_deg": 30.0}})
+
+
+def test_sizing_with_blades_returns_the_target(bar_and_corner):
+    """Torsion part + two blades in series sized for a wheel-roll target give that target back; a target above the
+    blades' own limit (kb/2 with a rigid torsion bar) is an ARBError, not a bar labelled with the target that
+    delivers less (the bug this audit fixed: it returned an infinite torsion rate, a NaN diameter and 82 % of a
+    150 N·m/deg target)."""
+    from suspkin.arb.model import ARBError
+    spec, m = bar_and_corner
+    blade_spec = _blade_spec(spec)
+    bl = Blade(25.0, 4.0, 90.0, 30.0)
+    kb = bl.rotational_rate_Nmm_per_rad()
+    T = 1200.0
+    for target in (40.0, 100.0):
+        sized = size_bar_for_target(blade_spec, m, T, target)
+        assert arb_summary(sized, m, T).k_phi_Nm_per_deg == pytest.approx(target, rel=1e-10)
+        st = sized.stiffness
+        assert st.k_Nmm_per_rad == pytest.approx(series(st.torsion_Nmm_per_rad, kb / 2.0), rel=1e-12)
+        assert torsion_rate(st.od_mm, 0.0, st.active_length_mm) == pytest.approx(st.torsion_Nmm_per_rad, rel=1e-10)
+        assert st.target_at_wheels_Nm_per_deg == target
+    limit = arb_summary(blade_spec.with_stiffness(BarStiffness(kb / 2.0, "blades only")), m, T).k_phi_Nm_per_deg
+    assert 100.0 < limit < 150.0
+    for target in (150.0, 1e9):
+        with pytest.raises(ARBError, match="beyond what these blades allow"):
+            size_bar_for_target(blade_spec, m, T, target)
+    # without blades any target is reachable
+    plain = size_bar_for_target(spec, m, T, 150.0)
+    assert arb_summary(plain, m, T).k_phi_Nm_per_deg == pytest.approx(150.0, rel=1e-10)
+
+
+def test_spec_dictionary_identifies_the_bar(bar_and_corner):
+    """``ARBSpec.to_dict`` keys the elasto-kinematic table cache (``dynamics.elasto``): it carries the points, the
+    stiffness and the blade, so two bars that differ only in the blade do not share a cached table."""
+    spec, _ = bar_and_corner
+    a, b = _blade_spec(spec, 4.0).to_dict(), _blade_spec(spec, 5.0).to_dict()
+    assert a["blade"]["thickness_mm"] == 4.0 and a != b
+    assert a["points"] == b["points"] and a["type"] == "blade"
+    assert "blade" not in spec.to_dict()
