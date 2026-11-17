@@ -130,3 +130,33 @@ def test_non_finite_load_and_pose_are_refused_with_input_out_of_range():
                                                                    np.where(np.arange(p.q.size) == 0, np.inf, p.q))):
         res = _solve(m, L, q=q)
         assert res.status is Status.INPUT_OUT_OF_RANGE
+
+
+@pytest.mark.parametrize("index", [i for _, i in G.corner_cases(("dw_pushrod",))])
+def test_left_and_right_turn_load_cases_mirror(index):
+    """A symmetric car's left-turn case (braking in the turn, deflected poses) mirrors its right-turn case: FL ↔ FR,
+    RL ↔ RR with the pickup forces mirrored in y, the same spring forces and the same deflected bumps."""
+    import copy
+
+    from suspkin.forces.cases import axle_from_file, cases_from_dict, run_cases, vehicle_from
+
+    docs = []
+    for key, partner in (("dw_pushrod", "FR"), ("dw_pushrod_rear", "RR")):
+        d = copy.deepcopy(G.cached_corner(key, index).doc)
+        d["corners"][0]["symmetric_partner"] = partner
+        docs.append(load_hardpoints_dict(d))
+    axles = {"front": axle_from_file(docs[0]), "rear": axle_from_file(docs[1])}
+    cf = cases_from_dict({"schema": "suspkin.loadcases/1", "defaults": {"pose": "deflected"},
+                          "cases": [{"name": "L", "ay_g": 1.2, "ax_g": -0.5}, {"name": "R", "ay_g": -1.2, "ax_g": -0.5}]})
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        run = run_cases(axles, vehicle_from({"mu": 1.7}, axles), cf.cases)
+    assert not run.failed
+    res = {(r.case, r.corner): r for r in run.results if r.pose_source != "envelope"}
+    for c, o in (("FL", "FR"), ("FR", "FL"), ("RL", "RR"), ("RR", "RL")):
+        a, b = res[("L", c)], res[("R", o)]
+        assert a.bump_mm == pytest.approx(b.bump_mm, abs=1e-9)
+        assert a.loads.spring_force_compression_N == pytest.approx(b.loads.spring_force_compression_N, rel=1e-9)
+        for pa, pb in zip(a.loads.pickups[a.loads.idealisation], b.loads.pickups[b.loads.idealisation]):
+            assert pa.point == pb.point
+            assert np.allclose(M @ pa.force_N, pb.force_N, rtol=1e-9, atol=1e-6)
