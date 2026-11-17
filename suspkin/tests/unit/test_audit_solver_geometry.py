@@ -520,3 +520,15 @@ def test_convergence_needs_a_small_residual_and_a_small_step():
     assert res.status is Status.OK
     assert abs(res.q[0]) < 1e-9 and res.iterations > 5
     assert res.history[0].residual_inf == pytest.approx(1e-12) and res.history[0].step_inf == pytest.approx(5e-7)
+
+
+def test_a_step_accepted_at_the_last_halving_is_taken():
+    """Armijo backtracking that succeeds exactly at the n_trial-th halving accepts that step (α = 2^-10), it does not
+    count as a line-search failure. A Jacobian 1500× too flat makes the Newton step 1500× too long: α = 2^-9 still
+    overshoots past the root, α = 2^-10 lands within it."""
+    pb = GenericProblem(lambda x: [x[0] - 1.0], lambda x: [[1.0]], 1)
+    opts = NewtonOptions(lm_fallback=False, jacobian_override=lambda q, p: np.array([[1.0 / 1500.0]]))
+    res = solve_position(pb, [2.0], {}, opts)
+    assert res.history[0].method == "N" and res.history[0].alpha == 2.0 ** -10
+    assert res.history[0].q[0] == 2.0 and len(res.history) >= 2
+    assert res.history[1].q[0] == pytest.approx(2.0 - 1500.0 * 2.0 ** -10)
