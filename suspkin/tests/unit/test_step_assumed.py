@@ -386,3 +386,25 @@ def test_assumed_status_follows_the_points():
     st = assumed_status({**pts, "TRO": pts["TRO"] + [0.0, 0.0, 2.0]}, rec)
     assert st["state"] == "stale" and st["keys"] == ["TRI"] and st["changed"] == ["TRO"]
     assert assumed_status({**pts, "TRO": pts["TRO"] + [0.0, 0.0, 2.0], "TRI": pts["TRI"] + [0.0, 1.0, 0.0]}, rec) is None
+
+
+def test_skips_survive_a_relabel_and_an_undo_snapshot_and_a_topology_change_ends_a_damper_skip(env):
+    """A symmetry skip is kept through a relabel (a toe change); the express undo snapshot puts the skips back; a
+    topology that gives the axle a damper again ends its damper skip."""
+    app, tmp = env
+    si = app.step
+    tr = realistic_car(FRONT, REAR, tmp / "skips.step", layout="creo", naming="named")
+    si.load(str(tr["path"]))
+    si.express(LR)
+    si.express(LR, frame_ok=True)
+    si.skip("FR", "LF")
+    st = si.set_frame({"toe": {"front": 0.4}})                  # relabels the points
+    assert _row(st, "FR", "LF")["status"] == "skipped"
+    snap = si._snapshot()
+    si.skip("RL", "DC")
+    assert "damper" in si.state()["skipped"]["rear"]
+    si._restore(snap)
+    assert "rear" not in (si.state().get("skipped") or {})
+    si.skip("RL", "DC")
+    st = si.set_topology({"axle": "rear", "rod": "pushrod"})
+    assert st["topology"]["rear"]["damper"] == {"attach": "rocker"} and "rear" not in (st.get("skipped") or {})
