@@ -205,8 +205,12 @@ def run_sweep(project: Project, request: SweepRequest, progress: Any = None, can
     def body(res: RunResult, rep: Reporter, tm: Timer) -> None:
         if request.axle not in project.corners:
             raise KeyError(f"axle must be one of {sorted(project.corners)}")
+        from suspkin.model.hardpoints import load_hardpoints
+        from suspkin.outputs.instant import anti_config_from_vehicle
+        hf = load_hardpoints(project.corners[request.axle])
+        anti = anti_config_from_vehicle({**(hf.vehicle or {}), **(project.vehicle or {})})   # project on top
         t = sweep(project.corners[request.axle], bump=request.bump, steer=request.steer,
-                  progress=rep.sub(0.0, 0.95).hook)
+                  progress=rep.sub(0.0, 0.95).hook, anti=anti or False)
         tm.lap("solve_s")
         res.outputs = {k: np.asarray(v, float) for k, v in t.columns.items()}
         res.dims = {k: ["row"] for k in res.outputs}

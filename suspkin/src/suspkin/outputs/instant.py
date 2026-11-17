@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from typing import Any, Mapping
 
 import numpy as np
 from numpy.typing import NDArray
@@ -103,6 +104,98 @@ class AntiConfig:
     drive_front_fraction: float | None = None
     brakes: dict[str, str] = field(default_factory=lambda: {"front": "outboard", "rear": "outboard"})
     drive: dict[str, str] = field(default_factory=lambda: {"front": "none", "rear": "outboard"})
+    #: the layout in words, for findings and outputs (``anti_config_from_vehicle`` fills it)
+    layout: str = ""
+
+    def layout_text(self) -> str:
+        """The brake and drive layout in words (stated by every anti finding)."""
+        if self.layout:
+            return self.layout
+        driven = [ax for ax in ("front", "rear") if self.drive.get(ax, "none") != "none"]
+        return (f"brakes {self.brakes['front']} front, {self.brakes['rear']} rear; drive "
+                + (", ".join(f"{ax} {self.drive[ax]}" for ax in driven) if driven else "none"))
+
+
+#: torque-reaction layouts of the vehicle data, the load cases' vocabulary (``brake_reaction`` / ``drive_reaction``):
+#: 'outboard' (reacted in the upright: calipers on the upright, hub motors) or 'inboard' (through a shaft to the body)
+REACTIONS = ("outboard", "inboard")
+#: driven axles of the vehicle data's ``drive`` key
+DRIVE_AXLES = {"rear": ("rear",), "front": ("front",), "awd": ("front", "rear"), "4wd": ("front", "rear"),
+               "none": ()}
+
+
+def _unwrap(v: Any) -> Any:
+    return v.get("value") if isinstance(v, Mapping) and "value" in v else v
+
+
+def _reaction(v: Any, key: str) -> tuple[dict[str, str], bool]:
+    """{front, rear} -> outboard | inboard from a mapping (or one word for both axles); (value, given)."""
+    v = _unwrap(v)
+    if v is None:
+        return {"front": "outboard", "rear": "outboard"}, False
+    if isinstance(v, str):
+        v = {"front": v, "rear": v}
+    if not isinstance(v, Mapping):
+        raise ValueError(f"vehicle.{key} must be {{front: outboard|inboard, rear: outboard|inboard}}, got {v!r}")
+    out = {"front": "outboard", "rear": "outboard"}
+    for ax, x in v.items():
+        if ax not in ("front", "rear") or str(x) not in REACTIONS:
+            raise ValueError(f"vehicle.{key}.{ax}: '{x}' must be one of {REACTIONS} (axles front, rear)")
+        out[str(ax)] = str(x)
+    return out, True
+
+
+def _fraction(v: Any, key: str) -> float | None:
+    v = _unwrap(v)
+    if v is None or (isinstance(v, str) and v == "ideal"):
+        return None
+    try:
+        x = float(v)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"vehicle.{key} must be a number between 0 and 1, got {v!r}") from exc
+    if not (math.isfinite(x) and 0.0 <= x <= 1.0):
+        raise ValueError(f"vehicle.{key} must be a number between 0 and 1, got {v!r}")
+    return x
+
+
+def anti_config_from_vehicle(vehicle: Mapping[str, Any] | None, cg_height_mm: float | None = None,
+                             wheelbase_mm: float | None = None) -> "AntiConfig | None":
+    """The ``AntiConfig`` a vehicle-data block describes (a hardpoint file's ``vehicle``, a project's ``vehicle`` or
+    the two merged; bare values or ``{value: ...}``): CG height and wheelbase (the arguments win), the brake and drive
+    layout in the load cases' vocabulary ``brake_reaction`` / ``drive_reaction`` ({front, rear}: outboard | inboard),
+    the driven axles ``drive`` (rear | front | awd | 4wd | none, default rear), ``brake_front_fraction`` (None or
+    'ideal' = unknown: only the full-share values) and ``drive_front_fraction`` (default from a stated ``drive``:
+    rear 0, front 1, otherwise unknown). With none of the layout keys the layout is the phase 1b default (outboard brakes,
+    rear hub motors), stated as such in ``layout``. None when the CG height or the wheelbase is unknown."""
+    v = dict(vehicle or {})
+    H = cg_height_mm if cg_height_mm is not None else _unwrap(v.get("cg_height_mm"))
+    L = wheelbase_mm if wheelbase_mm is not None else _unwrap(v.get("wheelbase_mm"))
+    try:
+        H, L = float(H), float(L)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    if not (math.isfinite(H) and math.isfinite(L) and H > 0 and L > 0):
+        return None
+    brakes, bgiven = _reaction(v.get("brake_reaction"), "brake_reaction")
+    react, rgiven = _reaction(v.get("drive_reaction"), "drive_reaction")
+    dkey = _unwrap(v.get("drive"))
+    agiven = dkey is not None
+    dkey = "rear" if dkey is None else str(dkey).lower()
+    if dkey not in DRIVE_AXLES:
+        raise ValueError(f"vehicle.drive must be one of {sorted(DRIVE_AXLES)}, got {dkey!r}")
+    driven = DRIVE_AXLES[dkey]
+    drive = {ax: (react[ax] if ax in driven else "none") for ax in ("front", "rear")}
+    p = _fraction(v.get("brake_front_fraction"), "brake_front_fraction")
+    t = _fraction(v.get("drive_front_fraction"), "drive_front_fraction")
+    if t is None and agiven:              # a stated two-wheel drive fixes the drive split
+        t = {"rear": 0.0, "front": 1.0}.get(dkey)
+    text = f"brakes {brakes['front']} front, {brakes['rear']} rear" + ("" if bgiven else " (not given: default)")
+    text += "; drive " + (", ".join(f"{ax} {drive[ax]}" for ax in driven) if driven else "none")
+    if not agiven:
+        text += " (driven axle not given: rear, the default)"
+    if driven and not rgiven:
+        text += " (drive_reaction not given: outboard = hub motors, the default)"
+    return AntiConfig(H, L, p, t, brakes, drive, layout=text)
 
 
 def _force_point(layout: str) -> str:

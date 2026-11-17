@@ -58,7 +58,7 @@ def hardpoint_diff(a: Any, b: Any) -> list[dict[str, Any]]:
 def _sweeps(s: Any, ax: str) -> Any:
     from suspkin.sweeps import sweep
     hf = s.edited(ax)
-    return sweep(hf, bump=BUMP, corner_id=_left(hf).corner_id)
+    return sweep(hf, bump=BUMP, corner_id=_left(hf).corner_id, anti=s.anti_config(ax) or False)
 
 
 def curves(s: Any) -> dict[str, dict[str, list[float | None]]]:

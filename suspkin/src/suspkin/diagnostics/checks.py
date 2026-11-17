@@ -608,28 +608,70 @@ def chk_ic_length(ctx: CornerContext) -> list[Finding]:
 
 @check("anti.pitch", "corner", "anti-dive, anti-squat and anti-lift ranges", "s03 anti geometry")
 def chk_anti(ctx: CornerContext) -> list[Finding]:
+    """The anti percentages of the axle against the preset ranges, which are for the actual percentage (this
+    axle's share of the brake or drive force, s03: % = 100 · share · tan θ · L/H). With the share known
+    (``brake_front_fraction``; ``drive_front_fraction`` or a stated two-wheel ``drive``) the actual value is judged.
+    With it unknown only the full-share value (this axle taking the whole force) exists; since 0 <= share <= 1 the
+    actual value lies between 0 and the full share, so a full share inside [0, hi] passes, a negative one warns (the
+    sign does not depend on the share) and one above hi is an info asking for the share, never a critical. The
+    brake / drive layout (``brake_reaction``, ``drive_reaction``, ``drive``; default outboard brakes and rear hub
+    motors) sets the force line and is stated in every finding."""
     if ctx.axle not in ("front", "rear"):
         raise NotApplicable("the file does not say front or rear (axle:)")
     t = _need_table(ctx)
     if "anti_braking_full_share_pct" not in t.columns:
         raise NotApplicable("vehicle.cg_height_mm and vehicle.wheelbase_mm are needed")
+    cfg = ctx.anti_config()
+    if cfg is None:
+        raise NotApplicable("vehicle.cg_height_mm and vehicle.wheelbase_mm are needed")
     z = ctx.zero_rack()
     i = int(np.argmin(np.abs(z["bump_mm"])))
     out: list[Finding] = []
-    drive = str(ctx.v("drive", "rear")).lower()
-    items = [("anti_braking_full_share_pct", "anti_dive_pct" if ctx.axle == "front" else "anti_lift_pct",
-              "anti-dive" if ctx.axle == "front" else "anti-lift (rear, braking)")]
-    if (ctx.axle == "front" and drive in ("front", "awd", "4wd")) or (ctx.axle == "rear" and drive in ("rear", "awd", "4wd")):
-        items.append(("anti_driving_full_share_pct", "anti_squat_pct" if ctx.axle == "rear" else "anti_lift_pct",
-                      "anti-squat" if ctx.axle == "rear" else "anti-lift (front, driving)"))
-    for col, key, name in items:
-        v = float(z[col][i])
-        out += _range(ctx, "anti.pitch", v, key, "%", f"{name} outside the preset range",
-                      f"{name.capitalize()} is the share of the pitch load transfer the links carry instead of the "
-                      "springs (100 % = no pitch from that force). Too much makes the suspension stiff and jacking under "
-                      "braking/traction, and over 100 % pitches the car the wrong way; negative values add pitch.",
-                      remedies(ctx, "anti"),
-                      _where(ctx), critical_key="anti_critical_pct", data={"column": col})
+    layout = cfg.layout_text()
+    front = ctx.axle == "front"
+    p, tr = cfg.brake_front_fraction, cfg.drive_front_fraction
+    items = [("braking", "anti_dive_pct" if front else "anti_lift_pct",
+              "anti-dive" if front else "anti-lift (rear, braking)",
+              None if p is None else (p if front else 1.0 - p), "brake", "vehicle.brake_front_fraction")]
+    if cfg.drive[ctx.axle] != "none":
+        items.append(("driving", "anti_squat_pct" if not front else "anti_lift_pct",
+                      "anti-squat" if not front else "anti-lift (front, driving)",
+                      None if tr is None else (tr if front else 1.0 - tr), "drive",
+                      "vehicle.drive_front_fraction (or drive: rear | front)"))
+    for kind, key, name, share, force, share_key in items:
+        full = float(z[f"anti_{kind}_full_share_pct"][i])
+        why = (f"{name.capitalize()} is the share of the pitch load transfer the links carry instead of the springs "
+               "(100 % = no pitch from that force). Too much makes the suspension stiff and jacking under "
+               "braking/traction, and over 100 % pitches the car the wrong way; negative values add pitch. "
+               f"Layout used: {layout}.")
+        data = {"column": f"anti_{kind}_pct", "layout": layout, "full_share_pct": full}
+        if share is not None:
+            v = float(z[f"anti_{kind}_pct"][i])
+            data.update(basis="actual", share=share)
+            out += _range(ctx, "anti.pitch", v, key, "%", f"{name} outside the preset range",
+                          why + f" Actual percentage: this axle takes {100 * share:.0f} % of the {force} force "
+                          f"(full share {full:.1f} %).", remedies(ctx, "anti"), _where(ctx),
+                          critical_key="anti_critical_pct", data=data)
+            continue
+        data.update(basis="full share", share=None, column=f"anti_{kind}_full_share_pct")
+        if not math.isfinite(full):
+            out += _range(ctx, "anti.pitch", full, key, "%", f"{name} (full share)", why, remedies(ctx, "anti"),
+                          _where(ctx), data=data)
+            continue
+        lo, hi = ctx.th.range(key)
+        if full < min(lo, 0.0):
+            out.append(Finding("anti.pitch", "warning", f"{name} negative (full share)", full, "%",
+                               ctx.th.text(key, "%"), _where(ctx), why + f" The {force} share is unknown (give "
+                               f"{share_key}), so this is the full-share value; the sign holds whatever the share.",
+                               remedies(ctx, "anti"), CHECKS["anti.pitch"].reference, data))
+        elif full > hi:
+            out.append(Finding("anti.pitch", "info", f"{name} full-share value above the range: give the {force} "
+                               "split to judge it", full, "%", f"{ctx.th.text(key, '%')} (for the actual value; it "
+                               "lies between 0 and the full share)", _where(ctx),
+                               why + f" The {force} share is unknown (give {share_key}): the full-share value assumes "
+                               "this axle takes the whole force, an upper bound of the actual percentage.",
+                               [f"give {share_key} in the vehicle block"] + remedies(ctx, "anti"),
+                               CHECKS["anti.pitch"].reference, data))
     return out
 
 

@@ -256,6 +256,7 @@ table.findings .val { text-align: right; font-weight: 600; }
 .v2d-values b { font-weight: 400; text-align: right; }
 .v2d-values i { font-style: normal; color: var(--text-3); }
 .v2d-note { position: absolute; right: 6px; top: 4px; font-size: 11.5px; }
+.v2d-layout { padding: 2px 8px 4px; font-size: 11.5px; }
 .apanel { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .atools { display: flex; align-items: center; gap: 10px; padding: 4px 8px; border-bottom: 1px solid var(--border-subtle); flex-wrap: wrap; }
 .atools label { display: flex; align-items: center; gap: 4px; white-space: nowrap; }

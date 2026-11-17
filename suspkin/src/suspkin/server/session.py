@@ -290,7 +290,7 @@ class Session:
                              "damper_on": top.damper_on},
                 "has_rack": "rack_travel" in model.drivers, "points": points, "links": links,
                 "offset": _arr(self._vm.offsets[ax]), "wheel": self._wheel(hp, model, self.project.corners[ax]),
-                "bodies": self.bodies[ax], "anti": self._anti(hf),
+                "bodies": self.bodies[ax], "anti": self._anti(ax),
                 "spring_rate_N_per_mm": finite(hf.vehicle_value("spring_rate_N_per_mm")),
                 "max_rack_travel_mm": finite(hf.vehicle_value("max_rack_travel_mm")),
                 "damper_travel_mm": self._damper_travel(hf), "edits": dict(self.edits[ax]),
@@ -318,17 +318,22 @@ class Session:
         from suspkin.server.visuals import wheel_geometry
         return wheel_geometry(hp, model, Path(file).parent if file else None)
 
-    @staticmethod
-    def _anti(hf: HardpointFile) -> dict[str, Any] | None:
-        """CG height and wheelbase the anti percentages use (the sweep's ``AntiConfig`` from the file's vehicle
-        block), or None when the file has neither."""
-        H, L = hf.vehicle_value("cg_height_mm"), hf.vehicle_value("wheelbase_mm")
-        if H is None or L is None:
+    def _anti(self, axle: str) -> dict[str, Any] | None:
+        """CG height, wheelbase and the brake / drive layout the anti percentages of an axle use (the sweep's
+        ``AntiConfig``, ``anti_config``), or None when the vehicle data has no CG height or wheelbase."""
+        cfg = self.anti_config(axle)
+        if cfg is None:
             return None
-        return {"cg_height_mm": finite(H), "wheelbase_mm": finite(L), "brakes": "outboard",
-                "drive": "outboard" if (hf.axle or "front") == "rear" else "none",
-                "note": "brakes outboard, rear drive outboard; brake and drive shares unknown, so the percentages "
-                        "are for this axle taking the whole force (full share)"}
+        p, t = cfg.brake_front_fraction, cfg.drive_front_fraction
+        shares = ("brake front share " + ("unknown" if p is None else f"{p:g}") + ", drive front share "
+                  + ("unknown" if t is None else f"{t:g}"))
+        full = " (an unknown share: that percentage is for this axle taking the whole force, full share)" \
+            if p is None or t is None else ""
+        return {"cg_height_mm": finite(cfg.cg_height_mm), "wheelbase_mm": finite(cfg.wheelbase_mm),
+                "brakes": cfg.brakes[axle], "drive": cfg.drive[axle],
+                "brake_front_fraction": finite(p) if p is not None else None,
+                "drive_front_fraction": finite(t) if t is not None else None,
+                "note": f"{cfg.layout_text()}; {shares}{full}"}
 
     def cad_spec(self) -> dict[str, Any] | None:
         """The project's ``cad`` block (STEP file, frame, origin offset, tessellation, assignment rules), paths
@@ -348,7 +353,18 @@ class Session:
                progress: Callable[[int, int, str], None] | None = None) -> Any:
         from suspkin.sweeps import sweep
         hf = self.edited(axle)
-        return sweep(hf, bump=bump, steer=steer, corner_id=_left(hf).corner_id, progress=progress)
+        return sweep(hf, bump=bump, steer=steer, corner_id=_left(hf).corner_id, progress=progress,
+                     anti=self.anti_config(axle) or False)
+
+    def anti_config(self, axle: str) -> Any:
+        """The anti configuration of an axle: the file's vehicle block with the project's vehicle block on top (CG,
+        wheelbase, brake and drive layout and shares, ``outputs.instant.anti_config_from_vehicle``); None without
+        a CG height or wheelbase."""
+        from suspkin.outputs.instant import anti_config_from_vehicle
+        hf = self.edited(axle)
+        v = dict(hf.vehicle or {})
+        v.update((self.project.vehicle or {}) if self.project is not None else {})
+        return anti_config_from_vehicle(v)
 
     def _points_raw(self, axle: str, q: Any) -> dict[str, Any]:
         """Body-frame points of the left template at coordinates q (axle offset added), as arrays."""
@@ -647,7 +663,7 @@ class Session:
         and anti percentages of ``outputs.instant`` from the corner's contact-point twist at the vehicle pose
         (``vehicle.outputs._contact_kin``), and its wheel centre and contact point. ``ic_frame_vehicle`` 1 tells the
         client that no axle offset or mirror applies (corner solves are on the left template)."""
-        from suspkin.outputs.instant import AntiConfig, anti_outputs, fvic, svic
+        from suspkin.outputs.instant import anti_outputs, fvic, svic
         from suspkin.vehicle.outputs import _contact_kin
         vm = vp.vehicle
         sol = vp.corners[name]
@@ -668,9 +684,9 @@ class Session:
                     "swing_arm_slope": finite(vP[1] / vP[2]) if vP[2] else None,
                     "pitch_arm_slope": finite(vP[0] / vP[2]) if vP[2] else None})
         axle = vm.corners[name].axle
-        a = self._anti(self.edited(axle))
-        if a is not None:
-            ao = anti_outputs(axle, vP, vC, AntiConfig(cg_height_mm=a["cg_height_mm"], wheelbase_mm=a["wheelbase_mm"]))
+        cfg = self.anti_config(axle)
+        if cfg is not None:
+            ao = anti_outputs(axle, vP, vC, cfg)
             out.update({"anti_braking_full_share_pct": finite(ao.braking_full_share_pct),
                         "anti_driving_full_share_pct": finite(ao.driving_full_share_pct),
                         "anti_braking_pct": finite(ao.braking_pct), "anti_driving_pct": finite(ao.driving_pct)})

@@ -51,6 +51,8 @@ from suspkin.sensitivity.hardpoints import OUTPUT_UNITS, OUTPUTS, Coord, OutputF
 #: hardpoint gradients. The default stays 'kingpin' because the optimiser path changes with the measure (one
 #: rank-deficient test problem stops short of the KKT test with 'transmission').
 TOGGLE_MEASURES = {"transmission": "transmission_steer_link_deg", "kingpin": "tie_rod_toggle_angle_deg"}
+#: vehicle keys of a design problem that are not numbers: the brake / drive layout of the anti outputs
+LAYOUT_KEYS = ("brake_reaction", "drive_reaction", "drive")
 
 SCHEMA = "suspkin.design/1"
 
@@ -289,22 +291,31 @@ def _ackermann_quantity(e: Mapping[str, Any], vehicle: Mapping[str, float], driv
     return Quantity(f"ackermann_pct @ rack={s:+g}" + (f", heave={z:+g}" if z else ""), probes, combine, "%")
 
 
-def _anti_output(kind: str, axle: str, vehicle: Mapping[str, float], where: str) -> OutputFn:
-    """Anti % for the axle taking the whole braking / driving force (s03 tan-ratio form, outboard brakes and hub
-    motors: force line from the contact point), from the contact-point velocity per unit bump."""
-    from suspkin.outputs.instant import AntiConfig, anti_outputs
+def _anti_output(kind: str, axle: str, vehicle: Mapping[str, Any], where: str) -> OutputFn:
+    """Anti % for the axle taking the whole braking / driving force (s03 tan-ratio form, full share), with the force
+    line of the vehicle data's brake / drive layout (``brake_reaction``, ``drive_reaction``, ``drive``; default
+    outboard brakes and rear hub motors: from the contact point; inboard: from the wheel centre), from the
+    contact-point and wheel-centre velocities per unit bump."""
+    from suspkin.outputs.instant import anti_config_from_vehicle, anti_outputs
     from suspkin.outputs.wheel import wheel_outputs
     from suspkin.sensitivity.hardpoints import _rates
 
     H, L = vehicle.get("cg_height_mm"), vehicle.get("wheelbase_mm")
     if H is None or L is None:
         raise DesignInputError(f"{where}: anti % needs vehicle: {{cg_height_mm, wheelbase_mm}}")
-    cfg = AntiConfig(cg_height_mm=float(H), wheelbase_mm=float(L))
+    try:
+        cfg = anti_config_from_vehicle(vehicle, float(H), float(L))
+    except ValueError as exc:
+        raise DesignInputError(f"{where}: {exc}") from exc
+    if cfg is None:
+        raise DesignInputError(f"{where}: anti % needs a positive cg_height_mm and wheelbase_mm")
 
     def fn(m, q, p):  # noqa: ANN001, ANN202
-        r = wheel_outputs(m, q, _rates(m, q, p)).rates
+        qd = _rates(m, q, p)
+        r = wheel_outputs(m, q, qd).rates
         vP = np.array([r["contact_point_velocity_x"], r["contact_point_velocity_y"], r["contact_point_velocity_z"]])
-        ao = anti_outputs(axle, vP, vP, cfg)
+        vC = np.asarray(m.system.velocity_state(qd).pt("WC"), float)
+        ao = anti_outputs(axle, vP, vC, cfg)
         return ao.braking_full_share_pct if kind == "braking" else ao.driving_full_share_pct
 
     return fn
@@ -372,7 +383,11 @@ def problem_from_dict(doc: Any, base_dir: str | Path = ".", source: str = "<dict
         ("wheel_centre_z", "rack_travel") if rack else ("wheel_centre_z",))
     if "wheel_centre_z" not in drivers:
         raise DesignInputError(f"{source}: design problems need the wheel_centre_z driver")
-    vehicle = {k: float(v) for k, v in (doc.get("vehicle") or {}).items()}
+    vehicle = {k: (v if k in LAYOUT_KEYS else float(v)) for k, v in (doc.get("vehicle") or {}).items()}
+    for key in LAYOUT_KEYS:               # the brake / drive layout of the anti outputs: the problem, else the file
+        if key not in vehicle and hf.vehicle.get(key) is not None:
+            v = hf.vehicle[key]
+            vehicle[key] = v.get("value") if isinstance(v, Mapping) and "value" in v else v
     for key, vk in (("wheelbase_mm", "wheelbase_mm"), ("cg_height_mm", "cg_height_mm")):
         if key not in vehicle:
             val = hf.vehicle_value(vk)
