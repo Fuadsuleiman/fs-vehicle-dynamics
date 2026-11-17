@@ -2,6 +2,24 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
+## Unreleased: Import STEP from a file to a saved car in a few clicks
+
+- **Accept and check** (step 1): confirms the proposed frame with the loaded radius shown (the CAD tyre's radius
+  until one is typed), accepts every proposal, runs the checks and opens step 4; what was accepted below high
+  confidence is listed with Go to. With points missing it stops on step 3 showing only those rows.
+- **Fill missing from a hardpoint file…** (step 3): a hardpoint file in any frame, units and origin, a project or
+  the team workbook; aligned on the CAD points both hold by a least-squares rigid fit with its RMS (over 2 mm:
+  nothing filled, Fill anyway); fills only the missing rows (typed, medium, citing the file).
+- **Mirror from the other side** for every missing point whose other side has one.
+- **Live check**: a typed, filled, mirrored or picked point checks its corners at once (bump +-25 mm, rack +-15 mm,
+  mobility); a corner that does not solve names the link that locks and the point that is probably wrong
+  (`suspkin.cad.pick.culprit`), ranked by where each point came from.
+- Coordinates are entered with their axes said in words, or in the vehicle frame (toggle).
+- Step 4: every message has a plain fix and a Go to; the checks' thresholds reviewed for false alarms on a valid
+  car (docs/step_import.md, Checks before saving).
+- Fixed: a confirmed suggested point that was a mirror image (typed, no STEP file recorded) was refused by the
+  export as "not confirmed".
+
 ## 0.2.6 (2026-11-16): Import STEP saves a car whose rocker bearings are close together
 
 - The link-length check (10 to 1000 mm, against wrong units or a misnamed point) no longer applies to two points on

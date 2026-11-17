@@ -11,6 +11,58 @@ routes, the OpenCascade worker process). It builds on the pick engine (`docs/cad
 exact snap (`snap`) of a B-rep face, the same recipes, `PickSession` for validation and export, `relocate` for a
 revised file.
 
+## The quick path: Accept and check
+
+Most files need no step-by-step review. After the file is read, step 1 offers **Accept and check** with the loaded
+radius of each axle (filled with the tyre's radius in the CAD, which is usually drawn unloaded: type the loaded
+radius if you know it). One click confirms the proposed frame, accepts every proposed point (high, medium and
+suggested), and runs the checks of step 4 (`POST /api/step/express`):
+
+- nothing missing: the wizard opens step 4 with the results. What was accepted at less than high confidence (and a
+  frame proposed below high) is listed under "Accepted for you at less than high confidence", each with a **Go to**
+  that opens it in step 3 (or step 2);
+- points the CAD does not hold (a tie rod or a rack left out): the wizard stops on step 3 showing only those rows,
+  with the ways to give them (below); every corner is checked as soon as its points are complete, and **Check and
+  save** opens step 4.
+
+Clicks from a STEP file to a saved car: Browse (the file is read on choosing it), Accept and check, Save hardpoints
+and project, OK in the save dialog. With points missing from the CAD add Fill missing from a hardpoint file, the
+file, and Check and save. The four steps stay available for anyone who wants to review each point.
+
+## Points the CAD does not hold
+
+- **Fill missing from a hardpoint file…** (step 3, `POST /api/step/fill`, `suspkin.cad.pick.fill`): a suspkin
+  hardpoint file (`suspkin.hardpoints/1`, any frame, units and origin), a project (`suspkin.project/1`, its front and
+  rear files) or the team workbook (`python -m suspkin import-xlsx` format, read with `suspkin.io.xlsx_import`). Its
+  points are brought into the vehicle frame by its own conventions, then into the STEP file's axes with the
+  confirmed frame and origin, and aligned by the points both hold: a least-squares rigid fit (rotation and
+  translation, Kabsch; never a scale) on the points found in the CAD geometry as it sits (not typed, suggested or
+  turned points), since the two origins (and a small pitch of the axle) may differ. The RMS, the number of shared
+  points and the worst ones are reported. Only the missing rows are filled: status typed, medium confidence, the
+  note "from <file>" (kept in the picks file). An RMS above 2 mm fills nothing: the file is probably another car or
+  another version; **Fill anyway** fills with the fit as it is.
+- **Mirror from FR** (or the other side, `POST /api/step/mirror`): for any missing (or typed) point whose other side
+  has a point, the mirror image about the vehicle's centre plane: typed, medium when the other side's point is CAD
+  geometry, low otherwise.
+- **Enter coordinates**: the axes are said in words next to the fields from the confirmed frame ("in the STEP file's
+  axes, mm: X left, Y up, Z forward"); a toggle takes them in the vehicle frame instead (x forward, y left, z up
+  from the origin), as the checklist shows them.
+
+## Live check and culprits
+
+When a point is typed, filled, mirrored or picked, each corner of that axle is checked at once in the background
+(the same kinematic check as step 4: bump -25 to +25 mm, rack -15 to +15 mm, mobility) on its current points
+(confirmed, else proposed); the result is on the corner in step 3 ("This corner solves ..."). When a corner does not
+solve, `suspkin.cad.pick.culprit` says why: it follows the linkage one link at a time (the lower wishbone turned
+about LF-LR, UBJ on its circle about UF-UR at the upright's length, TRO on its circle about the kingpin, PI on its
+circle about the rocker axis) until a link cannot reach, and names that link, its length, the bump or rack travel
+where it locks, and which end point is probably wrong. Suspects are ranked by where each point came from: typed by
+hand first, then filled from a file or mirrored, suggested or low confidence, medium, and exact CAD points last; the
+other side's length of the same link and the usual range for an FS car are added as hints. For example: "the tie rod
+(TRO to TRI) is 412 mm long and locks at -10 mm bump: TRI is probably wrong (TRI typed by hand); the FR side's is
+330 mm". The suspect row is marked and the corner's note has a Go to. A typed tie rod that solves but steers more
+than 1 deg over the bump travel is noted too.
+
 ## Workflow (four steps)
 
 1. **STEP file.** The native Open dialog in the desktop app (a path field in a browser). The file is read in a
@@ -138,6 +190,17 @@ now warns when almost no part touches the open car's hardpoints (another frame o
 - the corner assembles at design and over bump −25 to +25 mm (and rack ±15 mm on a rack axle), with the mobility
   from Grübler against the numerical rank (`corner_mobility`);
 - confirmed fits and typed points are listed as warnings; missing hardpoints and an unconfirmed frame are errors.
+
+Every message has a plain fix and a **Go to** (the point, corner or step it is about; `issues` in the answer of
+`/api/step/validate`); a corner that does not solve gets the culprit of the live check.
+
+No check may be a false alarm on a valid FS car. The thresholds were reviewed against what a real car can do:
+link lengths 10 to 1000 mm on links only (not on two points of an axis: a rocker's bearings can be 9 mm apart);
+median point spacing 10 to 5000 mm (units); track 900 to 1600 mm and wheelbase 1525 to 2000 mm (FS rules: 1525 mm
+minimum); the s06 input checks (collinear points under a condition number of 1e3 or 1 mm, zero-length links under 1
+mm, the design residual, rank and a 0.1 mm perturbation) fail only on degenerate geometry; bump +-25 mm is the
+travel the FS rules require; rack +-15 mm is less than an FS rack moves; a pose away from design that does not solve
+is a warning, only design is an error; asymmetry above 0.5 mm is a warning.
 
 ## Accuracy (measured, synthetic STEP files of the generic FS car, `tests/unit/test_step_import.py`)
 

@@ -355,7 +355,7 @@ function StepPoints() {
           {c} <span class="muted small">&nbsp;{d}/{k.rows.length}</span></button>; })}
     </div>
     <div class="atools">
-      <button class="btn primary" disabled={!allHigh || !!w.busy} data-testid="sw-confirm-high" title="Confirm every proposal with high confidence, in every corner"
+      <button class={`btn${allHigh ? ' primary' : ''}`} disabled={!allHigh || !!w.busy} data-testid="sw-confirm-high" title="Confirm every proposal with high confidence, in every corner"
         onClick={() => void stepApi.confirm({ all_high: true })}><Icon name="checks" size={14} />Confirm all high-confidence ({allHigh})</button>
       <span class="muted small" data-testid="sw-progress">{st.summary?.confirmed ?? 0} of {(st.summary?.confirmed ?? 0) + (st.summary?.proposed ?? 0) + (st.summary?.missing ?? 0)} confirmed</span>
       {high > 0 && high !== allHigh && <button class="btn" onClick={() => void stepApi.confirm({ corner: w.corner, all_high: true })}>This corner ({high})</button>}
@@ -376,7 +376,7 @@ function StepPoints() {
       pick again {st.frame_change.reset.join(', ')}</span></div>}
     {cs && !cs.found && <div class="sw-note warn"><Icon name="alert-triangle" size={14} class="sev-warning" /><span>This corner was not found in the STEP file.</span></div>}
     {missing.length > 0 && <div class="sw-note warn small" data-testid="sw-missing"><Icon name="alert-triangle" size={14} class="sev-warning" /><span>Not in the
-      CAD: {byCorner(missing)}. Give each one: pick its face in the view or enter its coordinates.{' '}
+      CAD: {byCorner(missing)}. Give each one: pick its face in the view, enter its coordinates, mirror it from the other side or fill the missing points from a hardpoint file.{' '}
       <button class="btn tbtn" data-testid="sw-missing-next" onClick={() => goTo(missing[0][0], missing[0][1])}>Go to {missing[0][0]} {missing[0][1]}</button></span></div>}
     {suggested.length > 0 && <div class="sw-note small" data-testid="sw-suggested"><Icon name="info-circle" size={14} /><span>Suggested from the other
       side (a member the CAD holds on one side only): {byCorner(suggested)}. Check each one before you confirm it.</span></div>}
@@ -446,14 +446,14 @@ function PointDetail(p: { r: Row; corner: string; problem?: any }) {
   const p0 = p.problem;
   return <div class="sw-detail" data-testid="sw-detail">
     <div class="sw-dhead"><b>{r.key}</b><span class="muted">{r.description}</span></div>
-    {r.status === 'missing' && <div class="sw-note warn small" data-testid="sw-ask"><Icon name="alert-triangle" size={14} class="sev-warning" /><span>{r.reason}.
+    {r.status === 'missing' && <div class="sw-note warn small" data-testid="sw-ask"><Icon name="alert-triangle" size={14} class="sev-warning" /><span>{r.reason ? r.reason[0].toUpperCase() + r.reason.slice(1) : ''}.
       Pick it on a face in the view, enter its coordinates{r.mirror ? `, mirror it from ${r.mirror}` : ''} or fill it from a hardpoint file.</span></div>}
     {p0 && <div class="sw-note small warn" data-testid="sw-culprit"><Icon name="alert-triangle" size={14} class="sev-warning" /><span>{p0.text[0].toUpperCase() + p0.text.slice(1)}. {p0.fix}</span></div>}
     {r.suggested && r.status !== 'missing' && <div class="sw-note small"><Icon name="info-circle" size={14} /><span>Suggested, not found in the CAD on this
       side: {r.reason}. Check it, pick it or enter it.</span></div>}
     {r.relocated && <div class="sw-note small"><Icon name="info-circle" size={14} /><span>{/^frame changed/.test(r.relocated) ? `${r.relocated[0].toUpperCase()}${r.relocated.slice(1)}: the point is kept where it was picked`
       : `Revised STEP file: ${r.relocated}${r.reason ? `. ${r.reason}` : ''}`}</span></div>}
-    {r.point && <div class="small">CAD {r.point.map((v) => v.toFixed(3)).join(', ')} mm{r.mode ? `, ${MODE_LABEL[r.mode] ?? r.mode}` : ''}{r.exact ? ', exact' : r.pick_status === 'fit' ? ', a least-squares fit' : r.source === 'typed' ? `, typed${r.note && r.note !== 'typed by hand' ? ` (${r.note})` : ' by hand'}` : ''}{r.source === 'typed' && r.confidence ? `, ${r.confidence} confidence` : ''}</div>}
+    {r.point && <div class="small">CAD {r.point.map((v) => v.toFixed(3)).join(', ')} mm{r.mode && r.source !== 'typed' ? `, ${MODE_LABEL[r.mode] ?? r.mode}` : ''}{r.exact ? ', exact' : r.pick_status === 'fit' ? ', a least-squares fit' : r.source === 'typed' ? `, typed${r.note && r.note !== 'typed by hand' ? ` (${r.note})` : ' by hand'}` : ''}{r.source === 'typed' && r.confidence ? `, ${r.confidence} confidence` : ''}</div>}
     {r.evidence.length > 0 && <ul class="sw-ev small">{r.evidence.map((e) => <li>{e}</li>)}</ul>}
     <div class="actions">
       {r.status === 'proposed' && <button class="btn primary" data-testid="sw-confirm" disabled={!!busy} onClick={() => void stepApi.confirm({ corner, keys: [r.key] })}><Icon name="check" size={14} />Confirm</button>}
@@ -601,8 +601,9 @@ function where(g: { step: number; corner: string | null; key: string | null }) {
 function IssueRow(p: { i: Issue }) {
   const i = p.i;
   const err = i.severity === 'error';
+  const note = !err && /^Only a note/.test(i.fix);
   return <li class="sw-issue" data-testid="sw-issue">
-    <Icon name={err ? 'circle-x' : 'alert-triangle'} size={14} class={err ? 'sev-critical' : 'sev-warning'} />
+    <Icon name={err ? 'circle-x' : note ? 'info-circle' : 'alert-triangle'} size={14} class={err ? 'sev-critical' : note ? '' : 'sev-warning'} />
     <span><span class={err ? 'vcrit' : ''}>{i.axle ? `${i.axle === 'front' ? 'Front' : 'Rear'}: ` : ''}{i.text}.</span> <span class="muted">{i.fix}</span>
       {' '}<button class="btn tbtn" data-testid="sw-issue-goto" onClick={() => stepApi.goTo(i.goto)}>Go to {where(i.goto)}</button></span></li>;
 }
@@ -618,7 +619,7 @@ function Accepted() {
     <p class="muted small">Every other point was found at high confidence. These are probably right; look at them if you want to be sure.</p>
     <ul class="sw-issues small">{shown.map((a) => <li class="sw-issue">
       <Icon name="circle-dashed" size={14} />
-      <span><b>{a.corner ? `${a.corner} ${a.key}` : 'Frame'}</b> <span class="muted">{a.suggested ? 'suggested from the other side, ' : ''}{a.confidence}{a.what ? `: ${a.what}` : ''}</span>
+      <span><b>{a.corner ? `${a.corner} ${a.key}` : 'Frame'}</b> <span class="muted">{a.suggested ? 'suggested from the other side, ' : ''}{a.confidence}{a.what ? `: ${a.what.replace(/;\s*check$/, '')}` : ''}</span>
         {' '}<button class="btn tbtn" data-testid="sw-accepted-goto" onClick={() => stepApi.goTo({ step: a.step, corner: a.corner, key: a.key })}>Go to</button></span></li>)}</ul>
     {xs.length > 8 && <button class="btn tbtn" data-testid="sw-accepted-all" onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${xs.length}`}</button>}
   </div>;
