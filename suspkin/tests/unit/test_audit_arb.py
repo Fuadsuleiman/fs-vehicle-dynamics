@@ -74,6 +74,10 @@ def test_drop_link_geometry_and_lever_equilibrium(bar_and_corner):
     np.testing.assert_allclose(pl.force, nl * L.u)
     np.testing.assert_allclose(pl.reaction_force, -nl * L.u)
     np.testing.assert_allclose(pl.position, L.D) and np.testing.assert_allclose(pl.other_end, L.L)
+    # tension positive: a link in tension pulls the rocker point D toward the lever end L (checked from the two
+    # positions, not from the solver's unit vector)
+    DL = np.asarray(L.L) - np.asarray(L.D)
+    assert float(np.asarray(pl.force) @ DL) == pytest.approx(nl * float(np.linalg.norm(DL)), rel=1e-9)
     assert pl.body == spec.attach
     # the right corner (template pose, mirrored into its vehicle frame): the opposite twist, mirrored vectors
     pr, info_r = drop_link_point_load(spec, m, pr_.q, L.theta, "right")

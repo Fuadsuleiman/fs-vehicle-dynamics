@@ -453,6 +453,8 @@ def test_linear_verification_tyre():
     d = LinearTyre()
     assert (d.C_alpha, d.C_kappa, d.R0, d.Cz, d.Kz, d.relax_m, d.LMUX, d.LMUY) == (20000.0, 40000.0, 0.24, 105000.0,
                                                                                    0.0, 0.15, 1.0, 1.0)
+    # no rolling resistance (QSY1 = 0, the model's c_rr fallback) and the MF default low-speed threshold
+    assert d.QSY1 == 0.0 and d.VXLOW == 1.0
 
 
 def test_neutral_shape_factors_when_a_file_leaves_them_out():
