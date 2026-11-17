@@ -1,0 +1,102 @@
+"""Audit (docs/review_audit_mutation.md): wheel outputs checked by geometry and by the chain rule.
+
+* Projected (Blundell §4.10.6) camber and toe changes of a spin axis turned by a known angle about x or z.
+* The disc contact point when the spin axis is vertical (the s02 DIVIDE_BY_ZERO fallback).
+* ``rates_per_wheel_travel``: rates per unit of another driver (damper length) divided by dz_W/ds equal the rates of
+  the same pose driven by the wheel-centre height (chain rule), the upright angular velocity included.
+* ``damper_length_rate`` equals a central difference of the damper length over bump.
+"""
+import math
+
+import numpy as np
+import pytest
+from conftest import PUSHROD_YAML
+
+from suspkin.model import load_hardpoints
+from suspkin.model.corner import build_corner
+from suspkin.outputs.pose import solve_pose
+from suspkin.outputs.wheel import camber, contact_point_disc, projected_camber_change, projected_toe_change, toe_left
+from suspkin.status import Status
+
+
+def Rx(t):
+    c, s = math.cos(t), math.sin(t)
+    return np.array([[1, 0, 0], [0, c, -s], [0, s, c]])
+
+
+def Rz(t):
+    c, s = math.cos(t), math.sin(t)
+    return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
+
+
+@pytest.mark.parametrize("deg", [-3.0, -0.5, 1.0, 4.0])
+def test_projected_changes_of_a_known_rotation(deg):
+    """A left wheel's outward spin axis a0 turned by φ about +x: projected camber change −φ (a positive φ lifts the
+    axis, top inboard, negative camber), equal to the 3-D camber change. Turned by ψ about +z: projected toe change
+    −ψ, equal to the change of toe_left (toe-in positive); and each is blind to the other rotation."""
+    t = math.radians(deg)
+    for a0 in (np.array([0.0, 1.0, 0.0]), Rz(math.radians(2.0)) @ Rx(math.radians(-1.0)) @ np.array([0.0, 1.0, 0.0])):
+        a1 = Rx(t) @ a0
+        u, v = a0[1:], a1[1:]
+        ang = math.atan2(u[0] * v[1] - u[1] * v[0], float(u @ v))
+        assert projected_camber_change(a0, a1) == pytest.approx(-ang, abs=1e-14)
+        if a0[0] == 0.0:
+            assert projected_camber_change(a0, a1) == pytest.approx(-t, abs=1e-14)
+            assert projected_camber_change(a0, a1) == pytest.approx(camber(a1) - camber(a0), abs=1e-14)
+            assert projected_toe_change(a0, a1) == pytest.approx(0.0, abs=1e-15)
+        a2 = Rz(t) @ a0
+        if a0[0] == 0.0:
+            assert projected_toe_change(a0, a2) == pytest.approx(-t, abs=1e-14)
+            assert projected_toe_change(a0, a2) == pytest.approx(toe_left(a2) - toe_left(a0), abs=1e-14)
+            assert projected_camber_change(a0, a2) == pytest.approx(0.0, abs=1e-15)
+
+
+def test_contact_point_with_a_vertical_spin_axis_is_flagged():
+    """s02: the disc's lowest point is undefined when the spin axis is (nearly) the ground normal; the fallback is
+    the point R_L below the centre along −n, with DIVIDE_BY_ZERO."""
+    C, n = np.array([10.0, 600.0, 230.0]), np.array([0.0, 0.0, 1.0])
+    P, u, st = contact_point_disc(C, n, 230.0, n)
+    assert st is Status.DIVIDE_BY_ZERO
+    np.testing.assert_allclose(P, C - 230.0 * n) and np.testing.assert_allclose(u, -n)
+    a = np.array([0.0, math.cos(0.1), -math.sin(0.1)])         # 0.1 rad of positive camber: a regular disc
+    P, u, st = contact_point_disc(C, a, 230.0, n)
+    assert st is Status.OK and abs(u @ a) < 1e-15 and u[2] < 0
+    np.testing.assert_allclose(P, C + 230.0 * np.array([0.0, -math.sin(0.1), -math.cos(0.1)]), atol=1e-12)
+
+
+@pytest.fixture(scope="module")
+def pushrod_pair():
+    c = load_hardpoints(PUSHROD_YAML).corners["FL"]
+    return build_corner(c), build_corner(c, drivers=("damper_length", "rack_travel"))
+
+
+def test_rates_per_wheel_travel_follow_the_chain_rule(pushrod_pair):
+    mz, md = pushrod_pair
+    pz = solve_pose(mz, wheel_centre_z=12.0, rack_travel=-4.0)
+    assert pz.ok
+    sd = float(mz.system.state(pz.q).sc("s_d"))
+    pd = solve_pose(md, damper_length=sd - md.design_driver_values["damper_length"], rack_travel=-4.0)
+    assert pd.ok
+    np.testing.assert_allclose(pd.q, pz.q, atol=1e-8)
+    wz, wd = pz.wheel(), pd.wheel("damper_length")
+    per_z = wd.rates_per_wheel_travel()
+    assert per_z, "rates were computed"
+    for k, v in wz.rates.items():
+        if k in per_z:
+            assert per_z[k] == pytest.approx(v, rel=1e-6, abs=1e-9), k
+    for i, ax in enumerate("xyz"):
+        assert per_z[f"omega_{ax}"] == pytest.approx(float(wz.omega[i]), rel=1e-6, abs=1e-12)
+    assert not any(k.endswith("_quadratic") for k in per_z) and "wheel_centre_z_per_mm" not in per_z
+    # 1 / (dz_W/ds_d) is the damper motion ratio: dz_W/ds_d · ds_d/dz_W = 1
+    assert wd.rates["wheel_centre_z_per_mm"] * wz.rates["damper_length_rate"] == pytest.approx(1.0, rel=1e-9)
+
+
+def test_damper_length_rate_is_the_derivative_of_the_damper_length(pushrod_pair):
+    mz, _ = pushrod_pair
+    h = 1e-3
+    L = [float(mz.system.state(solve_pose(mz, wheel_centre_z=8.0 + d).q).sc("s_d")) for d in (h, -h)]
+    w = solve_pose(mz, wheel_centre_z=8.0).wheel()
+    assert w.rates["damper_length_rate"] == pytest.approx((L[0] - L[1]) / (2 * h), rel=1e-7)
+    assert w.damper_length_mm == pytest.approx(float(mz.system.state(solve_pose(mz, wheel_centre_z=8.0).q).sc("s_d")))
+    # and the empty case: no rates, nothing to convert
+    assert solve_pose(mz, wheel_centre_z=8.0).wheel("no_such_driver").rates_per_wheel_travel() == {}
