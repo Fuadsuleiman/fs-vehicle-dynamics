@@ -1,0 +1,94 @@
+"""Audit (docs/review_audit_mutation.md): the full-vehicle equations of motion checked by their invariants, fast.
+
+Kane's equations of a conservative system (no damping, no tyre slip, no aero) conserve the total energy exactly,
+so the energy change over one integrator step of length h is O(h²): halving h quarters it. A wrong term of the
+mass matrix, of the velocity-product (bias) terms or of the generalised forces adds a power error P and the change
+becomes P h (halving h only halves it). The 3 s energy run of the validation suite (33 s) checks the same physics
+but sits outside the per-module test budget; this one-step check takes a second. With no horizontal external force
+the horizontal momentum is kept to the integrator's O(h²) error in every step.
+
+The attitude update uses Rodrigues' formula: it must equal the matrix exponential of [w]× and be a rotation.
+"""
+import math
+
+import numpy as np
+import pytest
+import scipy.linalg as sla
+
+from suspkin.dynamics.model import Inputs, Model, initial_state, rot_exp, static_equilibrium
+
+
+@pytest.fixture(scope="module")
+def conservative():
+    from suspkin.dynamics import validation as V
+    from suspkin.dynamics.build import load_car
+    from suspkin.dynamics.elements import Aero
+    car = load_car(V.BASELINE)
+    p = car.params.with_(damping=False, tyre_damping=False, tyre_horizontal=False, aero=Aero(0, 0, 0.5, 1.2, 0.3))
+    m = Model(p)
+    return m, static_equilibrium(m, initial_state(m, 10.0), solve_preload=False)
+
+
+def _momentum(m, st):
+    p = m.p
+    e = p.maps.evaluate(st.s, st.rack)
+    vu = st.V + np.cross(st.w, e["W"] - p.r_cg) + e["W_s"] * st.sd[:, None]
+    return st.R @ (p.M_s * st.V + (p.m_u[:, None] * vu).sum(0))
+
+
+@pytest.mark.parametrize("seed", range(3))
+def test_one_step_energy_change_is_second_order(conservative, seed):
+    m, st_eq = conservative
+    rng = np.random.default_rng(seed)
+    st0 = st_eq.copy()
+    st0.V = st0.V + np.array([0.0, 0.3 * rng.standard_normal(), 0.2 * rng.standard_normal()])
+    st0.w = rng.normal(scale=0.4, size=3)
+    st0.sd = rng.normal(scale=0.2, size=4)
+    E0 = m.energy(st0)["total"]
+    dE = []
+    for h in (1e-4, 5e-5, 2.5e-5):
+        st, _ = m.step(st0.copy(), Inputs(), h)
+        dE.append(m.energy(st)["total"] - E0)
+    r1, r2 = dE[0] / dE[1], dE[1] / dE[2]
+    assert 3.6 < r1 < 4.4 and 3.6 < r2 < 4.4, (dE, r1, r2)
+    assert abs(dE[2]) / 2.5e-5 < 5.0                     # the residual power falls with h (watts at h = 25 µs)
+    # horizontal momentum: no horizontal external force; one 1 ms step keeps it to 1e-7 (the integrator's error,
+    # O(h²) per step; a wrong force or mass term moves it by orders of magnitude more)
+    P0 = _momentum(m, st0)
+    st, _ = m.step(st0.copy(), Inputs(), 1e-3)
+    assert np.linalg.norm(_momentum(m, st)[:2] - P0[:2]) <= 1e-7 * max(1.0, np.linalg.norm(P0[:2]))
+
+
+@pytest.mark.parametrize("w", [[0.3, -0.2, 0.5], [1e-3, 2e-3, -4e-3], [0.0, 0.0, 2.5], [1.0, 1.0, 1.0], [2e-13, 0, 0]])
+def test_rodrigues_rotation_is_the_matrix_exponential(w):
+    w = np.asarray(w, float)
+    W = np.array([[0.0, -w[2], w[1]], [w[2], 0.0, -w[0]], [-w[1], w[0], 0.0]])
+    R = rot_exp(w)
+    np.testing.assert_allclose(R, sla.expm(W), atol=1e-12)
+    if np.linalg.norm(w) > 1e-12:
+        np.testing.assert_allclose(R @ R.T, np.eye(3), atol=1e-14)
+        assert np.linalg.det(R) == pytest.approx(1.0, abs=1e-14)
+        np.testing.assert_allclose(R @ w, w, atol=1e-14)          # the axis is fixed
+    th = np.linalg.norm(w)
+    if th > 1e-6:
+        assert math.acos(max(-1.0, min(1.0, (np.trace(R) - 1) / 2))) == pytest.approx(th, rel=1e-9)
+
+
+def test_downforce_reaches_the_axles_in_its_split():
+    """Downforce ½ρV²C_lA is applied at the axle lines (s: elements.Aero): in the vertical static equilibrium at
+    speed the front and rear axle loads grow by exactly the front and rear shares (moment balance about the CG),
+    up to the small change of the contact geometry with the ride height."""
+    from suspkin.dynamics import validation as V
+    from suspkin.dynamics.build import load_car
+    from suspkin.dynamics.elements import Aero
+    p0 = load_car(V.BASELINE).params
+    Fz = {}
+    for tag, aero in (("off", Aero(0.0, 0.0, 0.4, 1.2, 0.3)), ("on", Aero(3.0, 0.0, 0.4, 1.2, 0.3))):
+        m = Model(p0.with_(aero=aero, tyre_horizontal=False))
+        st = static_equilibrium(m, initial_state(m, 20.0), solve_preload=False)
+        Fz[tag] = m.accelerations(st, Inputs())[1]["Fz"]
+    down = 0.5 * 1.2 * 20.0 ** 2 * 3.0
+    dF = Fz["on"] - Fz["off"]
+    assert dF[0] + dF[1] == pytest.approx(0.4 * down, rel=5e-3)
+    assert dF[2] + dF[3] == pytest.approx(0.6 * down, rel=5e-3)
+    assert dF[0] == pytest.approx(dF[1], rel=1e-9) and dF[2] == pytest.approx(dF[3], rel=1e-9)
