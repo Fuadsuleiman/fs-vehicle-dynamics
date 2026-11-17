@@ -186,3 +186,20 @@ def test_driver_rows_and_their_parameters():
     assert K.LinearDriver((("A", [1.0, 0, 0]),), "z").params == ("z",)
     assert K.PointOnPlane("M", np.zeros(3), np.array([0, 0, 1.0]), "h").params == ("h",)
     assert not K.is_driver(K.Distance("A", "B", "L")) and K.is_driver(K.ScalarDriver("s", "z"))
+
+
+def test_default_labels_name_the_constraint():
+    """Redundant rows and failed checks are reported to the user by the constraint's label (s06 redundancy
+    report): every constraint gets a non-empty default label naming its kind and its point, and a given label
+    is kept."""
+    kinds = {"Distance": "distance", "MixedDistance": "mixed distance", "PlaneSphere": "revolute",
+             "FormL": "form L", "FormB": "form B", "RackPrismatic": "rack", "PointDriver": "driver",
+             "ScalarDriver": "driver", "PointTarget": "point target", "GroundContact": "ground contact",
+             "UnitVector": "unit vector", "Dot": "dot", "Parallel": "parallel", "Spherical": "spherical",
+             "PointOnPlane": "on plane", "LinearDriver": "driver"}
+    for c in constraints():
+        assert kinds[type(c).__name__] in c.label, (type(c).__name__, c.label)
+    assert K.FormL("P", np.zeros(3), np.array([0, 0, 1.0]), "M", np.zeros(3)).label == "form L P on (M)"
+    assert K.RackPrismatic("TRI", np.zeros(3), np.array([0, 1.0, 0]), "rack").label == "rack TRI"
+    assert K.PointDriver("WC", np.array([0, 0, 1.0]), "drv_z").label == "driver drv_z"
+    assert K.Distance("A", "B", "L", label="tie rod").label == "tie rod"
