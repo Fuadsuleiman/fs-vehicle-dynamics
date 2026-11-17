@@ -335,7 +335,7 @@ def test_axle_checks_panhard_example_and_travel():
 def test_every_registered_check_has_a_bad_car():
     """Bites when a check is added without a deliberately bad car in this file."""
     covered = set(BAD_FRONT) | {"topology.mobility", "vehicle.roll_stiffness_split", "vehicle.roll_gradient",
-                                "vehicle.symmetry"}
+                                "vehicle.symmetry", "steering.assumed"}      # steering.assumed: the test below
     assert set(CHECKS) == covered, set(CHECKS) ^ covered
 
 
@@ -378,3 +378,22 @@ def test_every_topology_example_can_be_checked():
         rep = diagnose_path(os.path.join(EX, name))
         assert not [f for f in rep.findings if "could not run" in f.title], (name, rep.table())
         assert rep.evaluated
+
+
+def test_assumed_steering_is_an_info_item_and_the_steering_is_not_measured():
+    """A corner whose steering the STEP import assumed (not designed yet): an info item, and the bump steer,
+    linearity and Ackermann checks are not run ('not measured'), never an error."""
+    hf = _front()
+    hp = next(c for c in hf.corners.values() if not c.mirrored)
+    from dataclasses import replace
+
+    from suspkin.diagnostics.run import diagnose_corner
+    hp = replace(hp, provenance={"assumed": {"steering": ["TRI", "TRO"], "note": "assumed: steering not designed"}})
+    rep = diagnose_corner(hp, hf)
+    f = [x for x in rep.findings if x.id == "steering.assumed"]
+    assert len(f) == 1 and f[0].severity == "info"
+    assert not [x for x in rep.findings if x.id in ("steering.bump_steer", "steering.bump_steer_linearity",
+                                                      "steering.ackermann")]
+    assert all("not measured" in v for k, v in rep.skipped.items() if k.startswith(("steering.bump", "steering.ack")))
+    assert not [x for x in diagnose_corner(next(c for c in hf.corners.values() if not c.mirrored), hf).findings
+                if x.id == "steering.assumed"]

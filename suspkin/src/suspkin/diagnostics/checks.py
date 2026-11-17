@@ -290,8 +290,34 @@ def chk_transmission(ctx: CornerContext) -> list[Finding]:
 
 # ================================================================================================ corner: steering
 
+def _assumed(ctx: CornerContext) -> dict[str, Any] | None:
+    """The corner's assumed steering (the STEP import's "skip: not designed yet"), or None."""
+    prov = ctx.hp.provenance if isinstance(ctx.hp.provenance, dict) else {}
+    a = prov.get("assumed")
+    return a if isinstance(a, dict) and a.get("steering") else None
+
+
+def _not_measured(ctx: CornerContext) -> None:
+    if _assumed(ctx) is not None:
+        raise NotApplicable("the steering is assumed (not designed yet): zero bump steer by construction, not "
+                            "measured; Ackermann and the steering ratio are not known either")
+
+
+@check("steering.assumed", "corner", "steering assumed, not designed", "docs/step_import.md, assumed steering")
+def chk_steering_assumed(ctx: CornerContext) -> list[Finding]:
+    a = _assumed(ctx)
+    if a is None:
+        return []
+    keys = ", ".join(str(k) for k in a["steering"])
+    return [Finding("steering.assumed", "info", f"steering not designed: {keys} assumed", None, "", "",
+                    _where(ctx), str(a.get("note") or "assumed: steering not designed"),
+                    ["design the steering (rack or toe link) and import the STEP file again, or type its points"],
+                    CHECKS["steering.assumed"].reference, {"assumed": list(a["steering"])})]
+
+
 @check("steering.bump_steer", "corner", "bump steer magnitude at ride height", "s02 bump steer, s04, Dixon §6")
 def chk_bump_steer(ctx: CornerContext) -> list[Finding]:
+    _not_measured(ctx)
     z = _need_table(ctx)
     z = ctx.zero_rack()
     i = int(np.argmin(np.abs(z["bump_mm"])))
@@ -306,6 +332,7 @@ def chk_bump_steer(ctx: CornerContext) -> list[Finding]:
 @check("steering.bump_steer_linearity", "corner", "bump-steer curve linearity over the travel",
        "s04 'bump steer', Dixon ε_BS2")
 def chk_bump_steer_linearity(ctx: CornerContext) -> list[Finding]:
+    _not_measured(ctx)
     _need_table(ctx)
     z = ctx.zero_rack()
     ok = np.isfinite(z["toe_deg"])
@@ -328,6 +355,7 @@ def chk_bump_steer_linearity(ctx: CornerContext) -> list[Finding]:
 
 @check("steering.ackermann", "corner", "Ackermann % and its sign against the declared intent", "s04 Ackermann")
 def chk_ackermann(ctx: CornerContext) -> list[Finding]:
+    _not_measured(ctx)
     if not ctx.has_rack:
         raise NotApplicable("no rack steering")
     L = ctx.vnum("wheelbase_mm")

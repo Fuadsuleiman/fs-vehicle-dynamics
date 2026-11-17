@@ -78,6 +78,7 @@ test('Import STEP: an unnamed assembly becomes the known car, its parts on their
   // step 4: the checks pass and every part is proposed on its body
   await page.getByTestId('sw-next').click();
   await expect(page.getByTestId('sw-validation')).toContainText('Every check passed', { timeout: 120_000 });
+  await page.getByTestId('sw-advanced').locator('summary').click();
   await expect(page.getByTestId('sw-part').first()).toBeVisible({ timeout: 60_000 });
   w = await wizState(page);
   const wrong = w.parts.filter((p: any) => p.body && p.body !== truth.bodies[p.path]);
@@ -216,8 +217,8 @@ test('Import STEP: real CAD habits: free uprights turned to the toe set, missing
   await expect(page.getByTestId('sw-frame-ok')).toBeVisible();
   await page.getByTestId('sw-next').click();
   // step 3: the front tie rods are not in the CAD: asked for; the rear-left toe link is suggested from its clevises
-  await expect(page.getByTestId('sw-missing')).toContainText('FL TRO, TRI');
-  await expect(page.getByTestId('sw-missing')).toContainText('FR TRO, TRI');
+  await expect(page.getByTestId('sw-missing')).toContainText('FL Tie rod outer (TRO), Tie rod inner (TRI)');
+  await expect(page.getByTestId('sw-missing')).toContainText('FR Tie rod outer (TRO), Tie rod inner (TRI)');
   await expect(page.getByTestId('sw-suggested')).toContainText('RL TRO, TRI');
   await page.screenshot({ path: path.join(__dirname, '../test-results', 'wizard-habits-points.png') });
   await page.getByTestId('sw-missing-next').click();
@@ -259,6 +260,7 @@ test('Import STEP: Accept and check takes a clean car from the file to a saved p
   await expect(page.getByTestId('sw-validation')).toContainText('Every check passed', { timeout: 120_000 });
   expect((await wizState(page)).step).toBe(4);
   await expect(page.getByTestId('sw-accepted')).toHaveCount(0);
+  await page.getByTestId('sw-advanced').locator('summary').click();
   await expect(page.getByTestId('sw-part').first()).toBeVisible({ timeout: 60_000 });
   const proj = path.join(OUT, `express_${Date.now()}.yaml`);
   await page.getByTestId('sw-save').click();
@@ -285,7 +287,9 @@ test('Import STEP: points not in the CAD are filled from a hardpoint file and ch
   await page.screenshot({ path: path.join(__dirname, '../test-results', 'wizard-express-frame.png') });
   await page.getByTestId('sw-express-continue').click();
   // stops on step 3 with only the missing rows, the accepted list frame first
-  await expect(page.getByTestId('sw-missing')).toContainText('FL TRO, TRI');
+  await expect(page.getByTestId('sw-missing')).toContainText('FL Tie rod outer (TRO), Tie rod inner (TRI)');
+  await expect(page.getByTestId('sw-accepted-3')).toContainText('with the frame and the toe');
+  await page.getByTestId('sw-accepted-all').click();
   await expect(page.getByTestId('sw-accepted-3').locator('li').first()).toContainText('Frame');
   await expect(page.getByTestId('sw-accepted-3')).toContainText('toe');
   await expect(page.getByTestId('sw-only-missing')).toBeChecked();
@@ -303,14 +307,17 @@ test('Import STEP: points not in the CAD are filled from a hardpoint file and ch
   await page.getByTestId('path-ok').click();
   // every point given: straight to the checks, the fill's note shown there
   await expect(page.getByTestId('sw-validation')).toContainText('Every check passed', { timeout: 120_000 });
-  await expect(page.getByTestId('sw-fill-report')).toContainText('4 point(s) filled from front.yaml');
+  await expect(page.getByTestId('sw-found-line')).toContainText('4 filled from front.yaml');
   const w = await wizState(page);
   const tro = w.st.corners.FL.rows.find((r: any) => r.key === 'TRO');
   expect(tro.source).toBe('typed');
   expect(tro.confidence).toBe('medium');
   expect(tro.note).toBe('from front.yaml');
   // every message has a Go to: the filled points' warning opens FL TRO in step 3
-  const note = page.getByTestId('sw-issue').filter({ hasText: 'FL TRO, TRI filled from front.yaml' });
+  // step 4 shows only what needs the user; the rest is one line away
+  await expect(page.getByTestId('sw-issues')).toHaveCount(0);
+  await page.getByTestId('sw-more').click();
+  const note = page.getByTestId('sw-issue').filter({ hasText: 'FL Tie rod outer (TRO), Tie rod inner (TRI) filled from front.yaml' });
   await expect(note).toHaveCount(1);
   await expect(page.getByTestId('sw-accepted')).toBeVisible();
   await page.screenshot({ path: path.join(__dirname, '../test-results', 'wizard-express-check.png') });
@@ -322,4 +329,77 @@ test('Import STEP: points not in the CAD are filled from a hardpoint file and ch
   await page.screenshot({ path: path.join(__dirname, '../test-results', 'wizard-express-filled.png') });
   await page.getByTestId('sw-close').click();
   await page.getByRole('button', { name: /OK|Yes/ }).click({ timeout: 2000 }).catch(() => null);
+});
+
+test('Import STEP: the corner diagram shows the missing points in red; clicking one selects its row', async ({ page }) => {
+  makeNoTieStep();
+  await openWizard(page);
+  await page.getByTestId('sw-path').fill(NOTIE_STEP);
+  await page.getByTestId('sw-read').click();
+  await expect(page.getByTestId('sw-found')).toContainText('4 not found', { timeout: 180_000 });
+  await page.getByTestId('sw-express-lr-front').fill('230');
+  await page.getByTestId('sw-express-lr-rear').fill('230');
+  await page.getByTestId('sw-express').click();
+  await page.getByTestId('sw-express-continue').click();
+  // points missing: the right pane is the diagram, the missing points red, named in plain words
+  await expect(page.getByTestId('sw-diagram')).toBeVisible();
+  await expect(page.getByTestId('sw-diagram-missing')).toContainText('2 missing');
+  await expect(page.getByTestId('sw-dp-TRI')).toHaveClass(/missing/);
+  await expect(page.getByTestId('sw-dp-LBJ')).not.toHaveClass(/missing/);
+  await expect(page.getByTestId('sw-dp-TRI')).toContainText('Tie rod inner');
+  await page.getByTestId('sw-dp-TRI').click();
+  expect((await wizState(page)).key).toBe('TRI');
+  await expect(page.getByTestId('sw-row-TRI')).toHaveClass(/sel/);
+  await expect(page.getByTestId('sw-dp-TRI')).toHaveClass(/sel/);
+  await expect(page.getByTestId('sw-diagram-sel')).toContainText('Tie rod inner (TRI): ball joint at the end of the steering rack');
+  await page.screenshot({ path: path.join(__dirname, '../test-results', 'wizard-diagram.png') });
+  // the 3D view on request, and back
+  await page.getByTestId('sw-diagram-3d').click();
+  await expect(page.getByTestId('sw-diagram')).toBeHidden();
+  await page.getByTestId('sw-view-diagram').click();
+  await expect(page.getByTestId('sw-diagram')).toBeVisible();
+  for (const theme of ['dark', 'light'] as const) {
+    await page.evaluate((t) => (window as any).__store.set({ theme: t }), theme);
+    await page.screenshot({ path: path.join(__dirname, '../test-results', `wizard-diagram-${theme}.png`) });
+  }
+  await page.getByTestId('sw-close').click();
+  await page.getByRole('button', { name: /OK|Yes/ }).click({ timeout: 2000 }).catch(() => null);
+});
+
+test('Import STEP: a car with no steering designed yet saves in four clicks, the steering assumed and labelled', async ({ page }) => {
+  makeNoTieStep();
+  await openWizard(page);
+  await page.getByTestId('sw-path').fill(NOTIE_STEP);
+  await page.getByTestId('sw-read').click();                                         // click 1 (Browse in the app)
+  await expect(page.getByTestId('sw-found')).toContainText('4 not found', { timeout: 180_000 });
+  await page.getByTestId('sw-express-lr-front').fill('230');
+  await page.getByTestId('sw-express-lr-rear').fill('230');
+  await page.getByTestId('sw-express').click();                                      // click 2
+  await page.getByTestId('sw-express-skip-steering').click();                        // click 3
+  await expect(page.getByTestId('sw-validation')).toContainText('Every check passed', { timeout: 120_000 });
+  await expect(page.getByTestId('sw-assumed-line')).toContainText('front steering not designed');
+  await expect(page.getByTestId('sw-assumed-line')).toContainText('rack about');
+  await expect(page.getByTestId('sw-issues')).toHaveCount(0);
+  await page.screenshot({ path: path.join(__dirname, '../test-results', 'wizard-skip-check.png') });
+  // nothing is preselected among the CAD parts
+  await page.getByTestId('sw-advanced').locator('summary').click();
+  await expect(page.getByTestId('sw-part').first()).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByTestId('sw-bulk-apply')).toHaveText('Assign selected (0)');
+  expect(await page.getByTestId('sw-parts').locator('input[type=checkbox]:checked').count()).toBe(0);
+  await page.getByTestId('sw-advanced').locator('summary').click();
+  const proj = path.join(OUT, `norack_${Date.now()}.yaml`);
+  await page.getByTestId('sw-save').click();                                         // click 4
+  await page.getByTestId('path-field').fill(proj);
+  await page.getByTestId('path-ok').click();                                         // the save dialog's OK
+  await expect(page.getByTestId('step-wizard')).toBeHidden({ timeout: 180_000 });
+  await page.waitForFunction(() => !!(window as any).__store.get().model, null, { timeout: 180_000 });
+  const s = await store(page);
+  expect(s.model.axles.front.assumed.steering).toEqual(['TRI', 'TRO']);
+  expect(s.model.axles.rear.assumed ?? null).toBeNull();
+  await expect(page.getByTestId('plot-toe-assumed')).toHaveText('(assumed)');
+  await expect(page.getByTestId('plot-toe-assumed')).toHaveAttribute('title', /bump steer zero by construction, not measured/);
+  await expect(page.getByTestId('prop-assumed-bump_steer_deg_per_m')).toBeVisible();
+  const front = fs.readFileSync(proj.replace(/\.yaml$/, '_front.yaml'), 'utf-8');
+  expect(front).toContain('assumed: steering not designed');
+  await page.screenshot({ path: path.join(__dirname, '../test-results', 'wizard-skip-saved.png') });
 });

@@ -69,6 +69,9 @@ TOL_CENTRE_MM = 0.2         # across parts: spheres with one centre (a ball and 
 NEAR_MISS_MM = 1.0
 PAR_TOL = 2e-8              # 1 - |cos| of two axes taken as parallel across parts (0.011 deg)
 MIRROR_TOL_MM = 3.0         # a point and its mirrored partner's mirror image agree within this
+#: a rod end whose CAD ball is at most this far from the point of a bolted clevis is high: the clevis point is the
+#: hardpoint by rule (tests/unit/test_step_express.py: every such point on the synthetic cars is exact)
+CLEVIS_HIGH_MM = 1.0
 ASYM_NOTE_MM = 0.5          # a left/right difference larger than this is reported in the notes
 WC_AGREE_MM = 1.0           # two wheel-centre features agree within this
 SNAP_DEG = 0.05             # a frame this close to the CAD axes is given as axis codes (0.05 deg: 1.3 mm over 1.5 m)
@@ -2852,10 +2855,18 @@ def _label_corner(det: Detection, r: Roles, fr: FrameProposal, corner: str, is_f
                             f"{'bolt' if cl['bolt'] is not None else 'axis'} and {cl['offset']:.2f} mm from the clevis "
                             "point" if cl["offset"] > ON_BALL_MM else
                             f"; the rod-end ball agrees within {cl['offset']:.3f} mm")] + ev
-                if cl["offset"] > ON_BALL_MM and CONF_ORDER[conf] < CONF_ORDER["medium"]:
-                    conf = "medium"
-                    e.append(f"medium: the ball and its clevis disagree by {cl['offset']:.2f} mm (an assembly mate "
-                             "that is not exact): check")
+                if cl["offset"] > ON_BALL_MM:
+                    if cl["bolt"] is not None and cl["offset"] <= CLEVIS_HIGH_MM:
+                        # a clean clevis (a bolt through two lugs): the rod end's hardpoint is the clevis point by
+                        # rule, whatever the CAD ball's mate; the confidence is not lowered (on the synthetic cars
+                        # with rod ends up to 1.4 mm off, the clevis point is the hardpoint every time)
+                        e.append(f"the CAD ball is {cl['offset']:.2f} mm from it (an assembly mate that is not "
+                                 "exact): the clevis point is the rod end's hardpoint")
+                    elif CONF_ORDER[conf] < CONF_ORDER["medium"]:
+                        conf = "medium"
+                        e.append(f"medium: the ball and its clevis disagree by {cl['offset']:.2f} mm (an assembly "
+                                 "mate that is not exact" + ("" if cl["bolt"] is not None else ", and no bolt in the "
+                                                              "clevis") + "): check")
             elif cl["radial"] > ON_BALL_MM:
                 alt_clevis = Proposal(key, corner, csn, "low", [cev], _feature_faces(cl["feature"]), cl["lugs"][0],
                                       joint=k)

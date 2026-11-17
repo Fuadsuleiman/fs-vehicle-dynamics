@@ -599,3 +599,100 @@ def test_express_puts_everything_back_when_it_fails(si_env, monkeypatch):
         si.express({"front": 230.0, "rear": 230.0})
     st = si.state()
     assert not st["frame"]["confirmed"] and st["summary"]["confirmed"] == 0 and si.loaded_radius == lr0
+
+
+def test_skip_the_steering_not_designed_yet_saves_a_car_that_runs(si_env):
+    """The user's car has no steering rack yet: the front tie rods are nowhere. 'Skip: not designed yet' assumes
+    them for zero bump steer (three-position synthesis), labelled everywhere, and the car saves, loads and runs:
+    zero bump steer at design, the setup checker's info item, the steering checks not run ('not measured')."""
+    from suspkin.app.project import load_project
+    from suspkin.cad.pick.assume import LABEL
+    from suspkin.diagnostics.run import diagnose_corner
+    from suspkin.sweeps import sweep
+    app, tmp = si_env
+    si = app.step
+    tr = _notie(tmp, "norack")
+    si.load(str(tr["path"]))
+    st = si.express({"front": 230.0, "rear": 230.0})
+    assert st["express"]["next"] == 2 and st["express"]["steering_only"] == ["front"]
+    st = si.express({"front": 230.0, "rear": 230.0}, frame_ok=True, skip_steering=["front"])
+    ex = st["express"]
+    assert ex["next"] == 4 and st["validation"]["ok"], st["validation"]["errors"]
+    assert any("front steering not designed" in a for a in st["validation"]["assumed"])
+    hint = st["skipped"]["front"]["steering"]["hint"]
+    assert "for zero bump steer the inner tie-rod points go at" in hint and "rack about" in hint
+    for c in ("FL", "FR"):
+        for k in ("TRO", "TRI"):
+            r = _row(st, c, k)
+            assert r["how"] == "assumed" and r["confidence"] == "low" and r["note"] == LABEL
+    assert not any("typed" in i["text"] and "TRO" in i["text"] for i in st["validation"]["issues"])
+    out = si.export(app, str(tmp / "norack.yaml"))
+    assert app.session.project is not None
+    d = app.session.describe()
+    assert d["axles"]["front"]["assumed"]["steering"] == ["TRI", "TRO"]
+    assert d["axles"]["front"]["points"]["TRI"]["source"] == LABEL and "not measured" in \
+        d["axles"]["front"]["points"]["TRI"]["note"]
+    proj = load_project(tmp / "norack.yaml")
+    assert "front steering not designed" in proj.raw["cad"]["assumed"]["front"]["steering"]["text"]
+    picks = yaml.safe_load((tmp / "norack.picks.yaml").read_text(encoding="utf-8"))
+    assert picks["points"]["FL"]["TRI"]["how"] == "assumed" and "steering" in picks["skipped"]["front"]
+    hf = load_hardpoints(tmp / "norack_front.yaml")
+    hp = next(c for c in hf.corners.values() if not c.mirrored)
+    t = sweep(hf, bump=(-25.0, 25.0, 5.0))
+    i0 = list(t["bump_mm"]).index(0.0)
+    assert abs(float(t["bump_steer_deg_per_m"][i0])) < 0.05
+    assert float(np.nanmax(t["toe_deg"]) - np.nanmin(t["toe_deg"])) < 0.02
+    rep = diagnose_corner(hp, hf)
+    assumed = [f for f in rep.findings if f.id == "steering.assumed"]
+    assert assumed and assumed[0].severity == "info" and "not measured" in assumed[0].why
+    assert any(k.startswith("steering.bump_steer") and "not measured" in v for k, v in rep.skipped.items())
+    assert not [f for f in rep.findings if f.id.startswith("steering.") and f.id != "steering.assumed"]
+    assert len(out["written"]) == 4
+
+
+def test_skip_a_damper_and_a_symmetry_point(si_env):
+    """A damper not designed yet is left out (the corner runs without it); a right-corner point only feeds the
+    symmetry check, so it can be skipped; a wishbone point cannot."""
+    from suspkin.server.step_import import StepImportError
+    app, tmp = si_env
+    si = app.step
+    tr = realistic_car(FRONT, REAR, tmp / "skipd.step", layout="creo", naming="unnamed")
+    si.load(str(tr["path"]))
+    si.express({"front": 230.0, "rear": 230.0})
+    st = si.skip("RL", "DC")
+    assert st["topology"]["rear"]["damper"] == {"attach": "none"}
+    assert not any(r["key"] in ("RD", "DC") for r in st["corners"]["RL"]["rows"])
+    st = si.skip("FR", "LF")
+    assert _row(st, "FR", "LF")["status"] == "skipped"
+    with pytest.raises(StepImportError, match="cannot be skipped"):
+        si.skip("FL", "LF")
+    v = si.validate()
+    assert v["ok"], v["errors"]
+    assert any("rear damper is left out" in a for a in v["assumed"]) and any("FR LF skipped" in a for a in v["assumed"])
+    st = si.skip("RL", "DC", undo=True)
+    assert any(r["key"] == "DC" for r in st["corners"]["RL"]["rows"])
+
+
+@pytest.mark.parametrize("layout,naming,off", [("creo", "unnamed", 0.5), ("catia", "named", 0.9), ("solidworks", "odd", 0.3)])
+def test_rod_end_on_a_bolted_clevis_is_high_and_exact(tmp_path, layout, naming, off):
+    """A rod end whose CAD ball sits up to 1 mm off its bolted clevis (an assembly mate that is not exact) is the
+    clevis point by rule: kept high, and on every synthetic car it is the hardpoint exactly (the confident-wrong rule
+    holds). Beyond 1 mm it stays medium."""
+    from suspkin.cad.pick import load_assembly
+    from suspkin.cad.pick.detect import detect, label
+    tr = realistic_car(FRONT, REAR, tmp_path / "c.step", layout=layout, naming=naming,
+                       options={"rod_end_offset_mm": off, "toe_link_offset_mm": 1.4})
+    lab = label(detect(load_assembly(tmp_path / "c.step", mesh=False)))
+    raised = 0
+    for c, cc in lab["corners"].items():
+        for k, p in cc["proposals"].items():
+            err = float(np.linalg.norm(p.point - tr["points"][c][k]))
+            if p.confidence == "high":
+                assert err < 1e-6, (c, k, err)
+            if any("the clevis point is the rod end's hardpoint" in e for e in p.evidence):
+                raised += 1
+                assert err < 1e-9, (c, k, err)
+            if any("disagree by 1.4" in e for e in p.evidence):
+                assert p.confidence != "high", (c, k)
+    # the unnamed car's offset pushrods are not recognised at all (missing, never wrong): only the exactness holds there
+    assert raised >= (0 if naming == "unnamed" else 4)

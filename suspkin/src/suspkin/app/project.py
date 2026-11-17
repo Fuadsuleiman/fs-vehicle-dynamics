@@ -217,7 +217,10 @@ def validate_project(doc: Any, base_dir: Path, source: str = "<project>", check_
             issues.append("cad must be {step: file.step, frame?, origin_offset_mm?, deflection_mm?, assign?}")
         else:
             file_ok("cad.step", cad["step"])
-            unknown = set(cad) - {"step", "frame", "origin_offset_mm", "deflection_mm", "assign", "length_scale"}
+            unknown = set(cad) - {"step", "frame", "origin_offset_mm", "deflection_mm", "assign", "length_scale",
+                                  "assumed"}
+            if cad.get("assumed") is not None and not isinstance(cad.get("assumed"), Mapping):
+                issues.append("cad.assumed must map an axle to what the STEP import assumed for it")
             ls = cad.get("length_scale")
             if ls is not None and (isinstance(ls, bool) or not isinstance(ls, (int, float)) or not ls > 0):
                 issues.append("cad.length_scale must be a positive number (true mm per STEP mm)")
