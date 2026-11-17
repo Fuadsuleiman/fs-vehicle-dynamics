@@ -346,6 +346,12 @@ def test_the_report_never_overwrites_silently(server, tmp_path):
     assert (tmp_path / "r.pdf").read_bytes() == b"mine"
     code, out = call(base, "/api/report", {"path": str(tmp_path / "r.pdf"), "overwrite": True})
     assert code == 200 and Path(out["pdf"]).read_bytes()[:4] == b"%PDF"
+    # 14: the summary names the rod and the damper in words
+    import openpyxl
+    ws = openpyxl.load_workbook(out["xlsx"])["Summary"]
+    summ = {r[0]: r[1] for r in ws.iter_rows(values_only=True) if r[0]}
+    assert summ["Front rod"] == "pushrod on the lower wishbone", summ
+    assert summ["Front damper"] == "on the rocker" and summ["Rear damper"] == "on the rocker"
 
 
 def test_the_step_export_refuses_the_bundled_folder(monkeypatch):
@@ -479,3 +485,29 @@ def test_a_partly_filled_template_row_is_a_convert_error(tmp_path):
     q.write_text("\n".join(lines) + "\n", encoding="utf-8")
     with pytest.raises(ConvertError, match="z is blank"):
         read_template(q)
+
+
+def test_rig_runs_list_no_lap_kpis(monkeypatch):
+    import types
+
+    from suspkin.app import report
+    from suspkin.dynamics import runs as runs_mod
+
+    def fake_load(store, rid):
+        rig = rid == "rig"
+        run = types.SimpleNamespace(
+            name=rid, status="ok", timing={"kind": "none"} if rig else {"time_s": 4.9},
+            summary={"v_max_kmh": 0.0, "ay_peak_g": 0.0, "heave_rms": 1.2} if rig else {"v_max_kmh": 70.0},
+            meta={"track_kind": "rig4" if rig else "accel"}, channels={"time": [0.0, 1.0]}, events=[])
+        return run, {"setup": {"front_file": "/x/f.yaml", "rear_file": "/x/r.yaml"}}
+    monkeypatch.setattr(runs_mod, "load_run", fake_load)
+    monkeypatch.setattr(runs_mod, "compare", lambda store, ids: {
+        "names": ids, "setup_deltas": [], "kpis": [{"key": "time_s", "label": "time", "unit": "s", "values": [None, 4.9]},
+                                                  {"key": "ay_peak_g", "label": "a", "unit": "g", "values": [None, None]}]})
+    sim = types.SimpleNamespace(describe=lambda: {"name": "s", "car": {"name": "c"}, "fields": [], "tyre": {}},
+                                raw={})
+    out, _ = report._sim_section(sim, ["rig", "lap"], ["/x/f.yaml", "/x/r.yaml"])
+    rig, lap = out["runs"]
+    assert {k["key"] for k in rig["kpis"]} == {"heave_rms"}               # no lap time, speed or a_y of a rig
+    assert {k["key"] for k in lap["kpis"]} == {"time_s", "v_max_kmh"}     # no empty KPI rows
+    assert [k["key"] for k in out["deltas"]["kpis"]] == ["time_s"]

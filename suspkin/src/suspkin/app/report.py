@@ -143,7 +143,8 @@ def report_data(s: Any, preset: str = "fs", sim: Any = None, runs: Sequence[str]
                 steer = {"error": str(exc)}
         axles[ax] = {"label": "Front" if ax == "front" else "Rear", "file": a.get("file", ""),
                      "topology": {"suspension": topo.get("suspension", ""), "steering": topo.get("steering", ""),
-                                  "rod": topo.get("rod", ""), "damper": topo.get("damper", "")},
+                                  "rod": topo.get("rod", ""), "damper": _damper(topo.get("damper_on"),
+                                                                                (a.get("skipped") or {}).get("damper"))},
                      "offset": a["offset"], "points": pts, "static": static, "assumed_steering": steer_note,
                      "bump": {"x": x, "cols": {k: cols[k] for k, *_ in BUMP_CURVES if k in cols}, "limits": bt.get("limits")},
                      "steer": steer, "anti": a.get("anti"), "spring_rate": a.get("spring_rate_N_per_mm"),
@@ -337,7 +338,8 @@ def write_xlsx(data: Mapping[str, Any], path: str | Path) -> Path:
         a = data["axles"][ax]
         t = a["topology"]
         rows += [(f"{a['label']} suspension", t.get("suspension")), (f"{a['label']} steering", t.get("steering") or "none"),
-                 (f"{a['label']} rod", str(t.get("rod") or "")), (f"{a['label']} hardpoint file", a["file"])]
+                 (f"{a['label']} rod", _rod(t.get("rod")) or "none"), (f"{a['label']} damper", t.get("damper") or "none"),
+                 (f"{a['label']} hardpoint file", a["file"])]
     for i, (k, v) in enumerate(rows, 1):
         ws.cell(i, 1, k).font = bold
         ws.cell(i, 2, v)
@@ -614,7 +616,7 @@ def write_pdf(data: Mapping[str, Any], path: str | Path) -> Path:
         t = a["topology"]
         desc = ", ".join(x for x in (str(t.get("suspension") or "").replace("_", " "),
                                      f"{str(t.get('steering')).replace('_', ' ')} steering" if t.get("steering") else "",
-                                     _rod(t.get("rod"))) if x)
+                                     _rod(t.get("rod")), f"damper {t['damper']}" if t.get("damper") else "") if x)
         rows.append((f"{a['label']} axle", f"{desc}; {Path(str(a['file'])).name}"))
     story.append(table(["Item", "Value"], rows, [42, W / mm - 42]))
 
@@ -803,9 +805,19 @@ def _vec(v: Any) -> Any:
 
 
 def _rod(r: Any) -> str:
+    """The push / pullrod as words ('pushrod on the lower wishbone'); '' for none."""
     if isinstance(r, Mapping):
-        return f"{r.get('type', '')} on the {str(r.get('attach', '')).replace('_', ' ')}".strip()
-    return str(r or "")
+        kind = str(r.get("kind") or r.get("type") or "rod").replace("_", " ")
+        at = str(r.get("attach") or "").replace("_", " ")
+        return f"{kind} on the {at}" if at else kind
+    return str(r or "").replace("_", " ")
+
+
+def _damper(on: Any, skipped: Any = None) -> str:
+    """Where the damper acts, as words ('on the rocker'); why it is left out; or 'none'."""
+    if on:
+        return f"on the {str(on).replace('_', ' ')}"
+    return "left out (not designed yet)" if skipped else "none"
 
 
 def _short(v: Any) -> str:
