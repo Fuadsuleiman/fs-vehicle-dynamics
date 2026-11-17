@@ -262,3 +262,68 @@ def test_armijo_backtracking_rescues_newton_on_arctan():
     plain = solve_position(pb, [1.5], {}, NewtonOptions(line_search=False, lm_fallback=False))
     assert plain.status is not Status.OK
     assert abs(plain.history[-1].q[0]) > 1e3      # |x| grows every step: x ← x − (1 + x²) atan x
+
+
+# ------------------------------------------------------------------------------------- Algorithm C
+
+def _slider_crank(crank, rod, bx):
+    from suspkin.solver import ConstraintSystem
+    from suspkin.solver.constraints import Distance, PointDriver, PointTarget
+    cons = [Distance("A", "B", "L:AB"), Distance("B", "C", "L:BC"),
+            PointTarget("C", ("c_y", "c_z"), (1, 2)), PointTarget("B", ("b_z",), (2,)),
+            PointDriver("B", np.array([1.0, 0.0, 0.0]), "drv:bx")]
+    return ConstraintSystem(["B", "C"], [], {"A": np.zeros(3)}, cons,
+                            {"L:AB": crank, "L:BC": rod, "c_y": 0.0, "c_z": 0.0, "b_z": 0.0, "drv:bx": bx})
+
+
+def _crank_path():
+    from suspkin.solver import FunctionPath
+    return FunctionPath(lambda t: {"drv:bx": 2.0 * np.cos(np.pi / 4 + 2 * np.pi * t)},
+                        df=lambda t: {"drv:bx": -4.0 * np.pi * math.sin(math.pi / 4 + 2 * math.pi * t)},
+                        d2f=lambda t: {"drv:bx": -8.0 * np.pi ** 2 * math.cos(math.pi / 4 + 2 * math.pi * t)})
+
+
+def _q_at(t, rod=1.9):
+    ph = math.pi / 4 + 2 * math.pi * t
+    B = 2.0 * np.array([math.cos(ph), math.sin(ph), 0.0])
+    return np.r_[B, B[0] + math.sqrt(rod ** 2 - B[1] ** 2), 0.0, 0.0]
+
+
+def test_continuation_placards_follow_the_condition_number():
+    """s06 Algorithm C placards: a point whose scaled condition number exceeds 100 × the start value carries
+    SOFT_PLACARD (HARD_PLACARD above 1e8), and no other point carries one. Approaching the lock-up of the
+    slider-crank (rod 1.9 < crank 2, TC-HAU-06) the condition number grows without bound."""
+    from suspkin.solver import ContinuationOptions, continuation
+    t_lock = (math.asin(0.95) - math.pi / 4) / (2 * math.pi)
+    opts = ContinuationOptions(h0=0.002, h_min=1e-8, h_max=0.004, jump_floor=0.05)
+    res = continuation(_slider_crank(2.0, 1.9, 2.0 * math.cos(math.pi / 4)), _q_at(0.0), _crank_path(), 0.2, 0.0,
+                       stops=[0.5 * t_lock, 0.9999 * t_lock, 0.999999 * t_lock], options=opts)
+    k0 = res.kappa0
+    assert res.points[0].cond_scaled == k0
+    soft = [p for p in res.points if p.cond_scaled > 100.0 * k0]
+    assert soft, "the sweep must get close enough to lock-up to trip the soft placard"
+    for p in res.points:
+        want = ["HARD_PLACARD"] if p.cond_scaled > 1e8 else (["SOFT_PLACARD"] if p.cond_scaled > 100.0 * k0 else [])
+        assert [w.split(":")[0] for w in p.warnings] == want, (p.s, p.cond_scaled)
+
+
+def test_continuation_from_an_off_design_start_lands_only_on_stops_ahead():
+    """Stops behind the start or beyond the end are ignored; every stop ahead is landed on exactly, in order, and
+    each accepted point is an exact solution of the path at its s (checked against the closed form)."""
+    from suspkin.solver import ContinuationOptions, continuation
+    t0 = 0.02
+    opts = ContinuationOptions(h0=0.004, h_min=1e-8, h_max=0.004, jump_floor=0.05)
+    res = continuation(_slider_crank(2.0, 1.9, 0.0), _q_at(t0), _crank_path(), 0.05, t0,
+                       stops=[0.0, 0.01, 0.03, 0.045, 0.07], options=opts)
+    assert res.status is Status.OK
+    assert [p.s for p in res.stops] == [0.03, 0.045, 0.05]
+    s = [p.s for p in res.points]
+    assert s[0] == t0 and s[-1] == 0.05 and all(b > a for a, b in zip(s, s[1:]))
+    for p in res.points:
+        np.testing.assert_allclose(p.q, _q_at(p.s), atol=1e-9)
+    # downward from the same start: the mirror set of stops
+    res = continuation(_slider_crank(2.0, 1.9, 0.0), _q_at(t0), _crank_path(), 0.0, t0,
+                       stops=[0.03, 0.01, -0.01], options=opts)
+    assert [p.s for p in res.stops] == [0.01, 0.0]
+    for p in res.points:
+        np.testing.assert_allclose(p.q, _q_at(p.s), atol=1e-9)
