@@ -883,9 +883,12 @@ class StepImport:
     def skip(self, corner: Any, key: Any, undo: bool = False) -> dict[str, Any]:
         """'Skip: not designed yet' (``skip_kind``), or put it back (``undo``). Never silent: the state's ``skipped``
         and step 4's ``assumed`` line say what was skipped or assumed."""
-        row = self._row(corner, key)
-        kind = self.skip_kind(corner, key)
-        ax = CORNER_AXLE[corner]
+        ax = CORNER_AXLE.get(corner) if isinstance(corner, str) else None
+        if undo and key in ("RD", "DC") and ax and "damper" in self.skipped.get(ax, {}):
+            row, kind = None, "damper"                 # the rows are gone with the damper: put it back
+        else:
+            row = self._row(corner, key)
+            kind = self.skip_kind(corner, key)
         if kind is None:
             raise StepImportError(f"{corner} {key} cannot be skipped: the corner does not move without it. Pick it, "
                                   "enter it, mirror it or fill it from a hardpoint file")
