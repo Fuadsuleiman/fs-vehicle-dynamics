@@ -756,7 +756,8 @@ def chk_damper_stroke(ctx: CornerContext) -> list[Finding]:
     lo, hi = ctx.travel_range()
     if math.isfinite(avail_b):
         for need, have, what in ((comp, avail_b, "bump"), (ext, avail_r, "rebound")):
-            if need > have:
+            # 1e-6 mm: the travel taken from the damper ends exactly at its stop (suspkin.travel), not beyond it
+            if need > have + 1e-6:
                 out.append(Finding("damper.stroke", "critical", f"damper runs out of {what} travel within the requested "
                                    f"wheel travel ({need:.1f} mm needed, {have:g} mm available)", need, "mm",
                                    f"<= {have:g} mm ({what})", _where(ctx, f"bump {lo:g} … {hi:g} mm"),

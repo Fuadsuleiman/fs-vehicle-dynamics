@@ -1,6 +1,7 @@
 """What the checks look at: one corner (any corner topology) or one vehicle, computed lazily and once.
 
-The corner context builds the model, sweeps it over the preset's wheel travel (and the rack travel when there is a
+The corner context builds the model, sweeps it over the car's design travel (``suspkin.travel``: the damper stroke,
+bump stop and linkage limit, or the project's design travel; the preset's wheel travel only when none is known) (and the rack travel when there is a
 rack: ``max_rack_travel_mm`` from the vehicle block, else ±30 mm), solves the design pose and, on demand, the
 symmetric roll states, the hardpoint sensitivities and the compliance. Every solve goes through the library's
 statuses: a failure becomes a finding, never an exception.
@@ -83,7 +84,27 @@ class CornerContext:
         r = self.vnum("max_rack_travel_mm")
         return (r if math.isfinite(r) and r > 0 else 30.0) * float(self.th.travel().get("rack_fraction", 1.0))
 
+    def travel(self):  # noqa: ANN201 - suspkin.travel.AxleTravel or None
+        """The car's travel (``suspkin.travel``: damper stroke, bump stop, linkage limit, or a project design
+        travel); None when it cannot be measured (no wheel-centre driver, a model that does not build)."""
+        def run():
+            from suspkin.travel import axle_travel
+            m = self.model
+            if m is None or "wheel_centre_z" not in m.drivers:
+                return None
+            try:
+                return axle_travel(m, self.vehicle, self.axle, self.th.travel())
+            except (ValueError, KeyError, ArithmeticError, np.linalg.LinAlgError) as exc:
+                self._cache["travel_error"] = str(exc)
+                return None
+        return self.cached("travel", run)
+
     def travel_range(self) -> tuple[float, float]:
+        """(lo, hi) wheel travel the checks judge over: the car's design travel (``travel``), else the preset's."""
+        tr = self.travel()
+        if tr is not None:
+            lo, hi = tr.design_range()
+            return lo, hi
         t = self.th.travel()
         return -float(t.get("rebound_mm", 25.0)), float(t.get("bump_mm", 25.0))
 
