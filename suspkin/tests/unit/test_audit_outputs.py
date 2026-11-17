@@ -145,3 +145,33 @@ def test_instant_centre_classification_and_direction_at_infinity():
     # the direction is the swing-arm line, normal to the contact point's velocity (v_y, v_z) in the view
     for ic in (far, par):
         np.testing.assert_allclose(ic.direction, np.array([-1.0, 0.3]) / math.hypot(1.0, 0.3), atol=1e-12)
+
+
+def test_transmission_thresholds_validation_levels_and_sources():
+    """D36 placard thresholds: numbers in [0, 90]°, critical ≤ warning; μ below critical is critical, below warning
+    a warning (strictly: μ equal to a threshold is the milder level), NaN undefined. Thresholds come key by key
+    from the first source that sets them, long or short key, a {value: ...} mapping accepted."""
+    from suspkin.outputs.transmission import (DEFAULT_CRITICAL_DEG, DEFAULT_WARNING_DEG, TransmissionConfig,
+                                              angle_between_link_and_motion, transmission_config)
+    for bad in (-1.0, 90.5, math.nan, math.inf, "15"):
+        with pytest.raises(ValueError):
+            TransmissionConfig(warning_deg=bad)
+    with pytest.raises(ValueError):
+        TransmissionConfig(warning_deg=10.0, critical_deg=12.0)
+    assert TransmissionConfig(90.0, 0.0).warning_deg == 90.0 and TransmissionConfig(5.0, 5.0).critical_deg == 5.0
+    c = TransmissionConfig(20.0, 10.0)
+    assert [c.level(x) for x in (9.999, 10.0, 19.999, 20.0, 45.0, math.nan)] == \
+        ["critical", "warning", "warning", "ok", "ok", "undefined"]
+    t = transmission_config({"transmission_angle_critical_deg": {"value": 7.0}}, {"warning_deg": 25.0})
+    assert (t.warning_deg, t.critical_deg) == (25.0, 7.0)
+    t = transmission_config(None, {"critical_deg": 4.0})
+    assert (t.warning_deg, t.critical_deg) == (DEFAULT_WARNING_DEG, 4.0)
+    assert transmission_config().source == "default"
+    # μ = asin(|ê·v̂|): 90° for motion along the link, 0° across it; NaN for a degenerate or non-finite vector
+    assert angle_between_link_and_motion([2.0, 0, 0], [0, 0, 5.0]) == pytest.approx(0.0, abs=1e-12)
+    assert angle_between_link_and_motion([2.0, 0, 0], [3.0, 0, 3.0]) == pytest.approx(45.0)
+    assert angle_between_link_and_motion([0, 1.0, 0], [0, -4.0, 0]) == pytest.approx(90.0)
+    for e, v in (([np.nan, 0, 0], [1.0, 0, 0]), ([1.0, 0, 0], [np.inf, 0, 0]), ([0.0, 0, 0], [1.0, 0, 0]),
+                 ([1.0, 0, 0], [0.0, 0, 0])):
+        assert math.isnan(angle_between_link_and_motion(e, v))
+    assert DEFAULT_CRITICAL_DEG <= DEFAULT_WARNING_DEG
