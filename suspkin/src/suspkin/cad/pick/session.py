@@ -603,6 +603,12 @@ class PickSession:
         if self.lengths:
             corner["lengths"] = dict(self.lengths)
         corner["provenance"] = {"cad_pick": self.provenance()}
+        assumed = sorted(k for k, r in self.assignments.items() if not k.endswith("_R") and r.recipe.get("assumed"))
+        if assumed:
+            from suspkin.cad.pick.assume import LABEL, NOTE
+            # read by the app (point properties), the setup checker (an info item; the steering checks not run)
+            corner["provenance"]["points"] = {k: {"source": LABEL, "note": NOTE} for k in assumed}
+            corner["provenance"]["assumed"] = {"steering": assumed, "note": NOTE}
         sfile = Path(self.step_file).name if self.step_file else None
         doc = {"schema": "suspkin.hardpoints/1", "name": self.name or f"{self.corner_id} picked from {sfile or 'CAD'}",
                "source": f"{sfile or 'STEP file'} (sha256 {(self.step_sha256 or '')[:16]}), hardpoints picked by "

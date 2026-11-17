@@ -277,7 +277,9 @@ class Session:
                 "spring_rate_N_per_mm": finite(hf.vehicle_value("spring_rate_N_per_mm")),
                 "max_rack_travel_mm": finite(hf.vehicle_value("max_rack_travel_mm")),
                 "damper_travel_mm": self._damper_travel(hf), "edits": dict(self.edits[ax]),
-                "upright_keys": [k for k in ("LBJ", "UBJ", "TRO") if k in P]}
+                "upright_keys": [k for k in ("LBJ", "UBJ", "TRO") if k in P],
+                # the STEP import's assumed steering ("skip: not designed yet"): the steering outputs are not measured
+                "assumed": (hp.provenance or {}).get("assumed") if isinstance(hp.provenance, dict) else None}
         from suspkin.diagnostics.thresholds import load_thresholds
         presets = {k: {"label": v, "travel": load_thresholds(k).travel()} for k, v in PRESETS.items()}
         return {"name": self.project.name, "path": str(self.project.path or ""), "axles": axles, "presets": presets,
