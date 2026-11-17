@@ -92,3 +92,15 @@ def test_downforce_reaches_the_axles_in_its_split():
     assert dF[0] + dF[1] == pytest.approx(0.4 * down, rel=5e-3)
     assert dF[2] + dF[3] == pytest.approx(0.6 * down, rel=5e-3)
     assert dF[0] == pytest.approx(dF[1], rel=1e-9) and dF[2] == pytest.approx(dF[3], rel=1e-9)
+
+
+def test_a_run_starts_rolling_freely_at_its_speed(conservative):
+    """initial_state: the body moves at the given speed and every wheel spins at V/R_e, so the longitudinal slip of
+    every tyre is (close to) zero at the start (no launch transient from a skidding or spinning wheel)."""
+    m, _ = conservative
+    for v in (5.0, 20.0):
+        st = initial_state(m, v)
+        assert st.V[0] == v and not st.w.any()
+        st = static_equilibrium(m, st, solve_preload=False)
+        ev = m.accelerations(st, Inputs())[1]
+        assert np.abs(ev["kappa"]).max() < 2e-3, ev["kappa"]
