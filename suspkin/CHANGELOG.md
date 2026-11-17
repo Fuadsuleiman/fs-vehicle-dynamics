@@ -43,7 +43,7 @@ Dated, newest first. Changes to an output definition are flagged **[output defin
   solved node (`maps.solved_range`, `maps.MapWatch`). Both show in the simulation results' events.
 - QSS: the braking capacity uses the tyre's peak on the braking side of the slip ratio (κ ≤ 0). The drive force
   limit uses the effective rolling radius for the wheel speed and the loaded radius for the force, not R0, so it
-  changes by the tyre deflection (about 2 to 4 %).
+  is 2 to 5 % higher on the generic car (where the torque limit binds).
 - `forces.rollcentre` uses standard gravity 9.80665 m/s² (`suspkin.constants.G_STANDARD`, shared with the dynamics)
   instead of 9.81. Its per-g outputs change by 0.03 %.
 - The racing line warns, with the widths, where the track is narrower than the car plus its margins. It used to
