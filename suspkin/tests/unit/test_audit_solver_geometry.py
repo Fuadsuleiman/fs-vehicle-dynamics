@@ -317,6 +317,12 @@ def test_continuation_from_an_off_design_start_lands_only_on_stops_ahead():
                        stops=[0.0, 0.01, 0.03, 0.045, 0.07], options=opts)
     assert res.status is Status.OK
     assert [p.s for p in res.stops] == [0.03, 0.045, 0.05]
+    # the start itself is a stop only when asked for (not because −s_start is)
+    with_start = continuation(_slider_crank(2.0, 1.9, 0.0), _q_at(t0), _crank_path(), 0.05, t0, stops=[t0, 0.03],
+                              options=opts)
+    assert [p.s for p in with_start.stops] == [t0, 0.03, 0.05]
+    mirror = continuation(_slider_crank(2.0, 1.9, 0.0), _q_at(t0), _crank_path(), 0.05, t0, stops=[-t0], options=opts)
+    assert [p.s for p in mirror.stops] == [0.05]
     s = [p.s for p in res.points]
     assert s[0] == t0 and s[-1] == 0.05 and all(b > a for a, b in zip(s, s[1:]))
     for p in res.points:
@@ -351,13 +357,13 @@ def test_path_derivatives():
     the key)."""
     from suspkin.solver import FunctionPath, LinearPath
     s = 0.7
-    p = FunctionPath(lambda t: {"a": np.sin(t), "b": t ** 3})
-    assert p.d1(s)["a"] == pytest.approx(math.cos(s), abs=1e-15) and p.d1(s)["b"] == pytest.approx(3 * s * s)
-    assert p.d2(s)["a"] == pytest.approx(-math.sin(s), abs=1e-7) and p.d2(s)["b"] == pytest.approx(6 * s, rel=1e-7)
-    q = FunctionPath(lambda t: {"a": math.sin(t)})
-    assert q.d1(s)["a"] == pytest.approx(math.cos(s), abs=1e-8)
-    assert q.d1(s)["a"] == pytest.approx(math.cos(s), abs=1e-8)        # the fallback is remembered
-    assert q.d2(s)["a"] == pytest.approx(-math.sin(s), abs=1e-5)
+    p = FunctionPath(lambda t: {"a": np.exp(t), "b": t ** 3 + t * t})       # neither even nor odd about 0
+    assert p.d1(s)["a"] == pytest.approx(math.exp(s), rel=1e-15) and p.d1(s)["b"] == pytest.approx(3 * s * s + 2 * s)
+    assert p.d2(s)["a"] == pytest.approx(math.exp(s), rel=1e-7) and p.d2(s)["b"] == pytest.approx(6 * s + 2, rel=1e-7)
+    q = FunctionPath(lambda t: {"a": math.exp(t)})                          # rejects complex s: central differences
+    assert q.d1(s)["a"] == pytest.approx(math.exp(s), rel=1e-7)
+    assert q.d1(s)["a"] == pytest.approx(math.exp(s), rel=1e-7)             # the fallback is remembered
+    assert q.d2(s)["a"] == pytest.approx(math.exp(s), rel=1e-5)
     lp = LinearPath({"x": 2.0}, {"x": 0.5, "y": -3.0})
     assert lp.values(4.0) == {"x": 4.0, "y": -12.0}
     assert lp.d1(4.0) == {"x": 0.5, "y": -3.0} and lp.d2(4.0) == {}
