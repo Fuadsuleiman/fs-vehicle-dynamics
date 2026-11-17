@@ -24,7 +24,7 @@ from suspkin import __version__
 from suspkin.model.corner import CornerModel, build_corner
 from suspkin.model.hardpoints import CornerHardpoints, HardpointFile, load_hardpoints
 from suspkin.outputs.axle import heave_roll_centre
-from suspkin.outputs.instant import AntiConfig, anti_outputs, fvic, svic
+from suspkin.outputs.instant import AntiConfig, anti_config_from_vehicle, anti_outputs, fvic, svic
 from suspkin.outputs.motion import motion_outputs
 from suspkin.outputs.pose import Pose, solve_pose
 from suspkin.outputs.steering import steer_state
@@ -198,8 +198,13 @@ def _follow(model: CornerModel, q0: Arr, driver: str, values: Iterable[float], b
 
 # ------------------------------------------------------------------------------------------------ rows
 
-def _wheel_columns(pose: Pose, c: dict[str, float], anti: AntiConfig | None, axle: str | None) -> None:
+def _wheel_columns(pose: Pose, c: dict[str, float], anti: AntiConfig | None, axle: str | None) -> list[str]:
+    """The wheel-output columns of a solved pose; returns the row's wheel-output placards (a status other than OK,
+    e.g. DIVIDE_BY_ZERO: a spin axis nearly vertical or a horizontal steering axis, the affected outputs NaN)."""
     w = pose.wheel()
+    plac = [] if w.status is Status.OK else [
+        f"D {w.status.value}: wheel outputs (spin axis nearly vertical or steering axis horizontal): the affected "
+        "outputs are NaN"]
     r = w.rates
     for k in ("camber_deg", "toe_deg", "steer_deg", "caster_deg", "kpi_deg", "caster_wheel_frame_deg",
               "kpi_wheel_frame_deg", "scrub_radius_mm", "trail_mm", "scrub_radius_locked_mm", "trail_locked_mm",
@@ -231,6 +236,7 @@ def _wheel_columns(pose: Pose, c: dict[str, float], anti: AntiConfig | None, axl
         c["anti_driving_full_share_pct"] = ao.driving_full_share_pct
     if "rack_travel" in pose.qd:
         c["toe_per_rack_deg_per_mm"] = pose.wheel("rack_travel").rates["toe_per_mm"]
+    return plac
 
 
 def _motion_columns(pose: Pose, c: dict[str, float]) -> None:
@@ -278,8 +284,7 @@ def _anti_config(hf: HardpointFile | None, anti: AntiConfig | None | bool) -> An
         return anti
     if anti is False or hf is None:
         return None
-    H, L = hf.vehicle_value("cg_height_mm"), hf.vehicle_value("wheelbase_mm")
-    return None if H is None or L is None else AntiConfig(cg_height_mm=H, wheelbase_mm=L)
+    return anti_config_from_vehicle(hf.vehicle)
 
 
 def sweep(corner: Any, bump: Sequence[float] | None = (-30.0, 30.0, 1.0), steer: Sequence[float] | None = None,
@@ -294,8 +299,9 @@ def sweep(corner: Any, bump: Sequence[float] | None = (-30.0, 30.0, 1.0), steer:
     bump : (start, stop, step) of wheel-centre travel z_W in mm (inclusive; 0 is always added if in range).
     steer : (start, stop, step) of rack travel in mm (positive toward +y), or None for no steer; needs a rack.
     corner_id : corner of a file (default: the first left corner).
-    anti : an ``AntiConfig``; None builds one from the file's vehicle block (CG height, wheelbase, shares
-        unknown, brakes outboard, rear drive outboard = hub motors); False disables the anti columns.
+    anti : an ``AntiConfig``; None builds one from the file's vehicle block (``anti_config_from_vehicle``: CG height,
+        wheelbase, ``brake_reaction`` / ``drive_reaction`` / ``drive``, the brake and drive shares; without layout keys
+        brakes outboard, rear drive outboard = hub motors); False disables the anti columns.
     transmission : transmission-angle placard thresholds; None takes them from the file's vehicle block
         (``transmission_angle_warning_deg`` / ``transmission_angle_critical_deg``), else the DEFAULT 20° / 10°.
 
@@ -372,7 +378,7 @@ def _assemble(model: CornerModel, racks: list[float], bumps: list[float], states
             if pose is not None and pose.ok:
                 c.update(iterations=float(pose.iterations), residual_inf_mm=float(pose.residual_inf),
                          cond_scaled=float(pose.cond_scaled))
-                _wheel_columns(pose, c, anti, axle)
+                warn = warn + _wheel_columns(pose, c, anti, axle)
                 _motion_columns(pose, c)
                 warn = warn + _transmission_columns(pose, c, tcfg or TransmissionConfig())
                 warn = warn + _travel_placard(c, model, travel_limits)

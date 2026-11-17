@@ -266,10 +266,15 @@ def roll_stiffness(vm: VehicleModel, cases_vehicle: Mapping[str, Any] | None = N
     h_ra = ra["krc_z_mm"] + t * (fa["krc_z_mm"] - ra["krc_z_mm"])
     h2 = hs - h_ra
     Ws = ms * G
-    margin = (kf + kr) / (Ws * h2)
-    if margin <= 1.0:
+    # s05 "Singularity" rule, as mixed_roll_split (review parity F10): h₂ <= 0 has no overturning moment (margin ∞);
+    # a margin <= 1 or a non-finite one (NaN springs or masses) has no gradient: the body has no restoring moment
+    margin = (kf + kr) / (Ws * h2) if Ws * h2 > 0 else (math.inf if Ws * h2 <= 0 else math.nan)
+    if not margin > 1.0 + 1e-9:            # (a margin of 1 to rounding: the roll equations are singular)
         grad = math.nan
-        warn.append(f"stiffness margin {margin:.3g} <= 1: the body has no restoring moment (s05); no gradient")
+        warn.append(f"stiffness margin {margin:.3g} <= 1: the body has no restoring moment (s05); no gradient"
+                    if math.isfinite(margin) else
+                    f"stiffness margin not finite ({margin}): K_phi {kf + kr:.4g} N mm/rad, W_s h2 {Ws * h2:.4g} N mm; "
+                    "no gradient")
     else:
         grad = math.degrees(Ws * h2 / (kf + kr - Ws * h2))
         if margin < 2.0:
@@ -294,7 +299,7 @@ def roll_stiffness(vm: VehicleModel, cases_vehicle: Mapping[str, Any] | None = N
     Tf, Tr = res["front"]["T"], res["rear"]["T"]
     Gf = Ws * ff * fa["krc_z_mm"] + 2 * veh.unsprung_mass_front_kg * G * veh.unsprung_cg_front_mm
     Gr = Ws * (1.0 - ff) * ra["krc_z_mm"] + 2 * veh.unsprung_mass_rear_kg * G * veh.unsprung_cg_rear_mm
-    if margin > 1.0:
+    if margin > 1.0 + 1e-9:
         rigid = roll_response(Ws, h2, (kf, kr), (Tf, Tr), (Gf, Gr))
         out.lltd_front_pct = rigid.lltd_front_pct
     kt = tyre_rate
@@ -305,7 +310,7 @@ def roll_stiffness(vm: VehicleModel, cases_vehicle: Mapping[str, Any] | None = N
         src["tyre_rate"] = "hardpoint file vehicle block (Setup sheet)" if kt is not None else "none"
     else:
         src["tyre_rate"] = "argument"
-    if kt is not None and math.isfinite(float(kt)) and float(kt) > 0 and margin > 1.0:
+    if kt is not None and math.isfinite(float(kt)) and float(kt) > 0 and margin > 1.0 + 1e-9:
         kt = float(kt)
         Ktf, Ktr = 0.5 * kt * Tf * Tf, 0.5 * kt * Tr * Tr
         ktotf, ktotr = 1.0 / (1.0 / kf + 1.0 / Ktf), 1.0 / (1.0 / kr + 1.0 / Ktr)

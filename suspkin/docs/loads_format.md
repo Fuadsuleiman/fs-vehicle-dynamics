@@ -39,7 +39,7 @@ Precedence: this block, then the hardpoint file's `vehicle` block (same keys), t
 | `brake_front_fraction` | number, or `ideal` (in proportion to the dynamic axle loads) | ideal |
 | `drive_front_fraction` | | 0 |
 | `pneumatic_trail_mm` | aligning torque Mz = −t_p F_y | 0 |
-| `brake_reaction`, `drive_reaction` | `{front: outboard\|inboard, rear: ...}`: where the spin torque is reacted | outboard |
+| `brake_reaction`, `drive_reaction` | `{front: outboard\|inboard, rear: ...}`: where the spin torque is reacted; else the hardpoint files' (or project's) vehicle block, the same keys the anti geometry reads | outboard |
 
 The other axle is needed for the lateral transfer split (its roll stiffness and RC height): give its file under
 `axles:` or give its values in `vehicle:`; otherwise the run stops with an input error naming the missing values.

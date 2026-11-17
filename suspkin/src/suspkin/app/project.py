@@ -43,14 +43,25 @@ VEHICLE_KEYS = {"mass_kg", "cg_height_mm", "front_weight_fraction", "wheelbase_m
                 "aero_balance_front", "air_density_kg_m3", "c_factor_mm_per_rev", "ref_point_mm", "spring_rate_front",
                 "spring_rate_rear", "brake_front_fraction", "drive_front_fraction", "tyre_vertical_stiffness_N_per_mm",
                 # setup-checker keys (suspkin.diagnostics): numbers, a [bump, rebound] pair or text
-                "max_rack_travel_mm", "damper_travel_mm", "damper_stroke_mm", "ackermann_intent", "drive", "category"}
+                "max_rack_travel_mm", "damper_travel_mm", "damper_stroke_mm", "ackermann_intent", "drive", "category",
+                # brake / drive torque-reaction layout (the load cases' vocabulary): {front, rear} outboard | inboard
+                "brake_reaction", "drive_reaction"}
 #: vehicle keys that are not plain numbers: allowed values (a callable check) for the checker keys
 _SPECIAL = {"damper_travel_mm": lambda v: isinstance(v, list) and len(v) == 2 and all(
                 isinstance(x, (int, float)) and not isinstance(x, bool) for x in v),
             "ackermann_intent": lambda v: v in ("pro", "parallel", "anti") or (
                 isinstance(v, (int, float)) and not isinstance(v, bool)),
             "drive": lambda v: v in ("front", "rear", "awd", "4wd", "none"),
-            "category": lambda v: v in ("fs", "club_race", "road")}
+            "category": lambda v: v in ("fs", "club_race", "road"),
+            "brake_reaction": lambda v: _reaction_ok(v), "drive_reaction": lambda v: _reaction_ok(v)}
+
+
+def _reaction_ok(v: Any) -> bool:
+    """{front, rear} -> outboard | inboard (or one word for both axles)."""
+    if isinstance(v, str):
+        return v in ("outboard", "inboard")
+    return isinstance(v, Mapping) and bool(v) and all(k in ("front", "rear") and x in ("outboard", "inboard")
+                                                       for k, x in v.items())
 
 
 class ProjectError(ValueError):
@@ -193,7 +204,8 @@ def validate_project(doc: Any, base_dir: Path, source: str = "<project>", check_
                 if not _SPECIAL[k](v):
                     issues.append(f"vehicle.{k} has an invalid value {v!r} (damper_travel_mm: [bump, rebound] mm; "
                                   "ackermann_intent: pro | parallel | anti | a percentage; drive: front | rear | awd | "
-                                  "none; category: fs | club_race | road)")
+                                  "none; category: fs | club_race | road; brake_reaction, drive_reaction: {front, "
+                                  "rear}: outboard | inboard)")
             elif not isinstance(v, (int, float)) or isinstance(v, bool) or v != v:
                 issues.append(f"vehicle.{k} must be a finite number")
     for sec in SECTIONS:

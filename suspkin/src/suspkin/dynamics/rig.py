@@ -225,7 +225,8 @@ def run_rig(car: Any, spec: dict[str, Any], progress: Callable[[float, str], Non
     """Run the 4-post rig (module docstring); returns a ``simulate.Run`` (channels, frames with the post heights,
     the frequency responses in ``summary['frf']``). ``samplers``: callables ``f(state, ev, inputs)`` at every log
     sample, as ``simulate`` takes them (the link-load recorder)."""
-    from suspkin.dynamics.simulate import Event, Run, _quat, run_params
+    from suspkin.dynamics.maps import MapWatch
+    from suspkin.dynamics.simulate import Event, Run, _quat, map_failure_events, run_params
     p = run_params(car.params)                     # own powertrain, tyre temperatures, logging state
     if str(spec.get("pads", "fixed")) == "floating":
         p = p.with_(tyre_horizontal=False)
@@ -250,7 +251,8 @@ def run_rig(car: Any, spec: dict[str, Any], progress: Callable[[float, str], Non
                                                        for c in NAMES]
     log: dict[str, list[float]] = {k: [] for k in names}
     frames: dict[str, list[Any]] = {"t": [], "X": [], "q": [], "s": [], "rack": [], "spin": [], "posts": []}
-    events: list[Any] = []
+    events: list[Any] = map_failure_events(car)
+    watch = MapWatch(car.maps)
     lift = [False] * 4
     status = "completed"
     n_steps = int(math.ceil(t_end / dt))
@@ -271,6 +273,7 @@ def run_rig(car: Any, spec: dict[str, Any], progress: Callable[[float, str], Non
             continue
         for f_s in samplers:                              # e.g. the link-load recorder (dynamics.linkloads)
             f_s(st_prev, ev, brake)
+        events += [Event(st.t, "map_extrapolation", m) for m in watch.check(st.s)]
         phi, th, _ = euler_from_R(st.R @ R0.T)
         e = ev["e"]
         Wb = e["W"]

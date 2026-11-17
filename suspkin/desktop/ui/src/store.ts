@@ -22,7 +22,7 @@ export type Transforms = Record<string, number[] | null>;
 export type AxleModel = { corner_id: string; name: string; file: string; topology: any; has_rack: boolean;
   points: Record<string, PointInfo>; links: { a: string; b: string; family: string }[]; offset: Vec3;
   wheel: WheelSpec; bodies: Record<string, string[]>;
-  anti: { cg_height_mm: number; wheelbase_mm: number; brakes: string; drive: string; note: string } | null;
+  anti: { cg_height_mm: number; wheelbase_mm: number; brakes: string; drive: string; brake_front_fraction?: number | null; drive_front_fraction?: number | null; note: string } | null;
   spring_rate_N_per_mm: number | null; max_rack_travel_mm: number | null; damper_travel_mm: [number, number] | null;
   edits: Record<string, Vec3>; upright_keys: string[];
   /** the STEP import's assumed steering: the steering outputs are not measured */

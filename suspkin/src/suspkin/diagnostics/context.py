@@ -18,7 +18,9 @@ from suspkin.model.hardpoints import CornerHardpoints, HardpointFile
 
 
 def _value(v: Any) -> Any:
-    return v.get("value") if isinstance(v, dict) else v
+    """A vehicle-block entry's value: ``{value: ...}`` unwrapped; a mapping without ``value`` (a layout such as
+    ``brake_reaction: {front: outboard, rear: inboard}``) is the value itself."""
+    return v.get("value") if isinstance(v, dict) and "value" in v else v
 
 
 @dataclass
@@ -88,7 +90,7 @@ class CornerContext:
     def table(self):  # noqa: ANN201 - SweepTable or None
         """Bump × rack sweep over the checked range (5 bump stations each side; rack ±max and ±half)."""
         def run():
-            from suspkin.outputs.instant import AntiConfig
+            from suspkin.outputs.instant import anti_config_from_vehicle
             from suspkin.sweeps import sweep
             m = self.model
             if m is None:
@@ -99,9 +101,9 @@ class CornerContext:
             if self.has_rack and "rack_travel" in m.drivers:
                 r = self.rack_max
                 steer = (-r, r, r / 2.0)
-            H, L = self.vnum("cg_height_mm"), self.vnum("wheelbase_mm")
-            anti = AntiConfig(H, L) if math.isfinite(H) and math.isfinite(L) else False
             try:
+                # the merged vehicle block (file, then project): CG, wheelbase, brake/drive layout and shares
+                anti = self.anti_config() or False
                 if self.hf is not None and self.hp.corner_id in self.hf.corners:
                     # through the file, so the sweep knows the axle (anti %), wheelbase (Ackermann), damper travel
                     return sweep(self.hf, bump=(lo, hi, step), steer=steer, anti=anti, corner_id=self.hp.corner_id)
@@ -110,6 +112,12 @@ class CornerContext:
                 self._cache["table_error"] = str(exc)
                 return None
         return self.cached("table", run)
+
+    def anti_config(self):  # noqa: ANN201 - AntiConfig or None
+        """The anti-geometry configuration of the merged vehicle block (``anti_config_from_vehicle``); raises
+        ValueError for a bad layout value."""
+        from suspkin.outputs.instant import anti_config_from_vehicle
+        return anti_config_from_vehicle(self.vehicle)
 
     def design(self):  # noqa: ANN201 - the design Pose
         def run():

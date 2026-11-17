@@ -84,7 +84,11 @@ BAD_FRONT = {
     # the swing arm shorter than 600 mm (547 mm), the RC kept below 100 mm by the lower pivots
     "geometry.ic_length": (many(setp("UF", 2, 210.0), setp("UR", 2, 205.0), setp("LF", 2, 95.0), setp("LR", 2, 101.0),
                                 setp("TRO", 2, 160.0), setp("TRI", 2, 111.58)), "warning"),
-    "anti.pitch": (many(setp("UF", 2, 335.0), setp("UR", 2, 250.0)), "critical"),     # upper-arm side-view tilt
+    # upper-arm side-view tilt. Audit physics #3: this car used to be critical on its FULL-SHARE anti-dive (123 %,
+    # the front taking all the braking) judged against limits meant for the actual percentage; with a 70 % front
+    # brake share that tilt is an actual 86 % (a warning). The car now states its brake split and the tilt is raised
+    # until the ACTUAL anti-dive is past the critical 100 %: 0.7 × 160.5 % = 112.3 %
+    "anti.pitch": (many(setp("UF", 2, 355.0), setp("UR", 2, 240.0), veh("brake_front_fraction", 0.7)), "critical"),
     "motion_ratio.level": (point("RD", [0, 252, 450]), "critical"),
     "motion_ratio.progression": (many(point("RD", [0, 215, 495]), setp("DC", 1, 30.0)), "warning"),
     "damper.stroke": (veh("damper_travel_mm", [10.0, 10.0]), "critical"),

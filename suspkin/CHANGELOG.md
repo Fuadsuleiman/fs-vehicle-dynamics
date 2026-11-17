@@ -2,6 +2,53 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
+## Unreleased: physics audit fixes
+
+- **[output definition] Blade ARB stiffness by unsymmetric bending (D44).** A blade's tip rate along the drop-link
+  force was 3E I(θ)/L³ with I(θ) = I₁cos²θ + I₂sin²θ, which holds only for a tip guided on the load line. A drop
+  link with rod ends leaves the tip free sideways, so the default is now 1/k = L³/(3E) (cos²θ/I₁ + sin²θ/I₂).
+  The old form stays as `blade: {tip: guided}`. Blade bars at angles between 0 and 90° become softer, for example
+  a 25 × 3 × 80 mm steel blade at 45° goes from 2438 to 136 N/mm at the tip, and a 16 × 1.5 mm bar with two such
+  blades from 11.50 to 4.74 N·m/deg. Bar sizing for a wheel target (`arb.study`, `size_bar_for_target`) now gives a
+  stiffer torsion part. Flat (0°) and edge-on (90°) blades are unchanged. No shipped example uses a blade.
+
+- **A roll stiffness margin at or below 1 is critical.** `vehicle.roll_gradient` passed a car whose springs and bars
+  cannot hold the body in roll (margin K_φ/(W_s h₂) ≤ 1, a NaN gradient) with no finding. It is now critical ("the
+  body has no roll restoring moment: springs or bars far too soft, or a unit mistake"); a margin below 2 warns
+  (s05); the roll model's other notes come through as info. New critical bands `roll_gradient_suspension_critical_
+  deg_per_g` and `roll_gradient_critical_deg_per_g` (fs 2.5 and 3.0 deg/g, club 4 and 5, road 10 and 12). A roll
+  axis at or above the sprung CG now has an infinite margin and a (negative) gradient instead of no gradient, as
+  `mixed_roll_split` already did.
+
+- **[output definition] Anti geometry follows the brake and drive layout, and the checker judges the actual
+  percentage.** The layout was fixed at outboard brakes and rear hub motors everywhere. The vehicle data (hardpoint
+  file or project `vehicle:`) now takes `brake_reaction` and `drive_reaction` ({front, rear}: outboard | inboard,
+  the load cases' keys) with `drive` and the shares (`outputs.instant.anti_config_from_vehicle`). The sweeps, the
+  checker, the vehicle outputs, the app's side view and comparison, the project runs and the design problems'
+  `anti_*_pct` outputs read it. The load cases fall back to the files' `brake_reaction` / `drive_reaction`. Without
+  these keys nothing changes, except that a stated two-wheel `drive` now fixes the drive split, so the generic car's
+  `anti_driving_pct` is filled. `anti.pitch` used the full-share value (this axle taking all the force) against
+  limits meant for the actual one. It now judges the actual percentage when the share is known. Otherwise the full
+  share is an upper bound: info above the range, a warning when negative, never critical. A rear anti-lift of
+  116.9 % full share was critical; with 35 % rear braking it is 40.9 % and passes. An inboard rear drive's −0.6 %
+  anti-squat warns. Every finding states the layout. The side view shows the layout under the anti values. A design
+  problem's anti output with an inboard layout now starts the force line at the wheel centre; it took the contact
+  point's velocity for both.
+- **Non-finite values no longer pass the checker.** A NaN or infinite value in a range check is a warning saying the
+  limit could not be checked. An FVIC at infinity is judged like a finite swing arm past the range (a warning; it
+  was info), except on a pure trailing arm. A wheel-output status other than OK (DIVIDE_BY_ZERO) reaches the sweep
+  row as a `D` placard.
+- **Dynamics runs say when the corner maps are not the kinematics.** A `map_failed_points` warning at t = 0 when a
+  map grid point did not solve and was filled. A `map_extrapolation` event when the wheel travel passes the last
+  solved node (`maps.solved_range`, `maps.MapWatch`). Both show in the simulation results' events.
+- QSS: the braking capacity uses the tyre's peak on the braking side of the slip ratio (κ ≤ 0). The drive force
+  limit uses the effective rolling radius for the wheel speed and the loaded radius for the force, not R0, so it
+  is 2 to 5 % higher on the generic car (where the torque limit binds).
+- `forces.rollcentre` uses standard gravity 9.80665 m/s² (`suspkin.constants.G_STANDARD`, shared with the dynamics)
+  instead of 9.81. Its per-g outputs change by 0.03 %.
+- The racing line warns, with the widths, where the track is narrower than the car plus its margins. It used to
+  hold the line on the middle there without a word. The run gets a `track_warning` event and the CLI prints it.
+
 ## Unreleased: the assumed steering follows its geometry
 
 - **The assumed label never outlives its geometry.** The hardpoint file stores the assumed tie-rod points and a

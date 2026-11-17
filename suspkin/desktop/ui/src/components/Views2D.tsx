@@ -277,6 +277,7 @@ export function SideView() {
       {!anti && <div class="v2d-note muted">No CG height or wheelbase in the file: anti percentages not computed.</div>}
     </div>
     <Values rows={rows} keys={['svic_x', 'svic_z', 'anti_braking', 'anti_driving']} />
+    {anti && <div class="v2d-layout muted" data-testid="anti-layout">Layout: {anti.note}. Set vehicle.brake_reaction, drive_reaction and brake_front_fraction in the project or file.</div>}
   </section>;
 }
 

@@ -92,12 +92,15 @@ class QuasiStatic:
         self.M = M
         self.W0 = e0["W"]
 
-    def capacity(self, Fz: Arr, gamma: Arr) -> tuple[Arr, Arr]:
-        """(Fx_max, Fy_max) per tyre (N): MF pure-slip peaks at the load and inclination."""
+    def capacity(self, Fz: Arr, gamma: Arr, braking: bool = False) -> tuple[Arr, Arr]:
+        """(Fx_max, Fy_max) per tyre (N): MF pure-slip peaks at the load and inclination. Fx_max is the peak on the
+        side of the slip ratio the force has: κ >= 0 driving, κ <= 0 braking (``braking``). An MF tyre with a
+        horizontal or vertical shift (SHx, SVx) has different peaks on the two sides; the braking side used to be
+        taken from κ >= 0 (audit physics #6)."""
         t = self.p.tyre
         m = self.p.tyre_mirror
         a = np.linspace(0.0, 0.35, 36)
-        k = np.linspace(0.0, 0.4, 41)
+        k = np.linspace(0.0, 0.4, 41) * (-1.0 if braking else 1.0)
         fy, fx = np.zeros(4), np.zeros(4)
         for i in range(4):
             fz = max(float(Fz[i]), 0.0)
@@ -158,7 +161,7 @@ class QuasiStatic:
             ev2 = self.model.evaluate(st, self._inputs(), horizontal=False, force_override=(fx, fy),
                                       inertial=np.array([ax, ay, 0.0]))
             Fz, gamma = ev2["Fz"], ev2["gamma"]
-            cap_x, cap_y = self.capacity(Fz, gamma)
+            cap_x, cap_y = self.capacity(Fz, gamma, braking=Fx_tot < 0)
             res = {"ok": True, "Fz": Fz, "gamma": gamma, "fx": fx, "fy": fy, "cap_x": cap_x, "cap_y": cap_y,
                    "state": st, "ev": ev2}
         if res.get("ok"):
@@ -167,7 +170,13 @@ class QuasiStatic:
             u = np.where(res["Fz"] > 1.0, u, np.where((np.abs(res["fx"]) + np.abs(res["fy"])) > 1.0, np.inf, 0.0))
             res["utilisation"] = u
             if Fx_tot > 0:
-                lim = p.powertrain.wheel_limit(np.full(4, V / self.R_wheel)) / self.R_wheel
+                # wheel speed from the effective rolling radius, force from the loaded radius (the lever the model
+                # uses for the wheel torque, dist · Fx), both at the solved loads; not the unloaded R0 (audit #6)
+                ev = res["ev"]
+                Re = np.maximum(np.asarray(ev["Re"], float), 1e-3)
+                Rl = np.maximum(np.asarray(ev["dist"], float), 1e-3)
+                lim = p.powertrain.wheel_limit(V / Re) / Rl
+                res["drive_limit_N"] = lim
                 res["drive_ok"] = bool(np.all(res["fx"] <= lim + 1e-6)) and \
                     (Fx_tot * V / p.powertrain.eta <= p.powertrain.total_power or p.powertrain.total_power <= 0)
             else:

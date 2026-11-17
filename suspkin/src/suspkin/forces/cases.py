@@ -261,6 +261,17 @@ def vehicle_from(doc: Mapping[str, Any], axles: Mapping[str, Axle], require_mu: 
     def ax(name: str, attr: str) -> float:
         return float(getattr(axles[name], attr))
 
+    def layout(key: str) -> dict[str, str] | None:
+        """brake_reaction / drive_reaction of a hardpoint file's vehicle block (the anti outputs read the same key)."""
+        for hf in hfs:
+            v = hf.vehicle.get(key)
+            if isinstance(v, Mapping) and "value" in v:
+                v = v["value"]
+            if v is not None:
+                src[key] = "hardpoint file vehicle block"
+                return {"front": v, "rear": v} if isinstance(v, str) else {**TOOL_DEFAULTS[key], **dict(v)}
+        return None
+
     def unsprung(i: int) -> float:
         r = _vehicle_value(hfs, "unsprung_mass_kg")
         v = r[0] if r else None  # type: ignore[index]
@@ -295,8 +306,8 @@ def vehicle_from(doc: Mapping[str, Any], axles: Mapping[str, Axle], require_mu: 
         brake_front_fraction=pick("brake_front_fraction"),
         drive_front_fraction=float(pick("drive_front_fraction")),
         pneumatic_trail_mm=float(pick("pneumatic_trail_mm")),
-        brake_reaction=dict(pick("brake_reaction")),
-        drive_reaction=dict(pick("drive_reaction")),
+        brake_reaction=dict(pick("brake_reaction", None, lambda: layout("brake_reaction"))),
+        drive_reaction=dict(pick("drive_reaction", None, lambda: layout("drive_reaction"))),
         sources=src)
     _check_vehicle(v)
     return v

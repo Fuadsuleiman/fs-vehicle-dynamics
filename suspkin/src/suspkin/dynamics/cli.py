@@ -229,6 +229,8 @@ def _line(a: Any) -> int:
     print(f"{c.name}: centreline {c.length:.1f} m, line {t.length:.1f} m; ∫κ² ds {i['bending_energy_centreline']:.4f} "
           f"-> {i['bending_energy_line']:.4f} 1/m (car half width {i['half_width_m']:.2f} m + margin {a.margin:g} m)")
     print(f"QSS time at the full limit: centreline {lap(c):.3f} s, optimised line {lap(t):.3f} s")
+    for w in i.get("warnings", []):
+        print(f"warning: {w}")
     if a.out:
         w = t.hw_left + t.hw_right
         np.savetxt(a.out, np.column_stack((t.x, t.y, w)), delimiter=",", header="x,y,width", comments="", fmt="%.4f")
