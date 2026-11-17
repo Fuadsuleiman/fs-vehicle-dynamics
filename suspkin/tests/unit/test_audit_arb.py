@@ -143,3 +143,55 @@ def test_drop_link_member_in_the_corner_loads_keeps_its_length(bar_and_corner):
         assert link[0].axial_N == pytest.approx(info["axial_N"])
         bearing = [pk for pk in r.pickups["truss"] if pk.point == "ARB_B"]
         np.testing.assert_allclose(bearing[0].force_N, pl.reaction_force)
+
+
+def _study(tmp_path, options, bars=("front", "rear")):
+    import yaml
+    doc = {"schema": "suspkin.arbstudy/1",
+           "axles": {"front": os.path.join(CAR, "front.yaml"), "rear": os.path.join(CAR, "rear.yaml")},
+           "bars": {k: yaml.safe_load(open(os.path.join(CAR, "dynamics", f"arb_{k}.yaml"), encoding="utf-8"))
+                    for k in bars},
+           "options": options, "tube_id_over_od": 0.75, "cases": "loads.yaml"}
+    veh = {"category": "fs", "mass_kg": 280.0, "cg_height_mm": 290.0, "front_weight_fraction": 0.47,
+           "wheelbase_mm": 1550.0, "unsprung_mass_front_kg": 12.0, "unsprung_mass_rear_kg": 13.0}
+    (tmp_path / "loads.yaml").write_text(yaml.safe_dump({"schema": "suspkin.loadcases/1", "vehicle": veh,
+                                                         "cases": [{"name": "static"}]}), encoding="utf-8")
+    p = tmp_path / "study.yaml"
+    p.write_text(yaml.safe_dump(doc), encoding="utf-8")
+    return p
+
+
+def test_arb_study_sizes_each_option_and_converts_the_springs(tmp_path):
+    """An ARB study option: each axle's bar is sized for its wheel-roll target (the closed form gives it back), the
+    springs in lb/in are converted with 1 N/mm = 5.7101 lb/in, the tube is sized for the same stiffness, and a
+    0 target means no bar on that axle."""
+    from suspkin.arb.study import LBIN_PER_NMM, load_arb_study, run_arb_study
+    p = _study(tmp_path, [{"name": "a", "front": 120.0, "rear": 0.0, "springs_lbin": [300.0, 350.0]}])
+    res = run_arb_study(load_arb_study(p), loads=False)
+    assert len(res) == 1 and LBIN_PER_NMM == pytest.approx(5.7101)
+    r = res[0]
+    assert r.spring_front_N_per_mm == pytest.approx(300.0 / 5.7101) and r.spring_rear_N_per_mm == pytest.approx(350.0 / 5.7101)
+    assert r.target_front_Nm_per_deg == 120.0 and r.target_rear_Nm_per_deg == 0.0
+    assert r.axle["front"]["k_phi_arb_Nm_per_deg"] == pytest.approx(120.0, rel=1e-9)
+    assert r.axle["rear"]["k_bar_Nm_per_deg"] == 0.0
+    kb = r.axle["front"]["k_bar_Nm_per_deg"] * NMDEG_TO_NMMRAD
+    L = r.axle["front"]["active_length_mm"]
+    assert torsion_rate(r.axle["front"]["solid_od_mm"], 0.0, L) == pytest.approx(kb, rel=1e-9)
+    od_t, id_t = r.axle["front"]["tube_od_mm"], r.axle["front"]["tube_id_mm"]
+    assert id_t == pytest.approx(0.75 * od_t) and torsion_rate(od_t, id_t, L) == pytest.approx(kb, rel=1e-9)
+    # the vehicle roll solve sees the same bar: the velocity-form roll stiffness agrees with the closed form
+    assert r.axle["front"]["k_phi_arb_velocity_Nm_per_deg"] == pytest.approx(120.0, rel=2e-2)
+
+
+@pytest.mark.parametrize("bad", [
+    {"options": [{"front": 100.0}]},                                    # no name
+    {"options": [{"name": "x", "front": -5.0}]},                        # negative target
+    {"options": [{"name": "x", "rear": 50.0}], "bars": ("front",)},     # a target on an axle without a bar
+    {"options": []},
+])
+def test_arb_study_rejects_bad_options(tmp_path, bad):
+    from suspkin.arb.model import ARBError
+    from suspkin.arb.study import load_arb_study
+    p = _study(tmp_path, bad["options"], bad.get("bars", ("front", "rear")))
+    with pytest.raises(ARBError):
+        load_arb_study(p)
