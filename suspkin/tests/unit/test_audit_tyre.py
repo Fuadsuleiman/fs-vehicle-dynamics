@@ -379,6 +379,7 @@ def test_file_defaults_for_the_rolling_resistance_reference_speed():
     txt = tir_text(FULL52).replace("LONGVL = 16.0\n", "")
     t = tyre_from_tir(parse_tir(txt))
     assert t.LONGVL == 16.7
+    assert tyre_from_tir(parse_tir(tir_text(FULL52).replace("LONGVL = 16.0", "LONGVL = 0.0"))).LONGVL == 16.7
     c = FULL52
     f = t.forces(1000.0, 0.0, 0.0, 0.0, 25.0)
     v = 25.0 / 16.7
@@ -450,3 +451,13 @@ def test_linear_verification_tyre():
     d = LinearTyre()
     assert (d.C_alpha, d.C_kappa, d.R0, d.Cz, d.Kz, d.relax_m, d.LMUX, d.LMUY) == (20000.0, 40000.0, 0.24, 105000.0,
                                                                                    0.0, 0.15, 1.0, 1.0)
+
+
+def test_neutral_shape_factors_when_a_file_leaves_them_out():
+    """MF 5.2 neutral values for absent keys: the shape factors C (PCX1, PCY1, QCZ1, RCX1, RCY1) are 1 (a missing
+    C must not zero the force), every other coefficient 0 and every λ 1."""
+    keep = {k: v for k, v in FULL52.items() if k not in ("PCX1", "PCY1", "QCZ1", "RCX1", "RCY1", "PHX1", "QBZ9")}
+    keep["PCY1"] = FULL52["PCY1"]                    # an essential lateral key (the reader checks it)
+    t = tyre_from_tir(parse_tir(tir_text(keep)))
+    assert (t.PCX1, t.QCZ1, t.RCX1, t.RCY1) == (1.0, 1.0, 1.0, 1.0) and t.PCY1 == FULL52["PCY1"]
+    assert t.PHX1 == 0.0 and t.QBZ9 == 0.0 and t.LMUX == 1.0 and t.LKY == 1.0

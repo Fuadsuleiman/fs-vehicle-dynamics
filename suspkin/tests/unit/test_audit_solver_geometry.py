@@ -471,3 +471,37 @@ def test_closed_form_oracle_with_the_damper_on_the_upright():
         o = corner_oracle(m, z0 + dz, rack)
         assert o.status is Status.OK
         np.testing.assert_allclose(o.q, pt.q, atol=1e-8)
+
+
+def test_velocity_and_acceleration_of_the_slider_crank_closed_form():
+    """s07 Φ_q q′ = −Φ_p p′ and Φ_q q″ = γ on the slider-crank driven along t: B on the crank circle and
+    C = (B_x + √(L² − B_y²), 0, 0); q′ and q″ against the analytic derivatives of that closed form."""
+    from suspkin.solver.velocity import acceleration, driver_derivatives, factorise, velocity
+    S = _slider_crank(2.0, 1.9, 0.0)
+    path = _crank_path()
+    t = 0.03
+    p = S.p(path.values(t))
+    q = solve_position(S, _q_at(t), p).q
+    qd = velocity(S, q, p, path.d1(t))
+    qdd = acceleration(S, q, qd, p, path.d1(t), path.d2(t))
+    h = 1e-5
+    np.testing.assert_allclose(qd, (_q_at(t + h) - _q_at(t - h)) / (2 * h), rtol=1e-7, atol=1e-7)
+    np.testing.assert_allclose(qdd, (_q_at(t + h) - 2 * _q_at(t) + _q_at(t - h)) / h ** 2, rtol=1e-4, atol=1e-3)
+    fac = factorise(S, q, p)
+    assert fac.status is Status.OK
+    np.testing.assert_allclose(velocity(S, q, p, path.d1(t), fac), qd)
+    dd = driver_derivatives(S, q, p, fac)
+    np.testing.assert_allclose(dd["drv:bx"] * path.d1(t)["drv:bx"], qd, rtol=1e-12, atol=1e-12)
+
+
+def test_factorise_refuses_a_non_square_or_non_finite_jacobian():
+    from suspkin.solver import ConstraintSystem
+    from suspkin.solver.constraints import Distance
+    from suspkin.solver.velocity import factorise
+    S = ConstraintSystem(["B"], [], {"A": np.zeros(3)}, [Distance("A", "B", "L")], {"L": 1.0})   # 1 row, 3 unknowns
+    f = factorise(S, np.array([1.0, 0.0, 0.0]), S.p())
+    assert f.status is Status.SINGULAR_JACOBIAN and np.all(np.isnan(f.solve(np.ones(1))))
+    S2 = _slider_crank(2.0, 1.9, 0.0)
+    q = _q_at(0.0)
+    q[0] = np.nan
+    assert factorise(S2, q, S2.p()).status is Status.SINGULAR_JACOBIAN
