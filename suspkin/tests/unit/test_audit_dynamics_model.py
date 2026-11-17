@@ -101,6 +101,9 @@ def test_a_run_starts_rolling_freely_at_its_speed(conservative):
     for v in (5.0, 20.0):
         st = initial_state(m, v)
         assert st.V[0] == v and not st.w.any()
+        Re = float(m.p.tyre.effective_radius(m.p.M_total * m.p.gravity / 4.0))
+        np.testing.assert_allclose(st.Om * Re, v, rtol=1e-2)            # before any equilibrium solve, too
         st = static_equilibrium(m, st, solve_preload=False)
         ev = m.accelerations(st, Inputs())[1]
-        assert np.abs(ev["kappa"]).max() < 2e-3, ev["kappa"]
+        slip = np.asarray(ev["Vsx"]) / np.abs(np.asarray(ev["Vcx"]))      # instantaneous slip ratio, −V_sx/|V_cx|
+        assert np.abs(slip).max() < 2e-3, slip
