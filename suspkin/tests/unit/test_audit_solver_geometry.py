@@ -248,3 +248,17 @@ def test_step_ratios_at_a_double_root_are_exactly_one_half():
     assert res.step_ratios == [0.5] * (len(steps) - 1)
     assert res.quadratic_ratios == [2.0 ** (k - 1) for k in range(1, len(steps))]
     assert Status.LINEAR_CONVERGENCE in res.flags
+
+
+def test_armijo_backtracking_rescues_newton_on_arctan():
+    """Nocedal & Wright §11.1: Newton on atan x = 0 diverges from |x0| > 1.39. From 1.5 the full step lands at
+    −1.694 where |atan| is larger; one halving (α = ½, x = −0.097) satisfies Armijo, and the solve converges to 0.
+    Plain Newton from the same start runs away."""
+    pb = GenericProblem(lambda x: [math.atan(x[0])], lambda x: [[1.0 / (1.0 + x[0] ** 2)]], 1)
+    res = solve_position(pb, [1.5], {})
+    assert res.status is Status.OK and abs(res.q[0]) < 1e-12
+    assert res.history[0].alpha == 0.5 and res.history[0].method == "N"
+    assert all(h.alpha == 1.0 for h in res.history[1:])
+    plain = solve_position(pb, [1.5], {}, NewtonOptions(line_search=False, lm_fallback=False))
+    assert plain.status is not Status.OK
+    assert abs(plain.history[-1].q[0]) > 1e3      # |x| grows every step: x ← x − (1 + x²) atan x
