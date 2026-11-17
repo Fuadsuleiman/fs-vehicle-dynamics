@@ -408,3 +408,34 @@ def test_closed_form_oracle_matches_newton_on_other_damper_mounts(path):
         np.testing.assert_allclose(o.q, p.q, atol=1e-8)
     pt = m.solve_by_continuation(lower_ball_joint_z=8.0, rack_travel=-6.0)
     np.testing.assert_allclose(corner_oracle(m, z0 + 8.0, -6.0).q, pt.q, atol=1e-8)
+
+
+def test_numerical_rank_and_redundant_rows():
+    """s06 rank decisions: σ_i > rtol·σ_max (scale-aware), pivoted QR of Jᵀ names the dependent rows."""
+    from suspkin.solver.rank import numerical_rank, redundant_rows, singular_values
+    assert numerical_rank([[5.0]]) == 1 and numerical_rank([[0.0]]) == 0 and numerical_rank(np.zeros((0, 3))) == 0
+    assert numerical_rank(np.eye(3)) == 3 and numerical_rank(np.zeros((2, 2))) == 0
+    assert numerical_rank([[1.0, 2.0], [2.0, 4.0]]) == 1
+    assert numerical_rank(np.diag([1.0, 1e-12])) == 1 and numerical_rank(np.diag([1.0, 1e-12]), rtol=1e-13) == 2
+    assert numerical_rank(1e-20 * np.eye(2)) == 2               # relative, not absolute
+    np.testing.assert_allclose(singular_values([[3.0, 0.0], [0.0, -4.0]]), [4.0, 3.0])
+    J = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [2.0, 0.0, 0.0]])     # row 2 = 2 × row 0
+    assert redundant_rows(J) in ([0], [2]) and redundant_rows(np.eye(3)) == []
+
+
+def test_a_corner_needs_one_driver_per_degree_of_freedom():
+    """build_corner's contract: as many different drivers as the corner's mobility (bump, plus the rack when it
+    steers); fewer gave an under-determined system that failed later with an IndexError inside a sweep."""
+    import os
+
+    from suspkin.model import load_hardpoints
+    from suspkin.model.corner import build_corner
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    c = [c for c in load_hardpoints(os.path.join(root, "data/examples/double_wishbone_direct_acting.yaml"))
+         .corners.values() if c.side == "left"][0]
+    with pytest.raises(ValueError, match="degree"):
+        build_corner(c, drivers=("lower_ball_joint_z",))
+    with pytest.raises(ValueError, match="degree"):
+        build_corner(c, drivers=("wheel_centre_z", "wheel_centre_z"))
+    m = build_corner(c, drivers=("lower_ball_joint_z", "rack_travel"))
+    assert m.system.n == m.system.m

@@ -302,6 +302,10 @@ def _driver(name: str, P: dict[str, Arr], s_d0: float, R_L: float = 0.0,
 
 
 def _check_drivers(drivers: tuple[str, ...], rack: bool, has_damper: bool) -> None:
+    need = 2 if rack else 1                     # the corner's mobility: bump, plus the rack when it steers
+    if len(drivers) != need or len(set(drivers)) != len(drivers):
+        raise ValueError(f"the corner has {need} degree(s) of freedom ({'bump and rack' if rack else 'bump'}): it "
+                         f"needs {need} different driver(s), got {list(drivers)}")
     for d in drivers:
         if d not in DRIVERS:
             raise ValueError(f"unknown driver '{d}'; choose from {sorted(DRIVERS)}")
