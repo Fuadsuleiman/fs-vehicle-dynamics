@@ -210,3 +210,20 @@ def test_right_wheel_force_state_is_the_mirror_of_the_left():
     np.testing.assert_allclose(R.omega, L.omega * [-1, 1, -1], atol=1e-15)
     assert R.scrub_rate_kinematic == -L.scrub_rate_kinematic and R.motion_ratio == L.motion_ratio
     assert L.scrub_rate_link_loads == pytest.approx(L.scrub_rate_kinematic, rel=1e-6)    # s09: the two agree
+
+
+@pytest.mark.parametrize("key", ["mass_kg", "wheelbase_mm", "track_front_mm", "track_rear_mm"])
+@pytest.mark.parametrize("value", [0.0, -5.0])
+def test_load_case_vehicle_needs_positive_mass_wheelbase_and_tracks(key, value):
+    """Each of mass, wheelbase and both tracks must be > 0 on its own (zero included); the others valid."""
+    from conftest import PUSHROD_YAML
+
+    from suspkin.forces.cases import LoadCaseError, axles_from_files, vehicle_from
+    axles = axles_from_files({"front": PUSHROD_YAML, "rear": PUSHROD_YAML})
+    good = {"category": "fs", "mass_kg": 280.0, "wheelbase_mm": 1550.0, "track_front_mm": 1200.0,
+            "track_rear_mm": 1180.0, "cg_height_mm": 280.0, "front_weight_fraction": 0.47,
+            "unsprung_mass_front_kg": 12.0, "unsprung_mass_rear_kg": 13.0, "roll_stiffness_front": 3e7,
+            "roll_stiffness_rear": 3.5e7, "rc_height_front_mm": 40.0, "rc_height_rear_mm": 60.0}
+    assert vehicle_from(good, axles).mass_kg == 280.0
+    with pytest.raises(LoadCaseError):
+        vehicle_from({**good, key: value}, axles)
