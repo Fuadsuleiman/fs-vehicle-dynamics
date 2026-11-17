@@ -327,3 +327,84 @@ def test_continuation_from_an_off_design_start_lands_only_on_stops_ahead():
     assert [p.s for p in res.stops] == [0.01, 0.0]
     for p in res.points:
         np.testing.assert_allclose(p.q, _q_at(p.s), atol=1e-9)
+
+
+def test_sweep_with_fractional_travel_lands_every_stop_both_ways():
+    """sweep() runs an upward and a downward half from s = 0; stops of either sign (fractions of a unit included)
+    are landed on exactly and the points come back in increasing s."""
+    from suspkin.solver import ContinuationOptions, sweep
+    from suspkin.solver.continuation import continuation   # noqa: F401  (same module, the halves)
+    opts = ContinuationOptions(h0=0.004, h_min=1e-8, h_max=0.004, jump_floor=0.05)
+    res = sweep(_slider_crank(2.0, 1.9, 0.0), _q_at(0.0), _crank_path(), -0.03, 0.03, stops=[-0.02, 0.01, 0.025],
+                options=opts)
+    assert res.status is Status.OK
+    assert [p.s for p in res.stops] == [-0.03, -0.02, 0.01, 0.025, 0.03]
+    s = [p.s for p in res.points]
+    assert all(b > a for a, b in zip(s, s[1:])) and s.count(0.0) == 1
+    for p in res.points:
+        np.testing.assert_allclose(p.q, _q_at(p.s), atol=1e-9)
+
+
+def test_path_derivatives():
+    """FunctionPath: complex-step d1 for numpy functions, a central difference when f rejects complex s
+    (math.sin), and d2 as a difference of d1; LinearPath adds s·direction to the base (0 when the base lacks
+    the key)."""
+    from suspkin.solver import FunctionPath, LinearPath
+    s = 0.7
+    p = FunctionPath(lambda t: {"a": np.sin(t), "b": t ** 3})
+    assert p.d1(s)["a"] == pytest.approx(math.cos(s), abs=1e-15) and p.d1(s)["b"] == pytest.approx(3 * s * s)
+    assert p.d2(s)["a"] == pytest.approx(-math.sin(s), abs=1e-7) and p.d2(s)["b"] == pytest.approx(6 * s, rel=1e-7)
+    q = FunctionPath(lambda t: {"a": math.sin(t)})
+    assert q.d1(s)["a"] == pytest.approx(math.cos(s), abs=1e-8)
+    assert q.d1(s)["a"] == pytest.approx(math.cos(s), abs=1e-8)        # the fallback is remembered
+    assert q.d2(s)["a"] == pytest.approx(-math.sin(s), abs=1e-5)
+    lp = LinearPath({"x": 2.0}, {"x": 0.5, "y": -3.0})
+    assert lp.values(4.0) == {"x": 4.0, "y": -12.0}
+    assert lp.d1(4.0) == {"x": 0.5, "y": -3.0} and lp.d2(4.0) == {}
+
+
+def test_assembled_system_derivatives_match_finite_differences():
+    """ConstraintSystem.jacobian, .dphi_dp and .d2phi_dp2 (the ν and γ parameter terms) against differences of
+    .residual, on the slider-crank with every parameter moved."""
+    S = _slider_crank(2.0, 1.9, 1.2)
+    q = _q_at(0.03) + np.array([0.01, -0.02, 0.003, 0.05, 0.01, -0.004])     # off the solution
+    p = S.p({"drv:bx": 1.2})
+    J = S.jacobian(q, p)
+    h = 1e-6
+    fd = np.column_stack([(S.residual(q + h * e, p) - S.residual(q - h * e, p)) / (2 * h) for e in np.eye(S.n)])
+    np.testing.assert_allclose(J, fd, atol=1e-8)
+    names = list(S.param_names)
+    P1, P2 = S.dphi_dp(q, p), S.d2phi_dp2(q, p)
+    for j, n in enumerate(names):
+        hi, lo = dict(p), dict(p)
+        hi[n] += 1e-4
+        lo[n] -= 1e-4
+        rh, r0, rl = S.residual(q, hi), S.residual(q, p), S.residual(q, lo)
+        np.testing.assert_allclose(P1[:, j], (rh - rl) / 2e-4, atol=1e-8, err_msg=n)
+        np.testing.assert_allclose(P2[:, j], (rh - 2 * r0 + rl) / 1e-8, atol=1e-4, err_msg=n)
+    assert P2[0, names.index("L:AB")] == -2.0 and P2[1, names.index("L:BC")] == -2.0
+
+
+@pytest.mark.parametrize("path", ["data/examples/double_wishbone_direct_acting.yaml",
+                                  "data/examples/double_wishbone_pullrod.yaml"])
+def test_closed_form_oracle_matches_newton_on_other_damper_mounts(path):
+    """s06 oracle: Dixon's sphere intersections and rigid transfers reproduce the Newton solution, here for a
+    damper on the upright (direct acting) and a pullrod rocker, which the existing oracle tests did not reach."""
+    import os
+
+    from suspkin.model import load_hardpoints
+    from suspkin.model.corner import build_corner
+    from suspkin.solver.oracle import corner_oracle
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    hf = load_hardpoints(os.path.join(root, path))
+    m = build_corner([c for c in hf.corners.values() if c.side == "left"][0],
+                     drivers=("lower_ball_joint_z", "rack_travel"))
+    z0 = m.design_driver_values["lower_ball_joint_z"]
+    res = m.sweep(-25.0, 25.0, stops=[-25.0, -10.0, 10.0, 25.0], lower_ball_joint_z=1.0)
+    assert res.status is Status.OK
+    for p in res.stops:
+        o = corner_oracle(m, z0 + p.s)
+        assert o.status is Status.OK
+        np.testing.assert_allclose(o.q, p.q, atol=1e-8)
+    pt = m.solve_by_continuation(lower_ball_joint_z=8.0, rack_travel=-6.0)
+    np.testing.assert_allclose(corner_oracle(m, z0 + 8.0, -6.0).q, pt.q, atol=1e-8)
