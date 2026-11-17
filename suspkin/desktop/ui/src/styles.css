@@ -499,6 +499,39 @@ table.cmptab tbody tr.sel td { background: var(--accent-selected); }
 .sw-issue .tbtn { margin-left: 0; }
 .sw-blame { margin-left: 4px; }
 .sw-acc3 .subhead { font-weight: 600; }
+.sw-view { position: relative; }
+.sw-dwrap { position: absolute; inset: 0; background: var(--surface); overflow: auto; z-index: 2; }
+.sw-diagram { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; min-height: 100%; }
+.sw-diagram svg { width: 100%; max-height: calc(100% - 70px); flex: 1 1 auto; font-family: inherit; }
+.sw-dcap { display: flex; gap: 4px; align-items: baseline; flex-wrap: wrap; }
+.sw-dcap b { font-weight: 600; }
+.sw-dmiss { margin-left: auto; color: var(--error-text); }
+.sw-dsel { line-height: 1.45; min-height: 22px; }
+.sw-dsel b { font-weight: 600; }
+.sw-diagram .tyre { fill: none; stroke: var(--tyre); stroke-width: 2; opacity: 0.6; }
+.sw-diagram .ground { stroke: var(--ground-line); stroke-width: 1; }
+.sw-diagram .member path { fill: none; stroke-width: 3; stroke-linejoin: round; stroke-linecap: round; opacity: 0.85; }
+.sw-diagram .member.lower path { stroke: var(--link-lower); }
+.sw-diagram .member.upper path { stroke: var(--link-upper); }
+.sw-diagram .member.tierod path { stroke: var(--link-tierod); }
+.sw-diagram .member.rod path { stroke: var(--link-rod); }
+.sw-diagram .member.upright path { stroke: var(--upright); }
+.sw-diagram .member text, .sw-diagram .partlabel { fill: var(--text-muted); font-size: 11.5px; }
+.sw-diagram .hp { cursor: pointer; }
+.sw-diagram .hp:focus-visible { outline: none; }
+.sw-diagram .hp:focus-visible circle, .sw-diagram .hp:focus-visible rect { stroke: var(--accent); stroke-width: 2.5; }
+.sw-diagram .hp circle, .sw-diagram .hp rect { fill: var(--point-fill); stroke: var(--tyre-edge); stroke-width: 1.5; }
+.sw-diagram .hp text { fill: var(--text-2); font-size: 11.5px; }
+.sw-diagram .hp.missing circle, .sw-diagram .hp.missing rect { fill: var(--error); stroke: var(--error); }
+.sw-diagram .hp.missing text { fill: var(--error-text); font-weight: 600; }
+.sw-diagram .hp.assumed circle, .sw-diagram .hp.assumed rect, .sw-diagram .hp.skipped circle, .sw-diagram .hp.skipped rect { fill: var(--point-fill); stroke: var(--warning); stroke-dasharray: 2 2; }
+.sw-diagram .hp.sel circle:not(.halo), .sw-diagram .hp.sel rect { stroke: var(--accent); stroke-width: 2.5; }
+.sw-diagram .hp.sel text { fill: var(--accent-strong); font-weight: 600; }
+.sw-diagram .hp .halo { fill: var(--accent-wash); stroke: none; }
+.sw-more { display: flex; flex-direction: column; gap: 6px; padding: 6px 8px; border: 1px solid var(--border-subtle); }
+.sw-adv { border-top: 1px solid var(--border-subtle); padding-top: 6px; }
+.sw-adv summary { cursor: pointer; font-weight: 600; padding: 2px 0; }
+.sw-adv[open] { display: flex; flex-direction: column; gap: 6px; }
 .sw-acc3 { padding: 4px 8px; border-bottom: 1px solid var(--border-subtle); max-height: 30%; overflow: auto; flex: none; }
 .sw-blame svg { vertical-align: -2px; }
 .sw-alts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }

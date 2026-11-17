@@ -6,8 +6,9 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/ho
 import { Icon } from '../icons';
 import { store, useStore } from '../store';
 import { ask, askPath, files } from '../files';
-import { CORNER_LABEL, FAMILY, STEP_FILTERS, blocking, fetchStepMesh, stepApi, useWiz, wiz, type FreeSteer, type ImportState, type Issue, type Live, type Row } from '../stepimport';
+import { CORNER_LABEL, FAMILY, STEP_FILTERS, blocking, fetchStepMesh, named, plainName, plainWhat, spellOut, stepApi, useWiz, wiz, type FreeSteer, type ImportState, type Issue, type Live, type Row } from '../stepimport';
 import { parseStepMesh, StepView, type StepLine, type StepPoint } from '../viewport/stepview';
+import { CornerDiagram } from './CornerDiagram';
 import { bodyLabel } from './Panels';
 
 const STEPS: { n: 1 | 2 | 3 | 4; label: string }[] = [{ n: 1, label: 'STEP file' }, { n: 2, label: 'Frame and axles' },
@@ -207,7 +208,12 @@ function StepFrame() {
       <div class="actions"><button class="btn primary" data-testid="sw-express-continue" disabled={!!busy}
         onClick={() => void stepApi.express({ front: lr.front.trim() ? Number(lr.front) : ex.loaded_radius?.front, rear: lr.rear.trim() ? Number(lr.rear) : ex.loaded_radius?.rear }, true)}>
         <Icon name="checks" size={14} />Confirm the frame and continue</button>
+        {(ex.steering_only ?? []).length > 0 && <button class="btn" data-testid="sw-express-skip-steering" disabled={!!busy}
+          title="Confirm the frame, assume the missing steering for zero bump steer (labelled as assumed everywhere) and check"
+          onClick={() => void stepApi.express({ front: lr.front.trim() ? Number(lr.front) : ex.loaded_radius?.front, rear: lr.rear.trim() ? Number(lr.rear) : ex.loaded_radius?.rear }, true, ex.steering_only!)}>
+          Confirm, and skip the {ex.steering_only!.join(' and ')} steering: not designed yet</button>}
         <span class="muted small">or change it below first</span></div>
+      {(ex.steering_only ?? []).length > 0 && <span class="muted small">The {ex.steering_only!.join(' and ')} tie rods are not in the CAD. If the steering is not designed yet, they are assumed for zero bump steer and labelled as assumed.</span>}
     </div>}
     <div class="subhead">Vehicle frame</div>
     <p class="muted small">Forward, left and up of the car in the STEP file's axes, proposed from the wheels: lateral from the left and right
@@ -251,6 +257,8 @@ function StepFrame() {
         placeholder={st.tyre_radius?.[ax] ? st.tyre_radius[ax]!.toFixed(0) : 'mm'} onInput={(e) => setLr({ ...lr, [ax]: (e.target as HTMLInputElement).value })}
         onChange={() => void stepApi.frame({ loaded_radius: radius() })} /> mm</label>)}
     </div>
+    {(['front', 'rear'] as const).some((ax) => st.tyre_radius?.[ax] && lr[ax].trim() && Math.abs(Number(lr[ax]) - st.tyre_radius![ax]!) < 0.05) &&
+      <span class="muted small" data-testid="sw-lr-hint">This is the radius of the tyre drawn in the CAD, which is usually unloaded: every height is off by the tyre's deflection under load (5 to 15 mm is usual). Type your loaded radius if you know it.</span>}
     {st.loaded && !st.centre_from_wheels && <>
       <div class="subhead">Centre plane</div>
       <p class="muted small">The centre plane is not between two front wheel centres (one side only, or a wheel not found): give its
@@ -314,15 +322,22 @@ function FreeUprights(p: { ax: string; fs: FreeSteer }) {
 
 // ================================================================================================ 3 hardpoints
 function statusWord(r: Row) {
-  if (r.status === 'confirmed') return r.source === 'typed' ? 'Typed' : r.pick_status === 'fit' ? 'Fit' : 'Confirmed';
+  if (r.status === 'confirmed') return r.how === 'assumed' ? 'Assumed' : r.source === 'typed' ? 'Typed' : r.pick_status === 'fit' ? 'Fit' : 'Confirmed';
   if (r.status === 'proposed') return r.suggested ? 'Suggested' : 'Proposed';
+  if (r.status === 'skipped') return 'Skipped';
   return 'Missing';
 }
+// what 'Skip: not designed yet' does, in words
+const SKIP_WHAT: Record<string, string> = {
+  steering: 'the tie rods (or toe links) of this axle are assumed for zero bump steer and labelled as assumed everywhere',
+  damper: "this axle's damper is left out: the corners still move; there is no wheel rate",
+  symmetry: 'this side is used for the symmetry check only: the point is left out of it',
+};
 
 function StatusIcon(p: { r: Row }) {
   const r = p.r;
   if (r.status === 'confirmed') return <Icon name={r.pick_status === 'fit' || r.source === 'typed' ? 'alert-triangle' : 'circle-check'} size={14} class={r.pick_status === 'fit' || r.source === 'typed' ? 'sev-warning' : 'sev-ok'} />;
-  if (r.status === 'proposed') return <Icon name="circle-dashed" size={14} />;
+  if (r.status === 'proposed' || r.status === 'skipped') return <Icon name="circle-dashed" size={14} />;
   return <Icon name="circle-x" size={14} class="sev-critical" />;
 }
 
@@ -387,8 +402,12 @@ function StepPoints() {
       pick again {st.frame_change.reset.join(', ')}</span></div>}
     {cs && !cs.found && <div class="sw-note warn"><Icon name="alert-triangle" size={14} class="sev-warning" /><span>This corner was not found in the STEP file.</span></div>}
     {missing.length > 0 && <div class="sw-note warn small" data-testid="sw-missing"><Icon name="alert-triangle" size={14} class="sev-warning" /><span>Not in the
-      CAD: {byCorner(missing)}. Give each one: pick its face in the view, enter its coordinates, mirror it from the other side or fill the missing points from a hardpoint file.{' '}
-      <button class="btn tbtn" data-testid="sw-missing-next" onClick={() => goTo(missing[0][0], missing[0][1])}>Go to {missing[0][0]} {missing[0][1]}</button></span></div>}
+      CAD: {spellOut(byCorner(missing))}. Give each one: pick its face in the view, enter its coordinates, mirror it from the other side or fill the missing points from a hardpoint file.{' '}
+      <button class="btn tbtn" data-testid="sw-missing-next" onClick={() => goTo(missing[0][0], missing[0][1])}>Go to {missing[0][0]} {plainName(missing[0][1], st.topology?.[st.corners![missing[0][0]].axle])}</button>
+      {(['front', 'rear'] as const).filter((ax) => { const m = missing.filter(([c]) => st.corners![c].axle === ax); return m.length > 0 && m.every(([, k]) => k === 'TRO' || k === 'TRI'); })
+        .map((ax) => <> <button class="btn tbtn" data-testid={`sw-skip-steering-${ax}`} disabled={!!w.busy}
+          title="Assume the tie rods (or toe links) for zero bump steer, labelled as assumed everywhere"
+          onClick={() => { const m = missing.find(([c]) => st.corners![c].axle === ax)!; void stepApi.skip(m[0], m[1]); }}>Skip the {ax} steering: not designed yet</button></>)}</span></div>}
     {suggested.length > 0 && <div class="sw-note small" data-testid="sw-suggested"><Icon name="info-circle" size={14} /><span>Suggested from the other
       side (a member the CAD holds on one side only): {byCorner(suggested)}. Check each one before you confirm it.</span></div>}
     <div class="sw-table" onKeyDown={onKey}>
@@ -397,7 +416,7 @@ function StepPoints() {
         <tbody ref={tbl}>{rows.map((r) => <tr class={r.key === w.key ? 'sel' : ''} tabIndex={0} data-key={r.key} data-testid={`sw-row-${r.key}`}
           aria-selected={r.key === w.key} onClick={() => wiz.set({ key: r.key, picking: false, preview: null })} onFocus={() => { if (wiz.get().key !== r.key) wiz.set({ key: r.key, picking: false, preview: null }); }}>
           <td class="st"><StatusIcon r={r} /><span>{statusWord(r)}</span></td>
-          <td title={r.description}><b>{r.key}</b>{r.alias ? <span class="muted"> {r.alias}</span> : null}
+          <td title={`${plainName(r.key, st.topology?.[cs!.axle])}: ${plainWhat(r.key, st.topology?.[cs!.axle])}`}><b>{plainName(r.key, st.topology?.[cs!.axle])}</b> <span class="muted">{r.key}</span>{r.alias ? <span class="muted"> {r.alias}</span> : null}
             {blame.has(r.key) && <span class="sw-blame" title="Probably wrong: see the check above"><Icon name="alert-triangle" size={13} class="sev-warning" /></span>}</td>
           <td class={r.confidence === 'high' ? '' : r.confidence ? 'vwarn' : ''}>{r.confidence ?? '-'}</td>
           <td class="num">{n3(r.vehicle?.[0], 2)}</td><td class="num">{n3(r.vehicle?.[1], 2)}</td><td class="num">{n3(r.vehicle?.[2], 2)}</td>
@@ -447,6 +466,9 @@ function PointDetail(p: { r: Row; corner: string; problem?: any }) {
   const [alias, setAlias] = useState(r.alias);
   const [fit, setFit] = useState(false);
   const axes = useWiz((w) => w.st.axes);
+  const ax = CORNER_LABEL[corner] && corner.startsWith('F') ? 'front' : 'rear';
+  const top = useWiz((w) => w.st.topology?.[ax]);
+  const skipped = useWiz((w) => w.st.skipped?.[ax]);
   useEffect(() => { setAlias(r.alias); setXyz(null); setFit(false); }, [r.key, corner]);
   const fmt = (v: number[] | null) => (v ?? [0, 0, 0]).map((x) => x.toFixed(3));
   const openXyz = (veh: boolean) => { setInVehicle(veh); setXyz(fmt(veh ? r.vehicle : r.point)); };
@@ -456,7 +478,13 @@ function PointDetail(p: { r: Row; corner: string; problem?: any }) {
       : "in the STEP file's axes, mm (the car is not along them: the vehicle frame may be easier)";
   const p0 = p.problem;
   return <div class="sw-detail" data-testid="sw-detail">
-    <div class="sw-dhead"><b>{r.key}</b><span class="muted">{r.description}</span></div>
+    <div class="sw-dhead"><b>{plainName(r.key, top)}</b><span class="muted">{r.key}: {plainWhat(r.key, top)}</span></div>
+    {r.how === 'assumed' && <div class="sw-note small" data-testid="sw-assumed"><Icon name="info-circle" size={14} /><span>Assumed: the steering is not designed
+      yet. Placed for zero bump steer at design, by construction: the bump steer, Ackermann and steering ratio are not measured.
+      {skipped?.steering?.hint ? ` ${skipped.steering.hint[0].toUpperCase()}${skipped.steering.hint.slice(1)}.` : ''}{' '}
+      <button class="btn tbtn" data-testid="sw-unskip" disabled={!!busy} onClick={() => void stepApi.skip(corner, r.key, true)}>Put back</button></span></div>}
+    {r.status === 'skipped' && <div class="sw-note small"><Icon name="info-circle" size={14} /><span>Skipped: {SKIP_WHAT.symmetry}.{' '}
+      <button class="btn tbtn" data-testid="sw-unskip" disabled={!!busy} onClick={() => void stepApi.skip(corner, r.key, true)}>Put back</button></span></div>}
     {r.status === 'missing' && <div class="sw-note warn small" data-testid="sw-ask"><Icon name="alert-triangle" size={14} class="sev-warning" /><span>{r.reason ? r.reason[0].toUpperCase() + r.reason.slice(1) : ''}.
       Pick it on a face in the view, enter its coordinates{r.mirror ? `, mirror it from ${r.mirror}` : ''} or fill it from a hardpoint file.</span></div>}
     {p0 && <div class="sw-note small warn" data-testid="sw-culprit"><Icon name="alert-triangle" size={14} class="sev-warning" /><span>{p0.text[0].toUpperCase() + p0.text.slice(1)}. {p0.fix}</span></div>}
@@ -469,11 +497,13 @@ function PointDetail(p: { r: Row; corner: string; problem?: any }) {
     <div class="actions">
       {r.status === 'proposed' && <button class="btn primary" data-testid="sw-confirm" disabled={!!busy} onClick={() => void stepApi.confirm({ corner, keys: [r.key] })}><Icon name="check" size={14} />Confirm</button>}
       {r.status === 'confirmed' && <button class="btn" data-testid="sw-undo" disabled={!!busy} onClick={() => void stepApi.unconfirm(corner, r.key)}><Icon name="arrow-back-up" size={14} />Undo</button>}
-      <button class="btn" aria-pressed={picking} data-testid="sw-pick" onClick={() => wiz.set({ picking: !picking, preview: null })}><Icon name="hand-click" size={14} />Pick a face</button>
+      <button class="btn" aria-pressed={picking} data-testid="sw-pick" onClick={() => wiz.set({ picking: !picking, preview: null, ...(!picking ? { view: '3d' } : {}) })}><Icon name="hand-click" size={14} />Pick a face</button>
       <button class="btn" aria-pressed={!!xyz} data-testid="sw-type" onClick={() => (xyz ? setXyz(null) : openXyz(inVehicle))}><Icon name="pencil" size={14} />Enter coordinates</button>
       {r.mirror && <button class="btn" data-testid="sw-mirror" disabled={!!busy} title={`The ${r.mirror} point mirrored about the centre plane`}
         onClick={() => void stepApi.mirror(corner, r.key)}><Icon name="flip-horizontal" size={14} />Mirror from {r.mirror}</button>}
       {r.status === 'missing' && <button class="btn" data-testid="sw-fill-row" disabled={!!busy} onClick={() => void askFill()}><Icon name="file-import" size={14} />Fill from a file…</button>}
+      {r.skip && (r.status === 'missing' || (r.status === 'proposed' && r.confidence === 'low')) && <button class="btn" data-testid="sw-skip" disabled={!!busy}
+        title={`Skip: ${SKIP_WHAT[r.skip]}`} onClick={() => void stepApi.skip(corner, r.key)}>{r.skip === 'symmetry' ? 'Skip: symmetry check only' : 'Skip: not designed yet'}</button>}
     </div>
     {picking && <div class="sw-pickbox" data-testid="sw-pickbox">
       {!preview ? <div class="muted small">Click the face that carries {r.key} in the view (a sphere, bush, bore or edge). The point is snapped to the exact face.</div> : <>
@@ -520,7 +550,8 @@ function StepSave() {
   const [bulk, setBulk] = useState('chassis');
   const [filter, setFilter] = useState('');
   // the express path ran the checks already: they are not run twice
-  useEffect(() => { if (wiz.get().validation) void stepApi.parts(); else void stepApi.validate().then(() => stepApi.parts()); }, []);
+  // the express path ran the checks already; the parts are listed when Advanced is opened
+  useEffect(() => { if (!wiz.get().validation) void stepApi.validate(); }, []);
   // grouped by body (each member's parts together), then by name
   const shown = useMemo(() => (parts ?? []).filter((p) => !filter || p.display.toLowerCase().includes(filter.toLowerCase()) || (p.body ?? '').toLowerCase().includes(filter.toLowerCase()))
     .sort((a, b) => (a.body ?? '~').localeCompare(b.body ?? '~') || a.display.localeCompare(b.display)), [parts, filter]);
@@ -555,6 +586,16 @@ function StepSave() {
     } catch (e: any) { wiz.set({ error: e.message || String(e) }); }
   };
   const sel = new Set(w.partSel);
+  const [more, setMore] = useState(false);
+  const issues: Issue[] = v?.issues ?? [];
+  const errs = issues.filter((i) => i.severity === 'error');
+  const notes = issues.filter((i) => i.severity !== 'error');
+  // found automatically: the CAD's own points the import took; how many of them are below high confidence
+  const rows = Object.entries(w.st.corners ?? {}).flatMap(([c, cs]) => cs.rows.map((r) => ({ c, r })));
+  const found = rows.filter(({ r }) => r.status === 'confirmed' && ['detected', 'suggested', 'alternative', 'picked'].includes(r.source));
+  const medium = found.filter(({ r }) => r.confidence && r.confidence !== 'high').length;
+  const hints = Object.values(w.st.skipped ?? {}).flatMap((d) => (d.steering?.hint ? [d.steering.hint] : []));
+  const assumed: string[] = v?.assumed ?? [];
   return <div class="sw-scroll">
     <div class="subhead">Checks</div>
     {!v ? (w.busy ? <div class="muted">Running the checks…</div>
@@ -563,49 +604,69 @@ function StepSave() {
       : <div data-testid="sw-validation">
       {v.ok ? <div class="sw-ok"><Icon name="circle-check" size={15} class="sev-ok" />Every check passed: the corners assemble and move through bump and steer</div>
         : <div class="sw-note warn"><Icon name="circle-x" size={15} class="sev-critical" /><span>{v.errors.length} problem{v.errors.length === 1 ? '' : 's'} to fix before saving</span></div>}
-      {v.issues ? <ul class="sw-issues small" data-testid="sw-issues">{(v.issues as Issue[]).map((i) => <IssueRow i={i} />)}</ul>
-        : <ul class="sw-ev small">{v.errors.map((e: string) => <li class="vcrit">{e}</li>)}{v.warnings.map((e: string) => <li class="vwarn">{e}</li>)}</ul>}
-      {Object.entries<any>(v.axles ?? {}).map(([ax, a]) => <div class="small sw-axcheck">
+      {errs.length > 0 && <ul class="sw-issues small" data-testid="sw-issues">{errs.map((i) => <IssueRow i={i} />)}</ul>}
+      {!v.issues && <ul class="sw-ev small">{v.errors.map((e: string) => <li class="vcrit">{e}</li>)}</ul>}
+    </div>}
+    {assumed.length > 0 && <div class="sw-note small" data-testid="sw-assumed-line"><Icon name="info-circle" size={14} />
+      <span><b>Assumed or skipped:</b> {assumed.join('; ')}.{hints.map((h) => ` ${h[0].toUpperCase()}${h.slice(1)}.`).join('')}</span></div>}
+    {found.length > 0 && <div class="sw-note small" data-testid="sw-found-line"><Icon name="circle-check" size={14} class="sev-ok" />
+      <span>{found.length} points found automatically{medium ? `, ${medium} at medium confidence` : ''}{w.fill?.ok ? `; ${w.fill.filled.length} filled from ${w.fill.file}` : ''}.{' '}
+        <button class="btn tbtn" aria-expanded={more} data-testid="sw-more" onClick={() => setMore(!more)}>{more ? 'Hide' : 'Show'}</button></span></div>}
+    {more && <div class="sw-more" data-testid="sw-more-box">
+      {w.express && (w.express.accepted.length > 0 || (w.express.low ?? []).length > 0) && <Accepted />}
+      {notes.length > 0 && <><div class="subhead">Notes</div><ul class="sw-issues small" data-testid="sw-notes">{notes.map((i) => <IssueRow i={i} />)}</ul></>}
+      {Object.entries<any>(v?.axles ?? {}).map(([ax, a]) => <div class="small sw-axcheck">
         <b>{ax === 'front' ? 'Front' : 'Rear'}</b> {a.kinematics?.bump_ok ?? ''}{a.kinematics?.rack_ok ? `; ${a.kinematics.rack_ok}` : ''}
         {a.kinematics?.mobility ? `; mobility ${a.kinematics.mobility.numerical} (Grübler ${a.kinematics.mobility.grubler.mobility})` : ''}
         {a.kinematics?.design ? `; camber ${n3(a.kinematics.design.camber_deg, 2)} deg, toe ${n3(a.kinematics.design.toe_deg, 2)} deg at design` : ''}</div>)}
+      {w.fill?.ok && <FillNote />}
       <div class="actions"><button class="btn" onClick={() => void stepApi.validate()}><Icon name="refresh" size={14} />Run the checks again</button></div>
     </div>}
-    {w.fill?.ok && <FillNote />}
-    {w.express && (w.express.accepted.length > 0 || (w.express.low ?? []).length > 0) && <Accepted />}
-    {(w.express?.notes ?? []).map((n) => <div class="sw-note small"><Icon name="info-circle" size={14} /><span>{n[0].toUpperCase() + n.slice(1)}.</span></div>)}
-    <div class="subhead">CAD parts and their bodies</div>
-    <p class="muted small">Each part follows the body that carries its features in bump and steer. Change one, the selected ones, or every part
-      whose name matches a pattern; the assignment is saved in the project.</p>
-    <div class="atools sw-bulk">
-      <input class="field" size={14} value={filter} placeholder="Filter" aria-label="Filter the parts" onInput={(e) => setFilter((e.target as HTMLInputElement).value)} />
-      <select value={bulk} aria-label="Body for the selected parts" data-testid="sw-bulk-body" onChange={(e) => setBulk((e.target as HTMLSelectElement).value)}>
-        {w.bodies.map((b) => <option value={b}>{bodyLabel(b)}</option>)}</select>
-      <button class="btn" disabled={!sel.size} data-testid="sw-bulk-apply" onClick={() => { void stepApi.parts({ changes: Object.fromEntries([...sel].map((i) => [i, bulk])) }); wiz.set({ partSel: [] }); }}>Assign selected ({sel.size})</button>
-      <input class="field" size={12} value={pattern} placeholder="Name pattern, e.g. *bolt*" aria-label="Part name pattern" data-testid="sw-pattern" onInput={(e) => setPattern((e.target as HTMLInputElement).value)} />
-      <button class="btn" disabled={!pattern.trim()} data-testid="sw-pattern-apply" onClick={() => void stepApi.parts({ pattern: pattern.trim(), body: bulk })}>Assign matching</button>
-    </div>
-    <div class="sw-table parts">
-      <table class="cmptab" data-testid="sw-parts"><thead><tr><th><input type="checkbox" aria-label="Select every part shown" checked={!!shown.length && shown.every((p) => sel.has(p.index))}
-        onChange={(e) => wiz.set({ partSel: (e.target as HTMLInputElement).checked ? shown.map((p) => p.index) : [] })} /></th><th>Part</th><th>Body</th><th>Why</th></tr></thead>
-        <tbody>{shown.map((p) => <tr class={sel.has(p.index) ? 'sel' : ''} data-testid="sw-part">
-          <td><input type="checkbox" checked={sel.has(p.index)} aria-label={`Select ${p.display}`} onChange={(e) => { const n = new Set(sel); if ((e.target as HTMLInputElement).checked) n.add(p.index); else n.delete(p.index); wiz.set({ partSel: [...n] }); }} /></td>
-          <td title={p.path}>{p.display}</td>
-          <td><select class="tsel" value={p.body ?? ''} aria-label={`Body of ${p.display}`} onChange={(e) => void stepApi.parts({ changes: { [p.index]: (e.target as HTMLSelectElement).value || null } })}>
-            {!p.body && <option value="">nearest hardpoint (on loading)</option>}{w.bodies.map((b) => <option value={b}>{bodyLabel(b)}</option>)}</select></td>
-          <td class="small muted">{p.changed ? 'changed by you' : p.proposal?.reason ?? 'no hardpoint feature: placed by the nearest hardpoint when the car opens (chassis when none)'}</td>
-        </tr>)}</tbody></table>
-    </div>
     <div class="actions sw-save">
-      <button class="btn" data-testid="sw-save-picks" onClick={() => void savePicks()}>Save picks…</button>
-      <button class="btn" data-testid="sw-load-picks" onClick={async () => { const p = await askPath('Load a picks file', 'Picks file of this car', '', 'open'); if (p) void stepApi.loadPicks(p); }}>Load picks…</button>
       <button class="btn primary" data-testid="sw-save" disabled={!v?.ok || !!w.busy} onClick={() => void save()}><Icon name="device-floppy" size={14} />Save hardpoints and project…</button>
     </div>
+    <details class="sw-adv" data-testid="sw-advanced" onToggle={(e) => { if ((e.target as HTMLDetailsElement).open && !w.parts) void stepApi.parts(); }}>
+      <summary>Advanced: CAD parts and their bodies, picks file</summary>
+      <p class="muted small">Each part follows the body that carries its features in bump and steer. Change one, the selected ones, or every part
+        whose name matches a pattern; the assignment is saved in the project.</p>
+      <div class="atools sw-bulk">
+        <input class="field" size={14} value={filter} placeholder="Filter" aria-label="Filter the parts" onInput={(e) => setFilter((e.target as HTMLInputElement).value)} />
+        <select value={bulk} aria-label="Body for the selected parts" data-testid="sw-bulk-body" onChange={(e) => setBulk((e.target as HTMLSelectElement).value)}>
+          {w.bodies.map((b) => <option value={b}>{bodyLabel(b)}</option>)}</select>
+        <button class="btn" disabled={!sel.size} data-testid="sw-bulk-apply" onClick={() => { void stepApi.parts({ changes: Object.fromEntries([...sel].map((i) => [i, bulk])) }); wiz.set({ partSel: [] }); }}>Assign selected ({sel.size})</button>
+        <input class="field" size={12} value={pattern} placeholder="Name pattern, e.g. *bolt*" aria-label="Part name pattern" data-testid="sw-pattern" onInput={(e) => setPattern((e.target as HTMLInputElement).value)} />
+        <button class="btn" disabled={!pattern.trim()} data-testid="sw-pattern-apply" onClick={() => void stepApi.parts({ pattern: pattern.trim(), body: bulk })}>Assign matching</button>
+      </div>
+      <div class="sw-table parts">
+        <table class="cmptab" data-testid="sw-parts"><thead><tr><th><input type="checkbox" aria-label="Select every part shown" data-testid="sw-parts-all" checked={!!shown.length && shown.every((p) => sel.has(p.index))}
+          onChange={(e) => wiz.set({ partSel: (e.target as HTMLInputElement).checked ? shown.map((p) => p.index) : [] })} /></th><th>Part</th><th>Body</th><th>Why</th></tr></thead>
+          <tbody>{shown.map((p) => <tr class={sel.has(p.index) ? 'sel' : ''} data-testid="sw-part">
+            <td><input type="checkbox" checked={sel.has(p.index)} aria-label={`Select ${p.display}`} onChange={(e) => { const n = new Set(sel); if ((e.target as HTMLInputElement).checked) n.add(p.index); else n.delete(p.index); wiz.set({ partSel: [...n] }); }} /></td>
+            <td title={p.path}>{p.display}</td>
+            <td><select class="tsel" value={p.body ?? ''} aria-label={`Body of ${p.display}`} onChange={(e) => void stepApi.parts({ changes: { [p.index]: (e.target as HTMLSelectElement).value || null } })}>
+              {!p.body && <option value="">nearest hardpoint (on loading)</option>}{w.bodies.map((b) => <option value={b}>{bodyLabel(b)}</option>)}</select></td>
+            <td class="small muted">{p.changed ? 'changed by you' : p.proposal?.reason ?? 'no hardpoint feature: placed by the nearest hardpoint when the car opens (chassis when none)'}</td>
+          </tr>)}</tbody></table>
+      </div>
+      <div class="actions">
+        <button class="btn" data-testid="sw-save-picks" onClick={() => void savePicks()}>Save picks…</button>
+        <button class="btn" data-testid="sw-load-picks" onClick={async () => { const p = await askPath('Load a picks file', 'Picks file of this car', '', 'open'); if (p) void stepApi.loadPicks(p); }}>Load picks…</button>
+      </div>
+    </details>
   </div>;
 }
 
+/** The one-click resolution of an error about a missing point that can be skipped (the steering not designed yet). */
+function SkipFix(p: { corner: string; keyName: string }) {
+  const r = useWiz((w) => w.st.corners?.[p.corner]?.rows.find((x) => x.key === p.keyName));
+  const busy = useWiz((w) => w.busy);
+  if (!r || r.status !== 'missing' || !r.skip) return null;
+  return <> <button class="btn tbtn" data-testid="sw-issue-skip" disabled={!!busy} onClick={async () => { await stepApi.skip(p.corner, p.keyName); await stepApi.validate(); }}>
+    {r.skip === 'steering' ? 'Skip the steering: not designed yet' : 'Skip: not designed yet'}</button></>;
+}
+
 function where(g: { step: number; corner: string | null; key: string | null }) {
-  if (g.corner && g.key) return `${g.corner} ${g.key}`;
+  if (g.corner && g.key) return `${g.corner} ${named(g.key)}`;
   if (g.corner) return g.corner;
   return ['', 'step 1', 'step 2', 'step 3', 'step 4'][g.step] ?? 'there';
 }
@@ -617,8 +678,9 @@ function IssueRow(p: { i: Issue }) {
   const note = !err && /^Only a note/.test(i.fix);
   return <li class="sw-issue" data-testid="sw-issue">
     <Icon name={err ? 'circle-x' : note ? 'info-circle' : 'alert-triangle'} size={14} class={err ? 'sev-critical' : note ? '' : 'sev-warning'} />
-    <span><span class={err ? 'vcrit' : ''}>{i.axle ? `${i.axle === 'front' ? 'Front' : 'Rear'}: ` : ''}{i.text}.</span> <span class="muted">{i.fix}</span>
-      {' '}<button class="btn tbtn" data-testid="sw-issue-goto" onClick={() => stepApi.goTo(i.goto)}>Go to {where(i.goto)}</button></span></li>;
+    <span><span class={err ? 'vcrit' : ''}>{i.axle ? `${i.axle === 'front' ? 'Front' : 'Rear'}: ` : ''}{spellOut(i.text)}.</span> <span class="muted">{spellOut(i.fix)}</span>
+      {' '}<button class={`btn tbtn${err ? ' fixbtn' : ''}`} data-testid="sw-issue-goto" onClick={() => stepApi.goTo(i.goto)}>{err ? 'Fix: go to' : 'Go to'} {where(i.goto)}</button>
+      {err && i.goto.corner && i.goto.key && <SkipFix corner={i.goto.corner} keyName={i.goto.key} />}</span></li>;
 }
 
 /** What 'Accept and check' accepted at less than high confidence, to look at. */
@@ -732,9 +794,29 @@ function View3D() {
     if (vp.current) vp.current.focusRadius = 160;
     vp.current?.view('iso', r?.point ?? undefined);
   };
-  return <section class="panel sw-view" aria-label="3D view">
-    <div class="phead"><span>{w.picking ? `Click the face that carries ${w.key}` : 'STEP assembly, its own axes'}</span>
+  // the right pane: the corner diagram while points are missing or one is selected (step 3), else the 3D view; the
+  // user's choice wins; picking a face always needs the 3D view
+  const cs = w.st.corners?.[w.corner];
+  const autoDiagram = w.step === 3 && !!cs && (cs.rows.some((r) => r.status === 'missing') || !!w.key);
+  const diagram = !w.picking && w.step === 3 && !!cs && (w.view === 'diagram' || (w.view === 'auto' && autoDiagram));
+  const show3d = () => {
+    wiz.set({ view: '3d' });
+    setTimeout(() => {
+      const s = wiz.get();
+      const rows = s.st.corners?.[s.corner]?.rows ?? [];
+      const r = rows.find((x) => x.key === s.key);
+      const at = r?.point ?? rows.find((x) => x.key === 'WC')?.point ?? undefined;
+      if (vp.current) vp.current.focusRadius = r?.point ? 160 : 420;
+      vp.current?.view('iso', at);
+    }, 30);
+  };
+  return <section class="panel sw-view" aria-label={diagram ? 'Corner diagram' : '3D view'}>
+    <div class="phead"><span>{diagram ? 'Where each point is on a car' : w.picking ? `Click the face that carries ${w.key}` : 'STEP assembly, its own axes'}</span>
       <span class="sw-vtools">
+        {w.step === 3 && <span class="sw-seg" role="group" aria-label="Right pane">
+          <button class="btn tbtn" aria-pressed={diagram} data-testid="sw-view-diagram" onClick={() => wiz.set({ view: 'diagram', picking: false, preview: null })}>Diagram</button>
+          <button class="btn tbtn" aria-pressed={!diagram} data-testid="sw-view-3d" onClick={() => wiz.set({ view: '3d' })}>3D view</button>
+        </span>}
         <button class="iconbtn" aria-label="Fit" title="Fit (F)" onClick={() => vp.current?.view('fit')}><Icon name="maximize" size={15} /></button>
         <button class="iconbtn" aria-label="Isometric" title="Isometric" onClick={() => vp.current?.view('iso')}><Icon name="cube" size={15} /></button>
         <button class="btn tbtn" onClick={() => vp.current?.view('front')}>Front</button>
@@ -748,6 +830,8 @@ function View3D() {
     <div class={`viewport sw-vp${w.picking ? ' picking' : ''}`} ref={host}>
       {!w.st.loaded && <div class="sw-empty muted">The STEP file appears here once it is read.</div>}
       {err && <div class="sw-empty err">{err}</div>}
+      {diagram && cs && <div class="sw-dwrap"><CornerDiagram rows={cs.rows} selected={w.key} corner={w.corner} top={w.st.topology?.[cs.axle]}
+        onPick={(key) => wiz.set({ key, picking: false, preview: null })} onShow3d={show3d} /></div>}
     </div>
   </section>;
 }

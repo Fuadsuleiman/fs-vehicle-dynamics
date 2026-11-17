@@ -6,12 +6,14 @@ import { api, EngineDown } from './api';
 import { store } from './store';
 
 export type Alt = { point: number[]; vehicle: number[] | null; confidence: string; evidence: string[]; faces: number[]; mode: string; part: string | null };
-export type Row = { key: string; description: string; alias: string; status: 'proposed' | 'confirmed' | 'missing'; source: string;
+export type Row = { key: string; description: string; alias: string; status: 'proposed' | 'confirmed' | 'missing' | 'skipped'; source: string;
   reason: string; relocated: string | null; confidence: 'high' | 'medium' | 'low' | null; point: number[] | null; vehicle: number[] | null;
   mode: string | null; exact: boolean; pick_status: string | null; evidence: string[]; faces: number[]; instance: number | null;
   part: string | null; choice: number; alternatives: Alt[]; suggested?: boolean;
   /** how a typed point came: by hand, filled from a file, mirrored from the other side */
-  note?: string; how?: 'hand' | 'file' | 'mirror' | null; mirror?: string | null };
+  note?: string; how?: 'hand' | 'file' | 'mirror' | 'assumed' | null; mirror?: string | null;
+  /** what 'Skip: not designed yet' does for this row (null: it cannot be skipped) */
+  skip?: 'steering' | 'damper' | 'symmetry' | null };
 export type Problem = { corner: string; text: string; culprits: string[]; key: string | null; link: string | null; fix: string };
 export type Live = { state: 'running' | 'ok' | 'fail' | 'incomplete' | 'error'; corner: string; text: string; problems?: Problem[]; notes?: string[];
   exported?: boolean; proposed?: string[] };
@@ -20,7 +22,9 @@ export type Express = { accepted: { corner: string | null; key: string | null; s
   kind?: 'frame' | 'toe'; axle?: string }[];
   n_accepted: number; missing: { corner: string; key: string; mirror: boolean; low?: boolean; exported?: boolean }[];
   low?: { corner: string; key: string; what: string; exported: boolean }[];
-  notes: string[]; next: 2 | 3 | 4; loaded_radius?: { front?: number; rear?: number }; frame?: { confidence: string; why: string } };
+  notes: string[]; next: 2 | 3 | 4; loaded_radius?: { front?: number; rear?: number }; frame?: { confidence: string; why: string };
+  steering_only?: string[] };
+export type Skipped = Record<string, { steering?: { text: string; hint: string; note: string }; damper?: { text: string } }>;
 export type FillReport = { file: string; ok: boolean; poor?: boolean; shifted?: boolean; refused?: string; confidence?: string; message: string; rms_mm?: number; n_shared?: number; filled: string[]; absent: string[];
   worst?: { point: string; mm: number }[]; path?: string };
 export type FreeSteer = { corners: Record<string, { cad_toe_deg: number; angle_deg?: number; free: boolean }>; free: string[]; steer_deg: number;
@@ -37,9 +41,10 @@ export type ImportState = { loaded: boolean; worker?: boolean; loading?: boolean
   loaded_radius?: { front: number | null; rear: number | null }; tyre_radius?: { front: number | null; rear: number | null };
   wheels?: { id: number; centre: number[]; axis: number[]; corner: string | null; tyre_radius_mm: number | null }[];
   topology?: Record<string, any>; topology_proposed?: Record<string, any>; corners?: Record<string, CornerState>;
-  summary?: { confirmed: number; proposed: number; missing: number; high: number }; use_right?: boolean; relocation?: any; message?: string;
+  summary?: { confirmed: number; proposed: number; missing: number; high: number; skipped?: number }; use_right?: boolean; relocation?: any; message?: string;
   free_steer?: Record<string, FreeSteer>; toe?: Record<string, number | null>; live?: Record<string, Live>;
-  axes?: { aligned: boolean; axes: Record<string, string> }; express?: Express; fill?: FillReport; validation?: any };
+  axes?: { aligned: boolean; axes: Record<string, string> }; express?: Express; fill?: FillReport; validation?: any;
+  skipped?: Skipped };
 export type SnapPreview = { face: number; surface: string; part: string; path: string; hit: number[];
   results: { status: string; mode: string; message: string; point: number[] | null; exact: boolean; radius: number | null;
     residual_rms_mm: number | null; suggestion: string | null; end?: string }[] };
@@ -52,13 +57,15 @@ export type Wiz = {
   partSel: number[]; meshVersion: number; done: string; reading: boolean;
   /** the express path's answer (what was accepted below high confidence, what was missing) */
   express: Express | null; onlyMissing: boolean; fill: FillReport | null;
+  /** the right pane: the corner diagram or the 3D view ('auto': the diagram while points are missing) */
+  view: 'auto' | 'diagram' | '3d';
 };
 
 type L = () => void;
 class WizStore {
   s: Wiz = { open: false, step: 1, st: { loaded: false }, busy: '', error: '', corner: 'FL', key: null, picking: false, preview: null,
     validation: null, parts: null, bodies: [], partSel: [], meshVersion: 0, done: '', reading: false,
-    express: null, onlyMissing: false, fill: null };
+    express: null, onlyMissing: false, fill: null, view: 'auto' };
   private ls = new Set<L>();
   get() { return this.s; }
   set(p: Partial<Wiz>) { this.s = { ...this.s, ...p }; this.ls.forEach((l) => l()); }
@@ -106,7 +113,7 @@ export const stepApi = {
     wiz.set({ open: true, error: '' });
     try { const st = await api<ImportState>('/api/step/state'); adopt(st); if (!st.loaded) wiz.set({ step: 1 }); } catch { /* shown when loading */ }
   },
-  close() { wiz.set({ open: false, picking: false, preview: null }); },
+  close() { wiz.set({ open: false, picking: false, preview: null, partSel: [] }); },
   async load(path: string, scale?: number) {
     wiz.set({ reading: true });
     loadsInFlight++;
@@ -116,7 +123,7 @@ export const stepApi = {
         throw e;
       } finally { wiz.set({ reading: false }); }
     }).finally(() => { loadsInFlight--; });
-    if (st) { adopt(st); wiz.set({ meshVersion: wiz.get().meshVersion + 1, key: null, preview: null, express: null, fill: null, onlyMissing: false }); }
+    if (st) { adopt(st); wiz.set({ meshVersion: wiz.get().meshVersion + 1, key: null, preview: null, express: null, fill: null, onlyMissing: false, partSel: [] }); }
     return st;
   },
   /** Stop the file being read, at once (not queued behind it: the engine kills its worker). */
@@ -144,6 +151,16 @@ export const stepApi = {
   async confirm(body: any) { const st = await run('Confirming', () => api<ImportState>('/api/step/confirm', body)); if (st) adopt(st); return st; },
   async unconfirm(corner: string, key: string) { const st = await run('Undoing', () => api<ImportState>('/api/step/unconfirm', { corner, key })); if (st) adopt(st); },
   async choose(corner: string, key: string, index: number) { const st = await run('Choosing', () => api<ImportState>('/api/step/choose', { corner, key, index })); if (st) adopt(st); },
+  /** Skip: not designed yet (a steering assumed for zero bump steer, a damper left out, a right-side point). */
+  async skip(corner: string, key: string, undo = false) {
+    const st = await run(undo ? 'Putting it back' : 'Skipping', () => api<ImportState>('/api/step/skip', { corner, key, undo }));
+    if (!st) return st;
+    adopt(st);
+    const w = wiz.get();
+    if (!undo && w.express && w.step === 3 && blocking(w.express, st).length === 0 && !Object.values(st.corners ?? {}).some((c) => c.rows.some((r) => r.status === 'missing')))
+      wiz.set({ step: 4, picking: false, preview: null, onlyMissing: false });
+    return st;
+  },
   async coords(corner: string, key: string, xyz: number[], frame: 'cad' | 'vehicle' = 'cad') {
     const st = await run('Setting the coordinates', () => api<ImportState>('/api/step/coords', { corner, key, xyz, frame }));
     if (st) { adopt(st); void pollLive(); }
@@ -167,8 +184,8 @@ export const stepApi = {
   },
   /** Accept and check: the proposed frame, every proposal, then the checks (step 4), or step 3 with what is missing. */
   /** frameOk: the user looked at a frame proposed below high confidence (step 2, Confirm the frame and continue). */
-  async express(loadedRadius: { front?: number; rear?: number }, frameOk = false) {
-    const st = await run('Accepting the proposals and checking the car', () => api<ImportState>('/api/step/express', { loaded_radius: loadedRadius, frame_ok: frameOk }));
+  async express(loadedRadius: { front?: number; rear?: number }, frameOk = false, skipSteering: string[] = []) {
+    const st = await run('Accepting the proposals and checking the car', () => api<ImportState>('/api/step/express', { loaded_radius: loadedRadius, frame_ok: frameOk, skip_steering: skipSteering }));
     if (!st || !st.express) return st;
     adopt(st);
     const ex = st.express;
@@ -199,7 +216,8 @@ export const stepApi = {
   },
   async parts(body: any = {}) {
     const r = await run('Proposing the body of every CAD part', () => api<{ parts: PartRow[]; bodies: string[] }>('/api/step/parts', body));
-    if (r) wiz.set({ parts: r.parts, bodies: r.bodies });
+    // a selection is only ever made by the user, on the parts shown now (never carried over from another file)
+    if (r) wiz.set({ parts: r.parts, bodies: r.bodies, partSel: body && (body.changes || body.pattern) ? [] : wiz.get().partSel.filter((i) => r.parts.some((p) => p.index === i)) });
     return r;
   },
   async exportOpen(path: string, overwrite = false): Promise<any> {
@@ -251,6 +269,47 @@ export async function fetchStepMesh(): Promise<ArrayBuffer> {
   const r = await fetch(`${base}/api/step/mesh`, { headers: { 'X-Suspkin-Token': token } });
   if (!r.ok) throw new Error(`the engine answered HTTP ${r.status} for the STEP mesh`);
   return r.arrayBuffer();
+}
+
+/** Plain names of the hardpoints (a user need not know the abbreviations): the short name and what it is. The tie
+ *  rod is a toe link on an axle that does not steer; the rod is a pull rod on a pullrod corner. */
+const NAMES: Record<string, [string, string]> = {
+  LF: ['Lower wishbone, front pivot', 'the front chassis pivot of the lower wishbone'],
+  LR: ['Lower wishbone, rear pivot', 'the rear chassis pivot of the lower wishbone'],
+  UF: ['Upper wishbone, front pivot', 'the front chassis pivot of the upper wishbone'],
+  UR: ['Upper wishbone, rear pivot', 'the rear chassis pivot of the upper wishbone'],
+  LBJ: ['Lower ball joint', 'the ball joint between the lower wishbone and the upright'],
+  UBJ: ['Upper ball joint', 'the ball joint between the upper wishbone and the upright'],
+  TRO: ['Tie rod outer', "ball joint on the upright's steering arm"],
+  TRI: ['Tie rod inner', 'ball joint at the end of the steering rack'],
+  WC: ['Wheel centre', 'the centre of the wheel on its spin axis'],
+  SP: ['Spin axis point', 'a second point on the wheel\'s spin axis, inboard of the wheel centre'],
+  CP: ['Contact patch', 'where the tyre touches the ground'],
+  PO: ['Pushrod outer', 'the pushrod end on the wishbone or upright'],
+  PI: ['Pushrod inner', 'the pushrod end on the rocker'],
+  RA1: ['Rocker pivot, rear', 'the rear end of the rocker\'s pivot axis on the chassis'],
+  RA2: ['Rocker pivot, front', 'the front end of the rocker\'s pivot axis on the chassis'],
+  RD: ['Damper on the rocker', 'the damper eye on the rocker'],
+  DC: ['Damper on the chassis', 'the damper eye on the chassis'],
+};
+export function plainName(key: string, top?: any): string {
+  let n = NAMES[key]?.[0] ?? key;
+  if ((key === 'TRO' || key === 'TRI') && top?.steering?.type === 'fixed_toe_link') n = n.replace('Tie rod', 'Toe link');
+  if ((key === 'PO' || key === 'PI') && top?.rod?.type === 'pullrod') n = n.replace('Pushrod', 'Pull rod');
+  if ((key === 'RD') && top?.rod?.type === 'none') n = 'Damper on the ' + (String(top?.damper?.attach ?? 'lower_wishbone').replace('_', ' '));
+  return n;
+}
+export function plainWhat(key: string, top?: any): string {
+  let w = NAMES[key]?.[1] ?? '';
+  if (key === 'TRI' && top?.steering?.type === 'fixed_toe_link') w = 'the toe link\'s ball joint on the chassis';
+  return w;
+}
+/** "Tie rod outer (TRO)" */
+export const named = (key: string, top?: any) => (NAMES[key] ? `${plainName(key, top)} (${key})` : key);
+/** Every hardpoint key in an engine message spelled out once: "FL TRO, TRI" becomes "FL Tie rod outer (TRO), Tie rod
+ *  inner (TRI)". */
+export function spellOut(text: string, top?: any): string {
+  return text.replace(/(?<![A-Za-z0-9_(])(LF|LR|UF|UR|LBJ|UBJ|TRO|TRI|WC|SP|CP|PO|PI|RA1|RA2|RD|DC)(?![A-Za-z0-9_)])/g, (k) => named(k, top));
 }
 
 export const FAMILY: Record<string, string> = { LF: 'lower', LR: 'lower', LBJ: 'lower', UF: 'upper', UR: 'upper', UBJ: 'upper',
