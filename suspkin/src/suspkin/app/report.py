@@ -120,7 +120,8 @@ def report_data(s: Any, preset: str = "fs", sim: Any = None, runs: Sequence[str]
             "steering assumed (not designed yet): bump steer zero by construction, not measured"
             if asm.get("state") == "assumed" else f"assumed steering moved: {asm.get('note')}")
         akeys = set(asm.get("steering") or []) if asm else set()
-        static = [{"key": k, "label": lab + (" (assumed)" if steer_note and k in STEER_DEPENDENT else ""), "unit": u,
+        tag = "" if not asm else " (assumed)" if asm.get("state") == "assumed" else " (assumed steering, moved: measured)"
+        static = [{"key": k, "label": lab + (tag if k in STEER_DEPENDENT else ""), "unit": u,
                    "decimals": nd, "value": cols.get(k, [None] * len(x))[i0],
                    "assumed": bool(steer_note and k in STEER_DEPENDENT)}
                   for k, lab, u, nd in STATIC if k in cols]
