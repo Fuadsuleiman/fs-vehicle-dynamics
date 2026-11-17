@@ -13,10 +13,14 @@
   ``[::1]:<port>``), so a page on another name that resolves to 127.0.0.1 (DNS rebinding) gets nothing; request
   bodies are limited to ``MAX_BODY`` bytes (413) and a missing, negative or non-numeric ``Content-Length`` is a 400.
 
-Routes (POST bodies and answers are JSON; errors are ``{"error": message}`` with status 400 / 401 / 404 / 500):
+Routes (POST bodies and answers are JSON; errors are ``{"error": message}`` with status 400 / 401 / 404 / 500; 404
+only for a route that does not exist, a bad request (a missing key included) is a 400). Every file path a route
+writes to (Save as, the report, the STEP export) must be a full path:
 
 ====================  ==========================================================================================
-GET  /api/health      ``{"ok": true, "version", "cad"}`` (``cad``: STEP files can be read)
+GET  /api/health      ``{"ok": true, "version", "cad", "home", "bundled"}`` (``cad``: STEP files can be read)
+POST /api/save        ``{path?, overwrite?}``: Save (no path) or Save as a project file
+POST /api/report      ``{path, preset?, compare?, simulation?, runs?, overwrite?}`` -> the PDF and the workbook
 POST /api/new_from_template  ``{path, template?, overwrite?}`` -> a copy of a bundled car at ``path``
                       (``server.welcome``; the start screen's "New car from hardpoints")
 POST /api/exists      ``{paths}`` -> ``{exists: [bool]}`` (the start screen's recent projects)
@@ -24,7 +28,8 @@ GET  /api/examples    bundled example cars
 POST /api/open        ``{path}`` | ``{front, rear}`` | ``{example}`` -> the model description
 GET  /api/model       the model description of the open car
 POST /api/solve       ``{corner, bump, rack}`` -> exact corner pose (readouts, points, status, residual, cond)
-POST /api/table       ``{kind: bump|rack, axle, at, lo, hi, step}`` -> precomputed table (fast drag path)
+POST /api/table       ``{kind: bump|rack, axle, at, lo, hi, step}`` -> precomputed table (fast drag path, at most
+                      2001 rows)
 POST /api/roll_table  ``{rack, lo, hi, step}`` -> precomputed roll table
 POST /api/vehicle     ``{roll, rack}`` -> exact vehicle pose
 POST /api/edit        ``{axle, key, xyz | null}`` -> the model description after the edit
