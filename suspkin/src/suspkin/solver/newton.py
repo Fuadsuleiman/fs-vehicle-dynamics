@@ -199,7 +199,9 @@ def _lm(ctx: _Ctx, q: Arr, k0: int, hist: list[IterRecord]) -> NewtonResult:
         if lam is None:
             lam = 1e-3 * float(H.max()) if H.max() > 0 else 1e-3
         r_inf = float(np.abs(r).max())
-        if r_inf <= o.tol_r and hist and hist[-1].step_inf <= o.tol_x:
+        # converged: the last step was small, or no step was taken at all (the start already satisfies Φ = 0, e.g. a
+        # solve started exactly at a lock-up root, where the zero pivot sent it here: that root is a solution)
+        if r_inf <= o.tol_r and (not hist or hist[-1].step_inf <= o.tol_x):
             return _finish(ctx, q, Status.OK, k, hist)
         scale_g = 1e-12 * max(1.0, float(np.linalg.norm(r))) * max(float(np.linalg.norm(Js)), 1e-300)
         if float(np.linalg.norm(g)) <= scale_g and r_inf > o.tol_check:

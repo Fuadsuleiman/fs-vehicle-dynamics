@@ -83,6 +83,34 @@ def test_points2shp_both_roots_on_both_spheres_and_the_plane(p1, p2):
     assert min(np.linalg.norm(root - target) for root in res.roots) < 1e-9
 
 
+def test_points3s_collinear_to_round_off_is_collinear():
+    """Base points collinear up to a relative 5e-13 (far below what a typed hardpoint can mean) are COLLINEAR_POINTS:
+    the test is relative to the base size (|n|² ≤ 1e-24 max(|u2|², |u3|²)²), so it holds at any length scale."""
+    for s in (1e-2, 1.0, 1e3):
+        p1, p2, p3 = np.zeros(3), np.array([1000.0, 0, 0]) * s, np.array([2000.0, 1e-9, 0]) * s
+        assert points3s(p1, p2, p3, 1500.0 * s, 1200.0 * s, 1100.0 * s).status is Status.COLLINEAR_POINTS
+        # a clearly non-collinear base at the same scale solves
+        res = points3s(p1, p2, np.array([2000.0, 1e-3, 0]) * s, 1500.0 * s, 1200.0 * s, 1100.0 * s)
+        assert res.status is not Status.COLLINEAR_POINTS
+
+
+def test_points2shp_small_circles_near_tangency():
+    """A sphere that only just reaches the plane cuts it in a small circle (here of radius 0.45 mm, r² − w² < 1 mm²):
+    still two roots, exactly on both spheres and on the plane, not NO_SOLUTION."""
+    z = 9.99
+    p1, p2 = np.array([0.0, 0.0, 0.0]), np.array([0.5, 0.2, 0.0])
+    r1 = 10.0
+    target = np.array([0.3, math.sqrt(r1 * r1 - z * z - 0.09), z])      # on circle 1: x² + y² = r1² − z²
+    r2 = float(np.linalg.norm(target - p2))
+    res = points2shp(p1, p2, r1, r2, z)
+    assert res.status is Status.OK
+    for root in res.roots:
+        assert root[2] == z
+        assert np.linalg.norm(root - p1) == pytest.approx(r1, abs=1e-12)
+        assert np.linalg.norm(root - p2) == pytest.approx(r2, abs=1e-12)
+    assert min(np.linalg.norm(root - target) for root in res.roots) < 1e-9
+
+
 def test_points2shp_degenerate_cases():
     # p2 straight above p1: the two circles are concentric in the plane, no radical line
     assert points2shp([0, 0, 0], [0, 0, 50], 100.0, 90.0, 20.0).status is Status.COLLINEAR_POINTS
@@ -144,3 +172,75 @@ def test_newton_converges_quadratically_on_a_regular_root():
     q = res.quadratic_ratios
     assert q[1] == pytest.approx(1 / (2 * math.sqrt(2.0)), rel=0.05)
     assert Status.LINEAR_CONVERGENCE not in res.flags
+
+
+def test_a_start_exactly_at_a_lock_up_root_is_a_solution():
+    """Haug Ex 4.3.1 at the lock-up angle t = π/4: the root x = cos t has Φ_q = 0 exactly, so the first LU pivot is
+    zero and the solve goes to LM. The start already satisfies Φ = 0 (|Φ| ~ 1e-16): that is a solution, not
+    NO_SOLUTION (the bug this audit fixed: LM's converged test required a previous step). The singularity is still
+    reported by the diagnostics (σ_min = 0)."""
+    t = math.pi / 4
+    pb = GenericProblem(lambda q: [(q[0] - math.cos(t)) ** 2 + math.sin(t) ** 2 - 0.5],
+                        lambda q: [[2.0 * (q[0] - math.cos(t))]], 1)
+    res = solve_position(pb, [math.cos(t)], {})
+    assert res.status is Status.OK and res.q[0] == math.cos(t)
+    assert res.sigma_min == 0.0 and math.isinf(res.cond_scaled)
+    # x² = 0 from x = 0: the same situation in its simplest form
+    res = solve_position(GenericProblem(lambda x: [x[0] ** 2], lambda x: [[2.0 * x[0]]], 1), [0.0], {})
+    assert res.status is Status.OK and res.residual_inf == 0.0
+    # a start at a point with no root and a zero pivot is still NO_SOLUTION / SINGULAR_JACOBIAN
+    res = solve_position(GenericProblem(lambda x: [x[0] ** 2 + 1.0], lambda x: [[2.0 * x[0]]], 1), [0.0], {})
+    assert res.status in (Status.NO_SOLUTION, Status.SINGULAR_JACOBIAN)
+
+
+def test_foot_on_axis_textbook():
+    """Foot of the perpendicular from p onto the line ab, the unit axis from a towards b, and the distance."""
+    from suspkin.geometry import foot_on_axis
+    foot, e, r = foot_on_axis([3.0, 4.0, 7.0], [0.0, 0.0, 1.0], [0.0, 0.0, 11.0])
+    np.testing.assert_allclose(foot, [0.0, 0.0, 7.0], atol=1e-15)
+    np.testing.assert_allclose(e, [0.0, 0.0, 1.0], atol=1e-15)
+    assert r == pytest.approx(5.0, abs=1e-14)
+    foot, e, r = foot_on_axis([1.0, 0.0, 0.0], [2.0, 2.0, 0.0], [0.0, 0.0, 0.0])
+    np.testing.assert_allclose(foot, [0.5, 0.5, 0.0], atol=1e-15)
+    np.testing.assert_allclose(e, -np.array([1.0, 1.0, 0.0]) / math.sqrt(2.0), atol=1e-15)
+    assert r == pytest.approx(math.sqrt(0.5), abs=1e-15)
+
+
+def test_column_normalised_condition_number():
+    """s06 Form B placard: cond₂ after scaling each column to unit length. Column scaling cannot hide or create
+    ill-conditioning of directions: orthogonal columns of any lengths give 1; two columns at angle θ give
+    cot(θ/2) (singular values √(1 ± cos θ)); a zero or non-finite column is infinite."""
+    from suspkin.geometry import column_normalised_cond
+    assert column_normalised_cond(np.diag([1e-3, 5.0, 2e4])) == pytest.approx(1.0, abs=1e-12)
+    th = math.radians(10.0)
+    X = np.array([[3.0, 0.2 * math.cos(th)], [0.0, 0.2 * math.sin(th)], [0.0, 0.0]])
+    assert column_normalised_cond(X) == pytest.approx(1.0 / math.tan(th / 2), rel=1e-12)
+    # two nearly parallel columns (angle atan 1e-3) and a third orthogonal one: cot(θ/2) ≈ 2000
+    R = np.array([[1.0, 1.0, 0.0], [0.0, 1e-3, 0.0], [0.0, 0.0, 7.0]])
+    assert column_normalised_cond(R) == pytest.approx(1.0 / math.tan(math.atan(1e-3) / 2), rel=1e-9)
+    assert column_normalised_cond(np.array([[1.0, 0.0], [0.0, 0.0]])) == math.inf
+    assert column_normalised_cond(np.array([[1.0, np.nan], [0.0, 1.0]])) == math.inf
+
+
+def test_newton_diagnostics_pivot_ratio_and_condition():
+    """s06 placards at the solution: for the linear system diag(1, 4) q = b the scaled condition number is 4,
+    σ_min = 1 and the LU pivot ratio min|u_ii|/max|u_ii| is 1/4."""
+    pb = GenericProblem(lambda x: [x[0] - 1.0, 4.0 * (x[1] - 2.0)], lambda x: [[1.0, 0.0], [0.0, 4.0]], 2)
+    res = solve_position(pb, [0.0, 0.0], {})
+    assert res.status is Status.OK
+    np.testing.assert_allclose(res.q, [1.0, 2.0], atol=1e-15)
+    assert res.cond_scaled == pytest.approx(4.0, rel=1e-12)
+    assert res.sigma_min == pytest.approx(1.0, rel=1e-12)
+    assert res.pivot_ratio == pytest.approx(0.25, rel=1e-12)
+
+
+def test_step_ratios_at_a_double_root_are_exactly_one_half():
+    """x² = 0 by plain Newton halves x every step (x ← x/2): ‖Δq_k‖ = 2^-(k+1) exactly, so every step ratio is 1/2
+    and ‖Δq_k‖/‖Δq_{k−1}‖² = 2^(k−1) grows without bound (the signature of a singular root, s06 N step 10)."""
+    pb = GenericProblem(lambda x: [x[0] ** 2], lambda x: [[2.0 * x[0]]], 1)
+    res = solve_position(pb, [1.0], {}, NewtonOptions(line_search=False, lm_fallback=False, k_max=12))
+    steps = [h.step_inf for h in res.history]
+    assert steps == [2.0 ** -(k + 1) for k in range(len(steps))]
+    assert res.step_ratios == [0.5] * (len(steps) - 1)
+    assert res.quadratic_ratios == [2.0 ** (k - 1) for k in range(1, len(steps))]
+    assert Status.LINEAR_CONVERGENCE in res.flags
