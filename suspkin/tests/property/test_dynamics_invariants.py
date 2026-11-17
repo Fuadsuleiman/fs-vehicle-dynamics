@@ -5,7 +5,8 @@ differential, a small wheel spin inertia; docs/dynamics_validation.md).
 * straight line: a symmetric car driven straight does not yaw, roll or drift sideways;
 * mirror: a left step steer mirrors the right one (yaw rate, roll, a_y, understeer angle, left/right Fz);
 * steady state at small inputs: the understeer gradient against the bicycle model with roll steer, the roll gradient
-  and LLTD against the rigid-chassis roll model (analytic.roll_response);
+  and LLTD against the rigid-chassis roll model (analytic.roll_response); the cars are aligned to zero static toe
+  (``align_toe``) as the bicycle model assumes;
 * energy: with dampers, tyre damping and tyre slip forces off, the total energy is conserved within the bounded
   O(h) error of the symplectic Euler step, and halving the step halves the error;
 * convergence: the step-steer yaw-rate response converges as the step is refined.
@@ -25,25 +26,36 @@ import yaml
 import property_cars as G
 
 C_ALPHA = 20000.0
-INDICES = list(range(1, max(2, G.N_EXAMPLES)))
+#: (front corner base, index): random generic cars, plus one random pullrod front (another rod and rocker layout)
+CARS = [("dw_pushrod", i) for i in range(1, max(2, G.N_EXAMPLES))] + [("dw_pullrod", 1)]
 
 
-@pytest.fixture(scope="module", params=INDICES)
+def align_toe(pts):
+    """Zero static toe, camber kept: the spin-axis point SP turned about z onto the lateral plane through WC (the
+    alignment of a built car; the bicycle reference assumes zero static toe, which a toed linear tyre breaks: its
+    toe forces turn with the steer and add a yaw moment, ≈ 0.03 deg/g at ±0.3° of toe)."""
+    wc, sp = np.asarray(pts["WC"], float), np.asarray(pts["SP"], float)
+    d = sp - wc
+    pts["SP"] = [float(x) for x in wc + np.array([0.0, np.sign(d[1]) * np.hypot(d[0], d[1]), d[2]])]
+
+
+@pytest.fixture(scope="module", params=CARS, ids=[f"{k}#{i}" for k, i in CARS])
 def car(request, tmp_path_factory):
     from suspkin.dynamics.build import build_car
     from suspkin.dynamics.setup import load_setup, setup_from_dict
     from suspkin.dynamics.validation import BASELINE, LINEAR_CASE
     from suspkin.tyre.linear import LinearTyre
 
-    i = request.param
-    d = tmp_path_factory.mktemp(f"dyncar{i}")
+    front, i = request.param
+    d = tmp_path_factory.mktemp(f"dyncar_{front}{i}")
     old = os.environ.get("SUSPKIN_CACHE")
     os.environ["SUSPKIN_CACHE"] = str(d / "cache")
     try:
         files = {}
-        for ax, key, partner in (("front", "dw_pushrod", "FR"), ("rear", "dw_pushrod_rear", "RR")):
+        for ax, key, partner in (("front", front, "FR"), ("rear", "dw_pushrod_rear", "RR")):
             doc = copy.deepcopy(G.cached_corner(key, i).doc)
             doc["corners"][0]["symmetric_partner"] = partner
+            align_toe(doc["corners"][0]["points"])
             doc["vehicle"] = yaml.safe_load((G.DATA / "examples" / "generic_fs_car" / f"{ax}.yaml")
                                             .read_text(encoding="utf-8")).get("vehicle", {})
             files[ax] = d / f"{ax}.yaml"
@@ -52,7 +64,9 @@ def car(request, tmp_path_factory):
         raw["car"] = {"front": str(files["front"]), "rear": str(files["rear"])}
         for ax in ("front", "rear"):
             g = raw["arb"][ax].get("geometry")
-            if g:
+            if front != "dw_pushrod" and ax == "front":
+                raw["arb"][ax].pop("geometry", None)      # the example bar is laid out for the pushrod rocker
+            elif g:
                 raw["arb"][ax]["geometry"] = str((BASELINE.parent / g).resolve())
         raw["tyre"]["file"] = str((BASELINE.parent / raw["tyre"]["file"]).resolve())
         s = setup_from_dict(raw, d).with_values(LINEAR_CASE)
@@ -101,8 +115,10 @@ def test_steady_state_matches_the_linear_references(car):
     rr = analytic.roll_response(car)
     for rack in (-1.0, -3.0):
         s = steady_turn(car, rack)
-        # the bicycle model takes zero static toe; the random cars' ±0.35° static toe adds up to ~0.015 deg/g
-        assert s["K_deg_per_g"] == pytest.approx(ref["K_deg_per_g"], abs=0.03 * abs(ref["K_tyre_deg_per_g"]) + 0.015)
+        # 3 % on the tyre term (the validation tolerance) and 5 % on the roll-steer term, which inherits the error of
+        # the roll model's suspension roll (the roll gradient tolerance below)
+        tol = 0.03 * abs(ref["K_tyre_deg_per_g"]) + 0.05 * abs(ref["K_roll_steer_deg_per_g"])
+        assert s["K_deg_per_g"] == pytest.approx(ref["K_deg_per_g"], abs=tol)
         assert s["roll_deg_per_g"] == pytest.approx(rr["roll_gradient_deg_per_g"], rel=0.05)
         assert s["lltd_front"] == pytest.approx(rr["lltd_front"], abs=0.01)
 

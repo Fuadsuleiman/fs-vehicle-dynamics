@@ -103,3 +103,20 @@ rotated (`direction_to_reference`), so the two kinds of file disagreed.
 **Fix.** `axle_from_dict` rotates `pivot_axis` (when given; the default stays fore-aft, ISO +x) and `drag_link.axis`
 with the file's rotation, as the corner loader does for the rack axis. All shipped axle examples are ISO 8855, so
 their results are unchanged.
+
+### 7. Roll-steer term of the bicycle understeer reference used the body roll (low; validation reference only)
+
+**What was wrong.** `dynamics.analytic.bicycle_understeer` (the reference of `python -m suspkin dynamics validate`
+case 1 and of the property test of the steady state) adds the roll-steer term (ε_r − ε_f) dφ/da_y with ε the mean
+road-wheel steer per roll from `axle_data`. `axle_data` measures ε per **suspension** roll (it moves the two wheels
+∓(T/2)φ relative to the body), but the term multiplied it by the **body** roll gradient of `roll_response`, which
+also counts the tyre deflection, and used one roll for both axles although the two axles' suspension rolls differ
+(φ = φ_s,a + φ_t,a per axle). On the generic car the roll steer is 1e-4 deg/deg and the error invisible; on a random
+car with a pullrod front (front roll steer −0.50, rear +0.24 deg/deg) the reference said 0.73 deg/g where the
+simulated steady state is 0.60 deg/g (21 %).
+
+**Cause.** The wrong roll gradient in the product.
+
+**Fix.** K_rs = ε_r dφ_s,r/da_y − ε_f dφ_s,f/da_y with each axle's suspension roll gradient (the field comment of
+`AxleData.steer_per_roll` now says "per suspension roll"). The pullrod car then agrees within 4 %, the generic car's
+validation numbers move by under 1e-4 deg/g. No model code changed: only the analytical reference.

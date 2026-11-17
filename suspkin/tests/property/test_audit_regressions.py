@@ -137,3 +137,28 @@ def test_6_watts_pivot_axis_and_drag_link_axis_are_in_the_file_frame():
     oa, ob = axle_outputs(pa), axle_outputs(pb)
     assert oa["steer_deg_L"] == pytest.approx(ob["steer_deg_L"], abs=1e-9)
     assert oa["steer_deg_R"] == pytest.approx(ob["steer_deg_R"], abs=1e-9)
+
+
+# ------------------------------------------------------------------------------------------------ #7 bicycle reference
+def test_7_bicycle_roll_steer_uses_each_axles_suspension_roll(monkeypatch):
+    """analytic.bicycle_understeer multiplied the roll steer per *suspension* roll (axle_data moves the wheels
+    ∓(T/2)φ relative to the body) by the *body* roll gradient, which includes the tyre deflection, and used one roll
+    for both axles. On a random pullrod-front car with 0.5 deg/deg of front roll steer the reference was 21 % off the
+    simulated steady state (0.73 against 0.60 deg/g); with each axle's suspension roll it is within 4 %."""
+    import math
+    from types import SimpleNamespace
+
+    from suspkin.dynamics import analytic
+
+    G0 = analytic.G
+    fake = {"front": SimpleNamespace(static_load=1300.0, steer_per_roll=-0.5),
+            "rear": SimpleNamespace(static_load=1450.0, steer_per_roll=0.25)}
+    roll = {"roll_gradient_deg_per_g": 1.4, "roll_gradient_susp_front_deg_per_g": 1.25,
+            "roll_gradient_susp_rear_deg_per_g": 0.75}
+    monkeypatch.setattr(analytic, "axle_data", lambda car: fake)
+    monkeypatch.setattr(analytic, "roll_response", lambda car: roll)
+    out = analytic.bicycle_understeer(None, (40000.0, 40000.0))
+    assert out["K_roll_steer_deg_per_g"] == pytest.approx(0.25 * 0.75 + 0.5 * 1.25, rel=1e-12)
+    k_tyre = math.degrees((1300.0 / 40000.0 - 1450.0 / 40000.0))
+    assert out["K_tyre_deg_per_g"] == pytest.approx(k_tyre, rel=1e-12)
+    assert G0 > 9.0

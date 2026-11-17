@@ -26,7 +26,8 @@ class AxleData:
     k_phi_arb: float        # N m/rad
     k_phi_tyres: float      # N m/rad
     rc_height: float        # kinematic roll-centre height (m, the engine's heave roll centre)
-    steer_per_roll: float   # mean road-wheel steer per body roll (rad/rad, left steer +, roll right side down +)
+    steer_per_roll: float   # mean road-wheel steer per suspension roll of this axle (rad/rad, left steer +, roll
+    #                         right side down +): the wheels move ∓(T/2)φ_s relative to the body
     static_load: float      # N, the axle's static load (both tyres)
     unsprung: float         # kg, both corners
     wheel_centre_h: float   # m
@@ -162,14 +163,17 @@ def roll_response(car: Any, k_segments: tuple[float, float] | None = None) -> di
 
 def bicycle_understeer(car: Any, C_axle: tuple[float, float]) -> dict[str, float]:
     """Understeer gradient of the linear bicycle model (Gillespie eq. 6-15) K = W_f/C_f − W_r/C_r with axle loads W
-    (N) and axle cornering stiffnesses C (N/rad), plus the roll-steer term (ε_r − ε_f) dφ/da_y (Gillespie eq. 6-19):
-    rad per m/s² and deg/g."""
+    (N) and axle cornering stiffnesses C (N/rad), plus the roll-steer term ε_r dφ_s,r/da_y − ε_f dφ_s,f/da_y
+    (Gillespie eq. 6-19, with each axle's suspension roll φ_s from ``roll_response``): rad per m/s² and deg/g."""
     ad = axle_data(car)
     f, r = ad["front"], ad["rear"]
     K_tyre = (f.static_load / C_axle[0] - r.static_load / C_axle[1]) / G
     rr = roll_response(car)
-    dphi = math.radians(rr["roll_gradient_deg_per_g"]) / G
-    K_rs = (r.steer_per_roll - f.steer_per_roll) * dphi
+    # roll steer acts through each axle's own suspension roll φ_s (the wheels' travel relative to the body), not the
+    # body roll φ = φ_s + φ_t, which also counts the tyre deflection (audit-invariants #7)
+    dphi_f = math.radians(rr["roll_gradient_susp_front_deg_per_g"]) / G
+    dphi_r = math.radians(rr["roll_gradient_susp_rear_deg_per_g"]) / G
+    K_rs = r.steer_per_roll * dphi_r - f.steer_per_roll * dphi_f
     K = K_tyre + K_rs
     return {"K_tyre_deg_per_g": math.degrees(K_tyre * G), "K_roll_steer_deg_per_g": math.degrees(K_rs * G),
             "K_deg_per_g": math.degrees(K * G), "eps_front": f.steer_per_roll, "eps_rear": r.steer_per_roll,
