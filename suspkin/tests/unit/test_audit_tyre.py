@@ -384,3 +384,48 @@ def test_file_defaults_for_the_rolling_resistance_reference_speed():
     v = 25.0 / 16.7
     assert float(f.My) == pytest.approx(-R0 * 1000.0 * (c["QSY1"] + c["QSY2"] * float(f.Fx) / FZ0 + c["QSY3"] * v
                                                        + c["QSY4"] * v ** 4), rel=1e-12)
+
+
+def _all_scaled(model, seed=5):
+    rng = np.random.default_rng(seed)
+    keys = model._scaling_keys
+    return {k: float(v) for k, v in zip(keys, rng.uniform(0.75, 1.3, len(keys)))}
+
+
+@pytest.mark.parametrize("which", ["52", "61"])
+def test_every_scaling_factor_is_applied_alike_by_both_transcriptions(t52, t61, which):
+    """With every λ different from 1 (the shipped tyre and the tests above use 1, which makes λ·x and x/λ
+    indistinguishable) the numpy and float forms still agree term by term."""
+    t = t52 if which == "52" else t61
+    ts = t.with_scaling(**_all_scaled(t))
+    Fz, k, a, g, v = _grid(seed=8)
+    f = ts.forces(Fz, k, a, g, v)
+    fx, fy, mz, mx, my = ts.forces4(Fz, k, a, g, v)
+    for name, got, ref in (("Fx", fx, f.Fx), ("Fy", fy, f.Fy), ("Mz", mz, f.Mz), ("Mx", mx, f.Mx), ("My", my, f.My)):
+        np.testing.assert_allclose(got, ref, rtol=1e-10, atol=1e-9, err_msg=name)
+
+
+def test_scaling_factor_meanings():
+    """Pacejka's λ factors scale their quantity: LKX, LKY the slip stiffnesses, LMUX, LMUY the friction (and so
+    the peak), LTR the pneumatic trail, LMX, LMY the overturning and rolling-resistance moments, LCX the shape
+    factor (dFx0/dκ at the origin = B C D stays K_x: only the curve shape changes)."""
+    base = make52(PHX1=0.0, PHX2=0.0, PVX1=0.0, PVX2=0.0, PHY1=0.0, PHY2=0.0, PHY3=0.0, PVY1=0.0, PVY2=0.0, PVY3=0.0,
+                  PVY4=0.0, QHZ1=0.0, QHZ2=0.0, QHZ3=0.0, QHZ4=0.0, QDZ6=0.0, QDZ7=0.0, QDZ8=0.0, QDZ9=0.0, SSZ1=0.0,
+                  SSZ2=0.0, SSZ3=0.0, SSZ4=0.0)
+    Fz = 1200.0
+    f0 = base.forces(Fz, 0.0, 0.0, 0.0)
+    assert float(base.with_scaling(LKX=1.3).forces(Fz, 0, 0, 0).Kx / f0.Kx) == pytest.approx(1.3)
+    assert float(base.with_scaling(LKY=0.8).forces(Fz, 0, 0, 0).Ky / f0.Ky) == pytest.approx(0.8)
+    assert float(base.with_scaling(LMUX=0.7).forces(Fz, 0, 0, 0).mux / f0.mux) == pytest.approx(0.7)
+    assert float(base.with_scaling(LMUY=0.7).forces(Fz, 0, 0, 0).muy / f0.muy) == pytest.approx(0.7)
+    a = 1e-5                                            # small slip: Mz/Fy -> −t, the pneumatic trail
+    trail = lambda t: float(-t.forces(Fz, 0.0, a, 0.0).Mz / t.forces(Fz, 0.0, a, 0.0).Fy)   # noqa: E731
+    assert trail(base.with_scaling(LTR=1.25)) == pytest.approx(1.25 * trail(base), rel=1e-6)
+    fa = base.forces(Fz, 0.02, 0.05, 0.03, 12.0)
+    assert float(base.with_scaling(LMX=1.2).forces(Fz, 0.02, 0.05, 0.03, 12.0).Mx / fa.Mx) == pytest.approx(1.2)
+    assert float(base.with_scaling(LMY=0.9).forces(Fz, 0.02, 0.05, 0.03, 12.0).My / fa.My) == pytest.approx(0.9)
+    lc = base.with_scaling(LCX=1.2)
+    h = 1e-7
+    slope = float(lc.forces(Fz, h, 0, 0, combined=False).Fx - lc.forces(Fz, -h, 0, 0, combined=False).Fx) / (2 * h)
+    assert slope == pytest.approx(float(f0.Kx), rel=1e-6)
+    assert float(lc.forces(Fz, 0.3, 0, 0).Fx) != pytest.approx(float(base.forces(Fz, 0.3, 0, 0).Fx), rel=1e-3)
