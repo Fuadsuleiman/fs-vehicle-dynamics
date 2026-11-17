@@ -28,8 +28,9 @@ POST /api/step/topology    ``{axle, rod?, attach?, steering?, damper?}``
 POST /api/step/confirm     ``{corner?, keys? | all_high?}``
 POST /api/step/unconfirm   ``{corner, key}``
 POST /api/step/choose      ``{corner, key, index}`` (an alternative; -1 the detected proposal)
-POST /api/step/snap        ``{face, hit?, mode?, end?}`` -> exact snap previews of a clicked face (nothing assigned)
-POST /api/step/assign      ``{corner, key, face, mode, hit?, end?, accept_fit?}``
+POST /api/step/snap        ``{face, hit?, mode?, end?}`` -> exact snap previews of a clicked face (nothing assigned): the
+                           joint features near the click first (``joint``), else the click on the surface
+POST /api/step/assign      ``{corner, key, face, mode, hit?, end?, accept_fit?, feature?}`` (``feature`` with ``joint``)
 POST /api/step/coords      ``{corner, key, xyz, frame?}`` (typed, mm; ``frame`` 'cad' (default) or 'vehicle')
 POST /api/step/mirror      ``{corner, key}``: the other side's point mirrored about the centre plane (typed)
 POST /api/step/fill        ``{path, accept_poor?, accept_shift?}``: the missing points from a hardpoint file, project or team
@@ -185,7 +186,14 @@ def _worker_do(state: dict[str, Any], cmd: str, args: Mapping[str, Any], prog: C
 
 
 #: snap modes that use the click (to choose a vertex, an edge or a place along an axis); the others ignore it
-NEEDS_HIT = {"cylinder_axis_at", "cone_axis_at", "circle_centre", "vertex", "plane_point", "circle_fit"}
+NEEDS_HIT = {"cylinder_axis_at", "cone_axis_at", "circle_centre", "vertex", "plane_point", "circle_fit", "surface_point"}
+#: the start of the detection's note that a front axle's tie rods and rack are not in the CAD (``detect``)
+TIE_RODS_NOTE = "the front axle's tie rods and steering rack are not in the CAD"
+#: how a row's point came, when the user gave it (kept in the picks file): typed by hand, filled from a file, mirrored,
+#: assumed (a steering not designed yet), picked on a joint feature, picked on a surface
+HOWS = ("hand", "file", "mirror", "assumed", "joint", "surface")
+#: what a picked point is when no joint feature is near the click
+SURFACE_LABEL = "on a surface, not a joint centre: check it"
 
 
 def _modes_for(surface: str, hit: bool) -> list[str]:
@@ -452,9 +460,13 @@ class StepImport:
             return self.state()
 
     def set_scale(self, scale: Any, progress: Callable | None = None) -> dict[str, Any]:
+        """Recognise the hardpoints again with another unit. The scale changes only with the new detection: a
+        detection that fails leaves the import as it was (its scale and its points)."""
         self._need()
-        self.scale = _pos(scale, "scale")
-        self._detected(self.worker.call("detect", {"scale": self.scale}, progress))
+        sc = _pos(scale, "scale")
+        det = self.worker.call("detect", {"scale": sc}, progress)
+        self.scale = sc
+        self._detected(det)
         return self.state()
 
     def _detected(self, det: Any) -> None:
@@ -625,6 +637,12 @@ class StepImport:
         return self.state()
 
     def snap(self, face: Any, hit: Any = None, mode: Any = None, end: Any = None) -> dict[str, Any]:
+        """The snaps a clicked face offers, nothing assigned. First the joint features of the click
+        (``detect.pick_features``: a ball's sphere centre, a clevis's point on its bolt midway between the lugs, a
+        bush, bore or bearing mid-plane on its axis, each the detection's own exact snap, mode ``joint``); with none
+        within reach of the click, the click on the exact face (``surface_point``: a point on a surface, not a joint
+        centre). Then the face's own snaps (sphere centre, cylinder axis, ...). ``snapped``: what the first one is;
+        ``choices``: how many joint features are near (more than one: the user chooses, nothing is preferred)."""
         self._need()
         args = {"face": _int(face, "face"), "hit": _vec_or_none(hit, "hit"), "mode": mode, "end": end}
         if mode is not None and not isinstance(mode, str):
@@ -633,26 +651,84 @@ class StepImport:
             raise StepImportError("end must be 'start' or 'end'")
         out = self.worker.call("snap", args)
         out["results"] = [_snap_dict(r) for r in out["results"]]
+        if mode is not None:
+            return out
+        cands = self._pick_features(args["face"], out["instance"], args["hit"])
+        first: list[dict[str, Any]] = [self._feature_dict(c) for c in cands]
+        if not first and args["hit"] is not None:
+            sp = self.worker.call("snap", {**args, "mode": "surface_point"})["results"]
+            if sp and sp[0].ok:
+                d = _snap_dict(sp[0])
+                d.update(label=SURFACE_LABEL, surface=True)
+                first.append(d)
+        out["results"] = first + out["results"]
+        out["choices"] = len(cands)
+        out["snapped"] = (first[0]["label"] if first else None) if len(cands) <= 1 else None
         return out
 
+    def _pick_features(self, face: int, inst: Any, hit: Any) -> list[dict[str, Any]]:
+        from suspkin.cad.pick.detect import pick_features
+        if self.det is None:
+            return []
+        return pick_features(self.det, face, None if inst is None else int(inst), hit)
+
+    def _feature_dict(self, c: Mapping[str, Any]) -> dict[str, Any]:
+        sn = self.det.snaps[c["feature"]]
+        d = _snap_dict(sn)
+        d.update(mode="joint", feature=c["feature"], label="snapped: " + c["label"], distance_mm=c["distance_mm"],
+                 direct=bool(c["direct"]), point=_f(c["point"]))
+        return d
+
     def assign(self, corner: Any, key: Any, face: Any, mode: Any, hit: Any = None, end: Any = None,
-               accept_fit: bool = False) -> dict[str, Any]:
+               accept_fit: bool = False, feature: Any = None) -> dict[str, Any]:
+        """Assign a snap of a clicked face to a row: ``mode`` ``joint`` with ``feature`` (one of the click's joint
+        features, ``snap``: the detection's exact snap, labelled 'snapped: ...'), ``surface_point`` (a point on a
+        surface, not a joint centre: low confidence, listed in step 4) or a face snap mode."""
         row = self._row(corner, key)
         if not isinstance(mode, str):
             raise StepImportError("give the snap mode (from the face's snap preview)")
-        out = self.worker.call("snap", {"face": _int(face, "face"), "hit": _vec_or_none(hit, "hit"), "mode": mode,
-                                        "end": end})
-        r = out["results"][0] if out["results"] else None
-        if r is None or not r.ok:
-            raise StepImportError(f"{corner} {key}: nothing assigned: {r.message if r else 'no snap'}")
-        if r.status == "fit" and not accept_fit:
-            raise StepImportError(f"{corner} {key}: this is a least-squares fit (RMS residual "
-                                  f"{r.residual_rms_mm:.3g} mm), not an exact point: accept it as a fit explicitly")
-        row.update(pick=r, status="confirmed", source="picked", choice=-1, conf=None, note="", how=None)
+        fid = _int(face, "face")
+        hv = _vec_or_none(hit, "hit")
+        if mode == "joint":
+            if not isinstance(feature, str):
+                raise StepImportError("give the joint feature (from the face's snap preview)")
+            inst = self._face_instance(fid)
+            cands = {c["feature"]: c for c in self._pick_features(fid, inst, hv)}
+            if feature not in cands:
+                raise StepImportError(f"{corner} {key}: {feature!r} is not a joint feature of face {fid} near the click")
+            r = copy.deepcopy(self.det.snaps[feature])
+            lab = "snapped: " + cands[feature]["label"]
+            row.update(pick=r, status="confirmed", source="picked", choice=-1, conf="high", note=lab, how="joint")
+            part = self.info["instances"][inst]["display"] if inst is not None else "?"
+        else:
+            out = self.worker.call("snap", {"face": fid, "hit": hv, "mode": mode, "end": end})
+            r = out["results"][0] if out["results"] else None
+            if r is None or not r.ok:
+                raise StepImportError(f"{corner} {key}: nothing assigned: {r.message if r else 'no snap'}")
+            if r.status == "fit" and not accept_fit:
+                raise StepImportError(f"{corner} {key}: this is a least-squares fit (RMS residual "
+                                      f"{r.residual_rms_mm:.3g} mm), not an exact point: accept it as a fit explicitly")
+            part = out["part"]
+            if mode == "surface_point":
+                lab = SURFACE_LABEL
+                row.update(pick=r, status="confirmed", source="picked", choice=-1, conf="low", note=lab, how="surface")
+            else:
+                lab = f"{r.status}, {r.mode}"
+                row.update(pick=r, status="confirmed", source="picked", choice=-1, conf=None, note="", how=None)
         self._changed([CORNER_AXLE[corner]])
         st = self.state()
-        st["message"] = f"{corner} {key} assigned ({r.status}, {r.mode}) on part {out['part']}"
+        st["message"] = f"{corner} {key} assigned ({lab}) on part {part}"
         return st
+
+    def _face_instance(self, face: int) -> int | None:
+        """The part a global face id belongs to."""
+        import bisect
+        inst = [x for x in self.info["instances"] if x["n_faces"]]
+        firsts = [x["first_face"] for x in inst]
+        i = bisect.bisect_right(firsts, face) - 1
+        if i < 0 or face >= inst[i]["first_face"] + inst[i]["n_faces"]:
+            return None
+        return int(inst[i]["index"])
 
     def coords(self, corner: Any, key: Any, xyz: Any, frame: Any = None) -> dict[str, Any]:
         """Typed coordinates (mm): in the STEP file's axes (``frame`` 'cad', the default) or in the vehicle frame
@@ -938,7 +1014,8 @@ class StepImport:
         self._live_refresh([ax])
         st = self.state()
         st["message"] = ((f"{corner} {key} put back" if undo else f"{corner} {key} skipped") if kind == "symmetry" else
-                         (self.skipped.get(ax, {}).get(kind, {}).get("text") or f"the {ax} {kind} put back"))
+                         (self.skipped.get(ax, {}).get(kind, {}).get("text") or
+                          (f"the {ax} {self._link_words(ax)} put back" if kind == "steering" else f"the {ax} {kind} put back")))
         return st
 
     def _assume_steering(self, ax: str, extra: Any = (), only_assumed: bool = False) -> None:
@@ -947,10 +1024,12 @@ class StepImport:
         and ``extra`` (the (corner, key) rows the user skipped explicitly); a tie rod the CAD holds is never replaced.
         ``only_assumed``: place again only the rows already assumed (after a point changed). The record
         ``skipped[ax].steering`` always lists exactly the corners and points that are assumed."""
-        from suspkin.cad.pick.assume import LABEL, NOTE, zero_bump_steer
+        from suspkin.cad.pick.assume import label_for, zero_bump_steer
         from suspkin.cad.pick.snap import typed_point
+        LABEL, _ = label_for(self._rack(ax))
+        what = self._link_words(ax)
         if not self.frame_confirmed:
-            raise StepImportError("confirm the frame first (step 2): the assumed steering is placed in the vehicle frame")
+            raise StepImportError(f"confirm the frame first (step 2): the assumed {what} are placed in the vehicle frame")
         M = np.array([1.0, -1.0, 1.0])
         extra = {tuple(x) for x in extra}
         plan: dict[str, tuple[list[str], dict[str, Any]]] = {}
@@ -973,13 +1052,13 @@ class StepImport:
             try:
                 res = zero_bump_steer(P)
             except ValueError as exc:
-                raise StepImportError(f"{c}: the steering cannot be assumed: {exc}") from None
+                raise StepImportError(f"{c}: the {what} cannot be assumed: {exc}") from None
             plan[c] = (need, {**res, "sg": sg})
         if not plan:
             if only_assumed:
                 self.skipped.get(ax, {}).pop("steering", None)
                 return
-            raise StepImportError(f"the {ax} steering is all in the CAD: nothing to assume")
+            raise StepImportError(f"the {ax} {what} are all in the CAD: nothing to assume")
         for c, (need, res) in plan.items():           # every corner computed before any row changes
             for k in need:
                 v = [float(x) for x in np.asarray(res[k], float) * res["sg"]]
@@ -992,7 +1071,8 @@ class StepImport:
     def _steering_record(self, ax: str, res: Mapping[str, Any] | None = None) -> None:
         """``skipped[ax].steering`` from the rows that are assumed now (exactly which corners and points), with the
         rack hint from the left corner's (or the only) placement."""
-        from suspkin.cad.pick.assume import NOTE
+        from suspkin.cad.pick.assume import label_for
+        _, NOTE = label_for(self._rack(ax))
         corners = {c: [k for k in ("TRO", "TRI") if (self.rows.get(c) or {}).get(k, {}).get("how") == "assumed"]
                    for c in (LEFT_OF[ax], RIGHT_OF[ax])}
         corners = {c: v for c, v in corners.items() if v}
@@ -1009,15 +1089,25 @@ class StepImport:
             where = f"x {tri[0]:.0f} mm, z {tri[2]:.0f} mm, y +-{abs(tri[1]):.0f} mm (vehicle frame)"
             hint = (f"for zero bump steer the inner tie-rod points go at {where}: a rack about {2 * abs(tri[1]):.0f} mm "
                     "between the inner ball joints" if rack else
-                    f"for zero bump steer the toe links' chassis ends go at {where}")
+                    f"for no toe change over bump the toe links' chassis ends go at {where}")
             length, arm = L["length_mm"], L["arm_mm"]
         else:
             hint, length, arm = old.get("hint", ""), old.get("tie_rod_mm"), old.get("arm_mm")
         which = "; ".join(f"{c} {', '.join(v)}" for c, v in corners.items())
-        text = (f"{ax} steering not designed: {'tie rods' if rack else 'toe links'} assumed for zero bump steer at "
-                f"design (by construction, not measured): {which}")
+        text = (f"{ax} steering not designed: tie rods assumed for zero bump steer at design (by construction, not "
+                f"measured): {which}" if rack else
+                f"{ax} toe links (fixed, no steering) not designed: assumed for no toe change over bump at design (by "
+                f"construction, not measured): {which}")
         self.skipped.setdefault(ax, {})["steering"] = {"text": text, "hint": hint, "note": NOTE, "corners": corners,
                                                        "tie_rod_mm": length, "arm_mm": arm}
+
+    def _rack(self, ax: str) -> bool:
+        """The axle steers with a rack (its links are tie rods); else fixed toe links (no steering)."""
+        return ((self.topology.get(ax) or {}).get("steering") or {}).get("type", "rack") == "rack"
+
+    def _link_words(self, ax: str) -> str:
+        """The axle's steering links in words: 'tie rods', or 'toe links (fixed, no steering)'."""
+        return "tie rods" if self._rack(ax) else "toe links (fixed, no steering)"
 
     def _reassume(self, axles: Any = None) -> None:
         """Place the assumed steering again where a point it depends on changed (a pick, typed or filled point, an
@@ -1187,7 +1277,8 @@ class StepImport:
     def _cad_point(self, row: Mapping[str, Any]) -> np.ndarray | None:
         """The row's point when it is CAD geometry as it sits (exact or a fit; not typed, suggested or turned)."""
         if row["status"] == "confirmed" and row["pick"] is not None:
-            if row["source"] in ("typed", "suggested") or row["pick"].status == "typed" or row["pick"].mode == "turn":
+            if row["source"] in ("typed", "suggested") or row["pick"].status == "typed" or row["pick"].mode == "turn" \
+                    or row.get("how") == "surface":
                 return None
             return np.asarray(row["pick"].point, float)
         if row["status"] == "proposed" and row["proposal"] is not None and not row.get("suggested"):
@@ -1212,7 +1303,8 @@ class StepImport:
             if how == "mirror":
                 return {"score": SUSPICION["mirrored"], "label": row.get("note") or "mirrored"}
             if how == "assumed":
-                return {"score": SUSPICION["suggested"], "label": "assumed (steering not designed)"}
+                return {"score": SUSPICION["suggested"], "label": "assumed (steering not designed)" if
+                        self._rack(CORNER_AXLE[corner]) else "assumed (toe link, fixed, not designed)"}
             return {"score": SUSPICION["typed"], "label": "typed by hand"}
         if row.get("suggested") and row["source"] == "suggested":
             return {"score": SUSPICION["suggested"], "label": "suggested from the other side"}
@@ -1220,6 +1312,8 @@ class StepImport:
         if cur is not None and cur.status == "fit":
             return {"score": SUSPICION["fit"], "label": "a least-squares fit"}
         if row["source"] == "picked":
+            if row.get("how") == "surface":
+                return {"score": SUSPICION["low"], "label": "picked on a surface, not a joint centre"}
             return {"score": SUSPICION["cad"], "label": "picked on a face"}
         prop = row["proposal"]
         conf = None if prop is None else (prop if row["choice"] < 0 else prop.alternatives[row["choice"]]).confidence
@@ -1786,6 +1880,14 @@ class StepImport:
             # points that are not CAD geometry stay a warning even when the corner solves: solving says the points
             # are consistent, not that they are right. One message per corner (each its own Go to)
             for c in (L, Rc):
+                surf = [k for k, r in (self.rows.get(c) or {}).items() if r["status"] == "confirmed" and
+                        r.get("how") == "surface"]
+                if surf:
+                    add("warning", ax, f"{c} {', '.join(surf)} picked on a surface, not a joint centre (low "
+                                       "confidence)",
+                        "Check them in step 3: pick the joint's own face (its ball, bolt, bush or bearing) or enter "
+                        "the point" + (". This side is used for the symmetry check only" if c == Rc else ""), 3, c,
+                        surf[0])
                 groups: dict[str, list[str]] = {}
                 for k, r in (self.rows.get(c) or {}).items():
                     if r["status"] == "confirmed" and r["source"] == "typed" and r.get("how") != "assumed":
@@ -1805,6 +1907,9 @@ class StepImport:
             out["axles"][ax] = a
         # what the user skipped or what was assumed for them: one line in step 4, never an error
         out["assumed"] = [v["text"] for ax in ("front", "rear") for v in (self.skipped.get(ax) or {}).values()]
+        # points picked on a surface (no joint feature near the click): listed in step 4
+        out["surface"] = [f"{c} {k}" for c, rows in self.rows.items() for k, r in rows.items()
+                          if r["status"] == "confirmed" and r.get("how") == "surface"]
         sk = [f"{c} {k}" for c, rows in self.rows.items() for k, r in rows.items() if r["status"] == "skipped"]
         if sk:
             out["assumed"].append(f"{', '.join(sk)} skipped (right side: the symmetry check only)")
@@ -2169,11 +2274,11 @@ class StepImport:
             for c, rr in (doc.get("points") or {}).items():
                 for k, r in (rr or {}).items():
                     if c in self.rows and k in self.rows[c]:
-                        how = r.get("how") if r.get("how") in ("hand", "file", "mirror", "assumed") else None
+                        how = r.get("how") if r.get("how") in HOWS else None
                         self.rows[c][k].update(pick=pick_from_dict(r["pick"]), status="confirmed",
                                                source=r.get("source", "picked"), choice=-1, how=how,
                                                note=str(r.get("note") or "")[:200] if how else "",
-                                               conf=r.get("conf") if r.get("conf") in ("medium", "low") else None)
+                                               conf=r.get("conf") if r.get("conf") in ("high", "medium", "low") else None)
                         report["points"][f"{c}.{k}"] = {"status": "unchanged"}
         else:
             for c, rr in (doc.get("points") or {}).items():
@@ -2189,12 +2294,12 @@ class StepImport:
                 for k, row in rep["points"].items():
                     report["points"][f"{c}.{k}"] = {kk: row.get(kk) for kk in ("status", "message", "distance_mm")}
                     if k in rep["assignments"] and row["status"] in ("unchanged", "moved"):
-                        how = rr[k].get("how") if rr[k].get("how") in ("hand", "file", "mirror", "assumed") else None
+                        how = rr[k].get("how") if rr[k].get("how") in HOWS else None
                         self.rows[c][k].update(pick=rep["assignments"][k], status="confirmed",
                                                source=rr[k].get("source", "picked"), choice=-1, relocated=row["status"],
                                                how=how, note=str(rr[k].get("note") or "")[:200] if how else "",
-                                               conf=rr[k].get("conf") if rr[k].get("conf") in ("medium", "low")
-                                               else None)
+                                               conf=rr[k].get("conf") if rr[k].get("conf") in ("high", "medium",
+                                                                                                "low") else None)
                     elif k in self.rows[c]:
                         self.rows[c][k]["relocated"] = row["status"]
                         self.rows[c][k]["reason"] = f"relocation: {row['status']}: {row.get('message', '')}"
@@ -2233,6 +2338,32 @@ class StepImport:
                     out.append(int(x["first_face"]) + int(f.get("face", 1)) - 1)
         return out
 
+    @staticmethod
+    def _auto(row: Mapping[str, Any]) -> bool:
+        """The row is the engine's own point, unchanged: a detected proposal (not a suggestion from the other side,
+        not an alternative, not picked, typed or assumed), accepted as it is."""
+        prop, pick = row["proposal"], row["pick"]
+        return (row["status"] == "confirmed" and row["source"] == "detected" and row["choice"] < 0 and not row.get("how")
+                and prop is not None and not row.get("suggested") and pick is not None and pick.status != "typed"
+                and float(np.linalg.norm(np.asarray(pick.point, float) - prop.point)) < 1e-9)
+
+    def _notes(self, corner: str, lab: Mapping[str, Any] | None) -> list[str]:
+        """A corner's notes as they stand now: the note that asks for the tie rods the CAD does not hold says what is
+        still missing of them, and goes once they are given, skipped or assumed."""
+        if not lab:
+            return []
+        out = []
+        rows = self.rows.get(corner) or {}
+        for n in lab["notes"]:
+            if n.startswith(TIE_RODS_NOTE):
+                left = [k for k in ("TRO", "TRI") if (rows.get(k) or {}).get("status") == "missing"]
+                if not left:
+                    continue
+                n = TIE_RODS_NOTE + f": give {' and '.join(left)} (type {'them' if len(left) > 1 else 'it'} or pick " \
+                                    f"{'them' if len(left) > 1 else 'it'} on the upright's steering arm)"
+            out.append(n)
+        return out
+
     # ------------------------------------------------------------------ state for the UI
     def state(self) -> dict[str, Any]:
         if self.info is None:
@@ -2243,7 +2374,8 @@ class StepImport:
         fr = self.frame
         o, omsg = self.origin()
         corners: dict[str, Any] = {}
-        summary = {"confirmed": 0, "proposed": 0, "missing": 0, "high": 0, "skipped": 0}
+        summary = {"confirmed": 0, "proposed": 0, "missing": 0, "high": 0, "skipped": 0, "found_auto": 0,
+                   "found_auto_conf": {"high": 0, "medium": 0, "low": 0}}
         for c, rows in self.rows.items():
             out_rows = []
             lab = self.lab["corners"].get(c)
@@ -2257,9 +2389,13 @@ class StepImport:
                      row.get("suggested") or row["relocated"] not in (None, "unchanged", "moved") else "",
                      "suggested": bool(row.get("suggested")),
                      "relocated": row["relocated"],
-                     "confidence": (row.get("conf") if row["source"] == "typed" and row["status"] == "confirmed"
+                     "confidence": (row.get("conf") if row["status"] == "confirmed" and (
+                         row["source"] == "typed" or (row["source"] == "picked" and row.get("conf")))
                                     else None if prop is None else prop.confidence),
                      "note": row.get("note") or "", "how": row.get("how"), "skip": self.skip_kind(c, k),
+                     "typed_frame": (("vehicle" if row["pick"].recipe.get("vehicle") is not None else "cad")
+                                     if row["source"] == "typed" and row.get("how") == "hand" and
+                                     row["pick"] is not None else None),
                      "mirror": None if row["status"] != "missing" and row["source"] != "typed" else
                      (lambda m: None if m is None else m[0])(self._mirror_source(c, k)),
                      "point": _f(cur.point) if cur is not None else None,
@@ -2280,15 +2416,19 @@ class StepImport:
                                        "mode": a.snap.mode, "part": (self.info["instances"][a.instance]["display"]
                                                                      if a.instance is not None else None)}
                                       for a in (prop.alternatives if prop is not None else [])]}
+                r["auto"] = self._auto(row)
                 summary[row["status"]] += 1
                 if row["status"] == "proposed" and prop is not None and prop.confidence == "high" and \
                         row["choice"] < 0:
                     summary["high"] += 1
+                if r["auto"]:
+                    summary["found_auto"] += 1
+                    summary["found_auto_conf"][prop.confidence] = summary["found_auto_conf"].get(prop.confidence, 0) + 1
                 out_rows.append(r)
             ax = CORNER_AXLE[c]
             _, _, _, links = self._keys(ax)
             corners[c] = {"axle": ax, "side": "left" if c.endswith("L") else "right", "exported": c in LEFT_OF.values(),
-                          "found": lab is not None, "rows": out_rows, "notes": list(lab["notes"]) if lab else [],
+                          "found": lab is not None, "rows": out_rows, "notes": self._notes(c, lab),
                           "links": [[i, j, what] for i, j, what in links]}
         wheels = []
         inv = {v: k for k, v in self.lab.get("wheel_of", {}).items()}
@@ -2642,7 +2782,7 @@ def _route(app: Any, si: "StepImport", method: str, path: str, body: Mapping[str
         return si.snap(body.get("face"), body.get("hit"), body.get("mode"), body.get("end"))
     if path == "/api/step/assign":
         return si.assign(body.get("corner"), body.get("key"), body.get("face"), body.get("mode"), body.get("hit"),
-                         body.get("end"), bool(body.get("accept_fit", False)))
+                         body.get("end"), bool(body.get("accept_fit", False)), body.get("feature"))
     if path == "/api/step/coords":
         return si.coords(body.get("corner"), body.get("key"), body.get("xyz"), body.get("frame"))
     if path == "/api/step/mirror":

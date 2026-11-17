@@ -39,6 +39,8 @@ EXACT_MODES: dict[str, str] = {
     "cone_apex": "apex of a conical face (with the cone axis)",
     "cone_axis_at": "cone axis point nearest the hit point",
     "plane_point": "the hit point projected onto the face's exact plane (with the plane)",
+    "surface_point": "the hit point moved onto the face's exact surface (any surface): a point on a surface, not a "
+                     "joint centre",
     "axis_extent": "axis of a face of revolution (cylinder, cone, torus, surface of revolution) at the mid-plane, "
                    "start or end of the face's axial extent",
 }
@@ -342,6 +344,18 @@ def _edge_points(e, n: int = 96) -> Arr:  # noqa: ANN001
     return np.array([_xyz(c.Value(float(u))) for u in np.linspace(c.FirstParameter(), c.LastParameter(), n)])
 
 
+def _closest_on_face(face, h: Arr) -> Arr:  # noqa: ANN001
+    """The point of the exact face nearest ``h``."""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
+    from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+    from OCP.gp import gp_Pnt
+
+    d = BRepExtrema_DistShapeShape(BRepBuilderAPI_MakeVertex(gp_Pnt(*map(float, h))).Vertex(), face)
+    if not d.IsDone() or d.NbSolution() < 1:
+        raise RuntimeError("no closest point on the face")
+    return _xyz(d.PointOnShape2(1))
+
+
 def _dist_to_face(face, h: Arr) -> float:  # noqa: ANN001
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
     from OCP.BRepExtrema import BRepExtrema_DistShapeShape
@@ -498,6 +512,11 @@ def _snap(asm: Assembly, face_ref: Any, mode: str, hit_point: Any, end: str | No
         p = h - float((h - o) @ n) * n
         return res("exact", "hit projected onto the exact plane (normal exact; in-plane position from the hit)",
                    point=p, plane=(p, n))
+    if mode == "surface_point":
+        if h is None:
+            return _refused(mode, "surface_point needs hit_point", surface=kind, recipe=recipe)
+        return res("exact", "the click on the exact face: a point on a surface, not a joint centre",
+                   point=_closest_on_face(fi.face, h))
     if mode == "circle_centre":
         return _circle(fi, h, edge, res, recipe)
     if mode == "vertex":

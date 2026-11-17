@@ -37,6 +37,17 @@ LABEL = "assumed: steering not designed"
 NOTE = ("assumed: steering not designed. Placed for zero bump steer at design by construction (three-position "
         "synthesis on the wishbones' motion): the bump steer, Ackermann and steering ratio of this car are not measured. "
         "The steering arm is placed without the brake disc and rim: check that it clears them")
+#: the same for an axle with fixed toe links (no steering: the rear of most cars)
+LABEL_TOE = "assumed: toe link (fixed, no steering) not designed"
+NOTE_TOE = ("assumed: toe link (fixed, no steering) not designed. Placed so that the toe does not change over bump at "
+            "design, by construction (three-position synthesis on the wishbones' motion): the toe change of this car "
+            "over bump is not measured. The toe link's arm on the upright is placed without the brake disc and rim: "
+            "check that it clears them")
+
+
+def label_for(rack: bool) -> tuple[str, str]:
+    """(LABEL, NOTE) for an axle with a steering rack, or with fixed toe links."""
+    return (LABEL, NOTE) if rack else (LABEL_TOE, NOTE_TOE)
 
 
 def _unit(v: np.ndarray) -> np.ndarray:
@@ -231,9 +242,14 @@ def corner_assumptions(hp: Any, axle: str = "") -> list[str]:
     out = []
     st = assumed_status(hp.points, prov.get("assumed"))
     who = f"{axle} " if axle else ""
-    if st is not None:
+    rack = getattr(getattr(hp, "topology", None), "steering", "rack") == "rack"
+    if st is not None and rack:
         out.append(f"{who}steering assumed (not designed yet; {', '.join(st['keys'])}): bump steer zero by construction, "
                    "not measured" if st["state"] == "assumed" else f"{who}assumed steering moved: {st['note']}")
+    elif st is not None:             # fixed toe links: no steering on this axle
+        out.append(f"{who}toe links (fixed, no steering) assumed (not designed yet; {', '.join(st['keys'])}): no toe "
+                   "change over bump by construction, not measured" if st["state"] == "assumed" else
+                   f"{who}assumed toe links (fixed, no steering) moved: {st['note']}")
     sk = prov.get("skipped")
     if isinstance(sk, Mapping) and sk.get("damper"):
         out.append(f"{who}damper not designed yet: left out of the model")
