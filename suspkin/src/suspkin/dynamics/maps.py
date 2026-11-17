@@ -257,6 +257,69 @@ def cached_axle_map(hf_path: Path, axle: str, offset: Any, s_range: Any, rack_ra
     return m
 
 
+def solved_range(am: AxleMap) -> tuple[float, float]:
+    """(s_lo, s_hi) in m: the bump range of solved grid nodes contiguous with the design (s = 0) on every rack line
+    of the map; beyond it the map is extrapolated (filled failed nodes, then the end slope past the grid)."""
+    zs = np.asarray(am.s, float) * 1e3
+    ns = len(zs)
+    i0 = int(np.argmin(np.abs(zs)))
+    bad = np.zeros((len(am.rack), ns), bool)
+    for r, z in am.failed:
+        j = int(np.argmin(np.abs(np.asarray(am.rack, float) - r))) if am.has_rack and len(am.rack) > 1 else 0
+        bad[j, int(np.argmin(np.abs(zs - z)))] = True
+    lo, hi = 0, ns - 1
+    for j in range(bad.shape[0]):
+        if bad[j, i0]:
+            return float(am.s[i0]), float(am.s[i0])
+        i = i0
+        while i + 1 < ns and not bad[j, i + 1]:
+            i += 1
+        hi = min(hi, i)
+        i = i0
+        while i - 1 >= 0 and not bad[j, i - 1]:
+            i -= 1
+        lo = max(lo, i)
+    return float(am.s[lo]), float(am.s[hi])
+
+
+def failed_points_text(am: AxleMap, limit: int = 6) -> str:
+    """The failed grid points of an axle map in words ('' when none)."""
+    if not am.failed:
+        return ""
+    pts = ", ".join(f"(rack {r:+g}, bump {z:+g})" for r, z in am.failed[:limit])
+    more = f" and {len(am.failed) - limit} more" if len(am.failed) > limit else ""
+    return (f"{am.axle} corner map: {len(am.failed)} grid point(s) did not solve and were filled from their "
+            f"neighbours (mm): {pts}{more}")
+
+
+class MapWatch:
+    """Watches a run's wheel travel against the corner maps: one message per corner and direction the first time the
+    travel passes the last solved node (``solved_range``). Beyond it the map is not the kinematics: a failed node
+    filled from its neighbours, or the end slope continued past the grid (``CarMaps.evaluate``)."""
+
+    NAMES = ("FL", "FR", "RL", "RR")
+
+    def __init__(self, maps: "CarMaps") -> None:
+        f, r = solved_range(maps.front), solved_range(maps.rear)
+        self.lo = np.array([f[0], f[0], r[0], r[0]])
+        self.hi = np.array([f[1], f[1], r[1], r[1]])
+        self.grid = (float(maps.s[0]), float(maps.s[-1]))
+        self.seen: set[tuple[int, int]] = set()
+
+    def check(self, s: Arr) -> list[str]:
+        out = []
+        for i in range(4):
+            for side, past, lim in ((1, s[i] > self.hi[i] + 1e-9, self.hi[i]), (-1, s[i] < self.lo[i] - 1e-9,
+                                                                                 self.lo[i])):
+                if past and (i, side) not in self.seen:
+                    self.seen.add((i, side))
+                    beyond = s[i] > self.grid[1] or s[i] < self.grid[0]
+                    out.append(f"{self.NAMES[i]} wheel travel {s[i] * 1e3:+.1f} mm passed the last solved corner-map "
+                               f"node ({lim * 1e3:+.1f} mm{', the end of the map grid' if beyond else ''}): the "
+                               "kinematics are extrapolated from there (widen the map bump range or fix the geometry)")
+        return out
+
+
 # ------------------------------------------------------------------------------------------- evaluation
 
 class CarMaps:

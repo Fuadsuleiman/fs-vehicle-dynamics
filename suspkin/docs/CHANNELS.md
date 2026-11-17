@@ -58,6 +58,7 @@ In a vehicle run a corner channel is emitted as `FL.<name>` (FR, RL, RR) and an 
 | `fvic_y_mm` | mm | body | + left | front-view instant centre y (NaN at infinity) | s02 s03 |
 | `fvic_z_mm` | mm | body | + up | front-view instant centre z | s02 s03 |
 | `fvic_at_infinity` | bool | - | 1 = at infinity | FVIC farther than 1e5 mm from the contact point (D14) | s03 |
+| `wheel_outputs_ok` | bool | - | 1 = OK | wheel-output status of the solved pose (0: DIVIDE_BY_ZERO, outputs NaN; the row's D placard says why) | s02 s12 |
 | `svic_x_mm` | mm | body | + forward | side-view instant centre x (NaN at infinity) | s02 s03 |
 | `svic_z_mm` | mm | body | + up | side-view instant centre z | s02 s03 |
 | `svic_at_infinity` | bool | - | 1 = at infinity | SVIC farther than 1e5 mm | s03 |
@@ -435,4 +436,4 @@ In a vehicle run a corner channel is emitted as `FL.<name>` (FR, RL, RR) and an 
 | `axle.ackermann_pct` | % | - | 100 = Ackermann, 0 = parallel, < 0 anti | steered solid axle: s04 % Ackermann | suspkin.topology.axle |
 | `axle.steer_axis_track_mm` | mm | body | length | steered solid axle: distance between the kingpin ground intercepts | suspkin.topology.axle |
 
-406 channels.
+407 channels.

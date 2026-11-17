@@ -277,3 +277,127 @@ def test_layout_reaches_vehicle_outputs_design_and_load_cases():
     axles = {"front": axle_from_file(f), "rear": axle_from_file(rr)}
     v = vehicle_from({"mass_kg": 280.0, "cg_height_mm": 280.0, "front_weight_fraction": 0.47, "mu": 1.5}, axles)
     assert v.drive_reaction == {"front": "outboard", "rear": "inboard"}
+
+
+# ============================================================================== #4 non-finite outputs
+
+def _planar(ubj_z: float = 300.0) -> dict:
+    """a03_planar.py: a planar double wishbone, pivot axes parallel to x (lower arm z = 100, upper inner z = 280)."""
+    pts = {"LF": [100, 200, 100], "LR": [-100, 200, 100], "UF": [100, 250, 280], "UR": [-100, 250, 280],
+           "LBJ": [0, 550, 100], "UBJ": [0, 530, ubj_z], "TRO": [-70, 545, 150], "TRI": [-70, 220, 150],
+           "WC": [0, 600, 230], "SP": [0, 550, 230], "RD": [0, 500, 100], "DC": [0, 300, 450]}
+    return {"schema": "suspkin.hardpoints/1", "name": "planar", "axle": "front",
+            "conventions": {"frame": "ISO8855", "units": "mm", "origin": "ground"},
+            "corners": [{"id": "FL", "side": "left", "symmetric_partner": "FR",
+                         "topology": {"suspension": "double_wishbone", "steering": {"type": "fixed_toe_link"},
+                                      "rod": None, "damper": {"attach": "lower_wishbone"}},
+                         "points": pts, "wheel": {"loaded_radius": 230.0}}]}
+
+
+def test_non_finite_value_is_a_warning_not_a_silent_pass():
+    """a09_nan.py: ``_range`` returned [] for a NaN caster. It is now a warning that says the limit could not be
+    checked (a 20° caster still gives its ordinary finding)."""
+    from suspkin.diagnostics.checks import _range
+    from suspkin.diagnostics.context import CornerContext
+    from suspkin.diagnostics.thresholds import load_thresholds
+    from suspkin.model.hardpoints import load_hardpoints
+    hf = load_hardpoints(os.path.join(GEN, "front.yaml"))
+    ctx = CornerContext(hf.corners["FL"], load_thresholds("fs"), hf)
+    for bad in (math.nan, math.inf, -math.inf):
+        (f,) = _range(ctx, "geometry.caster", bad, "caster_deg", "deg", "t", "why.", [], {})
+        assert f.severity == "warning" and "not a finite number" in f.title and f.data["non_finite"]
+    (g,) = _range(ctx, "geometry.caster", 20.0, "caster_deg", "deg", "t", "w", [], {})
+    assert g.measured == 20.0 and not g.data.get("non_finite")
+
+
+def test_fvic_at_infinity_and_a_long_finite_one_are_judged_alike():
+    """Parallel arms (UBJ at the upper pivots' height: both arms horizontal) put the FVIC at infinity; UBJ 1 mm
+    higher puts it at a finite but huge distance. Hand (front view): the upper line through (250, 280) and (530,
+    281) meets the lower line z = 100 at y = 250 − 180·280 = −50 150 mm, 50 750 mm from the contact point (y = 600),
+    past the fs range [600, 10 000] mm. Both are warnings (the infinite one used to be info)."""
+    from suspkin.diagnostics import diagnose_file
+    fin = diagnose_file(load_hardpoints_dict(_planar(281.0)), only=["geometry.ic_length"])
+    inf = diagnose_file(load_hardpoints_dict(_planar(280.0)), only=["geometry.ic_length"])
+    (a,), (b,) = fin.findings, inf.findings
+    assert a.measured == pytest.approx(600.0 + 50150.0, rel=2e-3)
+    assert math.isinf(b.measured)
+    assert a.severity == b.severity == "warning"
+
+
+def test_trailing_arm_fvic_at_infinity_stays_info():
+    """A pure trailing arm has parallel front-view lines by its layout: info, as roll_centre.lateral_migration."""
+    from suspkin.diagnostics import diagnose_path
+    rep = diagnose_path(os.path.join(ROOT, "data", "examples", "trailing_arm_dixon.yaml"), only=["geometry.ic_length"])
+    assert [f.severity for f in rep.findings] == ["info"] and math.isinf(rep.findings[0].measured)
+
+
+def test_wheel_output_status_reaches_the_sweep_rows(monkeypatch):
+    """A wheel-output status other than OK (DIVIDE_BY_ZERO: spin axis nearly vertical, steering axis horizontal)
+    used to vanish: the row said OK with NaN outputs. It is now a D placard and the column wheel_outputs_ok = 0, the
+    assembly status unchanged (the pose did solve)."""
+    from suspkin.outputs import pose as pose_mod
+    from suspkin.status import Status
+    from suspkin.sweeps import sweep
+    real = pose_mod.Pose.wheel
+
+    def wheel(self, *a, **k):  # noqa: ANN001, ANN002, ANN003, ANN202
+        w = real(self, *a, **k)
+        w.status = Status.DIVIDE_BY_ZERO
+        return w
+    t0 = sweep(os.path.join(GEN, "front.yaml"), bump=(0.0, 0.0, 1.0))
+    assert t0["wheel_outputs_ok"][0] == 1.0 and "DIVIDE_BY_ZERO" not in t0.placards[0]
+    monkeypatch.setattr(pose_mod.Pose, "wheel", wheel)
+    t = sweep(os.path.join(GEN, "front.yaml"), bump=(0.0, 0.0, 1.0))
+    assert t["wheel_outputs_ok"][0] == 0.0 and "D DIVIDE_BY_ZERO: wheel outputs" in t.placards[0]
+    assert t.status[0] is Status.OK
+
+
+# ============================================================================== #5 corner-map extrapolation
+
+def _fake_axle(failed, axle="front"):  # noqa: ANN001, ANN202
+    from types import SimpleNamespace
+    return SimpleNamespace(axle=axle, s=np.arange(-45.0, 45.1, 15.0) * 1e-3, rack=np.array([-10.0, 0.0, 10.0]),
+                           failed=list(failed), has_rack=True)
+
+
+def test_solved_range_and_map_watch_by_hand():
+    """Grid −45 … 45 mm in 15 mm steps. Rack +10 failing at bump +30 and the zero rack line at −45: the solved
+    nodes contiguous with the design on every rack line run from −30 to +15 mm (hand). The watch says it once per
+    corner and direction."""
+    from types import SimpleNamespace
+    from suspkin.dynamics.maps import MapWatch, failed_points_text, solved_range
+    fr = _fake_axle([(10.0, 30.0), (0.0, -45.0)])
+    rr = _fake_axle([], "rear")
+    assert solved_range(fr) == pytest.approx((-0.030, 0.015))
+    assert solved_range(rr) == pytest.approx((-0.045, 0.045))
+    assert "2 grid point(s) did not solve" in failed_points_text(fr) and failed_points_text(rr) == ""
+    w = MapWatch(SimpleNamespace(front=fr, rear=rr, s=fr.s))
+    assert w.check(np.array([0.010, 0.0, 0.040, 0.0])) == []
+    (m,) = w.check(np.array([0.020, 0.0, 0.0, 0.0]))
+    assert m.startswith("FL wheel travel +20.0 mm passed the last solved corner-map node (+15.0 mm)")
+    assert w.check(np.array([0.025, 0.0, 0.0, 0.0])) == []
+    (m2,) = w.check(np.array([0.0, 0.0, 0.050, 0.0]))
+    assert m2.startswith("RL") and "end of the map grid" in m2
+
+
+def test_rig_run_reports_map_failures_and_extrapolation():
+    """A rig run on a car whose front map lost the +15 mm nodes: a map_failed_points warning at t = 0 (visible in
+    the simulation results' events) and a map_extrapolation event once the travel passes 0 mm."""
+    import copy as _copy
+    from suspkin.dynamics.build import load_car
+    from suspkin.dynamics.rig import run_rig
+    from suspkin.dynamics.validation import BASELINE
+    car = load_car(BASELINE)
+    c2 = _copy.copy(car)
+    c2.maps = _copy.copy(car.maps)
+    c2.maps.front = _copy.copy(car.maps.front)
+    zs = np.asarray(car.maps.front.s) * 1e3
+    up = [z for z in zs if z > 0.5]
+    c2.maps.front.failed = [(float(r), float(z)) for r in car.maps.front.rack for z in up]
+    r = run_rig(c2, {"input": "step", "duration_s": 0.4, "settle_s": 0.1, "t0_s": 0.05, "height_mm": 15.0})
+    kinds = [e.kind for e in r.events]
+    assert kinds[0] == "map_failed_points" and r.events[0].t == 0.0 and r.events[0].severity == "warning"
+    ext = [e for e in r.events if e.kind == "map_extrapolation"]
+    assert ext and all(e.message.startswith(("FL", "FR")) for e in ext)
+    base = run_rig(car, {"input": "step", "duration_s": 0.4, "settle_s": 0.1, "t0_s": 0.05, "height_mm": 15.0})
+    assert not [e for e in base.events if e.kind.startswith("map_")]

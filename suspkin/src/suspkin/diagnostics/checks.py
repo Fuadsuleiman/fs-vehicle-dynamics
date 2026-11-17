@@ -48,9 +48,19 @@ def _where(ctx: CornerContext, pose: str = "design") -> dict[str, str]:
 def _range(ctx: Any, cid: str, value: float, key: str, unit: str, title: str, why: str, remedies: list[str],
            where: dict[str, str], critical_key: str | None = None, low_title: str = "", high_title: str = "",
            data: dict | None = None) -> list[Finding]:
-    """A finding when ``value`` is outside the [lo, hi] threshold ``key`` (critical outside ``critical_key``)."""
+    """A finding when ``value`` is outside the [lo, hi] threshold ``key`` (critical outside ``critical_key``).
+
+    A value that is not a finite number (NaN, ±inf: an output that could not be computed at a pose that solved) is a
+    warning saying so, never a silent pass (audit physics #4). A check whose output is non-finite by design (an
+    instant centre at infinity) handles that case itself before calling this."""
     if not math.isfinite(value):
-        return []
+        return [Finding(cid, "warning", f"{CHECKS[cid].title}: the value is not a finite number ({value}), so the "
+                        "limit could not be checked", float(value), unit, ctx.th.text(key, unit), where,
+                        why + " The output came out as a non-finite number at a pose that solved: usually a degenerate "
+                        "geometry (a spin axis nearly vertical, a horizontal steering axis, parallel lines) or a "
+                        "missing input; the sweep placards say which.",
+                        ["check the points for a typing error", "check the sweep placards (D DIVIDE_BY_ZERO) at "
+                         "this pose"], CHECKS[cid].reference, {**dict(data or {}), "non_finite": True})]
     lo, hi = ctx.th.range(key)
     if lo <= value <= hi:
         return []
@@ -591,11 +601,22 @@ def chk_ic_length(ctx: CornerContext) -> list[Finding]:
     z = ctx.zero_rack()
     i = int(np.argmin(np.abs(z["bump_mm"])))
     if z["fvic_at_infinity"][i] > 0.5:
-        return [Finding("geometry.ic_length", "info", "front-view instant centre at infinity (parallel arms)", math.inf,
+        # audit physics #4: an FVIC at infinity is the limit of a long swing arm, so it gets what a finite length past
+        # the upper bound gets (a warning), not a softer info; only a pure trailing arm, parallel by its layout (no
+        # front-view swing arm can exist), stays info, as roll_centre.lateral_migration treats it
+        lo, hi = ctx.th.range("fvic_length_mm")
+        inherent = getattr(getattr(ctx.hp, "topology", None), "suspension", "") == "trailing_arm"
+        sev = "info" if inherent or hi == math.inf else "warning"
+        return [Finding("geometry.ic_length", sev, "front-view instant centre at infinity (parallel arms): swing arm "
+                        "longer than the range" if sev == "warning" else
+                        "front-view instant centre at infinity (parallel arms)", math.inf,
                         "mm", ctx.th.text("fvic_length_mm", "mm"), _where(ctx),
                         "Parallel arm lines: no camber gain in bump and the RC at the arms' height ratio. Fine for some "
-                        "designs; stated so it is a choice.", ["converge the arm lines if camber gain is wanted"],
-                        CHECKS["geometry.ic_length"].reference)]
+                        "designs; stated so it is a choice. It is judged like a finite swing arm longer than the "
+                        "range (a nearly parallel pair of arms)." + (" A pure trailing arm has parallel lines by its "
+                                                                     "layout." if inherent else ""),
+                        ["converge the arm lines if camber gain is wanted"] + remedies(ctx, "swing_arm"),
+                        CHECKS["geometry.ic_length"].reference, {"at_infinity": True})]
     L = abs(float(z["fvic_y_mm"][i] - z["cp_y_mm"][i]))
     return _range(ctx, "geometry.ic_length", L, "fvic_length_mm", "mm", "swing-arm length outside the preset range",
                   "The front-view swing-arm length sets the camber gain in bump (≈ 1/length) and, with its height, the "

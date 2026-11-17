@@ -16,6 +16,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from suspkin.dynamics.driver import DriverOptions, OpenLoop, PathDriver, SteerMap
+from suspkin.dynamics.maps import MapWatch
 from suspkin.dynamics.model import G, Inputs, Model, R_from_euler, Road, State, euler_from_R, initial_state, \
     static_equilibrium
 
@@ -74,6 +75,18 @@ class Event:
 
     def to_dict(self) -> dict[str, Any]:
         return {"t": round(self.t, 4), "kind": self.kind, "message": self.message, "severity": self.severity}
+
+
+def map_failure_events(car: Any) -> list[Event]:
+    """A warning event at t = 0 per axle whose corner map has grid points that did not solve (filled from their
+    neighbours, ``car.info['map_failed_points']``): the run's kinematics there are interpolated, not solved."""
+    from suspkin.dynamics.maps import failed_points_text
+    out = []
+    for am in (car.maps.front, car.maps.rear):
+        txt = failed_points_text(am)
+        if txt:
+            out.append(Event(0.0, "map_failed_points", txt, "warning"))
+    return out
 
 
 @dataclass
@@ -289,7 +302,8 @@ def simulate(car: Any, track: Any, driver: Any = None, t_max: float = 120.0, dt:
     log_every = max(int(round(1.0 / (log_hz * dt))), 1)
     drv_every = max(int(round(1.0 / (driver_hz * dt))), 1)
     timer = _Timer(track.timing, track.length, track.closed)
-    events: list[Event] = []
+    events: list[Event] = map_failure_events(car)
+    watch = MapWatch(car.maps)
     logged: dict[str, list[Any]] = {k: [] for k in CHANNELS if k not in PER_CORNER}
     corner_log: dict[str, list[Arr]] = {k: [] for k in PER_CORNER}
     frames: dict[str, list[Any]] = {"t": [], "X": [], "q": [], "s": [], "rack": [], "spin": []}
@@ -336,6 +350,7 @@ def simulate(car: Any, track: Any, driver: Any = None, t_max: float = 120.0, dt:
         ud = ev["ud"]
         acc = ud[0:3]                                   # V̇ + ω × V (see Model.accelerations)
         # events
+        events += [Event(st.t, "map_extrapolation", m) for m in watch.check(st.s)]
         sp = float(np.hypot(st.V[0], st.V[1]))
         _, _, psi_t, kap_t = track.at(s_f)
         head_err = (psi - psi_t + math.pi) % (2 * math.pi) - math.pi
