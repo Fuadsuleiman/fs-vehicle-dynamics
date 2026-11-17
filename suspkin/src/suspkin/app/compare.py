@@ -166,8 +166,8 @@ def compare(a: Any, b: Any, preset: str = "fs", with_checks: bool = True) -> dic
     # measured, and the comparison says so per car and per row
     asm = {nm: _assumptions(sess) for nm, sess in (("a", a), ("b", b))}
     out["assumed"] = asm
-    for rows in out["results"].values():
-        for r in rows:
+    for part in ("design", "travel"):
+        for r in out["results"][part]:
             if r["key"] in ("toe_deg", "bump_steer_deg_per_m"):
                 r["assumed"] = [nm for nm in ("a", "b") if any("steering" in t for t in asm[nm].get(r["axle"], []))]
     if with_checks:
