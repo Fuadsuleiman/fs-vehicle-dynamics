@@ -8,6 +8,7 @@ import { Viewport, type ViewName } from '../viewport/scene';
 import { visuals } from '../visuals';
 import { Views2D } from './Views2D';
 import { ForceLegend } from './Analysis';
+import { activates } from '../a11y';
 
 /** Readout box position beside the tyre that never covers the view toolbar (cube and buttons): the box moves to
  *  the left of the toolbar, or below it when there is no room. All rectangles in host pixels. */
@@ -171,7 +172,8 @@ export function ViewportPanel() {
       </div>}
       <div class="vtools" ref={tools} data-testid="vtools">
         <div class="cube-wrap"><div class="cube" ref={cube}>
-          {FACES.map((f) => <div class={`face ${f.name}`} style={{ transform: faceCss(f) }} onClick={() => viewApi.view(f.view)} title={`${f.label} view`}>{f.label}</div>)}
+          {FACES.map((f) => <div class={`face ${f.name}`} style={{ transform: faceCss(f) }} onClick={() => viewApi.view(f.view)} title={`${f.label} view`}
+            role="button" aria-label={`${f.label} view`} data-testid={`cube-${f.name}`} {...activates(() => viewApi.view(f.view))}>{f.label}</div>)}
         </div></div>
         <div class="vbar" role="toolbar" aria-label="View">
           <button aria-label="Fit all (F)" title="Fit all (F)" onClick={() => viewApi.view('fit')}><Icon name="maximize" /></button>

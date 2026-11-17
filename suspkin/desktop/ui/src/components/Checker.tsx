@@ -1,6 +1,7 @@
 import { Icon } from '../icons';
 import { kin } from '../kin';
 import { store, useStore, fmt, type Finding } from '../store';
+import { activates, moveFocus } from '../a11y';
 
 const CORNER_LONG: Record<string, string> = { FL: 'Front left', FR: 'Front right', RL: 'Rear left', RR: 'Rear right' };
 
@@ -29,7 +30,8 @@ export function FindingsTable(p: { compact?: boolean; onPick: (f: Finding, i: nu
   return <div style={{ flex: 1, overflow: 'auto' }}>
     <table class="findings" data-testid={p.compact ? 'findings-compact' : 'findings'}>
       <thead><tr><th style={{ width: '22px' }} /><th>Description</th><th>Check</th><th>Corner</th><th style={{ textAlign: 'right' }}>Value</th><th>Limit</th>{!p.compact && <th>Pose</th>}</tr></thead>
-      <tbody>{rows.map(({ f, i }) => <tr class={i === idx ? 'sel' : ''} onClick={() => p.onPick(f, i)} data-testid="finding-row" data-check={f.id} data-corner={f.where.corner ?? ''} data-pose={f.where.pose ?? ''}>
+      <tbody>{rows.map(({ f, i }) => <tr class={i === idx ? 'sel' : ''} onClick={() => p.onPick(f, i)} data-testid="finding-row" data-check={f.id} data-corner={f.where.corner ?? ''} data-pose={f.where.pose ?? ''}
+        aria-selected={i === idx} {...activates(() => p.onPick(f, i), (e) => moveFocus(e, 'tbody', 'tr[data-testid=finding-row]'))}>
         <td>{sevIcon(f.severity)}</td>
         <td class="desc">{sentence(f.title)}</td>
         <td>{f.id}</td>
@@ -66,8 +68,10 @@ export function Checker() {
     <aside class="panel areas" aria-label="Areas">
       <div class="phead">Areas</div>
       <div style={{ padding: '3px 0' }}>
-        <div class={'arow' + (!area ? ' sel' : '')} onClick={() => store.set({ areaFilter: null })}><Icon name="folder" size={14} /><span>All areas</span><span class="n num">{report?.findings.length ?? ''}</span></div>
-        {sorted.map(([a, v]) => <div class={'arow' + (area === a ? ' sel' : '')} style={{ paddingLeft: '28px' }} onClick={() => store.set({ areaFilter: a })}>
+        <div class={'arow' + (!area ? ' sel' : '')} onClick={() => store.set({ areaFilter: null })} role="button" aria-pressed={!area} data-testid="area-all"
+          {...activates(() => store.set({ areaFilter: null }), (e) => moveFocus(e, '.areas', '.arow[role=button]'))}><Icon name="folder" size={14} /><span>All areas</span><span class="n num">{report?.findings.length ?? ''}</span></div>
+        {sorted.map(([a, v]) => <div class={'arow' + (area === a ? ' sel' : '')} style={{ paddingLeft: '28px' }} onClick={() => store.set({ areaFilter: a })}
+          role="button" aria-pressed={area === a} data-testid="area-row" {...activates(() => store.set({ areaFilter: a }), (e) => moveFocus(e, '.areas', '.arow[role=button]'))}>
           {sevIcon(v.worst)}<span>{a}</span><span class="n num">{v.n}</span></div>)}
         {ok.map((a) => <div class="arow" style={{ paddingLeft: '28px' }}><Icon name="circle-check" class="sev-ok" size={14} /><span>{a}</span><span class="n num">0</span></div>)}
       </div>
