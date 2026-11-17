@@ -80,6 +80,7 @@ def _grid(n=40, seed=3):
 def test_float_closure_matches_numpy_with_every_coefficient_non_zero(t52, t61, which):
     t = t52 if which == "52" else t61
     Fz, k, a, g, v = _grid()
+    Fz[:3] = (0.5, 1.0, 3.0)          # light loads too: the closure's unloaded-tyre cut-off is at Fz <= 0 only
     f = t.forces(Fz, k, a, g, v)
     fx, fy, mz, mx, my = t.forces4(Fz, k, a, g, v)
     for name, got, ref in (("Fx", fx, f.Fx), ("Fy", fy, f.Fy), ("Mz", mz, f.Mz), ("Mx", mx, f.Mx), ("My", my, f.My)):
@@ -371,3 +372,15 @@ def test_mf61_slopes_and_symmetry_without_shifts():
 def test_as_dict_carries_every_channel(t52):
     d = as_dict(t52.forces(1000.0, 0.05, 0.02))
     assert set(d) == {"Fx", "Fy", "Fz", "Mx", "My", "Mz", "mux", "muy", "Kx", "Ky"} and float(d["Fz"]) == 1000.0
+
+
+def test_file_defaults_for_the_rolling_resistance_reference_speed():
+    """A file without LONGVL uses the MF default reference speed 16.7 m/s in My (|V|/V_ref and (V/V_ref)⁴)."""
+    txt = tir_text(FULL52).replace("LONGVL = 16.0\n", "")
+    t = tyre_from_tir(parse_tir(txt))
+    assert t.LONGVL == 16.7
+    c = FULL52
+    f = t.forces(1000.0, 0.0, 0.0, 0.0, 25.0)
+    v = 25.0 / 16.7
+    assert float(f.My) == pytest.approx(-R0 * 1000.0 * (c["QSY1"] + c["QSY2"] * float(f.Fx) / FZ0 + c["QSY3"] * v
+                                                       + c["QSY4"] * v ** 4), rel=1e-12)
