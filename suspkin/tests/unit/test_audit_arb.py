@@ -51,6 +51,7 @@ def test_blade_and_bar_rates_closed_form():
         k = 2.5e6
         od = solid_diameter_for(k, 450.0, G, ratio)
         assert torsion_rate(od, ratio * od, 450.0, G) == pytest.approx(k, rel=1e-12)
+    assert torsion_rate(solid_diameter_for(2.5e6, 450.0), 0.0, 450.0) == pytest.approx(2.5e6, rel=1e-12)   # solid, steel
 
 
 def test_drop_link_geometry_and_lever_equilibrium(bar_and_corner):
@@ -195,3 +196,15 @@ def test_arb_study_rejects_bad_options(tmp_path, bad):
     p = _study(tmp_path, bad["options"], bad.get("bars", ("front", "rear")))
     with pytest.raises(ARBError):
         load_arb_study(p)
+
+
+def test_a_shifted_bar_moves_every_point(bar_and_corner):
+    """``ARBSpec.shifted`` (the rear axle offset of a vehicle): every point moves by the offset, the lengths and the
+    axis do not change."""
+    spec, _ = bar_and_corner
+    dv = np.array([-1550.0, 0.0, 12.0])
+    sh = spec.shifted(dv)
+    for k, v in spec.points().items():
+        np.testing.assert_allclose(sh.points()[k], v + dv)
+    assert sh.drop_link_length_mm == pytest.approx(spec.drop_link_length_mm)
+    np.testing.assert_allclose(sh.axis, spec.axis)
