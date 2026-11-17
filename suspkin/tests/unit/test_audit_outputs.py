@@ -242,3 +242,47 @@ def test_steering_ratios_per_side(pushrod_pair):
     assert st.steering_ratio_right == pytest.approx(360.0 / c / dr, rel=1e-6)
     assert st.steering_ratio == pytest.approx(360.0 / c / (0.5 * (dl + dr)), rel=1e-6)
     assert math.isnan(steer_state(mz, r).steering_ratio)            # no C-factor, no ratio
+
+
+def test_motion_ratio_and_its_derivative_by_differences(pushrod_pair):
+    """s05: MR = −dℓ/dz_W, dMR/dz_W and the rising-rate factor (dMR/dz_W)/MR, against central differences of the
+    damper length over bump (q′ and q″ are exact; nothing is differenced in the code)."""
+    from suspkin.outputs.motion import motion_outputs, wheel_rate
+    mz, _ = pushrod_pair
+    S = mz.system
+
+    def ell(z):
+        return float(S.state(solve_pose(mz, wheel_centre_z=z).q).sc("s_d"))
+
+    z, h = 10.0, 1e-2
+    p = solve_pose(mz, wheel_centre_z=z)
+    mo = motion_outputs(mz, p.q, p.bump(), p.qdd)
+    mr_fd = -(ell(z + h) - ell(z - h)) / (2 * h)
+    dmr_fd = -(ell(z + h) - 2 * ell(z) + ell(z - h)) / h ** 2
+    assert mo.motion_ratio == pytest.approx(mr_fd, rel=1e-6)
+    assert mo.damper_length_rate == pytest.approx(-mr_fd, rel=1e-6)
+    assert mo.motion_ratio_sq == pytest.approx(mr_fd ** 2, rel=1e-6)
+    assert mo.dmr_dz_per_mm == pytest.approx(dmr_fd, rel=1e-3, abs=1e-7)
+    assert mo.rising_rate_factor == pytest.approx(mo.dmr_dz_per_mm / mo.motion_ratio, rel=1e-12)
+    assert mo.damper_length_mm == pytest.approx(ell(z))
+    # without q″: no dMR/dz; without q′: no rates at all
+    assert math.isnan(motion_outputs(mz, p.q, p.bump()).dmr_dz_per_mm)
+    assert math.isnan(motion_outputs(mz, p.q).motion_ratio)
+    # Dixon Table 14.14.1: MR² k_s + F_s dMR/dz = 32 + 16 = 48 N/mm
+    assert wheel_rate(50.0, 0.8, 0.004, 4000.0) == pytest.approx(48.0)
+
+
+def test_upright_twist_reproduces_every_upright_point_velocity_and_acceleration(pushrod_pair):
+    """Rigid-body kinematics of the upright: v = v_C + ω × d and a = a_C + α × d + ω × (ω × d) reproduce the exact
+    q′ and q″ of every upright point (the twist is fitted by least squares, exact for a rigid body)."""
+    from suspkin.outputs.rigid import UPRIGHT_KEYS, upright_twist
+    mz, _ = pushrod_pair
+    S = mz.system
+    p = solve_pose(mz, wheel_centre_z=-12.0, rack_travel=6.0)
+    X, V, A2 = S.state(p.q), S.velocity_state(p.bump()), S.velocity_state(p.qdd)
+    tw = upright_twist(X, V, A2)
+    for k in UPRIGHT_KEYS:
+        np.testing.assert_allclose(tw.velocity_at(X.pt(k)), V.pt(k), atol=1e-10, err_msg=k)
+        np.testing.assert_allclose(tw.acceleration_at(X.pt(k)), A2.pt(k), atol=1e-10, err_msg=k)
+    with pytest.raises(ValueError):
+        upright_twist(X, V).acceleration_at(X.pt("WC"))
