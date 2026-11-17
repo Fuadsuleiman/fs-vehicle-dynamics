@@ -98,6 +98,17 @@ def optimise_offsets(track: Any, half_width: float, margin: float = 0.3, spacing
     ub = track.hw_left[idx] - m
     lb = -(track.hw_right[idx] - m)
     narrow = ub <= lb
+    warn: list[str] = []
+    if narrow.any():
+        # audit physics #6: the line used to be squeezed onto the mid-point silently where the track is narrower
+        # than the car plus its margins on both sides
+        width = track.hw_left[idx] + track.hw_right[idx]
+        j = int(np.argmin(width))
+        s_n = track.s[idx][narrow]
+        warn.append(f"the track is narrower than the car plus margin (2 × ({half_width:.2f} + {margin:.2f}) = "
+                    f"{2 * m:.2f} m) at {int(narrow.sum())} of {len(idx)} line samples, between {float(s_n.min()):.1f} "
+                    f"and {float(s_n.max()):.1f} m (narrowest {float(width[j]):.2f} m at {float(track.s[idx][j]):.1f} "
+                    "m): the line is held on the middle of the track there, with the car over the edges")
     mid = 0.5 * (ub + lb)
     ub = np.where(narrow, mid + 1e-6, ub)
     lb = np.where(narrow, mid - 1e-6, lb)
@@ -133,7 +144,8 @@ def optimise_offsets(track: Any, half_width: float, margin: float = 0.3, spacing
     P0 = C
     return {"alpha": alpha, "energy_centreline": bending_energy(P0, closed),
             "energy_line": bending_energy(C + a[:, None] * N, closed), "nfev": int(sol.nfev),
-            "status": int(sol.status), "half_width_m": half_width, "margin_m": margin, "bound_m": m}
+            "status": int(sol.status), "half_width_m": half_width, "margin_m": margin, "bound_m": m,
+            "narrow_samples": int(narrow.sum()), "warnings": warn}
 
 
 def line_track(track: Any, half_width: float, margin: float = 0.3) -> Any:
@@ -185,6 +197,7 @@ def line_track(track: Any, half_width: float, margin: float = 0.3) -> Any:
     t.info = {**track.info, "racing_line": "minimum curvature", "centreline_length_m": track.length,
               "line_length_m": t.length, "bending_energy_centreline": opt["energy_centreline"],
               "bending_energy_line": opt["energy_line"], "half_width_m": half_width, "margin_m": margin,
+              "warnings": list(track.info.get("warnings", [])) + list(opt["warnings"]),
               "centreline_xy": np.column_stack((track.x, track.y)).tolist()}
     t.offsets = a
     t.centreline = track

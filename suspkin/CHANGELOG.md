@@ -20,6 +20,35 @@ Dated, newest first. Changes to an output definition are flagged **[output defin
   axis at or above the sprung CG now has an infinite margin and a (negative) gradient instead of no gradient, as
   `mixed_roll_split` already did.
 
+- **[output definition] Anti geometry follows the brake and drive layout, and the checker judges the actual
+  percentage.** The layout was fixed at outboard brakes and rear hub motors everywhere. The vehicle data (hardpoint
+  file or project `vehicle:`) now takes `brake_reaction` and `drive_reaction` ({front, rear}: outboard | inboard,
+  the load cases' keys) with `drive` and the shares (`outputs.instant.anti_config_from_vehicle`). The sweeps, the
+  checker, the vehicle outputs, the app's side view and comparison, the project runs and the design problems'
+  `anti_*_pct` outputs read it. The load cases fall back to the files' `brake_reaction` / `drive_reaction`. Without
+  these keys nothing changes, except that a stated two-wheel `drive` now fixes the drive split, so the generic car's
+  `anti_driving_pct` is filled. `anti.pitch` used the full-share value (this axle taking all the force) against
+  limits meant for the actual one. It now judges the actual percentage when the share is known. Otherwise the full
+  share is an upper bound: info above the range, a warning when negative, never critical. A rear anti-lift of
+  116.9 % full share was critical; with 35 % rear braking it is 40.9 % and passes. An inboard rear drive's −0.6 %
+  anti-squat warns. Every finding states the layout. The side view shows the layout under the anti values. A design
+  problem's anti output with an inboard layout now starts the force line at the wheel centre; it took the contact
+  point's velocity for both.
+- **Non-finite values no longer pass the checker.** A NaN or infinite value in a range check is a warning saying the
+  limit could not be checked. An FVIC at infinity is judged like a finite swing arm past the range (a warning; it
+  was info), except on a pure trailing arm. A wheel-output status other than OK (DIVIDE_BY_ZERO) reaches the sweep
+  row as a `D` placard and the new column `wheel_outputs_ok`.
+- **Dynamics runs say when the corner maps are not the kinematics.** A `map_failed_points` warning at t = 0 when a
+  map grid point did not solve and was filled. A `map_extrapolation` event when the wheel travel passes the last
+  solved node (`maps.solved_range`, `maps.MapWatch`). Both show in the simulation results' events.
+- QSS: the braking capacity uses the tyre's peak on the braking side of the slip ratio (κ ≤ 0). The drive force
+  limit uses the effective rolling radius for the wheel speed and the loaded radius for the force, not R0, so it
+  changes by the tyre deflection (about 2 to 4 %).
+- `forces.rollcentre` uses standard gravity 9.80665 m/s² (`suspkin.constants.G_STANDARD`, shared with the dynamics)
+  instead of 9.81. Its per-g outputs change by 0.03 %.
+- The racing line warns, with the widths, where the track is narrower than the car plus its margins. It used to
+  hold the line on the middle there without a word. The run gets a `track_warning` event and the CLI prints it.
+
 ## Unreleased: the assumed steering follows its geometry
 
 - **The assumed label never outlives its geometry.** The hardpoint file stores the assumed tie-rod points and a

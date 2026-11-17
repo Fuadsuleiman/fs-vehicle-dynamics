@@ -29,6 +29,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
+from suspkin.constants import G_STANDARD
 from suspkin.forces.structure import M_MIRROR, CornerLoads, PatchLoad, TorqueReaction, _jsonable, corner_loads
 from suspkin.model.corner import CornerModel
 from suspkin.outputs.axle import kinematic_roll_centre
@@ -37,7 +38,7 @@ from suspkin.outputs.pose import Pose, solve_pose
 from suspkin.status import Status
 
 Arr = NDArray[np.float64]
-G = 9.81
+G = G_STANDARD                 # standard gravity (suspkin.constants), was 9.81 (audit physics #6)
 
 
 # ----------------------------------------------------------------------------------------------------- per wheel

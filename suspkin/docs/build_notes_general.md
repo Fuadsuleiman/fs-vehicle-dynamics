@@ -89,8 +89,8 @@ takes about 1–4 s; the clean car's whole project (four corners and the vehicle
 | `geometry.kpi`, `.caster`, `.scrub_radius`, `.trail` | at design (steered wheels) | `kpi_deg`, `caster_deg`, `scrub_radius_mm`, `trail_mm` |
 | `geometry.camber_recovery` | share of body roll returned as outer-wheel camber | `camber_recovery_pct` |
 | `roll_centre.height`, `.ground_crossing`, `.lateral_migration` | KRC height, sign change over travel, dY/dφ | `rc_height_front/rear_mm`, `rc_lateral_migration_*` |
-| `geometry.ic_length` | front-view swing-arm length | `fvic_length_mm` |
-| `anti.pitch` | anti-dive / anti-squat / anti-lift (full share) | `anti_*_pct`, `anti_critical_pct` |
+| `geometry.ic_length` | front-view swing-arm length; an FVIC at infinity is judged like a finite one past the upper bound (warning; info for a pure trailing arm) | `fvic_length_mm` |
+| `anti.pitch` | anti-dive / anti-squat / anti-lift: the actual percentage when the brake (`brake_front_fraction`) or drive share (`drive_front_fraction`, or a stated two-wheel `drive`) is known; otherwise the full share as an upper bound (info above the range, warning when negative, never critical). The force line follows the vehicle's `brake_reaction` / `drive_reaction` / `drive` (default outboard brakes, rear hub motors), stated in every finding | `anti_*_pct`, `anti_critical_pct` |
 | `motion_ratio.level`, `.progression` | MR, dMR/dz (falling rate) | `motion_ratio(_critical)`, `dmr_dz_per_m` |
 | `damper.stroke` | damper travel needed vs `vehicle.damper_travel_mm` / `damper_stroke_mm` | – (critical) |
 | `compliance.steer_camber` | Δtoe, Δcamber per kN of Fy, library stiffness classes (double wishbone) | `compliance_*_deg_per_kN` |
@@ -101,6 +101,10 @@ takes about 1–4 s; the clean car's whole project (four corners and the vehicle
 | `vehicle.roll_stiffness_split` | front share (with tyres) | `roll_stiffness_front_pct` |
 | `vehicle.roll_gradient` | s05 stiffness margin K_φ/(W_s h₂) (critical at or below 1, or not finite: no roll restoring moment; warning below 2), suspension and body-to-ground gradients, the roll model's notes as info | `roll_gradient_suspension_deg_per_g`, `roll_gradient_deg_per_g`, their `_critical_` bands (fs 2.5 / 3.0 deg/g: at 1.5 g ≈ 40 mm of wheel travel at a 600 mm half track, past the checked travel) |
 | `axle.mobility`, `.assembly`, `.roll_centre`, `.roll_steer`, `.bump_steer`, `.motion_ratio` | the axle topologies | as above, `axle_roll_steer_deg_per_deg` |
+
+A value a range check gets as NaN or ±inf (an output that could not be computed at a solved pose) is a warning that
+says the limit could not be checked, never a silent pass; the sweep row carries a wheel-output status other than OK
+as a `D` placard and `wheel_outputs_ok = 0`.
 
 Thresholds: `library/thresholds.yaml` (`common` + presets `fs`, `club_race`, `road`; design-practice ranges, stated
 as such), the preset chosen by `--preset`, else `vehicle.category`, else fs; overrides from `--thresholds FILE` (or the

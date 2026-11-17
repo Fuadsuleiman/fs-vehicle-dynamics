@@ -230,7 +230,9 @@ the design pose is static.
   half a tyre width) and a margin (default 0.3 m), minimising the discrete bending energy Σ θ_i² / ds̄_i ≈ ∫ κ² ds
   (θ the turning angle at a point, ds̄ the mean adjoining segment length): a bounded nonlinear least-squares problem
   in α (scipy `least_squares`, trust-region reflective, sparse tridiagonal Jacobian) on the centreline resampled every
-  ~1 m. On an open course the start stays on the centreline. ∫ κ² ds, not Σ κ² over fixed points, is what makes the
+  ~1 m. On an open course the start stays on the centreline. Where the track is narrower than the car plus the
+  margin on both sides the line is held on the middle there and the line track says so (`info["warnings"]`, a
+  `track_warning` event in the run, a CLI warning). ∫ κ² ds, not Σ κ² over fixed points, is what makes the
   problem scale: in a ring the line is the outer circle, a corner is opened out edge to apex to edge. The line is a
   track of its own (half widths measured to the original edges, the gates and the start moved to the same places), so
   the driver follows it unchanged and the cone events still use the real edges. The QSS profile on the line is the
@@ -295,6 +297,13 @@ run and shown under the gradients; a run with no quasi-steady part (acceleration
 For a gradient over the whole linear range use the ramp-steer or constant-radius rig. Runs are stored with the full
 resolved setup (`dynamics.runs`), so a comparison lists the setup keys that differ and the KPI deltas, and overlays
 the channels against distance. `dynamics.sweep` runs a parameter list in parallel processes.
+
+Events besides the driving ones (shown in the simulation results): `map_failed_points` (warning, t = 0) when a corner
+map has grid points that did not solve and were filled from their neighbours (`car.info["map_failed_points"]`);
+`map_extrapolation` (warning, once per corner and direction) when the wheel travel passes the last solved map node
+contiguous with the design (`maps.solved_range`): beyond it the kinematics are the filled nodes or the end slope
+continued past the grid, not the solved corner; `track_warning` (t = 0) for a track note, such as a racing line
+held on the middle of a track narrower than the car plus its margins.
 
 ## 4. Assumptions and limits (be honest when comparing with Adams)
 

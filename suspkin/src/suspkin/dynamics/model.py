@@ -48,11 +48,12 @@ import numpy as np
 from numpy.typing import NDArray
 
 from suspkin.dynamics.elements import Aero, Brakes, DamperTable, Powertrain, Stops
+from suspkin.constants import G_STANDARD
 from suspkin.dynamics.maps import CarMaps
 from suspkin.tyre import MF52Tyre
 
 Arr = NDArray[np.float64]
-G = 9.80665
+G = G_STANDARD
 NAMES = ("FL", "FR", "RL", "RR")
 
 

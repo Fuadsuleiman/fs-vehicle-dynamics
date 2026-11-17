@@ -302,7 +302,8 @@ def simulate(car: Any, track: Any, driver: Any = None, t_max: float = 120.0, dt:
     log_every = max(int(round(1.0 / (log_hz * dt))), 1)
     drv_every = max(int(round(1.0 / (driver_hz * dt))), 1)
     timer = _Timer(track.timing, track.length, track.closed)
-    events: list[Event] = map_failure_events(car)
+    events: list[Event] = map_failure_events(car) + [Event(0.0, "track_warning", str(w))
+                                                     for w in (getattr(track, "info", None) or {}).get("warnings", [])]
     watch = MapWatch(car.maps)
     logged: dict[str, list[Any]] = {k: [] for k in CHANNELS if k not in PER_CORNER}
     corner_log: dict[str, list[Arr]] = {k: [] for k in PER_CORNER}

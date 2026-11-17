@@ -401,3 +401,73 @@ def test_rig_run_reports_map_failures_and_extrapolation():
     assert ext and all(e.message.startswith(("FL", "FR")) for e in ext)
     base = run_rig(car, {"input": "step", "duration_s": 0.4, "settle_s": 0.1, "t0_s": 0.05, "height_mm": 15.0})
     assert not [e for e in base.events if e.kind.startswith("map_")]
+
+
+# ============================================================================== #6 minor
+
+@pytest.fixture(scope="module")
+def dyn_car():  # noqa: ANN201
+    from suspkin.dynamics.build import load_car
+    from suspkin.dynamics.validation import BASELINE
+    return load_car(BASELINE)
+
+
+def test_qss_braking_capacity_uses_the_negative_slip_peak(dyn_car):
+    """With a vertical shift (PVX1 = 0.05) the MF Fx curve is no longer odd in κ: the drive and brake peaks differ.
+    The braking capacity is the peak of |Fx0| over κ in [−0.4, 0] (evaluated here on its own, finer grid), the
+    driving one over [0, 0.4]."""
+    import copy as _copy
+    from suspkin.dynamics.qss import QuasiStatic
+    q = QuasiStatic(dyn_car)
+    q.p = _copy.copy(q.p)
+    q.p.tyre = _copy.copy(q.p.tyre)
+    q.p.tyre.PVX1 = 0.05                     # (an attribute of the model's coefficient set, as the MF code reads it)
+    Fz, g = np.full(4, 800.0), np.zeros(4)
+    fxd, _ = q.capacity(Fz, g)
+    fxb, _ = q.capacity(Fz, g, braking=True)
+    k = np.linspace(0.0, 0.4, 4001)
+    hand_b = float(np.max(np.abs(q.p.tyre.fx0(np.full(k.size, 800.0), -k, np.zeros(k.size))[0])))
+    hand_d = float(np.max(np.abs(q.p.tyre.fx0(np.full(k.size, 800.0), k, np.zeros(k.size))[0])))
+    assert hand_b != pytest.approx(hand_d, rel=1e-3)
+    assert fxb[0] == pytest.approx(hand_b, rel=2e-3) and fxd[0] == pytest.approx(hand_d, rel=2e-3)
+
+
+def test_qss_drive_limit_uses_the_loaded_radius(dyn_car):
+    """Drive force limit per wheel = T_max(ω)/R_l with ω = V/R_e (effective rolling radius) and R_l = R0 − Fz/Cz
+    (the loaded radius, the lever of the wheel torque in the model), hand-computed from the solved loads; it used
+    T_max(V/R0)/R0."""
+    from suspkin.dynamics.qss import QuasiStatic
+    q = QuasiStatic(dyn_car)
+    V = 15.0
+    r = q.solve(V, 3.0, 0.0)
+    assert r["ok"]
+    t, pt = q.p.tyre, q.p.powertrain
+    Fz = r["Fz"]
+    Rl = t.R0 - Fz / t.Cz
+    Re = t.effective_radius(Fz)
+    hand = pt.wheel_limit(V / Re) / Rl
+    old = pt.wheel_limit(np.full(4, V / t.R0)) / t.R0
+    assert r["drive_limit_N"] == pytest.approx(hand, rel=1e-3)
+    d = r["drive_limit_N"] > 0
+    assert np.all(np.abs(r["drive_limit_N"][d] / old[d] - 1.0) > 1e-3)
+
+
+def test_rollcentre_uses_standard_gravity():
+    """forces.rollcentre G is standard gravity 9.80665 m/s² (shared constant), not 9.81: Gerrard eq 5 by hand."""
+    from suspkin.constants import G_STANDARD
+    from suspkin.forces import rollcentre
+    assert rollcentre.G == G_STANDARD == 9.80665
+    m, H, RCH, T, K = 150.0, 0.3, 0.05, 1.2, 30_000.0
+    assert rollcentre.gerrard_roll_gain_eq5(m, H, RCH, T, K) == pytest.approx(2 * m * 9.80665 * (H - RCH) / (T * T * K),
+                                                                              rel=1e-12)
+
+
+def test_racing_line_warns_when_the_track_is_narrower_than_the_car(dyn_car):
+    """A 1.8 m wide straight for a 2 × (0.75 + 0.3) = 2.1 m car-plus-margin: the line used to be squeezed silently;
+    now a warning names the needed and the narrowest widths. A 10 m track has none."""
+    from suspkin.dynamics import tracks
+    from suspkin.dynamics.racing_line import line_track
+    narrow = line_track(tracks.straight(60.0, width_m=1.8, name="narrow"), 0.75, 0.3)
+    (w,) = narrow.info["warnings"]
+    assert "2.10 m" in w and "narrowest 1.80 m" in w
+    assert line_track(tracks.straight(60.0, width_m=10.0, name="wide"), 0.75, 0.3).info["warnings"] == []

@@ -42,6 +42,12 @@ corners:                              # one corner, or two (an axle)
     provenance: {...}                 # optional, free-form traceability (ignored by the solver)
 vehicle:                              # optional vehicle data: key -> {value, unit, source, note}
   wheelbase_mm: {value: 1549.8, unit: mm, source: derived}
+  # anti geometry (outputs.instant.anti_config_from_vehicle; the load cases' vocabulary). Defaults: outboard brakes,
+  # rear drive reacted outboard (hub motors), brake and drive shares unknown (full-share percentages only)
+  brake_reaction: {front: outboard, rear: inboard}   # outboard: calipers on the upright | inboard: on the body
+  drive_reaction: {rear: inboard}                    # outboard: hub motors | inboard: diff and shafts on the body
+  drive: rear                                        # driven axles: rear | front | awd | 4wd | none
+  brake_front_fraction: 0.65                         # front share of the brake force (actual anti %)
 provenance: {...}                     # optional file-level import metadata
 ```
 
