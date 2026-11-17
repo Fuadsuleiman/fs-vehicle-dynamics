@@ -286,3 +286,25 @@ def test_upright_twist_reproduces_every_upright_point_velocity_and_acceleration(
         np.testing.assert_allclose(tw.acceleration_at(X.pt(k)), A2.pt(k), atol=1e-10, err_msg=k)
     with pytest.raises(ValueError):
         upright_twist(X, V).acceleration_at(X.pt("WC"))
+
+
+def test_right_wheel_outputs_are_the_mirror_image_of_the_left(pushrod_doc):
+    """Left/right symmetry (s01): with the right corner typed as the mirror image of the left, the right wheel's
+    vehicle-frame contact point moves by the mirrored left motion (v_y changes sign, v_x and v_z do not), its
+    angular velocity is the axial-vector mirror (−ω_x, ω_y, −ω_z), and every physically signed angle is equal."""
+    from conftest import mirrored_pair
+
+    from suspkin.outputs.side import for_side
+    _, left, right = mirrored_pair(pushrod_doc)
+    ml, mr = build_corner(left), build_corner(right)
+    wl = for_side(solve_pose(ml, wheel_centre_z=14.0, rack_travel=0.0).wheel(), "left")
+    wr = for_side(solve_pose(mr, wheel_centre_z=14.0, rack_travel=0.0).wheel(), "right")
+    np.testing.assert_allclose(wr.contact_point, wl.contact_point * [1, -1, 1], atol=1e-9)
+    for k, sgn in (("contact_point_velocity_x", 1), ("contact_point_velocity_y", -1), ("contact_point_velocity_z", 1),
+                   ("camber_per_mm", 1), ("toe_per_mm", 1), ("half_track_rate", 1)):
+        assert wr.rates[k] == pytest.approx(sgn * wl.rates[k], abs=1e-12), k
+    np.testing.assert_allclose(wr.omega, wl.omega * [-1, 1, -1], atol=1e-15)
+    assert wr.camber_deg == pytest.approx(wl.camber_deg) and wr.toe_deg == pytest.approx(wl.toe_deg)
+    assert wr.steer_deg == pytest.approx(-wl.steer_deg)
+    with pytest.raises(ValueError):
+        for_side(wl, "centre")
