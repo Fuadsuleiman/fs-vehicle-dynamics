@@ -164,3 +164,27 @@ def test_rolled_symmetric_axle_mirrors(key, index):
         for grad, attr in ((a.roll_camber_left, "camber_left_deg"), (a.roll_camber_ground_right, "ground_camber_right_deg"),
                            (a.roll_toe_right, "toe_right_deg"), (a.roll_steer, "steer_mean_deg")):
             assert grad == pytest.approx((getattr(ap, attr) - getattr(am, attr)) / (2 * h), rel=1e-5, abs=1e-7)
+
+
+@pytest.mark.parametrize("key,index", G.corner_cases(ALL))
+def test_a_right_corner_typed_as_the_mirror_image_is_the_left_template(key, index):
+    """s01: a right corner typed in as its own block (y → −y, the rack axis mirrored with it) loads onto the same
+    left template, and ``for_side`` gives its vehicle-frame outputs: mirrored points, the same physical angles, the
+    yaw-sense steer negated."""
+    from suspkin.outputs.side import for_side
+
+    rc = G.cached_corner(key, index)
+    hf = load_hardpoints_dict(G.mirrored_right_doc(rc.doc))
+    left, right = (hf.corners[c] for c in hf.corners)
+    assert right.side == "right" and right.mirrored
+    for k, v in left.points.items():
+        assert np.allclose(right.points[k], v, atol=1e-12), k
+    assert np.allclose(right.topology.rack_axis, left.topology.rack_axis, atol=1e-15)
+    mr = build_corner(right)
+    p = _pose(mr, wheel_centre_z=12.0)
+    wl, wr = _pose(rc.model, wheel_centre_z=12.0).wheel(), for_side(p.wheel(), "right")
+    M = np.diag([1.0, -1.0, 1.0])
+    assert np.allclose(wr.wheel_centre, M @ wl.wheel_centre) and np.allclose(wr.spin_axis, M @ wl.spin_axis)
+    for k in ("camber_deg", "toe_deg", "caster_deg", "kpi_deg", "scrub_radius_mm", "trail_mm", "half_track_change_mm"):
+        assert getattr(wr, k) == pytest.approx(getattr(wl, k), abs=1e-12, nan_ok=True), k
+    assert wr.steer_deg == pytest.approx(-wl.steer_deg, abs=1e-12)
