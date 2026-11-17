@@ -223,6 +223,8 @@ def test_column_normalised_condition_number():
     R = np.array([[1.0, 1.0, 0.0], [0.0, 1e-3, 0.0], [0.0, 0.0, 7.0]])
     assert column_normalised_cond(R) == pytest.approx(1.0 / math.tan(math.atan(1e-3) / 2), rel=1e-9)
     assert column_normalised_cond(np.array([[1.0, 0.0], [0.0, 0.0]])) == math.inf
+    # exactly parallel columns: σ_min = 0, an infinite condition number (not a division by zero)
+    assert column_normalised_cond(np.array([[1.0, 2.0, 0.0], [0.0, 0.0, 3.0], [0.0, 0.0, 0.0]])) == math.inf
     assert column_normalised_cond(np.array([[1.0, np.nan], [0.0, 1.0]])) == math.inf
 
 
