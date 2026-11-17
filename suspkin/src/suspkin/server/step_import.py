@@ -909,13 +909,18 @@ class StepImport:
                 self._assume_steering(ax, extra=[(corner, key)])
         elif kind == "damper":
             blk = self.topology[ax]
+            has_rod = (blk.get("rod") or {}).get("type") not in (None, "none")
             if undo:
-                blk["damper"] = {"attach": "rocker"}
+                was = (self.skipped.get(ax, {}).get("damper") or {}).get("was")
+                blk["damper"] = {"attach": was if was in ("rocker", "lower_wishbone", "upper_wishbone", "upright")
+                                 and (was != "rocker" or has_rod) else "rocker" if has_rod else "lower_wishbone"}
                 self.skipped.get(ax, {}).pop("damper", None)
             else:
+                was = (blk.get("damper") or {}).get("attach")
                 blk["damper"] = {"attach": "none"}
                 self.skipped.setdefault(ax, {})["damper"] = {"text": f"the {ax} damper is left out (not designed yet): "
-                                                                     "the corners move without it; no wheel rate"}
+                                                                     "the corners move without it; no wheel rate",
+                                                             "was": was if was not in (None, "none") else None}
             self._rebuild_rows({c: rows for c, rows in self.rows.items()})
             self.part_props = None
         else:

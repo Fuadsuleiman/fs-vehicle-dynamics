@@ -231,8 +231,9 @@ export function Properties() {
         const v = ro[key];
         const flag = flagKey[key] && flagged.has(flagKey[key]);
         const assumed = !!ax.assumed && (key === 'bump_steer_deg_per_m' || key === 'toe_deg');
+        const stale = assumed && ax.assumed!.state === 'stale';
         return <>
-          <span class="gc" title={assumed ? ax.assumed!.note : undefined}>{k}{assumed ? <span class="muted" data-testid={`prop-assumed-${key}`}> (assumed)</span> : null}</span>
+          <span class="gc" title={assumed ? ax.assumed!.note : undefined}>{k}{assumed ? <span class={stale ? 'vwarn' : 'muted'} data-testid={`prop-assumed-${key}`}>{stale ? ' (assumed, moved)' : ' (assumed)'}</span> : null}</span>
           <span class={'gc v num' + (flag ? ' flag' : '')} data-testid={`prop-${key}`}>{key === 'wheel_rate_N_per_mm' && v == null ? 'no spring' : fmt(v as number, d)}</span>
           <span class="gc u">{u}</span>
         </>;

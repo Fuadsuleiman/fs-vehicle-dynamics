@@ -525,6 +525,8 @@ table.cmptab tbody tr.sel td { background: var(--accent-selected); }
 .sw-diagram .hp.missing circle, .sw-diagram .hp.missing rect { fill: var(--error); stroke: var(--error); }
 .sw-diagram .hp.missing text { fill: var(--error-text); font-weight: 600; }
 .sw-diagram .hp.assumed circle, .sw-diagram .hp.assumed rect, .sw-diagram .hp.skipped circle, .sw-diagram .hp.skipped rect { fill: var(--point-fill); stroke: var(--warning); stroke-dasharray: 2 2; }
+.sw-diagram .hp.unsure circle, .sw-diagram .hp.unsure rect { stroke: var(--warning); stroke-width: 2.5; }
+.sw-diagram .hp.typed circle, .sw-diagram .hp.typed rect { fill: none; stroke: var(--text-2); stroke-width: 2; }
 .sw-diagram .hp.sel circle:not(.halo), .sw-diagram .hp.sel rect { stroke: var(--accent); stroke-width: 2.5; }
 .sw-diagram .hp.sel text { fill: var(--accent-strong); font-weight: 600; }
 .sw-diagram .hp .halo { fill: var(--accent-wash); stroke: none; }
