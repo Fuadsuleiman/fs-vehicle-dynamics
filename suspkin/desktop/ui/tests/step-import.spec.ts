@@ -288,6 +288,8 @@ test('Import STEP: points not in the CAD are filled from a hardpoint file and ch
   await page.getByTestId('sw-express-continue').click();
   // stops on step 3 with only the missing rows, the accepted list frame first
   await expect(page.getByTestId('sw-missing')).toContainText('FL Tie rod outer (TRO), Tie rod inner (TRI)');
+  await expect(page.getByTestId('sw-accepted-3')).toContainText('with the frame and the toe');
+  await page.getByTestId('sw-accepted-all').click();
   await expect(page.getByTestId('sw-accepted-3').locator('li').first()).toContainText('Frame');
   await expect(page.getByTestId('sw-accepted-3')).toContainText('toe');
   await expect(page.getByTestId('sw-only-missing')).toBeChecked();

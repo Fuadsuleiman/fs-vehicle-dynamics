@@ -688,9 +688,12 @@ function Accepted(p: { compact?: boolean }) {
   const ex = useWiz((w) => w.express)!;
   const [all, setAll] = useState(false);
   const xs = ex.accepted;
-  const n = p.compact ? 3 : 8;
+  const n = p.compact ? 0 : 8;
   const shown = all ? xs : xs.slice(0, n);
   if (!xs.length && !(ex.low ?? []).length) return null;
+  if (p.compact && !all) return <div class="small" data-testid="sw-accepted-3">
+    {ex.n_accepted} points taken automatically, {xs.filter((a) => a.corner).length} at less than high confidence{xs.some((a) => !a.corner) ? ', with the frame and the toe' : ''}.{' '}
+    <button class="btn tbtn" data-testid="sw-accepted-all" onClick={() => setAll(true)}>Show</button></div>;
   return <div data-testid={p.compact ? 'sw-accepted-3' : 'sw-accepted'}>
     <div class="subhead">Accepted for you at less than high confidence ({xs.length})</div>
     {!p.compact && <p class="muted small">Taken as proposed, not confirmed by you one by one: look at each one. The toe of an upright nothing holds in the CAD is not CAD geometry.</p>}

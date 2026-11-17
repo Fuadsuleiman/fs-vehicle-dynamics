@@ -27,14 +27,14 @@ function layout(top: any, front: boolean): Layout {
     Object.assign(pts, { RD: [450, 352], DC: [390, 80] });
   }
   const parts: Layout['parts'] = [
-    { label: 'Upper wishbone', at: [372, 142], family: 'upper', path: `M${P(pts.UF)} L${P(pts.UBJ)} L${P(pts.UR)} Z` },
+    { label: 'Upper wishbone', at: [340, 207], family: 'upper', path: `M${P(pts.UF)} L${P(pts.UBJ)} L${P(pts.UR)} Z` },
     { label: 'Lower wishbone', at: [400, 398], family: 'lower', path: `M${P(pts.LF)} L${P(pts.LBJ)} L${P(pts.LR)} Z` },
     { label: 'Upright', at: [516, 228], family: 'upright', path: `M${P(pts.UBJ)} L${P(pts.LBJ)} M525,255 L${P(pts.WC)} M527,300 L${P(pts.TRO)}` },
     { label: front ? 'Tie rod' : 'Toe link', at: [370, 272], family: 'tierod', path: `M${P(pts.TRI)} L${P(pts.TRO)}` },
   ];
   if (rod) {
     parts.push({ label: pull ? 'Pull rod' : 'Pushrod', at: pull ? [470, 236] : [436, 222], family: 'rod', path: `M${P(pts.PO)} L${P(pts.PI)}` });
-    parts.push({ label: 'Rocker', at: pull ? [330, 452] : [392, 100], family: 'rod', path: `M${P(pts.PI)} L${P(pts.RA1)} L${P(pts.RD)} Z` });
+    parts.push({ label: 'Rocker', at: pull ? [330, 452] : [392, 100], family: 'rod', path: `M${P(pts.PI)} L${P(pts.RA1)} L${P(pts.RD)} Z M${P(pts.RA1)} L${P(pts.RA2)}` });
     parts.push({ label: 'Damper', at: pull ? [150, 380] : [130, 64], family: 'rod', path: `M${P(pts.RD)} L${P(pts.DC)}` });
   } else if (pts.RD) {
     parts.push({ label: 'Damper', at: [440, 200], family: 'rod', path: `M${P(pts.RD)} L${P(pts.DC)}` });
@@ -47,11 +47,11 @@ const INBOARD = new Set(['LF', 'LR', 'UF', 'UR', 'TRI', 'RA1', 'RA2', 'DC']);
 const LABEL_AT: Record<string, [number, number, 'start' | 'middle' | 'end']> = {
   UF: [-12, 4, 'end'], UR: [-12, 4, 'end'], LF: [-12, 4, 'end'], LR: [-12, 4, 'end'], UBJ: [12, -8, 'start'],
   LBJ: [12, 18, 'start'], WC: [0, -16, 'middle'], SP: [0, 22, 'middle'], CP: [-12, -8, 'end'], TRO: [10, 18, 'start'],
-  TRI: [-12, 4, 'end'], PO: [-10, -10, 'end'], PI: [12, -4, 'start'], RA1: [-12, 4, 'end'], RA2: [12, 14, 'start'],
+  TRI: [-18, 4, 'end'], PO: [-10, -10, 'end'], PI: [12, -4, 'start'], RA1: [-12, 4, 'end'], RA2: [-12, 10, 'end'],
   RD: [0, -12, 'middle'], DC: [0, 24, 'middle'],
 };
 const LABEL_PULL: Record<string, [number, number, 'start' | 'middle' | 'end']> = {
-  PO: [12, -6, 'start'], PI: [12, 4, 'start'], RD: [0, 24, 'middle'], DC: [0, -12, 'middle'],
+  PO: [12, -6, 'start'], PI: [12, 4, 'start'], RD: [0, 24, 'middle'], DC: [0, -12, 'middle'], RA2: [-12, 12, 'end'],
 };
 
 export function CornerDiagram(p: { rows: Row[]; selected: string | null; corner: string; top: any; onPick: (key: string) => void;
