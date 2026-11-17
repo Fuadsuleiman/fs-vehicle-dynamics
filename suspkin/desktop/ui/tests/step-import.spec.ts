@@ -279,8 +279,15 @@ test('Import STEP: points not in the CAD are filled from a hardpoint file and ch
   await page.getByTestId('sw-express-lr-front').fill('230');
   await page.getByTestId('sw-express-lr-rear').fill('230');
   await page.getByTestId('sw-express').click();
-  // stops on step 3 with only the missing rows
+  // the front is a guess (no tie rods in the CAD): it stops on step 2 and says why, in one line
+  await expect(page.getByTestId('sw-express-frame')).toContainText(/The frame is proposed at (low|medium) confidence/);
+  expect((await wizState(page)).st.summary.confirmed).toBe(0);
+  await page.screenshot({ path: path.join(__dirname, '../test-results', 'wizard-express-frame.png') });
+  await page.getByTestId('sw-express-continue').click();
+  // stops on step 3 with only the missing rows, the accepted list frame first
   await expect(page.getByTestId('sw-missing')).toContainText('FL TRO, TRI');
+  await expect(page.getByTestId('sw-accepted-3').locator('li').first()).toContainText('Frame');
+  await expect(page.getByTestId('sw-accepted-3')).toContainText('toe');
   await expect(page.getByTestId('sw-only-missing')).toBeChecked();
   await expect(page.getByTestId('sw-rows').locator('tbody tr')).toHaveCount(2);
   await expect(page.getByTestId('sw-ask')).toContainText('fill it from a hardpoint file');
@@ -294,18 +301,16 @@ test('Import STEP: points not in the CAD are filled from a hardpoint file and ch
   await page.getByTestId('sw-fill').click();
   await page.getByTestId('path-field').fill(FRONT_YAML);
   await page.getByTestId('path-ok').click();
+  // every point given: straight to the checks, the fill's note shown there
+  await expect(page.getByTestId('sw-validation')).toContainText('Every check passed', { timeout: 120_000 });
   await expect(page.getByTestId('sw-fill-report')).toContainText('4 point(s) filled from front.yaml');
-  await expect(page.getByTestId('sw-live')).toContainText('solves from -25 to +25 mm bump', { timeout: 60_000 });
   const w = await wizState(page);
   const tro = w.st.corners.FL.rows.find((r: any) => r.key === 'TRO');
   expect(tro.source).toBe('typed');
   expect(tro.confidence).toBe('medium');
   expect(tro.note).toBe('from front.yaml');
-  await page.screenshot({ path: path.join(__dirname, '../test-results', 'wizard-express-filled.png') });
-  await page.getByTestId('sw-to-check').click();
-  await expect(page.getByTestId('sw-validation')).toContainText('Every check passed', { timeout: 120_000 });
-  // every message has a Go to: the filled points' note opens FL TRO in step 3
-  const note = page.getByTestId('sw-issue').filter({ hasText: 'filled from front.yaml' });
+  // every message has a Go to: the filled points' warning opens FL TRO in step 3
+  const note = page.getByTestId('sw-issue').filter({ hasText: 'FL TRO, TRI filled from front.yaml' });
   await expect(note).toHaveCount(1);
   await expect(page.getByTestId('sw-accepted')).toBeVisible();
   await page.screenshot({ path: path.join(__dirname, '../test-results', 'wizard-express-check.png') });
@@ -313,6 +318,8 @@ test('Import STEP: points not in the CAD are filled from a hardpoint file and ch
   const w2 = await wizState(page);
   expect([w2.step, w2.corner, w2.key]).toEqual([3, 'FL', 'TRO']);
   await expect(page.getByTestId('sw-row-TRO')).toContainText('Typed');
+  await expect(page.getByTestId('sw-live')).toContainText('solves from -25 to +25 mm bump', { timeout: 60_000 });
+  await page.screenshot({ path: path.join(__dirname, '../test-results', 'wizard-express-filled.png') });
   await page.getByTestId('sw-close').click();
   await page.getByRole('button', { name: /OK|Yes/ }).click({ timeout: 2000 }).catch(() => null);
 });

@@ -16,9 +16,11 @@ export type Problem = { corner: string; text: string; culprits: string[]; key: s
 export type Live = { state: 'running' | 'ok' | 'fail' | 'incomplete' | 'error'; corner: string; text: string; problems?: Problem[]; notes?: string[];
   exported?: boolean; proposed?: string[] };
 export type Issue = { severity: 'error' | 'warning'; axle: string | null; text: string; fix: string; goto: { step: number; corner: string | null; key: string | null } };
-export type Express = { accepted: { corner: string | null; key: string | null; step: number; confidence: string; suggested?: boolean; what: string }[];
-  n_accepted: number; missing: { corner: string; key: string; mirror: boolean }[]; notes: string[]; next: 3 | 4 };
-export type FillReport = { file: string; ok: boolean; poor?: boolean; message: string; rms_mm?: number; n_shared?: number; filled: string[]; absent: string[];
+export type Express = { accepted: { corner: string | null; key: string | null; step: number; confidence: string; suggested?: boolean; what: string;
+  kind?: 'frame' | 'toe'; axle?: string }[];
+  n_accepted: number; missing: { corner: string; key: string; mirror: boolean; low?: boolean }[]; low?: { corner: string; key: string }[];
+  notes: string[]; next: 2 | 3 | 4; loaded_radius?: { front?: number; rear?: number }; frame?: { confidence: string; why: string } };
+export type FillReport = { file: string; ok: boolean; poor?: boolean; shifted?: boolean; refused?: string; confidence?: string; message: string; rms_mm?: number; n_shared?: number; filled: string[]; absent: string[];
   worst?: { point: string; mm: number }[]; path?: string };
 export type FreeSteer = { corners: Record<string, { cad_toe_deg: number; angle_deg?: number; free: boolean }>; free: string[]; steer_deg: number;
   turned: boolean; default_toe_deg: number; target_toe_deg: number | null; kept: boolean };
@@ -94,6 +96,8 @@ function adopt(st: ImportState) {
   const corner = st.corners && !st.corners[w.corner] ? Object.keys(st.corners)[0] ?? 'FL' : w.corner;
   wiz.set({ st, corner, parts: null, validation: null });
   if (st.message) store.set({ message: st.message });
+  // a change of any point, the frame or the topology re-runs the live checks in the engine: follow them
+  if (Object.values(st.live ?? {}).some((l) => l.state === 'running')) void pollLive();
 }
 
 export const stepApi = {
@@ -148,21 +152,28 @@ export const stepApi = {
     if (st) { adopt(st); void pollLive(); }
   },
   /** Fill the missing points from a hardpoint file, project or team workbook (aligned on the points both hold). */
-  async fill(path: string, acceptPoor = false) {
-    const st = await run('Filling the missing points from the file', () => api<ImportState>('/api/step/fill', { path, accept_poor: acceptPoor }));
-    if (st) { adopt(st); wiz.set({ fill: st.fill ? { ...st.fill, path } : null }); void pollLive(); }
+  async fill(path: string, acceptPoor = false, acceptShift = false) {
+    const st = await run('Filling the missing points from the file', () => api<ImportState>('/api/step/fill', { path, accept_poor: acceptPoor, accept_shift: acceptShift }));
+    if (!st) return st;
+    adopt(st);
+    wiz.set({ fill: st.fill ? { ...st.fill, path } : null });
+    // on the quick path, a fill that gives every point left goes straight to the checks (the fill's note is shown there)
+    const w = wiz.get();
+    const left = Object.values(st.corners ?? {}).some((c) => c.rows.some((r) => r.status === 'missing'))
+      || (w.express?.missing ?? []).some((m) => st.corners?.[m.corner]?.rows.find((r) => r.key === m.key)?.status !== 'confirmed');
+    if (st.fill?.ok && w.express && !left) wiz.set({ step: 4, picking: false, preview: null, onlyMissing: false });
     return st;
   },
   /** Accept and check: the proposed frame, every proposal, then the checks (step 4), or step 3 with what is missing. */
-  async express(loadedRadius: { front?: number; rear?: number }) {
-    const st = await run('Accepting the proposals and checking the car', () => api<ImportState>('/api/step/express', { loaded_radius: loadedRadius }));
+  /** frameOk: the user looked at a frame proposed below high confidence (step 2, Confirm the frame and continue). */
+  async express(loadedRadius: { front?: number; rear?: number }, frameOk = false) {
+    const st = await run('Accepting the proposals and checking the car', () => api<ImportState>('/api/step/express', { loaded_radius: loadedRadius, frame_ok: frameOk }));
     if (!st || !st.express) return st;
     adopt(st);
     const ex = st.express;
     const first = ex.missing[0];
     wiz.set({ express: ex, validation: st.validation ?? null, step: ex.next, onlyMissing: ex.next === 3, fill: null,
       picking: false, preview: null, ...(first ? { corner: first.corner, key: first.key } : { key: null }) });
-    if (ex.next === 3) void pollLive();
     return st;
   },
   async alias(corner: string, key: string, alias: string) { const st = await run('Renaming', () => api<ImportState>('/api/step/alias', { corner, key, alias })); if (st) adopt(st); },

@@ -822,8 +822,18 @@ class StepImport:
         """Why the proposed frame is not certain, in one line (the evidence that says to check)."""
         ev = list(getattr(self.frame, "evidence", None) or [])
         doubt = [e for e in ev if "check" in e or "guess" in e]
-        line = (doubt or ev or ["the wheels alone do not settle which axle is the front"])[0]
-        return line.split(": check")[0].rstrip(": ;")
+        line = (doubt or ev or ["front: the wheels alone do not settle it"])[0]
+        # one line: what is uncertain, and the reason in a few words (the whole evidence is listed in step 2)
+        if line.startswith("front"):
+            head = "which axle is the front is not certain"
+        elif line.startswith("up"):
+            head = "which way is up is not certain"
+        else:
+            return re.sub(r"[:;,]?\s*(a guess,?\s*)?check\.?$", "", line).rstrip(": ;,")
+        why = ("only one axle has steering links in the CAD" if "only one axle has links" in line else
+               "one axle has no tie rod or rack in the CAD" if "no tie rod or rack" in line else
+               "the wheels alone do not settle it")
+        return f"{head}: {why}"
 
     def _mirror_source(self, corner: str, key: str) -> tuple[str, np.ndarray, Mapping[str, Any]] | None:
         """The other side's point of ``key`` (picked, confirmed or proposed) to mirror, or None."""

@@ -198,7 +198,17 @@ function StepFrame() {
   const [centre, setCentre] = useState(st.centre !== null && st.centre !== undefined ? String(st.centre) : '');
   const snapped = fr && fr.forward_code && fr.angle_to_codes_deg > 0 ? fr.angle_to_codes_deg : 0;
   const fc = st.frame_change;
+  const ex = useWiz((w) => w.express);
+  const busy = useWiz((w) => w.busy);
   return <div class="sw-scroll">
+    {ex?.next === 2 && ex.frame && !fr?.confirmed && <div class="sw-express" data-testid="sw-express-frame">
+      <div class="sw-note warn"><Icon name="alert-triangle" size={15} class="sev-warning" />
+        <span>The frame is proposed at {ex.frame.confidence} confidence: {ex.frame.why}. Look at the triad and the wheel labels in the view.</span></div>
+      <div class="actions"><button class="btn primary" data-testid="sw-express-continue" disabled={!!busy}
+        onClick={() => void stepApi.express({ front: lr.front.trim() ? Number(lr.front) : ex.loaded_radius?.front, rear: lr.rear.trim() ? Number(lr.rear) : ex.loaded_radius?.rear }, true)}>
+        <Icon name="checks" size={14} />Confirm the frame and continue</button>
+        <span class="muted small">or change it below first</span></div>
+    </div>}
     <div class="subhead">Vehicle frame</div>
     <p class="muted small">Forward, left and up of the car in the STEP file's axes, proposed from the wheels: lateral from the left and right
       wheel centres, forward from the axles, up from where the parts reach. Check the triad in the view.</p>
@@ -365,11 +375,12 @@ function StepPoints() {
         onClick={() => void askFill()}><Icon name="file-import" size={14} />Fill missing from a hardpoint file…</button>
       {(w.onlyMissing || w.express) && <label class="chk small"><input type="checkbox" checked={w.onlyMissing} data-testid="sw-only-missing"
         onChange={(e) => wiz.set({ onlyMissing: (e.target as HTMLInputElement).checked })} />Only the points not in the CAD</label>}
-      {missing.length === 0 && <button class="btn primary" data-testid="sw-to-check" disabled={!!w.busy}
+      {missing.length === 0 && !(w.express?.missing ?? []).some((m) => st.corners?.[m.corner]?.rows.find((r) => r.key === m.key)?.status !== 'confirmed') && <button class="btn primary" data-testid="sw-to-check" disabled={!!w.busy}
         onClick={() => wiz.set({ step: 4, picking: false, preview: null, onlyMissing: false })}>Check and save<Icon name="arrow-right" size={14} /></button>}
     </div>
     {w.fill && <FillNote />}
     {live && <LiveNote live={live} />}
+    {w.express && w.express.accepted.length > 0 && <div class="sw-acc3"><Accepted compact /></div>}
     {cs && !cs.exported && <div class="sw-note small"><Icon name="info-circle" size={14} /><span>The right side is used for the symmetry check only: the hardpoint files
       describe each axle's left corner, mirrored to the right.<label class="chk"><input type="checkbox" checked={st.use_right} onChange={(e) => void stepApi.right((e.target as HTMLInputElement).checked)} />Check the symmetry</label></span></div>}
     {st.frame_change && st.frame_change.reset.length > 0 && <div class="sw-note warn small"><Icon name="alert-triangle" size={14} class="sev-warning" /><span>Frame changed:
@@ -406,8 +417,8 @@ function FillNote() {
   const warn = !f.ok || f.poor;
   return <div class={`sw-note small${warn ? ' warn' : ''}`} data-testid="sw-fill-report" role="status">
     <Icon name={f.ok ? 'circle-check' : 'alert-triangle'} size={14} class={f.ok ? 'sev-ok' : 'sev-warning'} />
-    <span>{f.message}.{f.poor && !f.ok && f.path && <> <button class="btn tbtn" data-testid="sw-fill-anyway" disabled={!!busy}
-      onClick={() => void stepApi.fill(f.path!, true)}>Fill anyway</button></>}</span></div>;
+    <span>{f.message}.{!f.ok && f.path && (f.poor || f.shifted) && !f.refused && <> <button class="btn tbtn" data-testid="sw-fill-anyway" disabled={!!busy}
+      onClick={() => void stepApi.fill(f.path!, !!f.poor, !!f.shifted)}>{f.poor ? 'Fill anyway, at low confidence' : 'Fill with its own origin'}</button></>}</span></div>;
 }
 
 /** The corner's live check: the step 4 kinematic check, run as soon as a point is typed, filled or mirrored. */
@@ -560,7 +571,9 @@ function StepSave() {
         {a.kinematics?.design ? `; camber ${n3(a.kinematics.design.camber_deg, 2)} deg, toe ${n3(a.kinematics.design.toe_deg, 2)} deg at design` : ''}</div>)}
       <div class="actions"><button class="btn" onClick={() => void stepApi.validate()}><Icon name="refresh" size={14} />Run the checks again</button></div>
     </div>}
+    {w.fill?.ok && <FillNote />}
     {w.express && w.express.accepted.length > 0 && <Accepted />}
+    {(w.express?.notes ?? []).map((n) => <div class="sw-note small"><Icon name="info-circle" size={14} /><span>{n[0].toUpperCase() + n.slice(1)}.</span></div>)}
     <div class="subhead">CAD parts and their bodies</div>
     <p class="muted small">Each part follows the body that carries its features in bump and steer. Change one, the selected ones, or every part
       whose name matches a pattern; the assignment is saved in the project.</p>
@@ -609,19 +622,20 @@ function IssueRow(p: { i: Issue }) {
 }
 
 /** What 'Accept and check' accepted at less than high confidence, to look at. */
-function Accepted() {
+function Accepted(p: { compact?: boolean }) {
   const ex = useWiz((w) => w.express)!;
   const [all, setAll] = useState(false);
   const xs = ex.accepted;
-  const shown = all ? xs : xs.slice(0, 8);
-  return <div data-testid="sw-accepted">
+  const n = p.compact ? 3 : 8;
+  const shown = all ? xs : xs.slice(0, n);
+  return <div data-testid={p.compact ? 'sw-accepted-3' : 'sw-accepted'}>
     <div class="subhead">Accepted for you at less than high confidence ({xs.length})</div>
-    <p class="muted small">Every other point was found at high confidence. These are probably right; look at them if you want to be sure.</p>
+    {!p.compact && <p class="muted small">Taken as proposed, not confirmed by you one by one: look at each one. The toe of an upright nothing holds in the CAD is not CAD geometry.</p>}
     <ul class="sw-issues small">{shown.map((a) => <li class="sw-issue">
       <Icon name="circle-dashed" size={14} />
-      <span><b>{a.corner ? `${a.corner} ${a.key}` : 'Frame'}</b> <span class="muted">{a.suggested ? 'suggested from the other side, ' : ''}{a.confidence}{a.what ? `: ${a.what.replace(/;\s*check$/, '')}` : ''}</span>
+      <span><b>{a.corner ? `${a.corner} ${a.key}` : a.kind === 'toe' ? `${a.axle === 'front' ? 'Front' : 'Rear'} toe` : 'Frame'}</b> <span class="muted">{a.suggested ? 'suggested from the other side, ' : ''}{a.confidence}{a.what ? `: ${a.what.replace(/;\s*check$/, '')}` : ''}</span>
         {' '}<button class="btn tbtn" data-testid="sw-accepted-goto" onClick={() => stepApi.goTo({ step: a.step, corner: a.corner, key: a.key })}>Go to</button></span></li>)}</ul>
-    {xs.length > 8 && <button class="btn tbtn" data-testid="sw-accepted-all" onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${xs.length}`}</button>}
+    {xs.length > n && <button class="btn tbtn" data-testid="sw-accepted-all" onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${xs.length}`}</button>}
   </div>;
 }
 
