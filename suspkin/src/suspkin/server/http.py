@@ -113,7 +113,7 @@ class App:
         self.session = Session()
         self.token = token
         self.events = Events()
-        self.sim = SimSession(self.events.publish, self._opened_car)
+        self.sim = SimSession(self.events.publish, self._opened_car, self._kin_geometry)
         self.compare: Session | None = None        # the design compared with the open one (File, Compare with…)
         from suspkin.server.step_import import StepImport
         self.step = StepImport()                   # the STEP import wizard (server.step_import)
@@ -194,6 +194,16 @@ class App:
                        s.project.name if s.project is not None else "")
         out["dirty"] = self.dirty()
         return out
+
+    def _kin_geometry(self) -> dict[str, Any] | None:
+        """The Kinematics car's hardpoint files and its unsaved edits (left template, reference frame, mm), for the
+        Simulation: a run of this car simulates the edited geometry."""
+        s = self.session
+        with s._lock:
+            if s.project is None:
+                return None
+            return {"files": (str(s.project.corners["front"]), str(s.project.corners["rear"])),
+                    "edits": {ax: {k: [float(x) for x in v] for k, v in s.edits[ax].items()} for ax in ("front", "rear")}}
 
     def _opened_car(self) -> dict[str, Any] | None:
         """The car open in the kinematics workspace, for the Simulation setup."""

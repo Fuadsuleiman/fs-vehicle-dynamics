@@ -158,7 +158,7 @@ def _ctx() -> Any:
 
 
 def _child_run(raw: dict[str, Any], base: str, spec: dict[str, Any], driver: Any, t_max: float, store: str,
-               name: str, q: Any, cancel: Any) -> None:
+               name: str, q: Any, cancel: Any, meta: dict[str, Any] | None = None) -> None:
     """Child-process body of one simulation: progress and the result go back through ``q``."""
     import time as _t
     last = [0.0]
@@ -179,7 +179,7 @@ def _child_run(raw: dict[str, Any], base: str, spec: dict[str, Any], driver: Any
             q.put(("p", f, m))
     try:
         from suspkin.dynamics.sweep import run_one
-        res = run_one(raw, base, spec, driver, t_max, store, name, prog, cancel.is_set)
+        res = run_one(raw, base, spec, driver, t_max, store, name, prog, cancel.is_set, meta=meta)
         q.put(("done", res))
     except Exception as exc:  # noqa: BLE001 - every failure goes back to the app as a message
         q.put(("error", f"{type(exc).__name__}: {exc}"))
@@ -208,8 +208,12 @@ class SimSession:
     """The Simulation workspace state (thread-safe)."""
 
     def __init__(self, publish: Callable[[dict[str, Any]], None] | None = None,
-                 opened_car: Callable[[], dict[str, Any] | None] | None = None) -> None:
+                 opened_car: Callable[[], dict[str, Any] | None] | None = None,
+                 kin_geometry: Callable[[], dict[str, Any] | None] | None = None) -> None:
         self._lock = threading.RLock()
+        # the Kinematics car's files and unsaved edits ({files: (front, rear), edits: {axle: {key: xyz}}} or None):
+        # a run of that car simulates the edited geometry
+        self.kin_geometry = kin_geometry or (lambda: None)
         # the car open in the kinematics workspace ({name, front, rear, project} or None): the setup follows it
         self.opened_car = opened_car or (lambda: None)
         self.car_key: tuple[str, str] | None = None
@@ -434,6 +438,7 @@ class SimSession:
                        "car": {"front": str(s.front_file), "rear": str(s.rear_file), "name": self._car_name(s),
                                **self.car_status}, "tyre": tyre,
                        "examples": example_setups(), "tracks": TRACKS, "powertrain": self._powertrain(s),
+                       "geometry": self.geometry(s),
                        "grip_note": "Rig (belt) grip is usually higher than a track surface's: LMUX and LMUY scale "
                                     "the tyre's peak friction to the track (1.0 = as measured)."})
 
@@ -539,9 +544,86 @@ class SimSession:
         from suspkin.server.sim_powertrain import track_view
         return track_view(self, spec)
 
+    # ------------------------------------------------------------------ the geometry a run simulates
+    def _kin(self) -> dict[str, Any] | None:
+        try:
+            return self.kin_geometry()
+        except Exception:  # noqa: BLE001 - no kinematics session: the setup's files as saved
+            return None
+
+    def geometry(self, s: Any = None, kg: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Which geometry a run of the current setup simulates: {edited, car_files, edits, label}. With unsaved
+        Kinematics edits on the setup's own car, the edited geometry (``_geometry_raw`` snapshots it); otherwise the
+        hardpoint files the setup names, as saved."""
+        s = s or self.setup()
+        kg = self._kin() if kg is None else kg
+        files = [str(Path(str(s.front_file)).resolve()), str(Path(str(s.rear_file)).resolve())]
+        names = f"{Path(files[0]).name}, {Path(files[1]).name}"
+        edits = {ax: dict(e) for ax, e in ((kg or {}).get("edits") or {}).items() if e}
+        same = bool(kg) and list(self._key(*kg["files"])) == files
+        if same and edits:
+            moved = "; ".join(f"{ax} {', '.join(sorted(e))}" for ax, e in edits.items())
+            return {"edited": True, "car_files": files, "edits": edits,
+                    "label": f"the Kinematics geometry with its unsaved edits ({moved}), not the saved files {names}"}
+        label = f"the saved hardpoint files ({names})"
+        if edits and not same:
+            label += "; the unsaved Kinematics edits are not simulated, because this setup is for another car"
+        return {"edited": False, "car_files": files, "edits": {}, "label": label}
+
+    def _geometry_raw(self, raw: dict[str, Any], kg: dict[str, Any] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
+        """The run's setup document and its geometry statement. With unsaved Kinematics edits on the setup's car, the
+        car is pointed at a snapshot of the edited hardpoint files (and of the project file the setup names), kept in
+        the run store so a replay or the link loads rebuild the same car; the corner-map cache is keyed on the
+        files' bytes, so on the edited geometry."""
+        import hashlib
+
+        from suspkin.app.project import load_project
+        from suspkin.app.saving import (check_hardpoint_text, hardpoints_with_edits, header, project_document,
+                                        project_text, rebase_hardpoint_text, write_atomic)
+        from suspkin.dynamics.setup import setup_from_dict
+        assert self.base_dir is not None
+        st = setup_from_dict(raw, self.base_dir, self.source)
+        kg = self._kin() if kg is None else kg
+        g = self.geometry(st, kg)
+        if not g["edited"] or kg is None:
+            return raw, g
+        src = {"front": Path(g["car_files"][0]), "rear": Path(g["car_files"][1])}
+        texts = {}
+        for ax in ("front", "rear"):
+            e = (kg.get("edits") or {}).get(ax) or {}
+            texts[ax] = hardpoints_with_edits(src[ax], e)[0]
+            if e:
+                check_hardpoint_text(texts[ax], e, f"{ax} snapshot")
+        car = dict(raw.get("car") or {})
+        proj = None
+        if car.get("project"):
+            pp = Path(str(car["project"]))
+            pp = pp if pp.is_absolute() else Path(self.base_dir) / pp
+            proj = load_project(pp.resolve())
+        h = hashlib.sha256()
+        for ax in ("front", "rear"):
+            h.update(str(src[ax]).encode() + b"\0" + texts[ax].encode() + b"\0")
+        if proj is not None and proj.path is not None:
+            h.update(str(proj.path).encode() + b"\0" + Path(proj.path).read_bytes())
+        d = store_dir() / "geometry" / h.hexdigest()[:16]
+        out = {ax: d / f"{ax}.yaml" for ax in ("front", "rear")}
+        for ax in ("front", "rear"):
+            write_atomic(out[ax], rebase_hardpoint_text(texts[ax], src[ax].parent, d))
+        raw = copy.deepcopy(raw)
+        if proj is not None:
+            pp = d / "project.yaml"
+            write_atomic(pp, project_text(project_document(proj, pp, out), pp,
+                                          header("Project snapshot for a simulation run", str(proj.path or ""))))
+            raw["car"] = {"project": str(pp)}
+        else:
+            raw["car"] = {"front": str(out["front"]), "rear": str(out["rear"])}
+        setup_from_dict(raw, self.base_dir, self.source)            # validates
+        return raw, {**g, "snapshot": str(d)}
+
     # ------------------------------------------------------------------ runs (each in its own process)
     def _spawn(self, job: Job, raw: dict[str, Any], base: str, spec: dict[str, Any], driver: Any, t_max: float,
-               name: str, on_progress: Callable[[float, str], None]) -> dict[str, Any] | None:
+               name: str, on_progress: Callable[[float, str], None],
+               meta: dict[str, Any] | None = None) -> dict[str, Any] | None:
         """Run one simulation in a child process (so runs and sweeps use every core, not one GIL), forwarding its
         progress; the job's cancel flag stops it within about 0.2 simulated seconds. Returns run_one's result, or None
         when cancelled before it started."""
@@ -551,7 +633,7 @@ class SimSession:
             return None
         q = self._ctx.Queue()
         p = self._ctx.Process(target=_child_run, args=(raw, base, spec, driver, t_max, str(store_dir()), name, q,
-                                                       job.mp_cancel), daemon=True)
+                                                       job.mp_cancel, meta), daemon=True)
         p.start()
         job.procs.append(p)
         result: dict[str, Any] | None = None
@@ -593,6 +675,7 @@ class SimSession:
         self.setup()                                       # validates the setup before a process starts
         raw, base = copy.deepcopy(self.raw), str(self.base_dir)
         label = run_label(raw, self.raw0 or {}, spec)
+        raw, geo = self._geometry_raw(raw)                 # the Kinematics edits of this car are simulated
         job = Job("run", name or label)
         self.jobs[job.id] = job
 
@@ -604,7 +687,7 @@ class SimSession:
         def work() -> None:
             try:
                 prog(0.0, "building the corner maps and the model")
-                job.result = self._spawn(job, raw, base, spec, driver, t_max, job.name, prog)
+                job.result = self._spawn(job, raw, base, spec, driver, t_max, job.name, prog, {"geometry": geo})
                 job.state = "cancelled" if (job.result is None or job.result.get("status") == "cancelled") else "done"
             except Exception as exc:  # noqa: BLE001 - report every failure to the app
                 job.state, job.error = "failed", f"{type(exc).__name__}: {exc}" if not isinstance(exc, RuntimeError) \
@@ -625,12 +708,16 @@ class SimSession:
         track_from_spec(spec)
         self._ensure()
         assert self.raw is not None
-        raws = []
+        raws, labels, geos = [], [], []
+        kg = self._kin()
         for v in values:
             r = copy.deepcopy(self.raw)
             set_value(r, key, v)
             setup_from_dict(r, self.base_dir, self.source)        # validate every value before starting
+            labels.append(run_label(r, self.raw0 or {}, spec))
+            r, g = self._geometry_raw(r, kg)
             raws.append(r)
+            geos.append(g)
         base = str(self.base_dir)
         job = Job("sweep", f"{field_label(key)}: " + ", ".join(value_text(key, v) for v in values))
         self.jobs[job.id] = job
@@ -639,8 +726,8 @@ class SimSession:
         lock = threading.Lock()
 
         def one(i: int) -> dict[str, Any] | None:
-            nm = run_label(raws[i], self.raw0 or {}, spec)
-            res = self._spawn(job, raws[i], base, spec, driver, 120.0, nm, lambda f, m: None)
+            res = self._spawn(job, raws[i], base, spec, driver, 120.0, labels[i], lambda f, m: None,
+                              {"geometry": geos[i]})
             with lock:
                 done[0] += 1
                 job.fraction, job.message = done[0] / len(values), f"{done[0]} of {len(values)} runs"
@@ -654,10 +741,13 @@ class SimSession:
                     res = list(ex.map(one, range(len(values))))
                 job.result = {"runs": [r for r in res if r is not None]}
                 job.state = "cancelled" if job.cancel.is_set() else "done"
+                if job.state == "cancelled":
+                    full = [r for r in res if r is not None and r.get("status") != "cancelled"]
+                    job.message = f"Sweep cancelled after {len(full)} of {len(values)} runs."
             except Exception as exc:  # noqa: BLE001
                 job.state, job.error = "failed", str(exc)
             self.publish({"type": "done", "task": f"Sweep: {job.name}", "job": job.id, "ok": job.state == "done",
-                          "state": job.state, "message": job.error})
+                          "state": job.state, "message": job.error or (job.message if job.state == "cancelled" else "")})
         threading.Thread(target=work, daemon=True).start()
         return {"job": job.id, "name": job.name}
 

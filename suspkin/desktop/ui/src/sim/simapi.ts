@@ -159,7 +159,7 @@ export function onSimEvent(e: any): boolean {
   if (!j || j.id !== e.job) return true;
   if (e.type === 'progress') sim.set({ job: { ...j, fraction: e.fraction ?? 0, message: e.message ?? '' } });
   if (e.type === 'done') {
-    sim.set({ job: null, error: e.ok ? '' : (e.state === 'cancelled' ? 'Run cancelled.' : e.message || 'The run failed.') });
+    sim.set({ job: null, error: e.ok ? '' : (e.state === 'cancelled' ? (e.message || 'Run cancelled.') : e.message || 'The run failed.') });
     if (j.kind === 'sweep') {
       // a sweep: select the first run and compare them all
       void (async () => {

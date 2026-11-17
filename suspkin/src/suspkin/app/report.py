@@ -201,7 +201,7 @@ def report_data(s: Any, preset: str = "fs", sim: Any = None, runs: Sequence[str]
     sim_raw = None
     if sim is not None:
         prog(0.88, "simulation")
-        out["simulation"], sim_raw = _sim_section(sim, runs)
+        out["simulation"], sim_raw = _sim_section(sim, runs, [s.project.corners["front"], s.project.corners["rear"]])
         for a in out["simulation"].get("assumed", []):
             assumed.append({"what": a, "value": "", "why": "simulation setup: generic default or marked assumed"})
     out["assumed"] = assumed
@@ -210,7 +210,22 @@ def report_data(s: Any, preset: str = "fs", sim: Any = None, runs: Sequence[str]
     return out
 
 
-def _sim_section(sim: Any, runs: Sequence[str]) -> tuple[dict[str, Any], Any]:
+#: KPIs of a lap or a manoeuvre on a track: a 4-post rig run has none of them
+LAP_KPIS = {"time_s", "v_max_kmh", "ay_peak_g", "ax_peak_g", "ax_min_g", "roll_gradient_deg_per_g",
+            "understeer_gradient_deg_per_g", "lltd_front", "qss_time_s", "sim_vs_qss_pct", "energy_kWh", "soc_end_pct"}
+
+
+def _run_car(run: Any, doc: Mapping[str, Any]) -> list[str]:
+    """The (front, rear) hardpoint files of the car a stored run simulated: the files the Kinematics edits were
+    snapshotted from, else the files its setup named."""
+    g = (run.meta or {}).get("geometry") or {}
+    files = g.get("car_files") or [(doc.get("setup") or {}).get(k) for k in ("front_file", "rear_file")]
+    return [str(Path(str(f)).resolve()) if f else "" for f in files]
+
+
+def _sim_section(sim: Any, runs: Sequence[str], car: Sequence[Any] | None = None) -> tuple[dict[str, Any], Any]:
+    """The simulation part of the report: the setup, and the given runs of the report's car (``car``: its front and
+    rear hardpoint files; a run of another car is left out and named in ``left_out``)."""
     from suspkin.dynamics.runs import KPIS, compare as compare_runs, load_run
     from suspkin.server.sim import store_dir
     desc = sim.describe()
@@ -231,27 +246,38 @@ def _sim_section(sim: Any, runs: Sequence[str]) -> tuple[dict[str, Any], Any]:
     # the tyre is named by its file only: its coefficients never go into a report
     if out["tyre"].get("file"):
         out["tyre"]["file"] = Path(str(out["tyre"]["file"])).name
+    want = [str(Path(str(f)).resolve()) for f in car] if car else None
+    out["left_out"] = []
+    kept: list[str] = []
     for rid in runs:
         run, doc = load_run(store_dir(), rid)
+        if want is not None and _run_car(run, doc) != want:
+            out["left_out"].append(run.name)
+            continue
+        kept.append(rid)
         ch = run.channels
         n = len(ch.get("time", []))
         step = max(1, n // 400)
+        rig = (run.meta or {}).get("track_kind") == "rig4"
+        kp = [{"key": k, "label": lab, "unit": u,
+               "value": _f(run.timing.get("time_s") if k == "time_s" else run.summary.get(k))}
+              for k, u, lab in KPIS if not (rig and k in LAP_KPIS)]
         out["runs"].append({"id": rid, "name": run.name, "status": run.status, "timing": run.timing,
-                            "kpis": [{"key": k, "label": lab, "unit": u,
-                                      "value": _f(run.timing.get("time_s") if k == "time_s" else run.summary.get(k))}
-                                     for k, u, lab in KPIS],
+                            "geometry": ((run.meta or {}).get("geometry") or {}).get("label", ""),
+                            "kpis": [k for k in kp if k["value"] is not None],
                             "channels": {k: [_f(v) for v in ch[k][::step]] for k in ("time", "distance", "speed", "ay", "ax",
                                                                                     "roll", "steer") if k in ch},
                             "events": [e.to_dict() for e in run.events][:20]})
-    if len(runs) >= 2:
-        c = compare_runs(store_dir(), list(runs))
+    if len(kept) >= 2:
+        c = compare_runs(store_dir(), kept)
         setup_rows = []
         for row in c["setup_deltas"]:
             if row.get("key") == "tyre.file":
                 row = {**row, "values": [Path(str(v)).name if v else v for v in row["values"]],
                        "texts": [Path(str(v)).name if v else str(v) for v in row["values"]]}
             setup_rows.append(row)
-        out["deltas"] = {"names": c["names"], "kpis": c["kpis"], "setup": setup_rows}
+        kpis = [k for k in c["kpis"] if any(v is not None and v != [] for v in k["values"])]
+        out["deltas"] = {"names": c["names"], "kpis": kpis, "setup": setup_rows}
     return out, sim.raw
 
 
@@ -377,6 +403,12 @@ def write_xlsx(data: Mapping[str, Any], path: str | Path) -> Path:
         if sim["runs"]:
             sheet("Sim KPIs", ["Run", "KPI", "Value", "Unit"],
                   [(r["name"], k["label"], k["value"], k["unit"]) for r in sim["runs"] for k in r["kpis"]])
+            sheet("Sim runs", ["Run", "Status", "Geometry simulated"],
+                  [(r["name"], r["status"], r.get("geometry") or "not recorded (a run of an earlier version)")
+                   for r in sim["runs"]])
+        if sim.get("left_out"):
+            sheet("Sim runs left out", ["Run"], [(n,) for n in sim["left_out"]],
+                  "Runs of another car: not part of this car's report.")
             for j, r in enumerate(sim["runs"][:4], 1):
                 keys = list(r["channels"])
                 n = len(r["channels"].get("time", []))
@@ -703,8 +735,13 @@ def write_pdf(data: Mapping[str, Any], path: str | Path) -> Path:
         story.append(table(["Group", "Value", "Number", "Unit", "Source"],
                            [(f["group"], f["label"], _short(f["value"]), f["unit"], f["source"]) for f in sim["fields"]],
                            [30, 62, 34, 18, 20]))
+        if sim.get("left_out"):
+            story.append(P("Left out, because they are runs of another car: " + "; ".join(sim["left_out"]) + ".",
+                           "small"))
         for r in sim["runs"]:
             story.append(P(f"{r['name']} ({r['status'].replace('_', ' ')})", "h2"))
+            story.append(P("Geometry simulated: " + (r.get("geometry") or "not recorded (a run of an earlier version)")
+                           + ".", "small"))
             story.append(table(["KPI", "Value", "Unit"], [(k["label"], _n(k["value"], 3), k["unit"]) for k in r["kpis"]
                                                           if k["value"] is not None], [60, 30, 20], (1,)))
             chn = r["channels"]

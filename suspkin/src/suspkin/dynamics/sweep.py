@@ -98,10 +98,11 @@ def driver_for(car: Any, spec: dict[str, Any]) -> Any:
 
 def run_one(raw: dict[str, Any], base_dir: str, track_spec: dict[str, Any], driver: dict[str, Any] | None = None,
             t_max: float = 120.0, store: str | None = None, name: str = "", progress: Callable | None = None,
-            cancel: Callable | None = None, loads: bool = True) -> dict[str, Any]:
+            cancel: Callable | None = None, loads: bool = True, meta: dict[str, Any] | None = None) -> dict[str, Any]:
     """Build the setup, run it on the track and (optionally) store it: {id, name, status, summary, timing}. With a
     store and ``loads``, the link loads over the run are computed after it and stored with it
-    (``dynamics.linkloads``; ``loads`` in the result is their status)."""
+    (``dynamics.linkloads``; ``loads`` in the result is their status). ``meta`` is stored with the run (the app's
+    statement of which geometry was simulated)."""
     from suspkin.dynamics.build import build_car
     from suspkin.dynamics.driver import DriverOptions
     from suspkin.dynamics.runs import save_run
@@ -118,6 +119,7 @@ def run_one(raw: dict[str, Any], base_dir: str, track_spec: dict[str, Any], driv
         rec = LoadRecorder(car) if (store and loads) else None
         run = run_rig(car, track_spec, progress, cancel, name=name, samplers=[rec] if rec is not None else [])
         run.meta["track_spec"] = dict(track_spec)
+        run.meta.update(meta or {})
         rid = save_run(run, store, s) if store else None
         ld = run_and_store_loads(car, run, rec, store, rid, progress) if (rec is not None and rid) else None
         return {"id": rid, "name": run.name, "status": run.status, "summary": run.summary, "timing": run.timing,
@@ -139,6 +141,7 @@ def run_one(raw: dict[str, Any], base_dir: str, track_spec: dict[str, Any], driv
         run.meta["line_xy"] = [[round(float(x), 3), round(float(y), 3)] for x, y in zip(tr.x[::step], tr.y[::step])]
         run.meta["line"] = "optimised"
     run.meta["track_spec"] = dict(track_spec)
+    run.meta.update(meta or {})
     rid = save_run(run, store, s) if store else None
     ld = run_and_store_loads(car, run, rec, store, rid, progress) if (rec is not None and rid) else None
     return {"id": rid, "name": run.name, "status": run.status, "summary": run.summary, "timing": run.timing,

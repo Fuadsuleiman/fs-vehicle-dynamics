@@ -120,3 +120,82 @@ def test_save_as_rebases_relative_tyre_files(tmp_path):
         assert refs and all((saved.parent / t).resolve() == want.resolve() for t in refs), (ax, refs)
     assert "# the car's rim" in out.with_name("copy_front.yaml").read_text(encoding="utf-8")    # comments kept
     assert "# block style, quoted" in out.with_name("copy_rear.yaml").read_text(encoding="utf-8")
+
+
+# ------------------------------------------------------------------ 3. simulation runs and unsaved Kinematics edits
+def test_simulation_geometry_follows_the_unsaved_kinematics_edits(tmp_path, monkeypatch):
+    monkeypatch.setenv("SUSPKIN_SIM_STORE", str(tmp_path / "runs"))
+    from suspkin.dynamics.maps import map_key
+    from suspkin.dynamics.setup import setup_from_dict
+    from suspkin.model.hardpoints import load_hardpoints
+    from suspkin.server.http import App
+    app = App("t")
+    app.session.open(str(generic_copy(tmp_path / "car")))
+    g0 = app.sim.describe()["geometry"]
+    assert not g0["edited"] and "saved hardpoint files" in g0["label"]
+    raw0 = app.sim.raw
+    assert app.sim._geometry_raw(raw0)[0] is raw0                    # no edits: the setup as it is
+    nudge(app.session, "front", "TRO", 0.5)
+    want = [float(x) for x in app.session.edits["front"]["TRO"]]
+    g = app.sim.describe()["geometry"]
+    assert g["edited"] and "unsaved edits (front TRO)" in g["label"]
+    raw, geo = app.sim._geometry_raw(app.sim.raw)
+    st = setup_from_dict(raw, app.sim.base_dir, "t")
+    assert Path(st.front_file).parent == Path(geo["snapshot"]) and Path(geo["snapshot"]).is_relative_to(tmp_path / "runs")
+    assert np.allclose(_left(load_hardpoints(st.front_file)).points["TRO"], want)
+    orig = tmp_path / "car" / "front.yaml"
+    args = ("front", np.zeros(3), (-40, 40, 5), None, None)
+    assert map_key(st.front_file, *args) != map_key(orig, *args)    # the corner maps are of the edited geometry
+    assert map_key(st.rear_file, *args) == map_key(tmp_path / "car" / "rear.yaml", *args)
+    assert app.sim.raw.get("car") == raw0.get("car")        # the setup document itself is untouched
+
+
+def test_a_run_and_the_report_state_the_geometry_and_keep_to_the_car(tmp_path, monkeypatch):
+    pytest.importorskip("reportlab")
+    pytest.importorskip("openpyxl")
+    monkeypatch.setenv("SUSPKIN_SIM_STORE", str(tmp_path / "runs"))
+    from suspkin.app.report import build_report
+    from suspkin.server.http import App
+    from suspkin.server.sim import SimSession
+    app = App("t")
+    app.session.open(str(generic_copy(tmp_path / "car")))
+    nudge(app.session, "front", "TRO", 0.5)
+    j = app.sim.start_run({"kind": "step_steer", "speed": 12.0}, t_max=1.0)["job"]
+    o = app.sim.wait(j, 900)
+    assert o["state"] == "done", o
+    mine = o["result"]["id"]
+    run = app.sim.channels(mine, ["time"])
+    assert run["meta"]["geometry"]["edited"] and "front TRO" in run["meta"]["geometry"]["label"]
+    other = SimSession()                                     # a run of another car (the bundled generic car)
+    other.load_setup(example="generic_fs_car/baseline")
+    o2 = other.wait(other.start_run({"kind": "step_steer", "speed": 12.0}, t_max=1.0)["job"], 900)
+    assert o2["state"] == "done", o2
+    r = build_report(app.session, tmp_path / "rep", "fs", app.sim, [mine, o2["result"]["id"]])
+    simd = r["data"]["simulation"]
+    assert [x["id"] for x in simd["runs"]] == [mine] and len(simd["left_out"]) == 1
+    assert "front TRO" in simd["runs"][0]["geometry"]
+
+
+# ------------------------------------------------------------------ 14. a cancelled sweep says how far it got
+def test_a_cancelled_sweep_says_how_many_runs_finished(tmp_path, monkeypatch):
+    monkeypatch.setenv("SUSPKIN_SIM_STORE", str(tmp_path / "runs"))
+    from suspkin.server.sim import SimSession
+    events = []
+    sim = SimSession(events.append)
+    sim.load_setup(example="generic_fs_car/baseline")
+    calls = []
+
+    def fake(job, raw, base, spec, driver, t_max, name, prog, meta=None):
+        calls.append(meta)
+        if job.cancel.is_set():
+            return None
+        job.cancel.set()                                  # the user cancels while the first run finishes
+        return {"id": "r1", "status": "ok"}
+    monkeypatch.setattr(sim, "_spawn", fake)
+    j = sim.start_sweep("arb.front.at_bar_Nm_per_deg", [0.0, 100.0, 200.0], {"kind": "step_steer", "speed": 12.0},
+                        workers=1)["job"]
+    o = sim.wait(j, 60)
+    assert o["state"] == "cancelled" and o["message"] == "Sweep cancelled after 1 of 3 runs."
+    done = [e for e in events if e.get("type") == "done" and e.get("job") == j]
+    assert done and done[-1]["message"] == "Sweep cancelled after 1 of 3 runs."
+    assert all(m and "geometry" in m for m in calls)
