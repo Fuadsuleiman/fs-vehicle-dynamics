@@ -36,7 +36,10 @@ def front():
 
 def test_bar_stiffness_models():
     """G J / L with J = π(OD⁴ − ID⁴)/32 (Blundell eq 6.3, the Simscape template's comment); the T-bar's two half
-    bars (2|J − B|); blades in series 1/K = 1/K_t + 2/(k_tip a²) with k_tip = 3 E I(θ)/L³; bad sizes raise."""
+    bars (2|J − B|); blades in series 1/K = 1/K_t + 2/(k_tip a²); bad sizes raise. The blade is checked here only
+    flat (0°) and edge-on (90°), where the old I(θ) form and the unsymmetric-bending (free-tip) form agree; the
+    angles in between, where the old form was wrong for a drop link with rod ends (audit physics #1), are
+    ``test_blade_tip_rate_free_tip_unsymmetric_bending``."""
     k = torsion_rate(16.0, 13.0, 400.0, 79_300.0)
     assert k == pytest.approx(79_300.0 * math.pi * (16 ** 4 - 13 ** 4) / 32 / 400.0, rel=1e-14)
     assert torsion_rate(20.0, 0.0, 500.0) == pytest.approx(79_300.0 * math.pi * 20 ** 4 / 32 / 500, rel=1e-14)
@@ -58,6 +61,100 @@ def test_bar_stiffness_models():
         arb_from_dict(dict(doc, stiffness={"at_bar_Nm_per_deg": 1, "bar": {"od_mm": 1}}))
     with pytest.raises(ARBError):
         arb_from_dict(dict(doc, points={**doc["points"], "bearing": doc["points"]["junction"]}))
+
+
+def _blade_rate_principal_axes(b, t, L, theta_deg, E, tip):
+    """Independent blade tip rate along the drop-link force, from the principal-axis decomposition (no use of the
+    code's formula): the tip stiffness matrix in the principal frame is diag(3EI₁/L³, 3EI₂/L³); rotated into the load
+    frame (n along the force, l across it) it is K = R diag(k₁, k₂) Rᵀ. A guided tip (l held) has rate K_nn; a free
+    tip (l free, the drop link's rod ends carry no force across the link) is the static condensation
+    K_nn − K_nl²/K_ll. Checked against the compliance route: decompose F into the principal axes, deflect each by
+    F_i L³/(3 E I_i) and project the deflection back on F."""
+    I1, I2 = b * t ** 3 / 12.0, t * b ** 3 / 12.0
+    k1, k2 = 3 * E * I1 / L ** 3, 3 * E * I2 / L ** 3
+    th = math.radians(theta_deg)
+    R = np.array([[math.cos(th), -math.sin(th)], [math.sin(th), math.cos(th)]])   # principal -> load frame
+    K = R.T @ np.diag([k1, k2]) @ R          # load frame (n, l): n = cos θ e₁ + sin θ e₂
+    n = np.array([math.cos(th), math.sin(th)])
+    d = n[0] / k1 * np.array([1.0, 0.0]) + n[1] / k2 * np.array([0.0, 1.0])      # deflection per unit F (principal)
+    k_compliance = 1.0 / float(n @ d)
+    if tip == "guided":
+        return float(K[0, 0])
+    k_cond = float(K[0, 0] - K[0, 1] ** 2 / K[1, 1])
+    assert k_cond == pytest.approx(k_compliance, rel=1e-12)
+    return k_cond
+
+
+@pytest.mark.parametrize("theta", [30.0, 45.0, 75.0])
+def test_blade_tip_rate_free_tip_unsymmetric_bending(theta):
+    """Audit physics #1 (D44): the drop link with rod ends leaves the blade tip free sideways, so the blade bends in
+    unsymmetric bending: compliance along the load L³/(3E) (cos²θ/I₁ + sin²θ/I₂). The old form 3E I(θ)/L³ with
+    I(θ) = I₁cos²θ + I₂sin²θ holds only for a tip guided on the load line; it is kept as ``tip: guided``. 25 × 3 ×
+    80 mm steel blade: at 45° the free tip is 3E/L³ · 2 I₁I₂/(I₁ + I₂) = 136.46 N/mm (hand), the guided 2437.9."""
+    b, t, L, E = 25.0, 3.0, 80.0, 210_000.0
+    free = Blade(b, t, L, theta, E).tip_rate_N_per_mm()
+    guided = Blade(b, t, L, theta, E, tip="guided").tip_rate_N_per_mm()
+    assert free == pytest.approx(_blade_rate_principal_axes(b, t, L, theta, E, "free"), rel=1e-12)
+    assert guided == pytest.approx(_blade_rate_principal_axes(b, t, L, theta, E, "guided"), rel=1e-12)
+    assert free < guided
+    if theta == 45.0:
+        I1, I2 = b * t ** 3 / 12, t * b ** 3 / 12
+        assert free == pytest.approx(3 * E / L ** 3 * 2 * I1 * I2 / (I1 + I2), rel=1e-12)
+        assert free == pytest.approx(136.46, abs=0.01) and guided == pytest.approx(2437.87, abs=0.01)
+    assert Blade(b, t, L, theta, E).rotational_rate_Nmm_per_rad() == pytest.approx(free * L * L, rel=1e-14)
+
+
+def test_blade_free_and_guided_agree_flat_and_edge_on_and_bad_tip_raises():
+    """At 0° and 90° the load is along a principal axis: no coupling, both tip conditions give 3EI₁/L³ and 3EI₂/L³."""
+    for th, I in ((0.0, 25 * 4 ** 3 / 12), (90.0, 4 * 25 ** 3 / 12)):
+        for tip in ("free", "guided"):
+            assert Blade(25.0, 4.0, 80.0, th, tip=tip).tip_rate_N_per_mm() == pytest.approx(
+                3 * 210_000 * I / 80 ** 3, rel=1e-12)
+    with pytest.raises(ARBError, match="tip"):
+        Blade(25.0, 4.0, 80.0, 30.0, tip="clamped")
+    with pytest.raises(ARBError):
+        Blade(0.0, 4.0, 80.0)
+
+
+def test_blade_bar_end_to_end_stiffness_at_45_deg():
+    """End to end (``suspkin.arb/1`` dict -> BarStiffness): 16 × 1.5 mm steel tube over 428.08 mm (the default
+    active length |J_L − J_R|) in series with two 25 × 3 × 80 mm blades at 45°, tip free by default. Hand: K_t = G J/L,
+    k_tip = 3E/L_b³ · 2 I₁I₂/(I₁+I₂), each blade k_tip L_b² at the bar, 1/K = 1/K_t + 2/(k_tip L_b²). ``tip: guided``
+    in the blade block selects the old form."""
+    doc = yaml.safe_load(open(STUDY, encoding="utf-8"))["bars"]["front"]
+    blade = {"width_mm": 25, "thickness_mm": 3, "length_mm": 80, "angle_deg": 45}
+    spec = arb_from_dict(dict(doc, type="blade", blade=blade, stiffness={"bar": {"od_mm": 16, "id_mm": 13}}))
+    G, E, La, Lb = 79_300.0, 210_000.0, 2 * 214.04, 80.0
+    Kt = G * math.pi * (16 ** 4 - 13 ** 4) / 32 / La
+    I1, I2 = 25 * 3 ** 3 / 12, 3 * 25 ** 3 / 12
+    kb = 3 * E / Lb ** 3 * 2 * I1 * I2 / (I1 + I2) * Lb ** 2
+    K = 1.0 / (1.0 / Kt + 2.0 / kb)
+    assert spec.blade.tip == "free"
+    assert spec.stiffness.k_Nmm_per_rad == pytest.approx(K, rel=1e-6)
+    assert spec.stiffness.k_Nm_per_deg == pytest.approx(K / NMDEG_TO_NMMRAD, rel=1e-6)
+    g = arb_from_dict(dict(doc, type="blade", blade=dict(blade, tip="guided"), stiffness={"bar": {"od_mm": 16,
+                                                                                               "id_mm": 13}}))
+    kbg = 3 * E / Lb ** 3 * (I1 + I2) / 2 * Lb ** 2
+    assert g.stiffness.k_Nmm_per_rad == pytest.approx(1.0 / (1.0 / Kt + 2.0 / kbg), rel=1e-6)
+    assert spec.to_dict()["blade"]["tip"] == "free"
+    with pytest.raises(ARBError, match="tip"):
+        arb_from_dict(dict(doc, type="blade", blade=dict(blade, tip="slider"), stiffness={"bar": {"od_mm": 16}}))
+
+
+def test_blade_bar_sizing_uses_the_free_tip(front):
+    """size_bar_for_target with 45° blades: the torsion part is sized so torsion + two free-tip blades in series give
+    the wheel target; the blade part is the free-tip rate (hand formula), not the guided one."""
+    doc = yaml.safe_load(open(STUDY, encoding="utf-8"))["bars"]["front"]
+    blade = {"width_mm": 25, "thickness_mm": 4, "length_mm": 80, "angle_deg": 45}
+    spec = arb_from_dict(dict(doc, type="blade", blade=blade, stiffness={"at_bar_Nm_per_deg": 1.0}))
+    T = 1209.36
+    sized = size_bar_for_target(spec, front, T, 150.0)
+    I1, I2 = 25 * 4 ** 3 / 12, 4 * 25 ** 3 / 12
+    kb = 3 * 210_000 / 80 ** 3 * 2 * I1 * I2 / (I1 + I2) * 80 ** 2
+    assert sized.stiffness.blade_Nmm_per_rad == pytest.approx(kb, rel=1e-12)
+    assert arb_summary(sized, front, T).k_phi_Nm_per_deg == pytest.approx(150.0, rel=1e-9)
+    kt = sized.stiffness.torsion_Nmm_per_rad
+    assert 1.0 / sized.stiffness.k_Nmm_per_rad == pytest.approx(1.0 / kt + 2.0 / kb, rel=1e-12)
 
 
 def test_simscape_four_point_lever_arb_is_the_same_model():

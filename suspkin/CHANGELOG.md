@@ -2,6 +2,16 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
+## Unreleased: physics audit fixes
+
+- **[output definition] Blade ARB stiffness by unsymmetric bending (D44).** A blade's tip rate along the drop-link
+  force was 3E I(θ)/L³ with I(θ) = I₁cos²θ + I₂sin²θ, which holds only for a tip guided on the load line. A drop
+  link with rod ends leaves the tip free sideways, so the default is now 1/k = L³/(3E) (cos²θ/I₁ + sin²θ/I₂).
+  The old form stays as `blade: {tip: guided}`. Blade bars at angles between 0 and 90° become softer, for example
+  a 25 × 3 × 80 mm steel blade at 45° goes from 2438 to 136 N/mm at the tip, and a 16 × 1.5 mm bar with two such
+  blades from 11.50 to 4.74 N·m/deg. Bar sizing for a wheel target (`arb.study`, `size_bar_for_target`) now gives a
+  stiffer torsion part. Flat (0°) and edge-on (90°) blades are unchanged. No shipped example uses a blade.
+
 ## Unreleased: the assumed steering follows its geometry
 
 - **The assumed label never outlives its geometry.** The hardpoint file stores the assumed tie-rod points and a

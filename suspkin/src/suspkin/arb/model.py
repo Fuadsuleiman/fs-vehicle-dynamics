@@ -28,7 +28,8 @@ Bar types (all use the same kinematics; the type selects the stiffness model and
   centre); the two half bars twist relative to each other; active length default 2|J − B| with B the central
   bearing.
 * ``blade``: a U-bar whose levers are blades (adjustable by turning the blade); each blade's bending compliance at the
-  drop link is in series with the bar torsion: 1/K = 1/K_torsion + 2/(k_blade a²) (a = lever arm).
+  drop link is in series with the bar torsion: 1/K = 1/K_torsion + 2/(k_blade a²) (a = lever arm). The blade tip rate
+  is unsymmetric bending with the tip free sideways (a drop link with rod ends) unless ``tip: guided`` (``Blade``).
 
 Stiffness K_bar (N·mm/rad) is the end-to-end twist stiffness: the torque that twists one lever by 1 rad relative to
 the other. From geometry: K = G J / L_active with J = π (OD⁴ − ID⁴)/32 (Blundell eq 6.3; the Simscape template
@@ -75,24 +76,57 @@ class ARBError(ValueError):
     """A bad ARB description (user-facing boundary)."""
 
 
+#: blade tip conditions: 'free' (the drop link has rod ends, a two-force member: the tip is free to move across the
+#: load, the default) or 'guided' (the tip is held on the load line, e.g. a slider or a link stiff sideways)
+BLADE_TIPS = ("free", "guided")
+
+
 @dataclass(frozen=True)
 class Blade:
     """Blade lever: rectangular section ``width`` × ``thickness`` (mm), cantilever ``length`` (mm, bar axis to the
     drop link), turned by ``angle_deg`` about its own length (0 = flat: the drop link bends it about its thin
-    direction, the soft setting; 90 = edge-on, the stiff setting); Young's modulus E (MPa)."""
+    direction, the soft setting; 90 = edge-on, the stiff setting); Young's modulus E (MPa); ``tip`` the tip
+    condition (``BLADE_TIPS``): 'free' (default, a drop link with rod ends) or 'guided' (tip held on the load line).
+
+    The section's principal second moments are I₁ = b t³/12 (soft) and I₂ = t b³/12 (stiff); the drop-link force F
+    is at θ = ``angle_deg`` to the soft principal axis. With the tip free sideways (unsymmetric bending: each
+    principal component bends on its own, F cosθ L³/(3 E I₁) and F sinθ L³/(3 E I₂), and the deflection along F is
+    their projection) the compliance along the load is L³/(3E) · (cos²θ/I₁ + sin²θ/I₂). Only a tip guided along the
+    load (no sideways deflection) gives the stiffness form 3E/L³ · (I₁ cos²θ + I₂ sin²θ), the second moment about
+    the rotated axis; it is stiffer at every angle between 0 and 90° (up to ~18× at 45° for a 25 × 3 mm blade).
+    Both agree at 0 and 90° (D44)."""
 
     width_mm: float
     thickness_mm: float
     length_mm: float
     angle_deg: float = 0.0
     youngs_MPa: float = STEEL_E_MPA
+    tip: str = "free"
+
+    def __post_init__(self) -> None:
+        if self.tip not in BLADE_TIPS:
+            raise ARBError(f"blade tip must be one of {BLADE_TIPS}, got {self.tip!r}")
+        for k in ("width_mm", "thickness_mm", "length_mm", "youngs_MPa"):
+            v = getattr(self, k)
+            if not (math.isfinite(v) and v > 0):
+                raise ARBError(f"blade {k} must be a finite number > 0, got {v!r}")
+        if not math.isfinite(self.angle_deg):
+            raise ARBError("blade angle_deg must be finite")
+
+    def principal_moments_mm4(self) -> tuple[float, float]:
+        """(I₁, I₂) = (b t³/12, t b³/12): about the soft and the stiff principal axis (mm⁴)."""
+        b, t = self.width_mm, self.thickness_mm
+        return b * t ** 3 / 12.0, t * b ** 3 / 12.0
 
     def tip_rate_N_per_mm(self) -> float:
-        """Cantilever tip rate 3 E I(θ)/L³ with I(θ) = (b t³ cos²θ + t b³ sin²θ)/12 (N/mm)."""
-        b, t, L = self.width_mm, self.thickness_mm, self.length_mm
+        """Cantilever tip rate along the drop-link force (N/mm). Tip free (default):
+        k = 3E / (L³ (cos²θ/I₁ + sin²θ/I₂)); tip guided: k = 3E (I₁ cos²θ + I₂ sin²θ)/L³ (class docstring)."""
+        L, E = self.length_mm, self.youngs_MPa
+        I1, I2 = self.principal_moments_mm4()
         c, s = math.cos(math.radians(self.angle_deg)), math.sin(math.radians(self.angle_deg))
-        I = (b * t ** 3 * c * c + t * b ** 3 * s * s) / 12.0
-        return 3.0 * self.youngs_MPa * I / L ** 3
+        if self.tip == "guided":
+            return 3.0 * E * (I1 * c * c + I2 * s * s) / L ** 3
+        return 3.0 * E / (L ** 3 * (c * c / I1 + s * s / I2))
 
     def rotational_rate_Nmm_per_rad(self) -> float:
         """Rate of the lever rotation at the bar seen through the blade: k_tip a² (N·mm/rad), a = length."""
@@ -298,9 +332,10 @@ def arb_from_dict(doc: Mapping[str, Any], source: str = "<dict>") -> ARBSpec:
         if not isinstance(b, Mapping):
             raise ARBError(f"{source}: blade must be a mapping")
         try:
-            blade = Blade(**{k: float(v) for k, v in b.items()})
-        except TypeError as exc:
-            raise ARBError(f"{source}: blade keys are width_mm, thickness_mm, length_mm, angle_deg, youngs_MPa") from exc
+            blade = Blade(**{k: (str(v) if k == "tip" else float(v)) for k, v in b.items()})
+        except (TypeError, ValueError) as exc:
+            raise ARBError(f"{source}: blade keys are width_mm, thickness_mm, length_mm, angle_deg, youngs_MPa (numbers) "
+                           f"and tip ({' | '.join(BLADE_TIPS)}); {exc}") from exc
     if kind == "blade" and blade is None:
         raise ARBError(f"{source}: a blade ARB needs a blade block")
     k = stiffness_from_dict(doc.get("stiffness", {}), kind, P["junction"], P["bearing"], blade)
@@ -348,7 +383,7 @@ def arb_from_file(hf: Any) -> ARBSpec | None:
                    name=f"{hf.name} ARB", assumptions=("from the hardpoint file's ARB rows",))
 
 
-__all__ = ["ARBError", "ARBSpec", "BAR_TYPES", "BODIES", "BarStiffness", "Blade", "EXTRA_POINT_NAMES",
+__all__ = ["ARBError", "ARBSpec", "BAR_TYPES", "BLADE_TIPS", "BODIES", "BarStiffness", "Blade", "EXTRA_POINT_NAMES",
            "NMDEG_TO_NMMRAD", "POINT_KEYS", "SCHEMA", "STEEL_E_MPA", "STEEL_G_MPA", "arb_from_dict", "arb_from_file",
            "default_active_length", "load_arb", "series", "solid_diameter_for", "stiffness_from_dict",
            "torsion_rate"]

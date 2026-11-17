@@ -21,7 +21,9 @@ stiffness:                   # exactly one of:
   at_bar_Nm_per_deg: 15.0    #   end-to-end bar twist stiffness
   # bar: {od_mm: 16, id_mm: 13, active_length_mm: 428, shear_modulus_MPa: 79300}   # G J / L (length: type default)
   # at_wheels_Nm_per_deg: 300                                                   # sized by arb.study
-blade: {width_mm: 25, thickness_mm: 4, length_mm: 100, angle_deg: 0, youngs_MPa: 210000}   # type blade only
+blade: {width_mm: 25, thickness_mm: 4, length_mm: 100, angle_deg: 0, youngs_MPa: 210000, tip: free}   # type blade only
+                             # tip: free (default: drop link with rod ends, unsymmetric bending) | guided (tip held on
+                             # the load line, the stiffer 3E I(θ)/L³ form); both agree at angle 0 and 90 (D44)
 assumptions: ["..."]
 ```
 
