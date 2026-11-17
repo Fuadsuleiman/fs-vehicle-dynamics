@@ -160,6 +160,11 @@ select, .field { border: 1px solid var(--border); padding: 2px 4px; background: 
 .motionbar { height: 34px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 8px; border-top: 1px solid var(--border); background: var(--ribbon); }
 .motionbar .play { width: 26px; height: 24px; display: grid; place-items: center; border: 1px solid var(--border-strong); background: var(--surface); border-radius: 2px; }
 .motionbar input[type=range] { flex: 1; accent-color: var(--accent); min-width: 80px; }
+.motionbar .slidewrap { flex: 1; min-width: 80px; position: relative; display: flex; align-items: center; height: 22px; }
+.motionbar .slidewrap input[type=range] { width: 100%; margin: 0; position: relative; }
+/* the travel beyond the car's limit (damper, bump stop, linkage): hatched under the slider track */
+.motionbar .beyond { position: absolute; top: 4px; bottom: 4px; pointer-events: none;
+  background: repeating-linear-gradient(135deg, var(--error-bar) 0 2px, transparent 2px 6px); opacity: 0.55; border-radius: 2px; }
 .motionbar .val { width: 64px; border: 1px solid var(--border); padding: 2px 5px; text-align: right; background: var(--surface); }
 .motionbar label { color: var(--text-2); white-space: nowrap; }
 .motionbar .hint { color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

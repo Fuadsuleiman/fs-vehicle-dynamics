@@ -252,12 +252,14 @@ class Visuals {
     this.clrInflight = true;
     store.set({ clearance: { ...c, busy: true } });
     try {
-      const travel = kin.travel();
+      // the car's design travel of this corner (as the checker sweeps it: suspkin/travel.py)
+      const [lo, hi] = kin.designRange(c.corner);
+      const travel = kin.travelKey(c.corner);
       // the sweep minima belong to one geometry, rack and travel: an edit or a rack change drops them (the label
       // never describes a sweep that was not run)
-      const at = { generation: s.model.generation, rack: s.rack, travel };
+      const at = { generation: s.model.generation, rack: s.rack, travel, lo, hi };
       const body: any = { corner: c.corner, bump: s.bump[c.corner], rack: s.rack, pairs: c.pairs };
-      if (sweep) body.sweep = { bump: [-travel, travel, 2.5] };
+      if (sweep) body.sweep = { bump: [lo, hi, Math.max(0.5, (hi - lo) / 20)] };
       const r = await api<any>('/api/clearance', body);
       const cur = store.get().clearance!;
       const same = (a: typeof at | null | undefined) => !!a && a.generation === at.generation && a.rack === at.rack && a.travel === at.travel;
@@ -554,12 +556,13 @@ class Visuals {
     const s = store.get();
     const c = s.active;
     const R = kind === 'bump' ? kin.travel() : kind === 'roll' ? kin.rollRange() - 1 : kin.rackRange();
+    const [lo, hi] = kind === 'bump' ? kin.designRange(c) : [-R, R];
     const set = (x: number) => (kind === 'bump' ? kin.setBump(c, x, true) : kind === 'roll' ? kin.setRoll(x, true) : kin.setRack(x, true));
     if (kind === 'roll') store.set({ motion: 'roll' });
     const n = Math.max(2, Math.round(this.recordFrames));
     for (let i = 0; i <= n * 2; i++) {
       const u = i <= n ? i / n : 2 - i / n;
-      set(-R + 2 * R * u);
+      set(lo + (hi - lo) * u);
       await frame();
     }
     set(0);

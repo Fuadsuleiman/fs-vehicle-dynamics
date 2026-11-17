@@ -79,7 +79,7 @@ def state(s: Any) -> dict[str, Any]:
         why = _supported(s, ax)
         out["adjusters"][ax] = {**adj, "supported": not why, "reason": why,
                                 "has_rod": hp.topology.rod is not None, "rod_kind": getattr(hp.topology.rod, "kind", None),
-                                "toe_link": "tie rod" if hp.topology.steering == "rack" else "toe link"}
+                                "toe_link_kind": "tie rod" if hp.topology.steering == "rack" else "toe link"}
         base = None
         if not why:
             try:

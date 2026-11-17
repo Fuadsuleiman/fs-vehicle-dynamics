@@ -782,7 +782,7 @@ def chk_damper_stroke(ctx: CornerContext) -> list[Finding]:
                 need = float(side * (d0 - dz)) if math.isfinite(dz) else math.nan
             out.append(Finding("damper.stroke", "critical", f"the damper ends the {what} travel at {c.value_mm:.1f} mm "
                                f"({c.text}), short of the {want:g} mm design travel of the preset", c.value_mm, "mm",
-                               f">= {want:g} mm ({what})", _where(ctx, f"bump {lo:g} … {hi:g} mm"), why, fixes,
+                               f">= {want:g} mm ({what})", _where(ctx, f"bump {side * c.value_mm:.6g} mm"), why, fixes,
                                CHECKS["damper.stroke"].reference,
                                {"needed": need, "available": have, "wheel_travel_mm": c.value_mm,
                                 "required_mm": want}))

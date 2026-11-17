@@ -600,8 +600,11 @@ class SimSession:
                 parts.append(f"the alignment setup '{al.get('setup')}' ({al.get('label')})")
             if pe:
                 moved = "; ".join(f"{ax} {', '.join(sorted(e))}" for ax, e in pe.items())
-                parts.append(f"the unsaved point edits ({moved})")
-            label = "the Kinematics geometry with " + " and ".join(parts) + f", not the CAD files {names}"
+                parts.append(f"the unsaved edits ({moved})")
+            if not al.get("aligned"):
+                label = f"the Kinematics geometry with its unsaved edits ({moved}), not the saved files {names}"
+            else:
+                label = "the Kinematics geometry with " + " and ".join(parts) + f", not the CAD files {names}"
             if al.get("unlinked_right"):
                 label += (f"; {', '.join(al['unlinked_right'])} unlinked: the simulation is symmetric and uses each "
                           "axle's left corner settings")

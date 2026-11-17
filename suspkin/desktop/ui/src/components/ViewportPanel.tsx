@@ -213,7 +213,12 @@ function MotionBar(p: { hasRack: boolean }) {
   const roll = useStore((s) => s.roll);
   const playing = useStore((s) => s.playing);
   useStore((s) => s.preset);
+  useStore((s) => s.model?.generation);
   const R = motion === 'bump' ? kin.range() : motion === 'roll' ? kin.rollRange() : kin.rackRange();
+  // bump: the car's real travel of this corner's axle plus a margin drawn as beyond-limit shading
+  const sp = kin.span(active);
+  const min = motion === 'bump' ? Math.floor((sp.lo - sp.margin) * 4) / 4 : -R;
+  const max = motion === 'bump' ? Math.ceil((sp.hi + sp.margin) * 4) / 4 : R;
   const val = motion === 'bump' ? bump : motion === 'roll' ? roll : rack;
   const unit = motion === 'roll' ? 'deg' : 'mm';
   const set = (v: number, live: boolean) => {
@@ -222,18 +227,34 @@ function MotionBar(p: { hasRack: boolean }) {
     else kin.setRack(v, live);
   };
   const label = motion === 'bump' ? `Bump, ${CORNER_NAME[active].toLowerCase()}` : motion === 'roll' ? 'Roll' : 'Rack';
-  const hint = motion === 'bump' ? `${unit} of ${-R} to ${R}; design travel ${kin.travel()}` : motion === 'roll'
+  const hint = motion === 'bump' ? bumpHint(sp) : motion === 'roll'
     ? `deg of ${-R} to ${R}, right side down positive` : `mm of ${-R} to ${R}, toward the left positive`;
+  const pct = (x: number) => `${((x - min) / (max - min)) * 100}%`;
   return <div class="motionbar">
     <button class="play" aria-label={playing ? 'Stop' : 'Play'} onClick={() => kin.play()} data-testid="play"><Icon name={playing ? 'player-pause' : 'player-play'} size={14} /></button>
     <label for="motion-slider">{label}</label>
-    <input id="motion-slider" data-testid="slider" type="range" min={-R} max={R} step={motion === 'roll' ? 0.05 : 0.25} value={val}
-      onInput={(e) => set(parseFloat((e.target as HTMLInputElement).value), true)}
-      onChange={(e) => set(parseFloat((e.target as HTMLInputElement).value), false)} disabled={motion === 'steer' && !p.hasRack} />
+    <div class="slidewrap">
+      {motion === 'bump' && <>
+        <span class="beyond" data-testid="beyond-lo" title={`Beyond the rebound travel: ${sp.t?.rebound.text ?? 'preset design travel'}`} style={{ left: 0, width: pct(sp.lo) }} />
+        <span class="beyond" data-testid="beyond-hi" title={`Beyond the bump travel: ${sp.t?.bump.text ?? 'preset design travel'}`} style={{ left: pct(sp.hi), right: 0 }} />
+      </>}
+      <input id="motion-slider" data-testid="slider" type="range" min={min} max={max} step={motion === 'roll' ? 0.05 : 0.25} value={val}
+        onInput={(e) => set(parseFloat((e.target as HTMLInputElement).value), true)}
+        onChange={(e) => set(parseFloat((e.target as HTMLInputElement).value), false)} disabled={motion === 'steer' && !p.hasRack} />
+    </div>
     <input class="val num" aria-label={`${label} in ${unit}`} value={fmt(val, motion === 'roll' ? 2 : 2)} data-testid="slider-value"
       onKeyDown={(e) => { if (e.key === 'Enter') { const v = parseFloat((e.target as HTMLInputElement).value); if (isFinite(v)) set(v, false); } }} />
     <span class="hint">{hint}</span>
   </div>;
+}
+
+/** Where the bump travel comes from: 'bump 27.1 mm: damper fully compressed; rebound ...', or the preset. */
+function bumpHint(sp: ReturnType<typeof kin.span>): string {
+  const t = sp.t;
+  if (!t || !t.known) return `preset design travel ${fmt(sp.dlo, 0)} to ${fmt(sp.dhi, 0)} mm: no damper stroke or bump stop given (Car data)`;
+  const side = (n: string, a: { value_mm: number; text: string }) => `${n} ${fmt(a.value_mm, 1)} mm: ${a.text}`;
+  const real = `${side('bump', t.bump)}; ${side('rebound', t.rebound)}`;
+  return t.design_bump.source === 'design' ? `design travel ${fmt(sp.dlo, 1)} to ${fmt(sp.dhi, 1)} mm (project); car ${real}` : real;
 }
 
 function SectionBar() {
