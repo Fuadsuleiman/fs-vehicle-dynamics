@@ -1,0 +1,34 @@
+# Invariant audit (property tests over random valid cars)
+
+Branch `suspkin/audit-invariants`, based on `suspkin/dyn-integration` 83d364e. The property tests are in
+`tests/property/` (`property_cars.py` is the random-car generator); the regression test of every finding is in
+`tests/property/test_audit_regressions.py`, named after its number here.
+
+## Method
+
+Random valid corners are perturbations (each coordinate moved by U(−a, a), a = 3–6 mm by base) of the shipped
+examples, one base per topology family of `docs/TOPOLOGIES.md`: the generic FS car front and rear and the s06
+illustrative corner (pushrod on a rocker), the pullrod example, the direct-acting example, Blundell §4.10, the
+MacPherson strut, the multilinks (two arms, four-link, Knapczyk five-rod), the trailing and semi-trailing arms, and
+the solid-axle (four-link, Panhard, Watt's, Hotchkiss) and twist-beam axle files. A draw is rejected when the loader
+refuses it, the model does not build, the Grübler/rank report is not clean, or the corner does not solve at ±25 mm
+bump (±8 mm rack when steered). Index 0 of every base is the unperturbed example. Seeded numpy (hypothesis is not
+installed); `SUSPKIN_PROPERTY_EXAMPLES` (default 2) sets the cars per base and invariant, `SUSPKIN_PROPERTY_SEED` the
+seed.
+
+## Findings
+
+### 1. Kinematic roll centre of coincident swing-arm lines reported at the body origin (low)
+
+**What was wrong.** `outputs.axle.kinematic_roll_centre` returned (0, 0) whenever the two swing-arm lines coincide
+(K = l_L × l_R ≈ 0). That is right only when the common line lies on the static ground. A trailing arm on a lateral
+pivot axis (ω_x = 0) has both lines horizontal through the contact points at every heave, so at −15 mm heave the
+KRC came out at z = 0 in the body frame while the lines (and Dixon's velocity form, which the module states agrees
+to round-off) are at z = −14.6 mm; `z_above_ground_line_mm` then read +14.6 mm instead of 0. The vehicle axle
+channels (`krc_z_mm`, `krc_ground_z_mm`) and the twist-beam KRC share the function.
+
+**Cause.** The degenerate branch assumed "coincident lines on the ground".
+
+**Fix.** The coincident case returns the common line's crossing of the centre plane Y = 0 (the IRC), which is (0, 0)
+for a line on the ground (the existing closed-form test still holds). Found by the velocity-form invariant (KRC
+z = Z_P + Y_P v_y/v_z in symmetric heave) on the base trailing arm.
