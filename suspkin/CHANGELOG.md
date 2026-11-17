@@ -2,7 +2,7 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
-## Unreleased: Import STEP for a car still in design
+## 0.2.7 (2026-11-17): Import STEP for a car still in design
 
 - **Skip: not designed yet.** A steering not designed yet (no rack in the CAD) is assumed for zero bump steer at
   design (three-position synthesis on the wishbones' motion, Milliken RCVD ch. 17), labelled "assumed: steering not
