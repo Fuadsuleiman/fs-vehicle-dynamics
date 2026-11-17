@@ -156,7 +156,7 @@ def test_line_search_failure_without_lm_is_not_converged():
     pb = GenericProblem(lambda x: [x[0] - 1.0], lambda x: [[1.0]], 1)
     opts = NewtonOptions(lm_fallback=False, jacobian_override=lambda q, p: np.array([[-1.0]]))
     res = solve_position(pb, [3.0], {}, opts)
-    assert res.status is Status.NOT_CONVERGED and res.history[-1].method == "N-rejected"
+    assert res.status is Status.NOT_CONVERGED and res.history[-1].method == "N-rejected" and res.iterations == 1
     assert res.q[0] == 3.0          # no rejected step is applied
     # the same wrong Jacobian with the LM fallback: LM sees the same wrong slope and cannot reduce the merit
     res = solve_position(pb, [3.0], {}, NewtonOptions(jacobian_override=lambda q, p: np.array([[-1.0]])))
