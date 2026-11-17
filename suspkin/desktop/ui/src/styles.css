@@ -502,7 +502,7 @@ table.cmptab tbody tr.sel td { background: var(--accent-selected); }
 .sw-view { position: relative; }
 .sw-dwrap { position: absolute; inset: 0; background: var(--surface); overflow: auto; z-index: 2; }
 .sw-diagram { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; min-height: 100%; }
-.sw-diagram svg { width: 100%; max-height: calc(100% - 70px); flex: 1 1 auto; font-family: inherit; }
+.sw-diagram svg { width: 100%; max-width: 820px; height: auto; align-self: center; font-family: inherit; }
 .sw-dcap { display: flex; gap: 4px; align-items: baseline; flex-wrap: wrap; }
 .sw-dcap b { font-weight: 600; }
 .sw-dmiss { margin-left: auto; color: var(--error-text); }
