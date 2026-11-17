@@ -222,3 +222,34 @@ def assumed_status(points: Mapping[str, Any], rec: Any) -> dict[str, Any] | None
     if changed:
         return {"state": "stale", "keys": left, "changed": changed, "note": STALE}
     return {"state": "assumed", "keys": keys, "changed": [], "note": note}
+
+
+def corner_assumptions(hp: Any, axle: str = "") -> list[str]:
+    """What a corner of a hardpoint file says was assumed or skipped by the STEP import, in words (empty: nothing):
+    an assumed steering as it stands for the current points, a damper left out."""
+    prov = hp.provenance if isinstance(getattr(hp, "provenance", None), dict) else {}
+    out = []
+    st = assumed_status(hp.points, prov.get("assumed"))
+    who = f"{axle} " if axle else ""
+    if st is not None:
+        out.append(f"{who}steering assumed (not designed yet; {', '.join(st['keys'])}): bump steer zero by construction, "
+                   "not measured" if st["state"] == "assumed" else f"{who}assumed steering moved: {st['note']}")
+    sk = prov.get("skipped")
+    if isinstance(sk, Mapping) and sk.get("damper"):
+        out.append(f"{who}damper not designed yet: left out of the model")
+    return out
+
+
+def file_assumptions(*paths: Any) -> list[str]:
+    """``corner_assumptions`` of the first left corner of each hardpoint file (unreadable files: nothing)."""
+    from suspkin.model.hardpoints import load_hardpoints
+    out = []
+    for p in paths:
+        try:
+            hf = load_hardpoints(p)
+        except Exception:  # noqa: BLE001 - only a label: the run reports the file's own problems
+            continue
+        hp = next((c for c in hf.corners.values() if not c.mirrored), None)
+        if hp is not None:
+            out += corner_assumptions(hp, str(hf.axle or ""))
+    return out

@@ -425,9 +425,12 @@ class SimSession:
         for f in fields:
             if f["key"] == "aero.map" and isinstance(f["value"], dict):
                 f["value"] = "(inline map in the setup file)"
+        from suspkin.cad.pick.assume import file_assumptions
+        car_assumed = file_assumptions(s.front_file, s.rear_file)
         return _clean({"name": s.name, "source": self.source, "fields": fields, "assumed": s.assumed,
-                       "links": self._links(s), "aero": self._aero_info(s),
-                       "assumed_labels": [f"{field_label(k)} ({value_text(k, s.get(k))})" for k in s.assumed],
+                       "links": self._links(s), "aero": self._aero_info(s), "car_assumed": car_assumed,
+                       "assumed_labels": [f"{field_label(k)} ({value_text(k, s.get(k))})" for k in s.assumed]
+                       + [f"car: {a}" for a in car_assumed],
                        "car": {"front": str(s.front_file), "rear": str(s.rear_file), "name": self._car_name(s),
                                **self.car_status}, "tyre": tyre,
                        "examples": example_setups(), "tracks": TRACKS, "powertrain": self._powertrain(s),
@@ -699,7 +702,8 @@ class SimSession:
                        "channels": {k: run.channels[k][::st] for k in keys}, "summary": run.summary,
                        "timing": run.timing, "events": doc.get("events", []), "perf": run.perf, "meta": run.meta,
                        "setup": {"name": (doc.get("setup") or {}).get("name"),
-                                 "assumed": (doc.get("setup") or {}).get("assumed", [])},
+                                 "assumed": (doc.get("setup") or {}).get("assumed", []),
+                                 "car_assumed": (doc.get("setup") or {}).get("car_assumed", [])},
                        "all_channels": sorted(run.channels)})
 
     def replay(self, run_id: str, fps: float = 50.0) -> dict[str, Any]:
