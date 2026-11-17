@@ -396,7 +396,9 @@ test('Import STEP: a car with no steering designed yet saves in four clicks, the
   const s = await store(page);
   expect(s.model.axles.front.assumed.steering).toEqual(['TRI', 'TRO']);
   expect(s.model.axles.rear.assumed ?? null).toBeNull();
-  await expect(page.getByTestId('plot-toe-assumed')).toContainText('bump steer zero by construction, not measured');
+  await expect(page.getByTestId('plot-toe-assumed')).toHaveText('(assumed)');
+  await expect(page.getByTestId('plot-toe-assumed')).toHaveAttribute('title', /bump steer zero by construction, not measured/);
+  await expect(page.getByTestId('prop-assumed-bump_steer_deg_per_m')).toBeVisible();
   const front = fs.readFileSync(proj.replace(/\.yaml$/, '_front.yaml'), 'utf-8');
   expect(front).toContain('assumed: steering not designed');
   await page.screenshot({ path: path.join(__dirname, '../test-results', 'wizard-skip-saved.png') });
