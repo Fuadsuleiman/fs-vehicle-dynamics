@@ -155,6 +155,14 @@ def solve_motion(vm: VehicleModel, motion: VehicleMotion, start: VehiclePose | N
     o = options or DEFAULT_OPTIONS
     m0 = start.motion if start is not None else VehicleMotion()
     sols: dict[str, CornerSolution] = {}
+    if not np.all(np.isfinite(motion.vector())):        # s12: test the inputs first (audit-invariants #4)
+        for name, c in vm.corners.items():
+            sols[name] = CornerSolution(name, c.model.q0, {}, Status.INPUT_OUT_OF_RANGE,
+                                        warnings=[f"non-finite body motion {motion.to_dict()}"])
+        from suspkin.vehicle.axle_end import AxleEndSolution
+        ends = {an: AxleEndSolution(e.name, e.model.q0, None, {}, Status.INPUT_OUT_OF_RANGE,
+                                    f"axle {e.name}: non-finite body motion") for an, e in vm.axle_ends.items()}
+        return _finish(vm, motion, sols, transmission, ends)
     for name, c in vm.corners.items():
         if only is not None and name not in only:
             sols[name] = start.corners[name] if start is not None else CornerSolution(name, c.model.q0, {},

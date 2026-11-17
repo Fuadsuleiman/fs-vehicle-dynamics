@@ -219,8 +219,8 @@ def roll_state(model: CornerModel, phi_deg: float, tol: float = 1e-12, max_iter:
 
 
 def _failed_roll(phi_deg: float, z: float, st: Status) -> RollState:
-    nan = math.nan
-    return RollState(phi_deg, z, *([nan] * 15), None, st)
+    nan = math.nan       # the 14 float fields between z_mm and krc (audit-invariants #3: 15 shifted krc into status)
+    return RollState(phi_deg, z, *([nan] * 14), krc=None, status=st)
 
 
 def _ground_camber_rate(a: Arr, adot: Arr, phi: float, dphi_dz: float) -> tuple[float, float]:

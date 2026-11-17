@@ -56,14 +56,25 @@ def parity(k):
         odd = True          # camber per roll: an even quantity per an odd variable
     if name.startswith("roll_steer"):
         odd = False         # steer per roll: odd per odd
+    if name in ("arb_twist_deg", "arb_torque_Nm", "arb_twist_per_heave_deg_per_mm", "arb_twist_per_roll"):
+        odd = True          # θ_L − θ_R changes sign with the mirror
     if re.search(r"_per_(rack|roll)$", name):
         odd = not odd
     return -1.0 if odd else 1.0
 
 
+def with_bars(vm, k_front=1.0, k_rear=0.5):
+    """The car with the generic car's ARB geometry front and rear (bar stiffness N·m/deg at the bar)."""
+    d = G.DATA / "examples" / "generic_fs_car" / "dynamics"
+    for ax, k in (("front", k_front), ("rear", k_rear)):
+        spec = load_arb(d / f"arb_{ax}.yaml")
+        vm = vm.with_arb(ax, spec.with_stiffness(BarStiffness(k * 1000.0 * 180.0 / math.pi, "test")))
+    return vm
+
+
 @pytest.mark.parametrize("index", CASES)
 def test_mirrored_motion_mirrors_every_channel(index):
-    vm = car(index)
+    vm = with_bars(car(index))
     rng = np.random.default_rng([G.SEED, 17, index])
     for _ in range(2):
         h, r, p, k = rng.uniform(-8, 8), rng.uniform(-2, 2), rng.uniform(-1, 1), rng.uniform(-8, 8)

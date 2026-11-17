@@ -44,3 +44,54 @@ def test_2_front_weight_fraction_of_the_setup_sheet_is_read():
     v = vehicle_from({}, axles, require_mu=False)
     assert v.front_weight_fraction == pytest.approx(0.47)
     assert vehicle_from({"front_weight_fraction": 0.5}, axles, require_mu=False).front_weight_fraction == 0.5
+
+
+# ------------------------------------------------------------------------------------------------ #3 failed roll state
+@pytest.mark.parametrize("phi", [math.nan, math.inf, 89.0])
+def test_3_a_failed_roll_state_carries_its_status(phi):
+    """roll_state on a roll that cannot be solved returned status None (one NaN too many shifted the status into the
+    placards and NaN into krc), so the checker's camber-recovery check crashed on rs.status.value instead of
+    reporting the roll as not applicable."""
+    from suspkin.outputs.axle import roll_state
+    from suspkin.status import Status
+
+    rs = roll_state(G.random_corner("dw_pushrod", 0).model, phi)
+    assert isinstance(rs.status, Status) and rs.status is not Status.OK
+    assert rs.krc is None
+    assert all(isinstance(p, str) for p in rs.placards)
+    assert math.isnan(rs.camber_left_deg) and math.isnan(rs.roll_steer)
+
+
+def test_3_checker_reports_an_unsolvable_roll_as_not_applicable(monkeypatch):
+    from suspkin.diagnostics import checks
+    from suspkin.diagnostics.context import CornerContext
+    from suspkin.diagnostics.thresholds import load_thresholds
+    from suspkin.outputs import axle
+    from suspkin.status import Status
+
+    monkeypatch.setattr(axle, "roll_state", lambda model, phi, *a, **k: axle._failed_roll(phi, 0.0,
+                                                                                          Status.TRAVEL_LIMIT))
+    ctx = CornerContext(G.random_corner("dw_pushrod", 0).hp, load_thresholds("fs"))
+    with pytest.raises(checks.NotApplicable, match="TRAVEL_LIMIT"):
+        checks.chk_camber_recovery(ctx)
+
+
+# ------------------------------------------------------------------------------------------------ #4 vehicle motion
+@pytest.mark.parametrize("field", ["heave_mm", "roll_deg", "pitch_deg", "rack_mm"])
+@pytest.mark.parametrize("value", [math.inf, -math.inf, math.nan])
+def test_4_non_finite_body_motion_returns_input_out_of_range(field, value):
+    """solve_motion multiplied an infinite motion by 0 (invalid operation) inside the continuation path: with the
+    s12 test setting numpy.seterr(all='raise') it raised FloatingPointError instead of returning the status."""
+    import copy
+
+    from suspkin.model import load_hardpoints_dict
+    from suspkin.status import Status
+    from suspkin.vehicle import VehicleMotion, build_vehicle, pose_channels, solve_motion
+
+    fd = copy.deepcopy(G.random_corner("dw_pushrod", 0).doc)
+    rd = copy.deepcopy(G.random_corner("dw_pushrod_rear", 0).doc)
+    fd["corners"][0]["symmetric_partner"], rd["corners"][0]["symmetric_partner"] = "FR", "RR"
+    vm = build_vehicle(load_hardpoints_dict(fd), load_hardpoints_dict(rd))
+    vp = solve_motion(vm, VehicleMotion(**{field: value}))
+    assert vp.status is Status.INPUT_OUT_OF_RANGE and not vp.ok
+    assert pose_channels(vp) == {}

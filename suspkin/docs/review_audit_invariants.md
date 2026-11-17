@@ -47,3 +47,30 @@ setup checker and the server's visuals copied the key in by hand, which hid the 
 
 **Fix.** `pick("front_weight_fraction", "front_weight_fraction", corner_w)`: cases file, then the Setup sheet, then
 the corner weights. Found while building the roll-stiffness monotonicity property on random generic cars.
+
+### 3. A failed roll state had no status (low)
+
+**What was wrong.** `outputs.axle.roll_state` on a roll that does not solve (a non-finite angle, or a roll beyond the
+travel) returned a `RollState` whose `status` was `None`, whose `krc` was NaN and whose `placards` was the
+failure status. Callers test `rs.status is not Status.OK` and then report `rs.status.value`: the checker's
+`geometry.camber_recovery` therefore crashed with `AttributeError` (turned into a "check could not run" warning by
+the report) instead of saying that the symmetric roll does not solve.
+
+**Cause.** `_failed_roll` passed 15 NaNs positionally where the dataclass has 14 float fields between `z_mm` and
+`krc`, so every later field shifted by one.
+
+**Fix.** 14 NaNs, and `krc` and `status` passed by keyword. Found by the "no NaN leaks: invalid inputs return
+their status" sweep.
+
+### 4. Non-finite body motion crashed the vehicle solve (low)
+
+**What was wrong.** `vehicle.solve_motion` with an infinite heave, roll, pitch or rack built the continuation path
+`v0 + (v1 − v0) t` before any input check; at t = 0 that is ∞ · 0, an invalid operation, so under the s12 test rule
+`numpy.seterr(all="raise")` it raised `FloatingPointError` (with numpy's defaults it returned
+INPUT_OUT_OF_RANGE by accident, after NaN propagated through the corner solve). A NaN rack also left the rear corners
+solved and reported 158 channels for an invalid input.
+
+**Cause.** No input check at the boundary of `solve_motion` (the corner solve checks its inputs first, s12).
+
+**Fix.** A non-finite motion returns a `VehiclePose` whose corners and axle ends all carry INPUT_OUT_OF_RANGE, with
+the motion in the warning; no channel is reported.
