@@ -96,8 +96,11 @@ test('New car from hardpoints: a front and rear pair, the template copy, and err
   await page.getByTestId('fm-start').click();
   await page.getByTestId('card-new').click();
   await page.getByTestId('new-template').click();
-  await expect(page.getByTestId('path-field')).toHaveValue('my_car.yaml');
+  // the field starts with a full path (the engine refuses a relative one): the open car's folder, or home
+  await expect(page.getByTestId('path-field')).toHaveValue(/[\\/]my_car\.yaml$/);
+  expect(path.isAbsolute(await page.getByTestId('path-field').inputValue())).toBe(true);
   // a relative path is refused with a message
+  await page.getByTestId('path-field').fill('my_car.yaml');
   await page.getByTestId('path-ok').click();
   await expect(page.getByTestId('new-error')).toContainText('full path');
   await page.getByTestId('new-template').click();
