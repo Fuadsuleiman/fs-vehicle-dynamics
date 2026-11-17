@@ -147,11 +147,12 @@ def test_free_front_uprights_turned_back_about_the_kingpin(real):
 
 def test_rod_end_off_its_bolt_and_toe_link_off_both_bolts(real):
     """A rod end 0.5 mm off the bolt of its clevis and a toe link 3 mm off both bolts: the joints are on the bolts,
-    midway between the lugs (exact), medium with the CAD offset in the evidence; the balls are alternatives."""
+    midway between the lugs (exact), with the CAD offset in the evidence; the balls are alternatives. Within 1 mm of a
+    bolted clevis the rod end stays high (the clevis point is the hardpoint by rule); 3 mm off is medium."""
     tr, asm, det, lab = real
     for c, k, off in (("FL", "PO", 0.5), ("RR", "TRO", 3.0), ("RR", "TRI", 3.0)):
         p = lab["corners"][c]["proposals"][k]
-        assert p.confidence == "medium", (c, k, p.confidence)
+        assert p.confidence == ("high" if off <= 1.0 else "medium"), (c, k, p.confidence)
         assert np.linalg.norm(p.point - tr["points"][c][k]) < 1e-6, (c, k)
         assert f"{off:.2f} mm off" in p.evidence[0] and "midway between its two lugs" in p.evidence[0], p.evidence
         assert any("CAD ball" in a.evidence[0] for a in p.alternatives)
