@@ -104,3 +104,60 @@ def test_morse_starkey_lateral_split_and_axle_equilibrium(split):
     want_right = {"equal": 0.5, 0.7: 0.7}.get(split, s.fz_right / (s.fz_left + s.fz_right))
     assert s.fy_right == pytest.approx(want_right * W * a, rel=1e-9)
     assert s.fz_right > s.fz_left and s.roll_deg > 0.0
+
+
+@pytest.mark.parametrize("path, arm", [("data/examples/macpherson_blundell_2_3_2.yaml", "lower_arm"),
+                                       ("data/examples/multilink_four_link.yaml", "arm_A1")])
+def test_point_load_on_a_generic_arm(path, arm):
+    """A point load carried by an arm (generic topologies): the chassis pickups balance it with the patch load
+    (forces and moments), and a load applied at the arm's outer joint loads the chassis exactly as the same load
+    applied to the upright at that joint (the joint is shared by the two bodies), in the same mount split."""
+    from suspkin.forces.generic import arm_bodies
+    hf = load_hardpoints(os.path.join(ROOT, path))
+    model = build_corner([c for c in hf.corners.values() if c.side == "left"][0])
+    pose = solve_pose(model, wheel_centre_z=-6.0)
+    X = model.system.state(pose.q)
+    M, A, B = arm_bodies(model)[arm]
+    pM = X.pt(M)
+    pA = model.system.fixed[A] if A in model.system.fixed else X.pt(A)
+    pB = model.system.fixed[B] if B in model.system.fixed else X.pt(B)
+    Xl = 0.5 * pM + 0.3 * pA + 0.2 * pB            # inside the arm triangle
+    F = np.array([150.0, -400.0, 650.0])
+    patch = np.array([80.0, 900.0, 2400.0])
+    # Fx is a braking force (outboard brake, reacted on the upright): no free-rolling spin torque is dropped
+    r = corner_loads(model, pose.q, PatchLoad(force=tuple(patch), fx_brake=80.0),
+                     point_loads=[PointLoad("dl", arm, tuple(Xl), tuple(F))])
+    assert r.ok, r.message
+    pk = r.pickups["truss"]
+    total = sum((np.asarray(p.force_N) for p in pk), np.zeros(3))
+    np.testing.assert_allclose(total, patch + F, atol=1e-8 * np.abs(patch).max())
+    P = np.asarray(r.applied["patch_point_mm"])
+    m_ext = np.cross(P, patch) + np.cross(Xl, F)
+    m_ch = sum((np.cross(np.asarray(p.position_mm), np.asarray(p.force_N)) for p in pk), np.zeros(3))
+    np.testing.assert_allclose(m_ch, m_ext, atol=1e-8 * np.abs(m_ext).max())
+    on_arm = corner_loads(model, pose.q, PatchLoad(force=tuple(patch)),
+                          point_loads=[PointLoad("j", arm, tuple(pM), tuple(F))])
+    on_up = corner_loads(model, pose.q, PatchLoad(force=tuple(patch)),
+                         point_loads=[PointLoad("j", "upright", tuple(pM), tuple(F))])
+    # the pivots' axial thrust is statically indeterminate: compare in one split ('equal'); the truss table falls
+    # back to that split, and says so, when the arm itself carries a load (no two-force legs can take it)
+    a = {p.point: np.asarray(p.force_N) for p in on_arm.pickups["equal"]}
+    b = {p.point: np.asarray(p.force_N) for p in on_up.pickups["equal"]}
+    assert set(a) == set(b)
+    for k in b:
+        np.testing.assert_allclose(a[k], b[k], atol=1e-8 * np.abs(patch).max(), err_msg=k)
+    lab = {p.point: p.idealisation for p in on_arm.pickups["truss"]}
+    assert lab[A] == lab[B] == "equal"
+
+
+def test_equilibrium_self_check_covers_every_body():
+    """The solve reports its own equilibrium residuals (s12) for the upright, the arms and the whole corner; all
+    are at round-off for a solved load case."""
+    from conftest import PUSHROD_YAML
+    model = build_corner(load_hardpoints(PUSHROD_YAML).corners["FL"])
+    pose = solve_pose(model, wheel_centre_z=10.0)
+    r = corner_loads(model, pose.q, PatchLoad(force=(-300.0, 1500.0, 2600.0), moment=(0.0, 4e3, -6e3)))
+    assert r.ok
+    assert "upright" in r.equilibrium and len(r.equilibrium) >= 3
+    for body, (fr, mr) in r.equilibrium.items():
+        assert fr < 1e-9 and mr < 1e-9, body
