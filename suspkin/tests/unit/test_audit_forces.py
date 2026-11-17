@@ -15,6 +15,7 @@ from suspkin.forces.structure import PatchLoad, PointLoad, corner_loads
 from suspkin.model import load_hardpoints
 from suspkin.model.corner import build_corner
 from suspkin.outputs.pose import solve_pose
+from suspkin.status import Status
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 CORNERS = ["data/reference/illustrative_pushrod_corner.yaml", "data/examples/multilink_four_link.yaml",
@@ -81,3 +82,25 @@ def test_chassis_forces_balance_the_external_loads(corner):
     m_ext = np.cross(P, patch) + mom + np.cross(C, body) + np.cross(Xp, Fp)
     m_chassis = sum((np.cross(np.asarray(p.position_mm), np.asarray(p.force_N)) for p in pk), np.zeros(3))
     np.testing.assert_allclose(m_chassis, m_ext, atol=1e-8 * np.abs(m_ext).max())
+
+
+@pytest.mark.parametrize("split", ["equal", 0.7, "proportional"])
+def test_morse_starkey_lateral_split_and_axle_equilibrium(split):
+    """Steady cornering of a symmetric axle (s03 Morse & Starkey): whatever the lateral split, the tyre loads carry
+    the whole weight (N_L + N_R = W_s + 2 W_u, ground frame) and the whole lateral force (S_L + S_R = (W_s + 2W_u) a_y);
+    'equal' and a numeric right share split the lateral force as asked, 'proportional' in the ratio of the vertical
+    loads. A left turn (a_y > 0) loads the right (outer) wheel and rolls the body right side down."""
+    from conftest import PUSHROD_YAML
+
+    from suspkin.forces.rollcentre import HalfVehicle, morse_starkey
+    m = build_corner(load_hardpoints(PUSHROD_YAML).corners["FL"])
+    hv = HalfVehicle(sprung_mass_kg=120.0, cg_height_mm=280.0, spring_rate=45.0, unsprung_mass_kg=12.0, split=split)
+    a = 1.2
+    s = morse_starkey(m, hv, a)
+    assert s.status is Status.OK, s.message
+    W = (120.0 + 2 * 12.0) * 9.81
+    assert s.fz_left + s.fz_right == pytest.approx(W, rel=1e-9)
+    assert s.fy_left + s.fy_right == pytest.approx(W * a, rel=1e-9)
+    want_right = {"equal": 0.5, 0.7: 0.7}.get(split, s.fz_right / (s.fz_left + s.fz_right))
+    assert s.fy_right == pytest.approx(want_right * W * a, rel=1e-9)
+    assert s.fz_right > s.fz_left and s.roll_deg > 0.0
