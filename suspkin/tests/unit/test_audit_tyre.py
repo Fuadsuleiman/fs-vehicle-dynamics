@@ -95,7 +95,9 @@ def test_float_closure_matches_numpy_with_every_coefficient_non_zero(t52, t61, w
     np.testing.assert_allclose(fx8, ref.Fx, rtol=1e-10, atol=1e-9)
     np.testing.assert_allclose(fy8, ref.Fy, rtol=1e-10, atol=1e-9)
     # an unloaded tyre makes no force in either
-    assert t.forces4(np.array([0.0]), np.array([0.1]), np.array([0.1]), np.array([0.0]), np.array([10.0]))[0][0] == 0
+    for fz in (0.0, -20.0):
+        out = t.forces4(np.array([fz]), np.array([0.1]), np.array([0.1]), np.array([0.02]), np.array([10.0]))
+        assert all(float(x[0]) == 0.0 for x in out)
     assert float(t.forces(0.0, 0.1, 0.1).Fx) == 0.0 and float(t.forces(-50.0, 0.1, 0.1).Fy) == 0.0
 
 
@@ -461,3 +463,30 @@ def test_neutral_shape_factors_when_a_file_leaves_them_out():
     t = tyre_from_tir(parse_tir(tir_text(keep)))
     assert (t.PCX1, t.QCZ1, t.RCX1, t.RCY1) == (1.0, 1.0, 1.0, 1.0) and t.PCY1 == FULL52["PCY1"]
     assert t.PHX1 == 0.0 and t.QBZ9 == 0.0 and t.LMUX == 1.0 and t.LKY == 1.0
+
+
+def test_mf61_pressure_reference_and_range_warning():
+    """Without NOMPRES (and without pressure coefficients) the model runs at its own pressure: dpi = 0, the MF 5.2
+    limit of the 6.1 equations; pressure coefficients without NOMPRES are refused. A pressure outside
+    [PRESMIN, PRESMAX] is warned about, one inside is not, and no range means no warning."""
+    t = make61(pressure=None, extra="INFLPRES = 90000.0\n", **{k: 0.0 for k in EXTRA61 if k.startswith("PP")},
+               PFZ1=0.0)
+    assert t.dpi == 0.0 and t.p == t.p0 == 90000.0
+    ref = make61(pressure=80000.0, **{k: 0.0 for k in EXTRA61 if k.startswith("PP")}, PFZ1=0.0)
+    f, g = t.forces(1200.0, 0.05, 0.03, 0.01, 12.0), ref.forces(1200.0, 0.05, 0.03, 0.01, 12.0)
+    # QSY8 (p/p0)^QSY8 also sees p/p0 = 1 in both
+    for k in ("Fx", "Fy", "Mz", "Mx", "My"):
+        assert float(getattr(f, k)) == pytest.approx(float(getattr(g, k)), rel=1e-12), k
+    with pytest.raises(ValueError, match="NOMPRES"):
+        make61(pressure=None, extra="INFLPRES = 90000.0\n")
+    rng = "NOMPRES = 80000.0\nPRESMIN = 60000.0\nPRESMAX = 110000.0\n"
+    assert make61(pressure=100000.0, extra=rng).pressure_warning == ""
+    assert "outside" in make61(pressure=130000.0, extra=rng).pressure_warning
+    assert make61(pressure=130000.0).pressure_warning == ""
+
+
+def test_mf61_without_ptyx_or_carcass_stiffness_keeps_the_mf52_floor():
+    """PTY1 = 0 and no LATERAL_STIFFNESS: no carcass route, the MF 5.2 law gives the 5 mm floor."""
+    t = make61(pressure=90000.0, PTY1=0.0)
+    sk, sa = t.relaxation_lengths(np.array([800.0]))
+    assert float(sa[0]) == 0.005
