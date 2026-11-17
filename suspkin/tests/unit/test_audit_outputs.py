@@ -194,3 +194,51 @@ def test_steer_state_beyond_the_rack_travel_fails_cleanly(pushrod_pair):
     assert ackermann_percent(di, di, 1200.0, 1550.0) == pytest.approx(0.0)
     assert math.isnan(ackermann_percent(math.radians(0.5), math.radians(0.5), 1200.0, 1550.0))
     assert math.isnan(ackermann_percent(0.1, -0.1, 1200.0, 1550.0))
+
+
+def test_rocker_angle_is_the_rigid_rotation_of_the_rocker_and_its_rate_the_derivative(pushrod_pair):
+    """The rocker turns as a rigid body about RA1 → RA2: the angle reported from PI equals the rotation of the
+    other rocker point RD measured independently (right-hand about RA1 → RA2), and the reported rate equals a
+    central difference of the angle over bump."""
+    from suspkin.outputs.motion import motion_outputs
+    mz, _ = pushrod_pair
+    S = mz.system
+    hp = mz.hardpoints
+    A, B = np.asarray(hp.points["RA1"], float), np.asarray(hp.points["RA2"], float)
+    e = (B - A) / np.linalg.norm(B - A)
+
+    def angle_of(key, q):
+        r0 = S.state(mz.q0).pt(key) - A
+        r = S.state(q).pt(key) - A
+        r0, r = r0 - (r0 @ e) * e, r - (r @ e) * e
+        return math.atan2(float(e @ np.cross(r0, r)), float(r0 @ r))
+
+    for z in (-20.0, 15.0):
+        p = solve_pose(mz, wheel_centre_z=z)
+        mo = motion_outputs(mz, p.q, p.bump(), p.qdd)
+        assert math.radians(mo.rocker_angle_deg) == pytest.approx(angle_of("RD", p.q), abs=1e-9)
+        assert math.radians(mo.rocker_angle_deg) == pytest.approx(angle_of("PI", p.q), abs=1e-12)
+        h = 1e-3
+        fd = (angle_of("RD", solve_pose(mz, wheel_centre_z=z + h).q) -
+              angle_of("RD", solve_pose(mz, wheel_centre_z=z - h).q)) / (2 * h)
+        assert math.radians(mo.rocker_rate_deg_per_mm) == pytest.approx(fd, rel=1e-6)
+        assert mo.pushrod_length_mm == pytest.approx(float(np.linalg.norm(S.state(p.q).pt("PO") -
+                                                                          S.state(p.q).pt("PI"))))
+    assert motion_outputs(mz, mz.q0).rocker_angle_deg == 0.0
+
+
+def test_steering_ratios_per_side(pushrod_pair):
+    """G = (360/c)/(dδ/ds) for each wheel and for the mean, with dδ/ds the exact rate (= the difference of δ)."""
+    from suspkin.outputs.steering import steer_state
+    mz, _ = pushrod_pair
+    c, r, h = 90.0, 8.0, 1e-3
+    st = steer_state(mz, r, c_factor=c)
+    hi, lo = steer_state(mz, r + h, c_factor=c), steer_state(mz, r - h, c_factor=c)
+    dl = (hi.delta_left_deg - lo.delta_left_deg) / (2 * h)
+    dr = (hi.delta_right_deg - lo.delta_right_deg) / (2 * h)
+    assert st.ddelta_left_per_mm == pytest.approx(dl, rel=1e-6)
+    assert st.ddelta_right_per_mm == pytest.approx(dr, rel=1e-6)
+    assert st.steering_ratio_left == pytest.approx(360.0 / c / dl, rel=1e-6)
+    assert st.steering_ratio_right == pytest.approx(360.0 / c / dr, rel=1e-6)
+    assert st.steering_ratio == pytest.approx(360.0 / c / (0.5 * (dl + dr)), rel=1e-6)
+    assert math.isnan(steer_state(mz, r).steering_ratio)            # no C-factor, no ratio
