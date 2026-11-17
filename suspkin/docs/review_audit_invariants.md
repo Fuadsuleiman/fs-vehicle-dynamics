@@ -136,3 +136,57 @@ and a negative bump-stop rate ran to `completed` with the stop pulling the wheel
 offset finite; damper forces finite and ≥ 0 (a magnitude, as the tables are written); stop gaps and rates finite
 and ≥ 0, the progression > 0. The baseline, its linear variant and the car-derived setups validate unchanged. Found by
 the "invalid inputs raise the documented status" sweep (SetupError at the setup boundary).
+
+## Invariants covered
+
+`SUSPKIN_PROPERTY_EXAMPLES` = n gives, per base and invariant, the unperturbed example plus n − 1 random cars
+(default n = 2: 293 tests, about 6 min on the shared 2-CPU machine; the deep run used n = 6). Bases per family are
+listed in `property_cars.py`.
+
+| Module | File | Invariants |
+|---|---|---|
+| model, solver | `test_corner_invariants.py` | frame (random CAD axis codes), unit (mm, m, in) and origin-offset invariance of the points, q0, input checks and every wheel / motion / transmission output and rate; residual and link lengths over bump × rack; solve to a pose and back; a right corner typed as the mirror image loads onto the left template, `for_side` mirrors it |
+| outputs | `test_corner_invariants.py` | camber, toe, caster, KPI gain, recession, MR, dMR/dz, rocker rate, ½ second derivatives, toe per rack against central differences; KRC = Dixon's velocity form in heave, KRC migration by differences; a symmetric axle rolled ±φ mirrors (camber, toe, steer, ground camber, every gradient, KRC) and its roll gradients match differences |
+| vehicle | `test_vehicle_invariants.py` | every pose channel (≈ 300, ARBs on) mirrors under (heave, roll, pitch, rack) → (heave, −roll, pitch, −rack) with a parity rule; a straight symmetric car has no lateral asymmetry; frame / unit / origin invariance of both axle files; stiffer front or rear springs and a stiffer front bar move the LLTD the right way and lower the roll gradient; closed-form and velocity ARB roll stiffness within 2 % |
+| forces | `test_forces_invariants.py` | the chassis pickups balance the applied force and moment (1e-9); virtual work F·v/MR for the spring (vertical, lateral and outboard-braking loads); superposition; right corner under the mirrored load; frame / unit invariance; a corner without a spring refuses a vertical load (SINGULAR_JACOBIAN); non-finite loads give INPUT_OUT_OF_RANGE; left-turn and right-turn load cases (deflected poses, braking) mirror |
+| arb | `test_arb_invariants.py` | lever rate against differences; drop-link virtual work = −K θ_tw dθ/dz; spring force with the drop link as a known load by virtual work |
+| compliance | `test_compliance_invariants.py` | Maxwell symmetry and PSD of the 6 × 6; homogeneity of degree −1 (rigid spring); a stiffer structure is never more compliant; frame / unit invariance |
+| clearance | `test_clearance_invariants.py` | clearance map frame / unit invariance (wheel-spec rim); capsule–capsule, capsule–box, capsule–rim against dense sampling |
+| sensitivity, tolerance | `test_sensitivity_tolerance_invariants.py` | implicit dy/db against re-solves; Σ of the x-columns = 0 (fore-aft translation of the whole corner), = 1 for the steer-axis ground x; stack-up nominal, W and RSS frame / unit invariant, W ≥ RSS |
+| design | `test_design_invariants.py` | a moved TRI is recovered from the original car's toe curve; the same run on the car typed in another frame and inches gives the same optimum |
+| diagnostics | `test_diagnostics_invariants.py` | the checker's findings, severities, values, evaluated and skipped checks are frame / unit invariant on a rough (±15 mm) car with findings |
+| topology (axles) | `test_axle_invariants.py` | solid axle (four-link, Panhard, Watt's, leaf) and twist beam: frame / unit / origin (lateral included) invariance of points and every axle output in heave and roll; symmetric axles rolled ±φ mirror; solve and back |
+| dynamics | `test_dynamics_invariants.py` | a straight symmetric car does not yaw, roll or drift (1e-9); left and right step steer mirror; understeer gradient (bicycle + roll steer), roll gradient and LLTD against the linear references; energy conserved within the O(h) bound with damping and slip off, halving with h; step-steer yaw rate converges as h → 0 |
+
+## Invariants that hold only within a documented modelling choice
+
+* The bicycle reference assumes zero static toe. A linear tyre on a toed wheel carries ±C_α·toe at straight ahead;
+  those forces turn with the steer and add a yaw moment (about 0.03 deg/g at ±0.3° of toe on the generic car). The
+  dynamics property test therefore aligns the random cars to zero toe, camber kept (`align_toe`).
+* The roll-steer term inherits the roll model's error: the analytic suspension roll (`roll_response`) is 2–5 % off
+  the simulated one (dynamics_validation.md §2 uses 4 %), so K is compared to 3 % of the tyre term plus 5 % of the
+  roll-steer term.
+* A trailing arm on an exactly lateral pivot has parallel swing-arm lines in roll: the homogeneous KRC is at
+  infinity (NaN, s03). The mirror test compares NaN with NaN there.
+* Corner sweeps (`sweeps.sweep`) of a right corner report left-template values (the sweep metadata says
+  "left-wheel template"); vehicle-frame right-wheel values come from `outputs.side.for_side` and the vehicle model.
+* `CompliantSpec.scaled` keeps the spring, so the compliance scales exactly only with a rigid spring (K&C hold on the
+  wheel-centre height does not lock the spring: the upright's rotation still moves it).
+* ARB roll stiffness: the closed form K R_A² T² and the velocity form K (dθ_tw/dφ)² agree to about 1 % (D43).
+* Energy: the fixed-step symplectic Euler has a bounded O(h) energy error (dynamics_validation.md §4), 2.6 % at 1 ms.
+* Tolerances and design variables are in the reference frame (docs/design_format.md); the stack-up is invariant to
+  CAD axis codes for isotropic tolerances only.
+* The hardpoint file's `wheel.rim` parameters are mm whatever the file's units (the clearance and the 3-D view read
+  them as mm), while `wheel.loaded_radius` is in file units. Now stated in docs/hardpoint_format.md, not changed.
+
+## Not checked
+
+* The dynamics with the MF tyre (only the linear verification tyre: a fitted tyre need not be left/right symmetric —
+  conicity, ply steer — so the mirror invariant does not apply to it); closed-loop driver runs and tracks.
+* Dynamics fronts other than double wishbone (MacPherson, multilink fronts with a rack were not built into cars);
+  axle ends are not in the dynamics.
+* Axle-level loads, compliance, clearance, design and tolerance under frame changes (only the axle kinematics).
+* Arbitrary (non axis-aligned) input rotations: the loader takes CAD axis codes, so the 24 axis permutations are the
+  rotations tested; an explicit rotation matrix is only a programmatic input.
+* STEP / CAD import, the server, the app runs, reports and exports.
+* hypothesis is not installed: the generator is seeded numpy (no shrinking of failing cases).

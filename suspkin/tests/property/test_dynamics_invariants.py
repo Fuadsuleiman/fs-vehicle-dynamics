@@ -12,7 +12,8 @@ differential, a small wheel spin inertia; docs/dynamics_validation.md).
 * convergence: the step-steer yaw-rate response converges as the step is refined.
 
 Each random car builds its corner maps (≈ 12 s), so the default run uses one random car (index 1; index 0 is the
-shipped car, which the validation suite covers); ``SUSPKIN_PROPERTY_EXAMPLES`` = n runs n − 1 random cars.
+shipped car, which the validation suite covers); ``SUSPKIN_PROPERTY_EXAMPLES`` = n > 2 runs n − 1 random generic
+cars and the pullrod-front car.
 """
 from __future__ import annotations
 
@@ -26,8 +27,9 @@ import yaml
 import property_cars as G
 
 C_ALPHA = 20000.0
-#: (front corner base, index): random generic cars, plus one random pullrod front (another rod and rocker layout)
-CARS = [("dw_pushrod", i) for i in range(1, max(2, G.N_EXAMPLES))] + [("dw_pullrod", 1)]
+#: (front corner base, index): random generic cars, plus (deep runs) a random pullrod front, another rod and rocker
+#: layout with 0.5 deg/deg of roll steer (the car that found audit #7)
+CARS = [("dw_pushrod", i) for i in range(1, max(2, G.N_EXAMPLES))] + ([("dw_pullrod", 1)] if G.N_EXAMPLES > 2 else [])
 
 
 def align_toe(pts):
