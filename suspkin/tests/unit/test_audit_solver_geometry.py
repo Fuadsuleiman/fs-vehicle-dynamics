@@ -169,6 +169,7 @@ def test_newton_converges_quadratically_on_a_regular_root():
     pb = GenericProblem(lambda x: [x[0] ** 2 - 2.0], lambda x: [[2.0 * x[0]]], 1)
     res = solve_position(pb, [1.5], {})
     assert res.status is Status.OK and res.q[0] == pytest.approx(math.sqrt(2.0), abs=1e-15)
+    assert len(res.history) == res.iterations and res.history[-1].method == "N"
     q = res.quadratic_ratios
     assert q[1] == pytest.approx(1 / (2 * math.sqrt(2.0)), rel=0.05)
     assert Status.LINEAR_CONVERGENCE not in res.flags
@@ -192,9 +193,10 @@ def test_a_start_exactly_at_a_lock_up_root_is_a_solution():
     pb = GenericProblem(lambda x: [x[0] - 1.0], lambda x: [[0.0 if x[0] == 1.0 else 1.0]], 1)
     res = solve_position(pb, [3.0], {})
     assert res.status is Status.OK and res.q[0] == 1.0 and [h.method for h in res.history] == ["N"]
-    # a start at a point with no root and a zero pivot is still NO_SOLUTION / SINGULAR_JACOBIAN
+    # a start at a point with no root and a zero pivot: the merit is stationary at |Φ| = 1 > tol_check, which s06
+    # calls NO_SOLUTION (x² + 1 = 0 has no real root); SINGULAR_JACOBIAN is kept for a non-finite LM failure
     res = solve_position(GenericProblem(lambda x: [x[0] ** 2 + 1.0], lambda x: [[2.0 * x[0]]], 1), [0.0], {})
-    assert res.status in (Status.NO_SOLUTION, Status.SINGULAR_JACOBIAN)
+    assert res.status is Status.NO_SOLUTION and res.residual_inf == 1.0
 
 
 def test_foot_on_axis_textbook():
@@ -507,3 +509,14 @@ def test_factorise_refuses_a_non_square_or_non_finite_jacobian():
     q = _q_at(0.0)
     q[0] = np.nan
     assert factorise(S2, q, S2.p()).status is Status.SINGULAR_JACOBIAN
+
+
+def test_convergence_needs_a_small_residual_and_a_small_step():
+    """s06 N step 5: converged only when both ‖DΦ‖∞ ≤ tol_r and ‖Δq‖∞ ≤ tol_x. Near the double root of x² = 0 the
+    residual is already below tol_r at x = 1e-6 while the Newton step (x/2) is not: the solve must go on halving
+    x until the step is small, not stop at the first small residual."""
+    pb = GenericProblem(lambda x: [x[0] ** 2], lambda x: [[2.0 * x[0]]], 1)
+    res = solve_position(pb, [1e-6], {}, NewtonOptions(k_max=60))
+    assert res.status is Status.OK
+    assert abs(res.q[0]) < 1e-9 and res.iterations > 5
+    assert res.history[0].residual_inf == pytest.approx(1e-12) and res.history[0].step_inf == pytest.approx(5e-7)
