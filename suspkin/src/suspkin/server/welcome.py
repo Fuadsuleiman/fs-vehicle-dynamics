@@ -40,7 +40,7 @@ def new_from_template(path: Any, template: Any = None, overwrite: Any = False) -
     if p.exists() and p.is_dir():
         raise SessionError(f"{p} is a folder: give the new project file's name inside it")
     if p.suffix.lower() not in (".yaml", ".yml"):
-        p = p.with_suffix(".yaml")
+        p = p.with_name(p.name + ".yaml")                 # car_v1.5 -> car_v1.5.yaml
     tid = DEFAULT_TEMPLATE if template in (None, "") else template
     if not isinstance(tid, str):
         raise SessionError("template must be an example id")

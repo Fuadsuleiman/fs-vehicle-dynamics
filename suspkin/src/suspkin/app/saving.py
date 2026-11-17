@@ -450,7 +450,7 @@ def save_kinematics(s: Any, path: str | Path | None = None, overwrite: bool = Fa
         # Save as
         p = Path(path).expanduser().resolve()
         if p.suffix.lower() not in (".yaml", ".yml", ".json"):
-            p = p.with_suffix(".yaml")
+            p = p.with_name(p.name + ".yaml")             # car_v1.5 -> car_v1.5.yaml, never car_v1.yaml
         split = not same or one is None
         if split:
             outs = {"front": p.with_name(f"{p.stem}_front.yaml"), "rear": p.with_name(f"{p.stem}_rear.yaml")}
@@ -546,7 +546,7 @@ def save_setup(sim: Any, path: str | Path | None = None, project: str | Path | N
     else:
         p = Path(path).expanduser().resolve()
         if p.suffix.lower() not in (".yaml", ".yml"):
-            p = p.with_suffix(".yaml")
+            p = p.with_name(p.name + ".yaml")             # car_v1.5 -> car_v1.5.yaml, never car_v1.yaml
         _refuse_bundled([p])
     doc = setup_document(sim.raw, Path(sim.base_dir), p.parent)
     if project is not None:

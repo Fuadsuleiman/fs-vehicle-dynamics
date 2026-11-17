@@ -3,7 +3,7 @@
 // reference, so every delta is A − B.
 import { useState } from 'preact/hooks';
 import { cmp, cmpApi, useCmp, type CmpDiff } from '../compare';
-import { askPath, useFiles } from '../files';
+import { ask, askPath, fullPath, useFiles } from '../files';
 import { Icon } from '../icons';
 import { fmt, store, useStore } from '../store';
 
@@ -148,7 +148,14 @@ export function ReportDialog() {
       const ss = sim.get();
       const runs = ss.compareIds.length ? ss.compareIds : ss.selected ? [ss.selected] : [];
       const { api } = await import('../api');
-      setRes(await api('/api/report', { path: p, preset, compare: comparing && withCmp, simulation: withSim, runs: withSim ? runs : [] }));
+      const body = { path: p, preset, compare: comparing && withCmp, simulation: withSim, runs: withSim ? runs : [] };
+      try { setRes(await api('/api/report', body)); }
+      catch (e: any) {
+        // a report already there is replaced only when the user says so (as Save as and the STEP export)
+        if (!/^already exist/.test(e.message)) throw e;
+        if (!(await ask(e.message, 'Export report'))) return;
+        setRes(await api('/api/report', { ...body, overwrite: true }));
+      }
     } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
   };
   return <div class="backdrop" onClick={(e) => { if (e.target === e.currentTarget && !busy) close(); }}>
@@ -162,7 +169,7 @@ export function ReportDialog() {
           Simulation: the setup, and the selected or compared runs</label>
         <label>File<input class="field" value={path} placeholder={`/path/to/${name.replace(/[^\w.-]+/g, '_')} report`} data-testid="report-path" onInput={(e) => setPath((e.target as HTMLInputElement).value)} /></label>
         <div class="row" style={{ padding: 0, border: 0 }}>
-          <button class="btn" disabled={busy} onClick={async () => { const p = await askPath('Export report', 'Report file (PDF; the .xlsx is written beside it)', `${name.replace(/[^\w.-]+/g, '_')} report.pdf`, 'save', [{ name: 'PDF', extensions: ['pdf'] }]); if (p) { setPath(p); void go(p); } }}>Browse…</button>
+          <button class="btn" disabled={busy} onClick={async () => { const p = await askPath('Export report', 'Report file (PDF; the .xlsx is written beside it)', fullPath(`${name.replace(/[^\w.-]+/g, '_')} report.pdf`), 'save', [{ name: 'PDF', extensions: ['pdf'] }]); if (p) { setPath(p); void go(p); } }}>Browse…</button>
           <button class="btn primary" disabled={busy || !path} data-testid="report-go" onClick={() => void go(path)}>{busy ? 'Writing…' : 'Export'}</button></div>
         {busy && <div class="muted">Computing the curves and the checker, then writing the PDF and the workbook…</div>}
         {res && <div class="small" data-testid="report-done">Written:<div class="num">{res.pdf}</div><div class="num">{res.xlsx}</div></div>}

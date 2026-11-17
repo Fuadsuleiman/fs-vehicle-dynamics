@@ -216,6 +216,15 @@ class App:
     # every handler takes the JSON body and returns a JSON-able answer
     def route(self, method: str, path: str, body: dict[str, Any]) -> Any:
         s = self.session
+        if method == "POST" and path == "/api/sim/save":   # the setup alone (before the /api/sim/* routes)
+            from suspkin.app.saving import SaveError, add_recent, save_setup
+            sp = body.get("path")
+            try:
+                out = save_setup(self.sim, None if sp is None else _full_path(sp, "the setup file's path"))
+            except SaveError as exc:
+                raise SessionError(str(exc)) from None
+            add_recent(out["path"], "setup")
+            return {**out, "dirty": self.dirty()}
         if path.startswith("/api/sim/"):
             from suspkin.server.sim import route as sim_route
             return sim_route(self.sim, method, path, body)
@@ -223,8 +232,10 @@ class App:
             from suspkin.server.step_import import route as step_route
             return step_route(self, method, path, body)
         if method == "GET" and path == "/api/health":
+            from suspkin.app.saving import bundled_root
             from suspkin.server.welcome import cad_available
-            return {"ok": True, "version": __version__, "cad": cad_available()}
+            return {"ok": True, "version": __version__, "cad": cad_available(), "home": str(Path.home()),
+                    "bundled": str(bundled_root())}
         if method == "GET" and path == "/api/examples":
             return {"examples": examples()}
         if method == "GET" and path == "/api/model":
@@ -297,9 +308,10 @@ class App:
             return self._task("Comparing the designs", lambda p: compare(s, b, preset, bool(body.get("checks", True))))
         if path == "/api/report":
             from suspkin.app.report import ReportError, build_report
-            out_path = body.get("path")
-            if not isinstance(out_path, str) or not out_path.strip():
-                raise SessionError("give the report's file path (the .pdf and .xlsx are written there)")
+            out_path = _full_path(body.get("path"), "the report's file path (the .pdf and .xlsx are written there)")
+            overwrite = body.get("overwrite", False)
+            if not isinstance(overwrite, bool):
+                raise SessionError("overwrite must be true or false")
             runs = body.get("runs") or []
             if not isinstance(runs, list) or not all(isinstance(r, str) for r in runs):
                 raise SessionError("runs must be a list of run ids")
@@ -308,21 +320,15 @@ class App:
 
             def _rep(p: Any) -> Any:
                 try:
-                    r = build_report(s, out_path, str(body.get("preset", "fs")), sim, runs, cmp_, p)
+                    r = build_report(s, out_path, str(body.get("preset", "fs")), sim, runs, cmp_, p, overwrite)
                 except ReportError as exc:
                     raise SessionError(str(exc)) from None
                 return {"pdf": r["pdf"], "xlsx": r["xlsx"], "inputs_sha256": r["data"]["inputs_sha256"]}
             return self._task("Writing the design report", _rep)
         if path == "/api/save":
-            return self.save(body.get("path"), bool(body.get("overwrite", False)))
-        if path == "/api/sim/save":
-            from suspkin.app.saving import SaveError, add_recent, save_setup
-            try:
-                out = save_setup(self.sim, body.get("path"))
-            except SaveError as exc:
-                raise SessionError(str(exc)) from None
-            add_recent(out["path"], "setup")
-            return {**out, "dirty": self.dirty()}
+            sp = body.get("path")
+            return self.save(None if sp is None else _full_path(sp, "the project file's path"),
+                             bool(body.get("overwrite", False)))
         if path == "/api/solve":
             return s.solve(str(body.get("corner", "")), _num(body, "bump", 0.0), _num(body, "rack", 0.0))
         if path == "/api/table":
@@ -391,6 +397,18 @@ class App:
             raise
         self.events.publish({"type": "done", "task": name, "ok": True, "seconds": round(time.perf_counter() - t0, 3)})
         return out
+
+
+def _full_path(p: Any, what: str) -> str:
+    """A file path from a request: text naming a full path (``~`` is the home folder). A relative path would land
+    wherever the engine happens to run, so it is refused (as the STEP routes do)."""
+    if not isinstance(p, str) or not p.strip():
+        raise SessionError(f"give {what}")
+    q = Path(p.strip()).expanduser()
+    if not q.is_absolute():
+        raise SessionError(f"give the full path of the file, not '{p.strip()}' (a relative path would be written "
+                           "wherever the engine runs)")
+    return str(q)
 
 
 def _num(body: dict[str, Any], key: str, default: float) -> float:

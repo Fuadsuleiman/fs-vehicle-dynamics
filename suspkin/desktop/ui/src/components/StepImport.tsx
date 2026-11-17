@@ -5,7 +5,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { Icon } from '../icons';
 import { store, useStore } from '../store';
-import { ask, askPath, files } from '../files';
+import { ask, askPath, dirOf, files, fullPath } from '../files';
 import { CORNER_LABEL, FAMILY, STEP_FILTERS, blocking, fetchStepMesh, named, plainName, plainWhat, spellOut, stepApi, useWiz, wiz, type FreeSteer, type ImportState, type Issue, type Live, type Row } from '../stepimport';
 import { parseStepMesh, StepView, type StepLine, type StepPoint } from '../viewport/stepview';
 import { CornerDiagram } from './CornerDiagram';
@@ -562,7 +562,7 @@ function StepSave() {
     .sort((a, b) => (a.body ?? '~').localeCompare(b.body ?? '~') || a.display.localeCompare(b.display)), [parts, filter]);
   const save = async () => {
     const stem = (w.st.path ?? 'car').split(/[\\/]/).pop()!.replace(/\.(step|stp)$/i, '');
-    const p = await askPath('Save the imported car', 'Project file (the front and rear hardpoint files and the picks file are written beside it)', `${stem}.yaml`, 'save');
+    const p = await askPath('Save the imported car', 'Project file (the front and rear hardpoint files and the picks file are written beside it)', fullPath(`${stem}.yaml`, dirOf(w.st.path ?? '')), 'save');
     if (!p) return;
     try {
       let out: any;
@@ -579,7 +579,7 @@ function StepSave() {
     } catch (e: any) { wiz.set({ error: e.message || String(e) }); }
   };
   const savePicks = async () => {
-    const p = await askPath('Save the picks file', 'Picks file (your confirmed hardpoints, for a revised STEP file)', 'car.picks.yaml', 'save');
+    const p = await askPath('Save the picks file', 'Picks file (your confirmed hardpoints, for a revised STEP file)', fullPath('car.picks.yaml', dirOf(w.st.path ?? '')), 'save');
     if (!p) return;
     try {
       let out: any;

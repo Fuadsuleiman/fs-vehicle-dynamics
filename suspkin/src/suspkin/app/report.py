@@ -828,18 +828,29 @@ def _pairs(items: Sequence[Any], Table: Any, cw: float) -> Any:
     return t
 
 
-def build_report(s: Any, out: str | Path, preset: str = "fs", sim: Any = None, runs: Sequence[str] = (),
-                 compare_with: Any = None, progress: Any = None) -> dict[str, Any]:
-    """Write ``<out>.pdf`` and ``<out>.xlsx`` (``out`` without its suffix); returns their paths and the data."""
-    _need("reportlab", "reportlab")
-    _need("openpyxl", "openpyxl")
-    from suspkin.app.saving import is_bundled
+def report_paths(out: str | Path) -> tuple[Path, Path]:
+    """The PDF and the workbook for ``out``: a .pdf or .xlsx suffix is dropped, any other dot stays part of the
+    name ('car_v1.5' gives 'car_v1.5.pdf', never 'car_v1.pdf')."""
     base = Path(out).expanduser().resolve()
     if base.suffix.lower() in (".pdf", ".xlsx"):
         base = base.with_suffix("")
-    if is_bundled(base):
+    return base.with_name(base.name + ".pdf"), base.with_name(base.name + ".xlsx")
+
+
+def build_report(s: Any, out: str | Path, preset: str = "fs", sim: Any = None, runs: Sequence[str] = (),
+                 compare_with: Any = None, progress: Any = None, overwrite: bool = True) -> dict[str, Any]:
+    """Write ``<out>.pdf`` and ``<out>.xlsx`` (``out`` without a .pdf / .xlsx suffix); returns their paths and the
+    data. ``overwrite`` False: existing files there are an error that asks whether to replace them."""
+    _need("reportlab", "reportlab")
+    _need("openpyxl", "openpyxl")
+    from suspkin.app.saving import is_bundled
+    pdf_p, xlsx_p = report_paths(out)
+    if is_bundled(pdf_p):
         raise ReportError("the report cannot be written into the bundled examples folder: pick another folder")
+    exist = [p.name for p in (pdf_p, xlsx_p) if p.exists()]
+    if exist and not overwrite:
+        raise ReportError(f"already exist: {', '.join(exist)}. Replace them?")
     data = report_data(s, preset, sim, runs, compare_with, progress)
-    pdf = write_pdf(data, base.with_suffix(".pdf"))
-    xlsx = write_xlsx(data, base.with_suffix(".xlsx"))
+    pdf = write_pdf(data, pdf_p)
+    xlsx = write_xlsx(data, xlsx_p)
     return {"pdf": str(pdf), "xlsx": str(xlsx), "data": data}

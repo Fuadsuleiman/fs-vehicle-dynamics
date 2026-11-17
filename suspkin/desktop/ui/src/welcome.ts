@@ -3,7 +3,7 @@
 // a private window or blocked storage only loses the list.
 import { api, EngineDown } from './api';
 import { load, persist, store, type Model } from './store';
-import { ask, askPath, confirmDiscard } from './files';
+import { ask, askPath, confirmDiscard, fullPath } from './files';
 
 export type RecentProject = { path: string; name: string; time: string; front?: string; rear?: string };
 const RECENT_KEY = 'recentProjects';
@@ -66,7 +66,7 @@ export const STEP_FILTER = [{ name: 'STEP', extensions: ['step', 'stp', 'STEP', 
 
 /** New car from the template: copy the generic FS car to a project file the user names, then open it. */
 export async function newFromTemplate(): Promise<boolean> {
-  const p = await askPath('New car from the template', 'New project file (its two hardpoint files are written beside it)', 'my_car.yaml', 'save');
+  const p = await askPath('New car from the template', 'New project file (its two hardpoint files are written beside it)', fullPath('my_car.yaml'), 'save');
   if (!p) return false;
   let out: { path: string };
   try { out = await api<{ path: string }>('/api/new_from_template', { path: p }); }
@@ -81,8 +81,8 @@ export async function newFromTemplate(): Promise<boolean> {
 /** Ask the engine whether STEP files can be read (null: unknown, the engine did not say). */
 export async function refreshCadAvailable() {
   try {
-    const h = await api<{ cad?: boolean }>('/api/health');
-    store.set({ cadAvailable: typeof h.cad === 'boolean' ? h.cad : null });
+    const h = await api<{ cad?: boolean; home?: string; bundled?: string }>('/api/health');
+    store.set({ cadAvailable: typeof h.cad === 'boolean' ? h.cad : null, homeDir: h.home ?? '', bundledDir: h.bundled ?? '' });
   } catch { store.set({ cadAvailable: null }); }
 }
 

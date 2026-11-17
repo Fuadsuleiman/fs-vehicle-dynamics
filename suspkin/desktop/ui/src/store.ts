@@ -116,6 +116,9 @@ export type State = {
   start: boolean;
   examplesError: string | null;
   cadAvailable: boolean | null;
+  /** the engine's home folder and bundled data folder (where a save dialog starts; the bundled one is never written) */
+  homeDir?: string;
+  bundledDir?: string;
   tour: number | null;
   tourOffer: boolean;
   notice: string | null;

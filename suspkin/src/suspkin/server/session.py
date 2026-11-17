@@ -330,7 +330,16 @@ class Session:
         return {"name": self.project.name, "path": str(self.project.path or ""), "axles": axles, "presets": presets,
                 "cad": self.cad_spec(), "cad_loaded": self.cad is not None,
                 "generation": self.generation, "frame": "ISO 8855 body frame: x forward, y left, z up (mm)",
+                "default_dir": self._default_dir(),
                 "wheelbase_mm": finite(self._vm.wheelbase_mm), "edited": any(self.edits.values())}
+
+    def _default_dir(self) -> str:
+        """Where a save dialog starts: the car's own folder, or the home folder for a bundled example (never
+        written into)."""
+        from suspkin.app.saving import is_bundled
+        assert self.project is not None
+        f = Path(self.project.path) if self.project.path else Path(self.project.corners["front"])
+        return str(Path.home() if is_bundled(f) else f.resolve().parent)
 
     @staticmethod
     def _damper_travel(hf: HardpointFile) -> list[float] | None:

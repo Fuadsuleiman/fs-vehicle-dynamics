@@ -304,3 +304,59 @@ def test_an_edit_needs_exactly_three_finite_numbers(server, xyz):
     code, out = call(base, "/api/edit", {"axle": "front", "key": "TRO", "xyz": xyz})
     assert code == 400 and "three finite numbers" in out["error"], (xyz, out)
     assert not any(app.session.edits.values())
+
+
+# ------------------------------------------------------------------ 9. paths
+def test_save_save_as_and_report_need_a_full_path(server):
+    base, _ = server
+    assert call(base, "/api/open", {"example": "generic_fs_car"})[0] == 200
+    for route in ("/api/save", "/api/sim/save", "/api/report"):
+        code, out = call(base, route, {"path": "relative/car.yaml"})
+        assert code == 400 and "full path" in out["error"], (route, out)
+    code, out = call(base, "/api/health")
+    assert Path(out["home"]).is_absolute() and Path(out["bundled"]).is_absolute()
+    d = call(base, "/api/model")[1]
+    assert Path(d["default_dir"]) == Path.home()                 # a bundled example: never its own folder
+
+
+def test_report_paths_keep_dots_in_the_name():
+    from suspkin.app.report import report_paths
+    pdf, xlsx = report_paths("/x/car_v1.5")
+    assert (pdf.name, xlsx.name) == ("car_v1.5.pdf", "car_v1.5.xlsx")
+    assert report_paths("/x/car_v1.5.pdf")[0].name == "car_v1.5.pdf"
+    assert report_paths("/x/car.XLSX")[1].name == "car.xlsx"
+
+
+def test_save_as_keeps_dots_in_the_name(tmp_path):
+    from suspkin.app.saving import save_kinematics
+    s = Session()
+    s.open(str(generic_copy(tmp_path / "car")))
+    out = save_kinematics(s, str(tmp_path / "out" / "car_v1.5"))
+    assert Path(out["path"]).name == "car_v1.5.yaml"
+
+
+def test_the_report_never_overwrites_silently(server, tmp_path):
+    pytest.importorskip("reportlab")
+    pytest.importorskip("openpyxl")
+    base, _ = server
+    assert call(base, "/api/open", {"example": "generic_fs_car"})[0] == 200
+    (tmp_path / "r.pdf").write_bytes(b"mine")
+    code, out = call(base, "/api/report", {"path": str(tmp_path / "r.pdf")})
+    assert code == 400 and out["error"].startswith("already exist: r.pdf") and "Replace them?" in out["error"]
+    assert (tmp_path / "r.pdf").read_bytes() == b"mine"
+    code, out = call(base, "/api/report", {"path": str(tmp_path / "r.pdf"), "overwrite": True})
+    assert code == 200 and Path(out["pdf"]).read_bytes()[:4] == b"%PDF"
+
+
+def test_the_step_export_refuses_the_bundled_folder(monkeypatch):
+    from suspkin.app.saving import bundled_root
+    from suspkin.server.step_import import StepImport, StepImportError
+    si = StepImport()
+    monkeypatch.setattr(si, "_need", lambda: None)
+    monkeypatch.setattr(si, "validate", lambda: {"ok": True, "errors": []})
+    target = bundled_root() / "examples" / "generic_fs_car" / "imported.yaml"
+    with pytest.raises(StepImportError, match="bundled example"):
+        si.export(None, str(target))
+    assert not target.exists() and not target.with_name("imported_front.yaml").exists()
+    with pytest.raises(StepImportError, match="bundled example"):
+        si.save_picks(str(bundled_root() / "x.picks.yaml"))

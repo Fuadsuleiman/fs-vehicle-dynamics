@@ -1960,6 +1960,11 @@ class StepImport:
                                   (f" (+{len(v['errors']) - 6} more)" if len(v["errors"]) > 6 else ""))
         files = {"front": pp.with_name(f"{pp.stem}_front.yaml"), "rear": pp.with_name(f"{pp.stem}_rear.yaml"),
                  "picks": pp.with_name(f"{pp.stem}.picks.yaml"), "project": pp}
+        from suspkin.app.saving import SaveError, _refuse_bundled
+        try:
+            _refuse_bundled(list(files.values()))           # the bundled examples are never written into
+        except SaveError as exc:
+            raise StepImportError(str(exc)) from None
         exist = [str(f) for f in files.values() if f.exists()]
         if exist and not overwrite:
             raise StepImportError("already exist: " + ", ".join(exist) + ". Replace them?")
@@ -2065,6 +2070,11 @@ class StepImport:
         if not p.is_absolute():
             raise StepImportError("give the picks file's full path")
         p = _yaml_path(p)
+        from suspkin.app.saving import SaveError, _refuse_bundled
+        try:
+            _refuse_bundled([p])
+        except SaveError as exc:
+            raise StepImportError(str(exc)) from None
         if p.exists() and not overwrite:
             raise StepImportError(f"already exist: {p.name}. Replace them?")
         write_atomic(p, self._picks_text())
