@@ -40,6 +40,36 @@ and project, OK in the save dialog; with a frame below high add Confirm the fram
 from the CAD add Fill missing from a hardpoint file and the file. The four steps stay available for anyone who wants
 to review each point.
 
+## Points that do not exist yet: Skip
+
+A car in design often has no steering rack yet, so its tie rods are nowhere. **Skip: not designed yet** (on the
+missing row, on the missing banner per axle, on the step 4 error, and on the step 2 stop as "Confirm, and skip the
+front steering: not designed yet") is the user's explicit choice, never automatic, and never silent: step 4 shows one
+"Assumed or skipped" line, and saving is not blocked.
+
+- **Steering** (TRO, TRI; a toe link at the rear): the tie rods (toe links) of both corners of the axle are
+  *assumed for zero bump steer at design* (`suspkin.cad.pick.assume`). The outer point, when it is missing too, goes
+  on a 70 mm steering arm at the wheel centre's height, perpendicular to the kingpin, behind it (in front when the
+  rod's outer end is behind). The inner point comes from three-position synthesis: with the toe held, the wishbones
+  move the upright to -10, 0 and +10 mm of wheel travel; the three positions of the outer point lie on a circle, and
+  every point of the circle's axis keeps the tie rod's length through all three, so the toe does not change. The point
+  of the axis at the outer point's fore-aft position is taken (a rack straight across the car). This is the analytic
+  form of the classic rule that the tie rod points at the instant centre of the upright's motion with the length that
+  matches the arms (Milliken and Milliken, *Race Car Vehicle Dynamics*, 1995, chapter 17 "Suspension Geometry", bump
+  steer; Reimpell, Stoll and Betzler, *The Automotive Chassis*, 2001, chapter 3). On the example cars the bump steer
+  at design is under 0.05 deg/m and the toe changes under 0.01 deg over +-25 mm. The points are labelled "assumed:
+  steering not designed", low confidence, in the checklist, the picks file, the hardpoint files' provenance (read by
+  the app's point properties), the project (`cad.assumed`), the readouts and the toe plot ("bump steer zero by
+  construction, not measured"). The setup checker shows `steering.assumed` as an info item and does not run the bump
+  steer and Ackermann checks ("not measured"). The line also says where the rack goes: "for zero bump steer the inner
+  tie-rod points go at x, z, y +-..., a rack about N mm between the inner ball joints".
+- **Damper** (RD or DC of a left corner with a rocker): the axle's damper is left out (topology damper none); the
+  corners still move, without a wheel rate. The other side's point can also be mirrored instead.
+- **A right-corner point**: the right side only feeds the symmetry check, so the point is left out of it.
+
+Other points (the wishbones, the upright, the wheel) cannot be skipped: the corner does not move without them; they
+can be picked, entered, mirrored or filled from a hardpoint file.
+
 ## Points the CAD does not hold
 
 - **Fill missing from a hardpoint file…** (step 3, `POST /api/step/fill`, `suspkin.cad.pick.fill`): a suspkin
@@ -86,6 +116,27 @@ than 1 deg over the bump travel is noted too. The checks run one at a time in on
 per corner (a superseded one is dropped); every result is dropped and checked again when the frame, the origin, the
 toe, the topology or a picks file changes what the points mean, and after any undo. Points typed or filled stay a
 warning in step 4 even when their corner solves (solving shows they are consistent, not that they are right).
+
+## The corner diagram
+
+While points are missing (or one is selected) in step 3, the right pane shows a generic double-wishbone corner seen
+from the front (a tie rod to a rack at the front, a toe link at the rear; pushrod, pull rod or a damper on a
+wishbone as the axle's topology): every point named in plain words ("Tie rod inner"), the missing ones red, the
+selected one highlighted, the found ones neutral. Clicking a point selects its row; "Show in 3D" opens the 3D view at
+the point (or at the corner's wheel centre for a missing one). Diagram and 3D view are a toggle in the pane's header.
+Points are spelled out wherever a user reads them: "Tie rod outer (TRO)".
+
+## Step 4: only what needs the user
+
+Step 4 shows the errors (each with a fix button: Go to, and Skip where the point can be skipped), one "Assumed or
+skipped" line, and one line "N points found automatically, M at medium confidence: Show" (the accepted list, the
+warnings and the kinematic summaries behind it). The CAD parts and their bodies and the picks file are in a closed
+"Advanced" section; no part is ever selected unless the user selects it (a selection never carries over from another
+file). The tyre-radius note is a hint at the loaded-radius field.
+
+A rod end whose CAD ball sits up to 1 mm off its bolted clevis is kept at high confidence: the clevis point is the
+rod end's hardpoint by rule (on the synthetic cars with balls up to 1.4 mm off, it is exact every time). Beyond 1 mm,
+or without a bolt, it stays medium.
 
 ## Workflow (four steps)
 

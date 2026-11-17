@@ -2,6 +2,21 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
+## Unreleased: Import STEP for a car still in design
+
+- **Skip: not designed yet.** A steering not designed yet (no rack in the CAD) is assumed for zero bump steer at
+  design (three-position synthesis on the wishbones' motion, Milliken RCVD ch. 17), labelled "assumed: steering not
+  designed" everywhere (checklist, picks file, hardpoint provenance, project, readouts, toe plot); the setup checker
+  shows an info item and does not measure bump steer or Ackermann; step 4 says where the rack goes for zero bump
+  steer. A damper not designed yet is left out; a right-side point can be left out of the symmetry check. One click
+  on the step 2 stop ("Confirm, and skip the front steering") goes straight to the checks.
+- **Corner diagram** on the right in step 3: a generic double-wishbone corner with every point named in plain words,
+  the missing ones red; clicking selects the row; a toggle to the 3D view. Points are spelled out wherever shown.
+- **Step 4 shows only what needs the user**: errors with a fix button, one "Assumed or skipped" line, one "found
+  automatically" line; parts and picks in a closed Advanced section; the tyre-radius note is a field hint.
+- No CAD part is ever preselected (a selection carried over from another file showed "Assign selected (936)").
+- A rod end up to 1 mm off its bolted clevis stays high (the clevis point is the hardpoint by rule).
+
 ## Unreleased: Import STEP from a file to a saved car in a few clicks
 
 Review fixes:

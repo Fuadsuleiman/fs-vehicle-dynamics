@@ -671,3 +671,28 @@ def test_skip_a_damper_and_a_symmetry_point(si_env):
     assert any("rear damper is left out" in a for a in v["assumed"]) and any("FR LF skipped" in a for a in v["assumed"])
     st = si.skip("RL", "DC", undo=True)
     assert any(r["key"] == "DC" for r in st["corners"]["RL"]["rows"])
+
+
+@pytest.mark.parametrize("layout,naming,off", [("creo", "unnamed", 0.5), ("catia", "named", 0.9), ("solidworks", "odd", 0.3)])
+def test_rod_end_on_a_bolted_clevis_is_high_and_exact(tmp_path, layout, naming, off):
+    """A rod end whose CAD ball sits up to 1 mm off its bolted clevis (an assembly mate that is not exact) is the
+    clevis point by rule: kept high, and on every synthetic car it is the hardpoint exactly (the confident-wrong rule
+    holds). Beyond 1 mm it stays medium."""
+    from suspkin.cad.pick import load_assembly
+    from suspkin.cad.pick.detect import detect, label
+    tr = realistic_car(FRONT, REAR, tmp_path / "c.step", layout=layout, naming=naming,
+                       options={"rod_end_offset_mm": off, "toe_link_offset_mm": 1.4})
+    lab = label(detect(load_assembly(tmp_path / "c.step", mesh=False)))
+    raised = 0
+    for c, cc in lab["corners"].items():
+        for k, p in cc["proposals"].items():
+            err = float(np.linalg.norm(p.point - tr["points"][c][k]))
+            if p.confidence == "high":
+                assert err < 1e-6, (c, k, err)
+            if any("the clevis point is the rod end's hardpoint" in e for e in p.evidence):
+                raised += 1
+                assert err < 1e-9, (c, k, err)
+            if any("disagree by 1.4" in e for e in p.evidence):
+                assert p.confidence != "high", (c, k)
+    # the unnamed car's offset pushrods are not recognised at all (missing, never wrong): only the exactness holds there
+    assert raised >= (0 if naming == "unnamed" else 4)
