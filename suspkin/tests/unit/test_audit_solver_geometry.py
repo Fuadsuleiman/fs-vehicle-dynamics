@@ -439,3 +439,29 @@ def test_a_corner_needs_one_driver_per_degree_of_freedom():
         build_corner(c, drivers=("wheel_centre_z", "wheel_centre_z"))
     m = build_corner(c, drivers=("lower_ball_joint_z", "rack_travel"))
     assert m.system.n == m.system.m
+
+
+def test_closed_form_oracle_with_the_damper_on_the_upright():
+    """The oracle's rigid transfer of a damper end fixed on the upright (Form B on LBJ, UBJ, TRO) against Newton."""
+    import copy
+    import os
+
+    import yaml
+
+    from suspkin.model import load_hardpoints_dict
+    from suspkin.model.corner import build_corner
+    from suspkin.solver.oracle import corner_oracle
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    with open(os.path.join(root, "data/examples/double_wishbone_direct_acting.yaml"), encoding="utf-8") as fh:
+        doc = copy.deepcopy(yaml.safe_load(fh))
+    c = doc["corners"][0]
+    c["topology"]["damper"]["attach"] = "upright"
+    lbj = c["points"]["LBJ"]
+    c["points"]["RD"] = [lbj[0] + 10.0, lbj[1] - 60.0, lbj[2] + 60.0]
+    m = build_corner(list(load_hardpoints_dict(doc).corners.values())[0], drivers=("lower_ball_joint_z", "rack_travel"))
+    z0 = m.design_driver_values["lower_ball_joint_z"]
+    for dz, rack in ((10.0, 3.0), (-15.0, -5.0)):
+        pt = m.solve_by_continuation(lower_ball_joint_z=dz, rack_travel=rack)
+        o = corner_oracle(m, z0 + dz, rack)
+        assert o.status is Status.OK
+        np.testing.assert_allclose(o.q, pt.q, atol=1e-8)
