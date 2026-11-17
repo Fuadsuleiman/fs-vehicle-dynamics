@@ -109,8 +109,9 @@ def perturb_points(points: dict[str, list[float]], rng: np.random.Generator, amp
         out[k] = [float(x) for x in np.asarray(v) + d]
     if "CP" in out and dwc is not None:
         out["CP"] = [float(x) for x in np.asarray(points["CP"]) + dwc]
-    if "SP" in out and dwc is not None:      # keep the spin axis sensible: SP moves with WC plus a small tilt
-        out["SP"] = [float(x) for x in np.asarray(points["SP"]) + dwc + rng.uniform(-0.3 * amp, 0.3 * amp, 3)]
+    if "SP" in out and dwc is not None:      # keep the alignment sensible: SP moves with WC plus a small tilt
+        # (±0.05 amp on a ~50 mm axis: static toe and camber within about ±0.35°, an aligned car)
+        out["SP"] = [float(x) for x in np.asarray(points["SP"]) + dwc + rng.uniform(-0.05 * amp, 0.05 * amp, 3)]
     return out
 
 
