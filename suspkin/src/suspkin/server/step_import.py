@@ -32,9 +32,9 @@ POST /api/step/snap        ``{face, hit?, mode?, end?}`` -> exact snap previews 
 POST /api/step/assign      ``{corner, key, face, mode, hit?, end?, accept_fit?}``
 POST /api/step/coords      ``{corner, key, xyz, frame?}`` (typed, mm; ``frame`` 'cad' (default) or 'vehicle')
 POST /api/step/mirror      ``{corner, key}``: the other side's point mirrored about the centre plane (typed)
-POST /api/step/fill        ``{path, accept_poor?}``: the missing points from a hardpoint file, project or team
+POST /api/step/fill        ``{path, accept_poor?, accept_shift?}``: the missing points from a hardpoint file, project or team
                            workbook, aligned on the points both hold (rigid fit, RMS); see ``fill``
-POST /api/step/express     ``{loaded_radius?}``: confirm the proposed frame, accept every proposal, check (``express``)
+POST /api/step/express     ``{loaded_radius?, frame_ok?}``: confirm the proposed frame, accept every proposal, check (``express``)
 POST /api/step/alias       ``{corner, key, alias}``
 POST /api/step/validate    the checks: pick-session validation, assembly solve and travel, link lengths,
                            symmetry, mobility (Grübler)
@@ -336,6 +336,7 @@ class StepImport:
         self.load_error = ""
         self.generation = 0                            # a load answers only if no cancel or new load came since
         self.live_gen = 0                              # a live check answers only if its corner did not change since
+        self._live_busy = False                        # a live-check worker thread is running
         self.reset()
 
     def reset(self) -> None:
@@ -363,6 +364,7 @@ class StepImport:
         self.toe: dict[str, float | None] = {}
         #: the live kinematic check of each corner (``_live_start``): {state: running|ok|fail|incomplete|error, ...}
         self.live: dict[str, dict[str, Any]] = {}
+        self._live_queue: dict[str, dict[str, Any]] = {}
 
     # ------------------------------------------------------------------ loading
     def cancel(self) -> dict[str, Any]:
@@ -587,12 +589,10 @@ class StepImport:
 
     def unconfirm(self, corner: Any, key: Any) -> dict[str, Any]:
         row = self._row(corner, key)
-        moved = row["source"] in ("picked", "typed")
         row.update(pick=None, status="proposed" if row["proposal"] is not None else "missing", source=(
             "suggested" if row.get("suggested") else "detected") if row["proposal"] is not None else "", choice=-1,
             conf=None, note="", how=None)
-        if moved:
-            self._live_start([CORNER_AXLE[corner]])
+        self._live_start([CORNER_AXLE[corner]])          # an undone alternative or typed point moves the corner
         return self.state()
 
     def choose(self, corner: Any, key: Any, index: Any) -> dict[str, Any]:
@@ -654,13 +654,20 @@ class StepImport:
             raise StepImportError("xyz must be three numbers (mm, the STEP file's frame)")
         if frame not in (None, "cad", "vehicle"):
             raise StepImportError("frame must be 'cad' (the STEP file's axes) or 'vehicle'")
+        veh = None
         if frame == "vehicle":
+            if not self.frame_confirmed:
+                raise StepImportError("confirm the frame first (step 2): the vehicle frame is not settled until then; "
+                                      "or enter the point in the STEP file's axes")
             p = self.from_vehicle(v)
             if p is None:
                 raise StepImportError("the vehicle frame is not known yet (frame or front loaded radius not set): "
                                       "enter the point in the STEP file's axes")
-            v = [float(c) for c in p]
-        row.update(pick=typed_point(v, self.info["sha256"], "typed by hand"), status="confirmed", source="typed",
+            veh, v = [float(c) for c in v], [float(c) for c in p]
+        pick = typed_point(v, self.info["sha256"], "typed by hand" + (" in the vehicle frame" if veh else ""))
+        if veh is not None:
+            pick.recipe["vehicle"] = veh      # kept in vehicle terms: moves with the origin (``_rederive``)
+        row.update(pick=pick, status="confirmed", source="typed",
                    choice=-1, conf=None, note="typed by hand", how="hand")
         self._live_start([CORNER_AXLE[corner]])
         return self.state()
@@ -677,57 +684,127 @@ class StepImport:
         return self.state()
 
     # ------------------------------------------------------------------ express path, mirror, fill
-    def express(self, loaded_radius: Any = None, progress: Callable | None = None) -> dict[str, Any]:
-        """'Accept and check': confirm the proposed frame (with the loaded radius given, else the one set, else the
-        tyre's radius in the CAD), accept every proposed point (high, medium and suggested), then run the checks
-        when nothing is missing. ``express`` in the answer lists what was accepted at less than high confidence (to
-        look at, with where it is), what is missing, and ``next``: 4 (the checks ran: ``validation``) or 3 (points
-        to give first)."""
+    def express(self, loaded_radius: Any = None, progress: Callable | None = None,
+                frame_ok: bool = False) -> dict[str, Any]:
+        """'Accept and check'. With the loaded radius given (else the one set, else the tyre's radius in the CAD):
+
+        * a frame proposed below high confidence and not confirmed yet stops here: ``express.next`` 2, with the
+          reason in one line (which axle is the front, or which way is up, is a guess); ``frame_ok`` (the user
+          looked at it: "Confirm the frame and continue") goes on;
+        * the frame is confirmed and every proposal at high or medium confidence is accepted (suggested ones too);
+          a low-confidence proposal is never accepted: it is listed to look at, with the missing points;
+        * nothing missing and nothing low: the checks run (``validation``, ``next`` 4); else ``next`` 3.
+
+        ``express.accepted`` lists, frame first, what was taken at less than high confidence: the frame, each axle's
+        free uprights with the toe they are turned to and where it came from, and the points. On an error nothing
+        is changed (the frame, the rows and the loaded radius are put back)."""
         self._need()
         if self.frame is None:
             raise StepImportError("no frame was proposed (fewer than four wheels found): set forward and up in step 2")
+        snap = self._snapshot()
+        try:
+            return self._express(loaded_radius, progress, frame_ok)
+        except Exception:
+            self._restore(snap)
+            raise
+
+    def _snapshot(self) -> dict[str, Any]:
+        return {"frame": self.frame, "frame_confirmed": self.frame_confirmed, "frame_source": self.frame_source,
+                "loaded_radius": dict(self.loaded_radius), "lab": self.lab, "topology": copy.deepcopy(self.topology),
+                "topology_proposed": copy.deepcopy(self.topology_proposed), "toe": dict(self.toe),
+                "frame_change": self.frame_change, "part_props": self.part_props,
+                "rows": {c: {k: dict(r) for k, r in rows.items()} for c, rows in self.rows.items()}}
+
+    def _restore(self, snap: Mapping[str, Any]) -> None:
+        for k, v in snap.items():
+            setattr(self, k, v)
+        self._live_refresh()
+
+    def _express(self, loaded_radius: Any, progress: Callable | None, frame_ok: bool) -> dict[str, Any]:
         lr: dict[str, float] = {}
         notes: list[str] = []
         given = loaded_radius if isinstance(loaded_radius, Mapping) else {}
         if loaded_radius is not None and not isinstance(loaded_radius, Mapping):
             raise StepImportError("loaded_radius must be {front, rear} in mm")
+        tyre = getattr(self, "tyre_radius", {}) or {}
         for ax in ("front", "rear"):
             if given.get(ax) is not None:
                 lr[ax] = _pos(given[ax], f"loaded_radius.{ax}")
             elif self.loaded_radius.get(ax):
                 lr[ax] = float(self.loaded_radius[ax])
-            elif (getattr(self, "tyre_radius", {}) or {}).get(ax):
-                lr[ax] = float(self.tyre_radius[ax])
-                notes.append(f"the {ax} loaded radius is the tyre's radius in the CAD ({lr[ax]:.1f} mm): a CAD tyre is "
-                             "usually drawn unloaded, so the ride height may be a few mm high")
+            elif tyre.get(ax):
+                lr[ax] = float(tyre[ax])
+            if ax in lr and tyre.get(ax) and abs(lr[ax] - float(tyre[ax])) < 0.05:
+                notes.append(f"the {ax} loaded radius is the radius of the tyre drawn in the CAD ({lr[ax]:.1f} mm). A "
+                             "CAD tyre is usually drawn unloaded: the ground, and with it every height in the vehicle "
+                             "frame, is off by the tyre's deflection under load (5 to 15 mm is usual). Type the "
+                             "loaded radius in step 2 if you know it: the points follow")
         missing_lr = [ax for ax in ("front", "rear") if ax in self.topology and ax not in lr]
         if missing_lr:
             raise StepImportError("give the loaded radius of the " + " and ".join(missing_lr) + " wheels (mm): no tyre "
                                   "was found in the CAD to start from")
         fconf = self.frame.confidence
-        was = self.frame_confirmed
+        below = not self.frame_confirmed and fconf != "high" and self.frame_source != "user"
+        why = self._frame_doubt()
+        if below and not frame_ok:
+            self.set_frame({"loaded_radius": lr})
+            st = self.state()
+            msg = (f"The frame is proposed at {fconf} confidence: {why}. Check it in the view, then Confirm the "
+                   "frame and continue")
+            st["express"] = {"accepted": [], "n_accepted": 0, "missing": [], "notes": notes, "next": 2,
+                             "loaded_radius": lr, "frame": {"confidence": fconf, "why": why}}
+            st["message"] = msg
+            return st
         self.set_frame({"loaded_radius": lr, "confirm": True})
         accepted: list[dict[str, Any]] = []
-        if not was and fconf != "high" and self.frame_source != "user":
-            accepted.append({"corner": None, "key": None, "step": 2, "confidence": fconf,
-                             "what": f"the frame (which axle is the front, which way is up), proposed at {fconf} "
-                                     "confidence"})
+        if below:
+            accepted.append({"corner": None, "key": None, "step": 2, "confidence": fconf, "kind": "frame",
+                             "what": f"the frame, proposed at {fconf} confidence ({why}), confirmed by you"})
+        for ax, rec in (self.lab.get("free_steer") or {}).items():
+            free = list(rec.get("free") or [])
+            if not free:
+                continue
+            tgt = rec.get("target_toe_deg")
+            if tgt is None:
+                one = len(free) == 1
+                how = ("kept as it sits in the CAD" if one else "kept as they sit in the CAD") + (
+                    " (as you chose in step 2)" if ax in self.toe else
+                    " (the other side's mirror image: not turned)" if one else " (mirror images: not steered)")
+            else:
+                src = ("typed by you in step 2" if ax in self.toe else
+                       "the default: the steer removed, the static toe kept" if len(free) == 2 else
+                       "the default: the other side's toe")
+                how = f"turned about the kingpin to {float(tgt):+.2f} deg toe ({src})"
+            accepted.append({"corner": None, "key": None, "step": 2, "confidence": "medium", "kind": "toe",
+                             "axle": ax, "what": f"the {ax} upright{'s' if len(free) > 1 else ''} "
+                                                 f"{' and '.join(free)}: nothing holds "
+                                                 f"{'them' if len(free) > 1 else 'it'} in the CAD (no tie rod or toe "
+                                                 f"link), so the toe is not CAD geometry: {how}"})
+        n = 0
+        low: list[dict[str, Any]] = []
         for c, rows in self.rows.items():
             for k, row in rows.items():
                 if row["status"] != "proposed":
                     continue
                 prop = row["proposal"] if row["choice"] < 0 else row["proposal"].alternatives[row["choice"]]
-                conf = prop.confidence
-                if conf != "high" or row.get("suggested"):
-                    why = prop.evidence[-1] if prop.evidence else ""
-                    accepted.append({"corner": c, "key": k, "step": 3, "confidence": conf,
-                                     "suggested": bool(row.get("suggested")), "what": why})
-        n = sum(1 for rows in self.rows.values() for r in rows.values() if r["status"] == "proposed")
-        self.confirm()
+                why_p = prop.evidence[-1] if prop.evidence else ""
+                if prop.confidence == "low":
+                    low.append({"corner": c, "key": k, "low": True, "what": why_p, "step": 3,
+                                "exported": c in LEFT_OF.values(),
+                                "mirror": self._mirror_source(c, k) is not None})
+                    continue
+                if prop.confidence != "high" or row.get("suggested"):
+                    accepted.append({"corner": c, "key": k, "step": 3, "confidence": prop.confidence,
+                                     "suggested": bool(row.get("suggested")), "what": why_p})
+                row.update(pick=self._own(prop.snap), status="confirmed", source=(
+                    "suggested" if row.get("suggested") else "detected") if row["choice"] < 0 else "alternative",
+                    conf=None, note="", how=None)
+                n += 1
         missing = [{"corner": c, "key": k, "mirror": self._mirror_source(c, k) is not None}
                    for c, rows in self.rows.items() for k, r in rows.items() if r["status"] == "missing"]
         out: dict[str, Any] = {}
-        if not missing:
+        blocking = missing + [x for x in low if x["exported"]]   # a right corner is for the symmetry check only
+        if not blocking:
             if progress:
                 progress(0.2, "checking the car")
             out["validation"] = self.validate()
@@ -735,11 +812,32 @@ class StepImport:
             self._live_start(list(self.topology))       # the complete axles are checked meanwhile
         st = self.state()
         st.update(out)
-        st["express"] = {"accepted": accepted, "n_accepted": n, "missing": missing, "notes": notes,
-                         "next": 3 if missing else 4, "loaded_radius": lr}
-        st["message"] = (f"{n} hardpoints accepted; {len(missing)} not in the CAD: give them in step 3" if missing
-                         else f"{n} hardpoints accepted and checked")
+        st["express"] = {"accepted": accepted, "n_accepted": n, "missing": missing + low, "low": low,
+                         "notes": notes, "next": 3 if blocking else 4, "loaded_radius": lr}
+        parts = [f"{n} hardpoints accepted"]
+        if missing:
+            parts.append(f"{len(missing)} not in the CAD")
+        if low:
+            parts.append(f"{len(low)} at low confidence left for you to look at")
+        st["message"] = "; ".join(parts) + (": give them in step 3" if blocking else "; checked")
         return st
+
+    def _frame_doubt(self) -> str:
+        """Why the proposed frame is not certain, in one line (the evidence that says to check)."""
+        ev = list(getattr(self.frame, "evidence", None) or [])
+        doubt = [e for e in ev if "check" in e or "guess" in e]
+        line = (doubt or ev or ["front: the wheels alone do not settle it"])[0]
+        # one line: what is uncertain, and the reason in a few words (the whole evidence is listed in step 2)
+        if line.startswith("front"):
+            head = "which axle is the front is not certain"
+        elif line.startswith("up"):
+            head = "which way is up is not certain"
+        else:
+            return re.sub(r"[:;,]?\s*(a guess,?\s*)?check\.?$", "", line).rstrip(": ;,")
+        why = ("only one axle has steering links in the CAD" if "only one axle has links" in line else
+               "one axle has no tie rod or rack in the CAD" if "no tie rod or rack" in line else
+               "the wheels alone do not settle it")
+        return f"{head}: {why}"
 
     def _mirror_source(self, corner: str, key: str) -> tuple[str, np.ndarray, Mapping[str, Any]] | None:
         """The other side's point of ``key`` (picked, confirmed or proposed) to mirror, or None."""
@@ -764,20 +862,30 @@ class StepImport:
         q = self.from_vehicle(np.asarray(v, float) * np.array([1.0, -1.0, 1.0]))
         cad = orow["source"] not in ("typed", "suggested") and (orow["pick"] is None or orow["pick"].status != "typed")
         note = f"mirrored from {other} {key}"
-        row.update(pick=typed_point(q, self.info["sha256"], note), status="confirmed", source="typed", choice=-1,
+        pick = typed_point(q, self.info["sha256"], note)
+        pick.recipe["mirror_of"] = [other, str(key)]      # moves with the centre plane (``_rederive``)
+        row.update(pick=pick, status="confirmed", source="typed", choice=-1,
                    conf="medium" if cad else "low", note=note, how="mirror")
         self._live_start([CORNER_AXLE[corner]])
         st = self.state()
         st["message"] = f"{corner} {key}: {note}"
         return st
 
-    def fill(self, path: Any, accept_poor: bool = False, progress: Callable | None = None) -> dict[str, Any]:
+    def fill(self, path: Any, accept_poor: bool = False, progress: Callable | None = None,
+             accept_shift: bool = False) -> dict[str, Any]:
         """'Fill missing from a hardpoint file': every point the file has is brought into the STEP file's axes (the
         confirmed frame and origin), aligned by the points both hold (a least-squares rigid fit on the points found
-        in the CAD), and only the missing rows are filled: typed, medium confidence, citing the file. A fit with an
-        RMS above ``FIT_RMS_MAX_MM`` fills nothing (``fill.ok`` False, with the worst points) unless
-        ``accept_poor``. Checked at once (``live``)."""
-        from suspkin.cad.pick.fill import FIT_RMS_MAX_MM, FillError, read_source, rigid_fit
+        in the CAD, ``fill.rigid_fit``, in mm), and only the missing rows are filled: typed, medium confidence,
+        citing the file.
+
+        Nothing is filled (``fill.ok`` False, the reason in words, the worst points always listed) when the shared
+        points cannot tell a wrong file apart (fewer than six unless they are on two corners, on a line or in a
+        plane, a mirror image, a turn above 3 deg), when the alignment is poor (RMS above ``FIT_RMS_MAX_MM`` or one
+        residual above ``FIT_MAX_MM``, or the error it puts on the farthest filled point above ``FILL_ERR_MAX_MM``):
+        ``accept_poor`` fills anyway, at low confidence, the RMS in the note; or when the file's origin is more than
+        ``MAX_SHIFT_MM`` from ours: ``accept_shift`` fills (an origin of its own is no error in itself)."""
+        from suspkin.cad.pick.fill import (FILL_ERR_MAX_MM, FIT_MAX_MM, FIT_RMS_MAX_MM, MAX_SHIFT_MM, FillError,
+                                           read_source, rigid_fit)
         from suspkin.cad.pick.snap import typed_point
         self._need()
         if not isinstance(path, str) or not path.strip():
@@ -792,8 +900,9 @@ class StepImport:
             src = read_source(path.strip())
         except FillError as exc:
             raise StepImportError(str(exc)) from None
+        sc = float(self.scale)
         by = {(c["axle"], c["side"]): c for c in src["corners"]}
-        pairs: list[tuple[str, str, np.ndarray, np.ndarray]] = []
+        pairs: list[tuple[str, str, np.ndarray, np.ndarray]] = []        # (corner, key, file mm, STEP mm)
         todo: list[tuple[str, str, np.ndarray]] = []
         absent: list[str] = []
         for c, rows in self.rows.items():
@@ -802,60 +911,80 @@ class StepImport:
                 fp = None if fc is None else fc["points"].get(k)
                 cad = self._cad_point(row)
                 if fp is not None:
-                    fp_cad = self.from_vehicle(fp)
+                    fp_mm = self.from_vehicle(fp) * sc
                     if cad is not None:
-                        pairs.append((c, k, fp_cad, cad))
+                        pairs.append((c, k, fp_mm, cad * sc))
                     if row["status"] == "missing":
-                        todo.append((c, k, fp_cad))
+                        todo.append((c, k, fp_mm))
                 elif row["status"] == "missing":
                     absent.append(f"{c} {k}")
         rep: dict[str, Any] = {"file": src["name"], "kind": src["kind"], "notes": list(src["notes"]),
-                               "absent": absent, "filled": [], "ok": False}
+                               "absent": absent, "filled": [], "ok": False, "poor": False, "shifted": False}
+
+        def answer(msg: str) -> dict[str, Any]:
+            if rep["notes"]:
+                msg += ". The file's own warnings: " + "; ".join(rep["notes"][:3])
+            rep["message"] = msg
+            st = self.state()
+            st["fill"] = rep
+            st["message"] = msg
+            return st
         if not todo:
-            rep["message"] = (f"{src['name']} has none of the missing points" + (f" ({', '.join(absent)})" if absent
-                                                                               else "") if absent else
-                              "nothing is missing: nothing to fill")
-            st = self.state()
-            st["fill"] = rep
-            return st
-        fit = rigid_fit([p[2] for p in pairs], [p[3] for p in pairs])
+            return answer(f"{src['name']} has none of the missing points ({', '.join(absent)})" if absent else
+                          "nothing is missing: nothing to fill")
+        corners_shared = sorted({c for c, *_ in pairs})
+        if len(pairs) < 6 and len(corners_shared) < 2:
+            return answer(f"{src['name']} shares only {len(pairs)} point(s) of the CAD with the STEP file "
+                          f"({', '.join(f'{c} {k}' for c, k, _, _ in pairs) or 'none'}): too few to place its points "
+                          "safely (six, or points on two corners): nothing was filled")
+        fit = rigid_fit([p[2] for p in pairs], [p[3] for p in pairs], [p[2] for p in todo])
+        if "residuals" in fit:
+            worst = sorted(zip(fit["residuals"], [f"{c} {k}" for c, k, _, _ in pairs]), reverse=True)[:3]
+            rep.update(rms_mm=fit["rms_mm"], max_mm=fit["max_mm"], n_shared=fit["n"],
+                       worst=[{"point": nm, "mm": float(d)} for d, nm in worst], angle_deg=fit["angle_deg"],
+                       shift_mm=fit["shift_mm"], fill_err_mm=fit.get("fill_err_mm"))
+        worst_txt = ("; worst: " + ", ".join(f"{w['point']} {w['mm']:.2f} mm" for w in rep["worst"])
+                     if rep.get("worst") else "")
         if not fit["ok"]:
-            rep["message"] = f"{src['name']} cannot be aligned with the STEP file: {fit['why']}"
-            st = self.state()
-            st["fill"] = rep
-            return st
-        res = fit["residuals"] * self.scale
-        worst = sorted(zip(res, [f"{c} {k}" for c, k, _, _ in pairs]), reverse=True)[:3]
-        rep.update(rms_mm=float(np.sqrt(np.mean(res ** 2))), max_mm=float(res.max()), n_shared=fit["n"],
-                   worst=[{"point": n, "mm": float(d)} for d, n in worst], angle_deg=fit["angle_deg"],
-                   shift_mm=float(np.linalg.norm(fit["t"] + fit["R"] @ np.mean([p[2] for p in pairs], axis=0)
-                                                 - np.mean([p[2] for p in pairs], axis=0)) * self.scale))
-        if rep["rms_mm"] > FIT_RMS_MAX_MM and not accept_poor:
-            rep["poor"] = True
-            rep["message"] = (f"{src['name']} does not match the STEP file: the {fit['n']} points both hold are "
-                              f"{rep['rms_mm']:.1f} mm apart (RMS) after the best alignment, more than "
-                              f"{FIT_RMS_MAX_MM:g} mm (worst: " + ", ".join(f"{w['point']} {w['mm']:.1f} mm"
-                                                                          for w in rep["worst"]) +
-                              "). It may be another car or another version: nothing was filled")
-            st = self.state()
-            st["fill"] = rep
-            return st
-        note = f"from {src['name']} (aligned on {fit['n']} points, RMS {rep['rms_mm']:.2f} mm)"
-        for c, k, fp_cad in todo:
-            q = fit["R"] @ fp_cad + fit["t"]
-            self.rows[c][k].update(pick=typed_point(q, self.info["sha256"], note), status="confirmed",
-                                   source="typed", choice=-1, conf="medium", note=f"from {src['name']}", how="file")
+            rep["refused"] = fit.get("code")
+            return answer(f"{src['name']} cannot be aligned with the STEP file safely: {fit['why']}{worst_txt}: "
+                          "nothing was filled")
+        poor = []
+        if fit["rms_mm"] > FIT_RMS_MAX_MM:
+            poor.append(f"the {fit['n']} shared points are {fit['rms_mm']:.1f} mm apart (RMS) after the best "
+                        f"alignment, more than {FIT_RMS_MAX_MM:g} mm")
+        if fit["max_mm"] > FIT_MAX_MM:
+            poor.append(f"one is {fit['max_mm']:.1f} mm off, more than {FIT_MAX_MM:g} mm")
+        if (fit.get("fill_err_mm") or 0.0) > FILL_ERR_MAX_MM:
+            poor.append(f"the filled points, up to {fit['lever_mm']:.0f} mm from the shared ones, may be "
+                        f"{fit['fill_err_mm']:.1f} mm off")
+        rep["poor"] = bool(poor)
+        rep["shifted"] = fit["shift_mm"] > MAX_SHIFT_MM
+        if poor and not accept_poor:
+            return answer(f"{src['name']} does not match the STEP file well enough: " + "; ".join(poor) +
+                          f"{worst_txt}. It may be another car or another version: nothing was filled")
+        if rep["shifted"] and not accept_shift:
+            return answer(f"{src['name']} has its origin {fit['shift_mm']:.0f} mm from the STEP import's (more than "
+                          f"{MAX_SHIFT_MM:g} mm; it fits with RMS {fit['rms_mm']:.2f} mm{worst_txt}): check it is "
+                          "this car, then fill it with its own origin: nothing was filled yet")
+        conf = "low" if poor else "medium"
+        note = (f"from {src['name']}" + (f", a poor alignment (RMS {fit['rms_mm']:.1f} mm, max {fit['max_mm']:.1f} mm)"
+                                          if poor else ""))
+        for c, k, fp_mm in todo:
+            q = (fit["R"] @ fp_mm + fit["t"]) / sc
+            self.rows[c][k].update(pick=typed_point(q, self.info["sha256"], f"{note}, aligned on {fit['n']} points, "
+                                                                            f"RMS {fit['rms_mm']:.2f} mm"),
+                                   status="confirmed", source="typed", choice=-1, conf=conf, note=note, how="file")
             rep["filled"].append(f"{c} {k}")
         rep["ok"] = True
-        rep["poor"] = rep["rms_mm"] > FIT_RMS_MAX_MM
-        rep["message"] = (f"{len(todo)} point(s) filled from {src['name']}: " + ", ".join(rep["filled"]) +
-                          f" (aligned on {fit['n']} points of the CAD, RMS {rep['rms_mm']:.2f} mm)" +
-                          (f"; not in the file: {', '.join(absent)}" if absent else ""))
+        rep["confidence"] = conf
         self._live_start(sorted({CORNER_AXLE[c] for c, _, _ in todo}))
-        st = self.state()
-        st["fill"] = rep
-        st["message"] = rep["message"]
-        return st
+        return answer(f"{len(todo)} point(s) filled from {src['name']}: " + ", ".join(rep["filled"]) +
+                      f" (aligned on {fit['n']} points of the CAD on {len(corners_shared)} corner(s), RMS "
+                      f"{fit['rms_mm']:.2f} mm, max {fit['max_mm']:.2f} mm" +
+                      (f", origin {fit['shift_mm']:.0f} mm away" if rep["shifted"] else "") + ")" +
+                      (f", at low confidence: {'; '.join(poor)}" if poor else "") +
+                      (f"; not in the file: {', '.join(absent)}" if absent else ""))
 
     def _cad_point(self, row: Mapping[str, Any]) -> np.ndarray | None:
         """The row's point when it is CAD geometry as it sits (exact or a fit; not typed, suggested or turned)."""
@@ -958,7 +1087,8 @@ class StepImport:
                 if doc is None:
                     self.live[c] = {"state": "incomplete", "corner": c, "text": why}
                     continue
-                h = hashlib.sha256(json.dumps(doc, sort_keys=True, default=float).encode()).hexdigest()
+                sources = {k: self.source_of(c, k) for k in self.rows[c]}
+                h = hashlib.sha256(json.dumps([doc, sources], sort_keys=True, default=float).encode()).hexdigest()
                 cur = self.live.get(c) or {}
                 if cur.get("hash") == h and cur.get("state") in ("running", "ok", "fail"):
                     continue
@@ -966,7 +1096,7 @@ class StepImport:
                 partner = {"FL": "FR", "FR": "FL", "RL": "RR", "RR": "RL"}[c]
                 pend = [k for k, r in self.rows[c].items() if r["status"] == "proposed"]
                 job = {"corner": c, "doc": doc, "gen": self.live_gen, "hash": h, "partner": partner,
-                       "sources": {k: self.source_of(c, k) for k in self.rows[c]},
+                       "sources": sources,
                        "other": self._link_lengths(partner) if partner in self.rows else {},
                        "exported": c in LEFT_OF.values(), "proposed": pend}
                 self.live[c] = {"state": "running", "corner": c, "hash": h, "gen": self.live_gen,
@@ -974,21 +1104,42 @@ class StepImport:
                 jobs.append(job)
         if not jobs:
             return
-
-        def work() -> None:
-            for j in jobs:
-                try:
-                    res = _live_check(j)
-                except Exception as exc:  # noqa: BLE001 - shown on the corner, never a crash
-                    res = {"state": "error", "corner": j["corner"], "text": f"the check did not run: {exc}"}
-                res.update(hash=j["hash"], gen=j["gen"])
-                with self.lock:
-                    if (self.live.get(j["corner"]) or {}).get("gen") == j["gen"]:
-                        self.live[j["corner"]] = res
+        # one worker at a time, the latest job per corner: a job superseded before it starts is dropped, and a
+        # result whose corner changed meanwhile is thrown away (its generation is no longer the corner's)
+        for j in jobs:
+            self._live_queue[j["corner"]] = j
         if os.environ.get("SUSPKIN_STEP_LIVE_SYNC"):
-            work()
-        else:
-            threading.Thread(target=work, daemon=True, name="suspkin-step-live").start()
+            self._live_work()
+        elif not self._live_busy:
+            self._live_busy = True
+            threading.Thread(target=self._live_work, daemon=True, name="suspkin-step-live").start()
+
+    def _live_work(self) -> None:
+        while True:
+            with self.lock:
+                if not self._live_queue:
+                    self._live_busy = False
+                    return
+                c = next(iter(self._live_queue))
+                j = self._live_queue.pop(c)
+                if (self.live.get(c) or {}).get("gen") != j["gen"]:
+                    continue                                # superseded or cleared before it started
+            try:
+                res = _live_check(j)
+            except Exception as exc:  # noqa: BLE001 - shown on the corner, never a crash
+                res = {"state": "error", "corner": c, "text": f"the check did not run: {exc}"}
+            res.update(hash=j["hash"], gen=j["gen"])
+            with self.lock:
+                if (self.live.get(c) or {}).get("gen") == j["gen"]:
+                    self.live[c] = res
+
+    def _live_refresh(self, axles: Any = ()) -> None:
+        """The points' meaning changed (frame, origin, topology, toe, a picks file, an undo): every live result is
+        dropped, and the corners that had one (and those of ``axles``) are checked again."""
+        again = {CORNER_AXLE[c] for c in self.live} | set(axles)
+        self.live = {}
+        self._live_queue.clear()
+        self._live_start(sorted(a for a in again if a in self.topology))
 
     def live_wait(self, timeout_s: float = 120.0) -> dict[str, Any]:
         """Wait until no live check is running (tests and scripts), then the state."""
@@ -1018,6 +1169,8 @@ class StepImport:
         from suspkin.model.frames import frame_rotation, rotation_from_axes
         self._need()
         fr = self.frame
+        o_old = self.origin()[0]
+        lr_old = dict(self.loaded_radius)
         if body.get("rotation") is not None or body.get("forward") is not None or body.get("up") is not None:
             try:
                 if body.get("rotation") is not None:
@@ -1072,9 +1225,14 @@ class StepImport:
         if toe_changed and not changed:
             # the uprights turned to another toe: the moved points go back to proposed; the rest is kept
             self._relabel()
+        dropped: list[str] = []
         if changed:
             kept = [(c, k, r) for c, rows in self.rows.items() for k, r in rows.items()
                     if r["source"] in ("picked", "typed") and r["pick"] is not None]
+            # points typed in the vehicle frame, or mirrored about its centre plane, were given in the old frame's
+            # terms: with other axes they mean nothing, so they are reset (and listed)
+            dropped = [f"{c} {k}" for c, k, r in kept if _vehicle_based(r["pick"])]
+            kept = [(c, k, r) for c, k, r in kept if not _vehicle_based(r["pick"])]
             old_lab = self.lab
             self.frame = fr
             self.frame_confirmed = False             # a changed frame is confirmed again
@@ -1086,6 +1244,10 @@ class StepImport:
                     self.topology_proposed[ax] = copy.deepcopy(c["topology"])
             self._rebuild_rows()
             self._remap_picks(kept, old_lab)
+            if dropped:
+                fc = self.frame_change or {"moved": [], "reset": []}
+                fc["reset"] = list(fc["reset"]) + [f"{x} (typed in the vehicle frame or mirrored)" for x in dropped]
+                self.frame_change = fc
             self.part_props = None
         if body.get("confirm"):
             missing = [ax for ax in ("front", "rear") if not self.loaded_radius.get(ax)]
@@ -1095,7 +1257,49 @@ class StepImport:
             if not self.frame_confirmed:
                 self.frame_confirmed = True
                 self._relabel()                      # the frame's own uncertainty no longer caps the points
-        return self.state()
+        msg = ""
+        o_new = self.origin()[0]
+        moved_mm = (float(np.linalg.norm(o_new - o_old)) * self.scale if o_old is not None and o_new is not None
+                    else 0.0)
+        if not changed and moved_mm > 1e-9:
+            n = self._rederive()
+            msg = f"the origin moved {moved_mm:.1f} mm"
+            if n:
+                msg += f"; {n} point(s) typed in the vehicle frame or mirrored moved with it"
+        if changed or toe_changed or moved_mm > 1e-9 or lr_old != self.loaded_radius or body.get("confirm"):
+            self._live_refresh()
+        st = self.state()
+        if msg:
+            st["message"] = msg[0].upper() + msg[1:]
+        return st
+
+    def _rederive(self) -> int:
+        """Points typed in the vehicle frame or mirrored about its centre plane, placed again in the STEP file's axes
+        after the origin moved (a corrected loaded radius, centre plane or toe): they keep their vehicle-frame
+        meaning. Returns how many moved."""
+        from suspkin.cad.pick.snap import typed_point
+        n = 0
+        for c, rows in self.rows.items():
+            for k, row in rows.items():
+                p = row["pick"]
+                if row["status"] != "confirmed" or p is None or not _vehicle_based(p):
+                    continue
+                rec = p.recipe
+                if rec.get("vehicle") is not None:
+                    q = self.from_vehicle(rec["vehicle"])
+                else:
+                    oc, ok = rec["mirror_of"]
+                    src = self._point(oc, ok)
+                    v = None if src is None else self.to_vehicle(src)
+                    q = None if v is None else self.from_vehicle(np.asarray(v, float) * np.array([1.0, -1.0, 1.0]))
+                if q is None:
+                    continue
+                if float(np.linalg.norm(q - p.point)) > 1e-12:
+                    n += 1
+                np_ = typed_point(q, self.info["sha256"], str(rec.get("note") or ""))
+                np_.recipe.update({x: rec[x] for x in ("vehicle", "mirror_of") if x in rec})
+                row["pick"] = np_
+        return n
 
     def _remap_picks(self, kept: list[tuple[str, str, dict[str, Any]]], old_lab: Mapping[str, Any]) -> None:
         """After a frame change (swap front and rear, flip up, new axes) the corner and key names of the physical
@@ -1178,6 +1382,7 @@ class StepImport:
         keep = {c: rows for c, rows in self.rows.items()}
         self._rebuild_rows(keep)
         self.part_props = None
+        self._live_refresh([ax])
         return self.state()
 
     # ------------------------------------------------------------------ geometry helpers
@@ -1334,7 +1539,6 @@ class StepImport:
             if st["fits"]:
                 add("warning", ax, f"{', '.join(st['fits'])} from a least-squares fit (labelled fit in the files)",
                     "Fine when the face is not exact; pick an exact face if there is one.", 3, L, st["fits"][0])
-            kin_ok = False
             doc, why = s.to_document()
             if doc is not None:
                 rep = CadImportReport(documents={ax: doc})
@@ -1360,23 +1564,25 @@ class StepImport:
                     for w in kin["warnings"]:
                         if not w.startswith("the corner does not"):
                             self._classified(add, "warning", ax, w)
-                    kin_ok = not (f["bump"] or f["rack"] or f["design"] or kin["errors"])
-            else:
-                kin_ok = False
-            groups: dict[str, list[str]] = {}
+            # points that are not CAD geometry stay a warning even when the corner solves: solving says the points
+            # are consistent, not that they are right. One message per corner (each its own Go to)
             for c in (L, Rc):
+                groups: dict[str, list[str]] = {}
                 for k, r in (self.rows.get(c) or {}).items():
                     if r["status"] == "confirmed" and r["source"] == "typed":
                         how = r.get("how") or "hand"
                         lab = {"hand": "typed by hand", "mirror": "mirrored from the other side"}.get(
                             how, f"filled {r.get('note') or 'from a file'}")
-                        groups.setdefault(lab, []).append(f"{c} {k}")
-            for lab, keys in groups.items():
-                c0, k0 = keys[0].split()
-                add("warning", ax, f"{', '.join(keys)} {lab} (not from the CAD geometry)",
-                    "Only a note: with them the corner solves over the whole bump and rack travel"
-                    if kin_ok
-                    else "Check them in step 3.", 3, c0, k0)
+                        if r.get("conf"):
+                            lab += f", {r['conf']} confidence"
+                        groups.setdefault(lab, []).append(k)
+                lv = (self.live.get(c) or {}).get("state")
+                for lab, keys in groups.items():
+                    add("warning", ax, f"{c} {', '.join(keys)} {lab} (not from the CAD geometry)",
+                        "Check them in step 3 (pick their faces if the CAD has them): that the corner solves "
+                        "with them does not make them right" +
+                        (". This side is used for the symmetry check only" if c == Rc else "") +
+                        (". Its live check does not solve" if lv == "fail" else ""), 3, c, keys[0])
             out["axles"][ax] = a
         for ax in ("front", "rear"):
             if ax not in ss:
@@ -1755,6 +1961,7 @@ class StepImport:
                 self.part_changes[by_key[key]] = b
         self.part_props = None
         self.relocation = report
+        self._live_refresh()
         st = self.state()
         st["relocation"] = report
         return st
@@ -1937,6 +2144,12 @@ def _kinematic_check(hf: Any, hp: Any = None) -> dict[str, Any]:
         out["design"] = {k: _jsonable(t[k][i0]) for k in ("camber_deg", "toe_deg", "caster_deg", "kpi_deg",
                                                            "motion_ratio", "krc_z_mm") if k in t.columns}
     return out
+
+
+def _vehicle_based(pick: Any) -> bool:
+    """A typed point given in the vehicle frame or mirrored about its centre plane (it moves with the origin)."""
+    rec = getattr(pick, "recipe", None) or {}
+    return pick is not None and pick.status == "typed" and (rec.get("vehicle") is not None or bool(rec.get("mirror_of")))
 
 
 def _mentioned(text: str, keys: Any) -> list[str]:
@@ -2184,10 +2397,10 @@ def _route(app: Any, si: "StepImport", method: str, path: str, body: Mapping[str
         return si.mirror(body.get("corner"), body.get("key"))
     if path == "/api/step/fill":
         return app._task("Filling the missing points from the file", lambda p: si.fill(
-            body.get("path"), bool(body.get("accept_poor", False)), p))
+            body.get("path"), bool(body.get("accept_poor", False)), p, bool(body.get("accept_shift", False))))
     if path == "/api/step/express":
         return app._task("Accepting the proposals and checking the car", lambda p: si.express(
-            body.get("loaded_radius"), p))
+            body.get("loaded_radius"), p, bool(body.get("frame_ok", False))))
     if path == "/api/step/alias":
         return si.alias(body.get("corner"), body.get("key"), body.get("alias"))
     if path == "/api/step/right":
