@@ -32,3 +32,18 @@ channels (`krc_z_mm`, `krc_ground_z_mm`) and the twist-beam KRC share the functi
 **Fix.** The coincident case returns the common line's crossing of the centre plane Y = 0 (the IRC), which is (0, 0)
 for a line on the ground (the existing closed-form test still holds). Found by the velocity-form invariant (KRC
 z = Z_P + Y_P v_y/v_z in symmetric heave) on the base trailing arm.
+
+### 2. `front_weight_fraction` of the Setup sheet ignored by `vehicle_from` (medium)
+
+**What was wrong.** `forces.cases.vehicle_from` documents the precedence "cases file over Setup sheet over derived
+values", and reads `total_mass_kg`, `cg_height_mm` and `wheelbase_mm` from the hardpoint files' `vehicle` block, but
+looked `front_weight_fraction` up only in the cases file and the corner weights. The shipped generic FS car states
+`front_weight_fraction: 0.47` in that block and has no corner weights, so `vehicle.static.roll_stiffness` of the
+example car (and the app's vehicle run with `roll_stiffness` on its project, whose `vehicle:` is empty) raised
+`LoadCaseError: vehicle value 'front_weight_fraction' is not in the cases file, the Setup sheet or derivable`. The
+setup checker and the server's visuals copied the key in by hand, which hid the gap there.
+
+**Cause.** The `pick` call had no Setup-sheet key for this value.
+
+**Fix.** `pick("front_weight_fraction", "front_weight_fraction", corner_w)`: cases file, then the Setup sheet, then
+the corner weights. Found while building the roll-stiffness monotonicity property on random generic cars.

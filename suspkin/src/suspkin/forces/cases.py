@@ -273,7 +273,7 @@ def vehicle_from(doc: Mapping[str, Any], axles: Mapping[str, Axle], require_mu: 
     v = Vehicle(
         mass_kg=float(pick("mass_kg", "total_mass_kg")),
         cg_height_mm=float(pick("cg_height_mm", "cg_height_mm")),
-        front_weight_fraction=float(pick("front_weight_fraction", None, corner_w)),
+        front_weight_fraction=float(pick("front_weight_fraction", "front_weight_fraction", corner_w)),  # audit #2
         wheelbase_mm=float(pick("wheelbase_mm", "wheelbase_mm")),
         track_front_mm=float(pick("track_front_mm", None, lambda: ax("front", "track_mm"))),
         track_rear_mm=float(pick("track_rear_mm", None, lambda: ax("rear", "track_mm"))),

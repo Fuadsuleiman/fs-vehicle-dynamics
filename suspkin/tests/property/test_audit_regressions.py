@@ -23,3 +23,24 @@ def test_1_coincident_swing_arm_lines_give_the_centre_plane_point_not_the_origin
     assert hr.krc.y == 0.0
     assert hr.krc.z == pytest.approx(hr.z_velocity_form_mm, abs=1e-9)
     assert hr.z_above_ground_line_mm == pytest.approx(0.0, abs=1e-9)
+
+
+# ------------------------------------------------------------------------------------------------ #2 Setup sheet
+def test_2_front_weight_fraction_of_the_setup_sheet_is_read():
+    """The generic FS car states front_weight_fraction in its hardpoint files' vehicle block (the Setup sheet).
+    vehicle_from documents "cases file over Setup sheet over derived", but ignored that key and raised
+    LoadCaseError, so roll_stiffness of the shipped example car failed unless a caller copied the key in."""
+    from suspkin.forces.cases import axle_from_file, vehicle_from
+    from suspkin.model import load_hardpoints
+    from suspkin.vehicle import build_vehicle
+    from suspkin.vehicle.static import roll_stiffness
+
+    car = G.DATA / "examples" / "generic_fs_car"
+    vm = build_vehicle(car / "front.yaml", car / "rear.yaml")
+    rs = roll_stiffness(vm)
+    assert math.isfinite(rs.roll_gradient_deg_per_g) and math.isfinite(rs.lltd_front_pct)
+    assert rs.sources["front_weight_fraction"].startswith("Setup sheet")
+    axles = {ax: axle_from_file(load_hardpoints(car / f"{ax}.yaml")) for ax in ("front", "rear")}
+    v = vehicle_from({}, axles, require_mu=False)
+    assert v.front_weight_fraction == pytest.approx(0.47)
+    assert vehicle_from({"front_weight_fraction": 0.5}, axles, require_mu=False).front_weight_fraction == 0.5
