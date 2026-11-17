@@ -120,3 +120,19 @@ simulated steady state is 0.60 deg/g (21 %).
 **Fix.** K_rs = ε_r dφ_s,r/da_y − ε_f dφ_s,f/da_y with each axle's suspension roll gradient (the field comment of
 `AxleData.steer_per_roll` now says "per suspension roll"). The pullrod car then agrees within 4 %, the generic car's
 validation numbers move by under 1e-4 deg/g. No model code changed: only the analytical reference.
+
+### 8. Dynamics setup accepted non-physical masses, inertias, damper forces and stops (low)
+
+**What was wrong.** `dynamics.setup.validate` range-checks the total mass, CG height, springs, ARB, aero, tyre
+scaling and powertrain, but not `mass.unsprung_kg`, `mass.wheel_inertia_kgm2`, `mass.cg_y_mm`, the gyration radii,
+given `mass.inertia` values, the damper *forces* (only their velocities) or the `stops` block. A NaN or negative
+value reached the run: a negative unsprung mass or wheel inertia (an indefinite mass matrix) and a NaN damper force
+ended as `numerical_failure`, a NaN CG offset or stop gap as a raw `RuntimeError` from the static-equilibrium solve,
+and a negative bump-stop rate ran to `completed` with the stop pulling the wheel into it.
+
+**Cause.** The keys were never listed in `validate`.
+
+**Fix.** Unsprung masses and wheel inertias: two finite numbers > 0; gyration radii and given inertias > 0; the CG
+offset finite; damper forces finite and ≥ 0 (a magnitude, as the tables are written); stop gaps and rates finite
+and ≥ 0, the progression > 0. The baseline, its linear variant and the car-derived setups validate unchanged. Found by
+the "invalid inputs raise the documented status" sweep (SetupError at the setup boundary).

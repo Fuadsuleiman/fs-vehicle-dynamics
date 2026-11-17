@@ -162,3 +162,28 @@ def test_7_bicycle_roll_steer_uses_each_axles_suspension_roll(monkeypatch):
     k_tyre = math.degrees((1300.0 / 40000.0 - 1450.0 / 40000.0))
     assert out["K_tyre_deg_per_g"] == pytest.approx(k_tyre, rel=1e-12)
     assert G0 > 9.0
+
+
+# ------------------------------------------------------------------------------------------------ #8 setup ranges
+@pytest.mark.parametrize("key,value", [
+    ("mass.unsprung_kg", [math.nan, 14.0]), ("mass.unsprung_kg", [-5.0, 14.0]), ("mass.unsprung_kg", [14.0]),
+    ("mass.wheel_inertia_kgm2", [-0.1, 0.1]), ("mass.wheel_inertia_kgm2", [0.15, math.inf]),
+    ("mass.cg_y_mm", math.nan), ("mass.gyration_roll_of_track", -0.25), ("mass.inertia", {"Ixx_kgm2": -3.0}),
+    ("dampers.front.bump", [[0.0, 0.0], [0.1, math.nan]]), ("dampers.rear.rebound", [[0.0, 0.0], [0.1, -50.0]]),
+    ("stops.front.bump_rate_N_per_mm", -150.0), ("stops.rear.bump_gap_mm", math.nan),
+    ("stops.front.progression_mm", 0.0)])
+def test_8_setup_refuses_non_physical_masses_dampers_and_stops(key, value):
+    """These keys were not range-checked: a NaN or negative value reached the run as a numerical_failure, a raw
+    RuntimeError from the static-equilibrium solve, or a run that completed with a bump stop pulling the wrong way."""
+    from suspkin.dynamics.setup import SetupError, load_setup
+    from suspkin.dynamics.validation import BASELINE
+
+    with pytest.raises(SetupError, match=key.split(".")[0]):
+        load_setup(BASELINE).with_values({key: value})
+
+
+def test_8_the_baseline_and_its_linear_variant_still_validate():
+    from suspkin.dynamics.setup import load_setup
+    from suspkin.dynamics.validation import BASELINE, LINEAR_CASE
+
+    load_setup(BASELINE).with_values(LINEAR_CASE)
