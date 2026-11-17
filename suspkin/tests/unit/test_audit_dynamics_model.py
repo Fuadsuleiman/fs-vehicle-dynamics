@@ -109,3 +109,63 @@ def test_a_run_starts_rolling_freely_at_its_speed(conservative):
         ev = m.accelerations(st, Inputs())[1]
         slip = np.asarray(ev["Vsx"]) / np.abs(np.asarray(ev["Vcx"]))      # instantaneous slip ratio, −V_sx/|V_cx|
         assert np.abs(slip).max() < 2e-3, slip
+
+
+def _synthetic_maps():
+    """Front and rear AxleMaps whose every channel is a known cubic in s (and, on the front, linear in rack), with
+    exact derivatives: cubic Hermite interpolation must reproduce them to round-off."""
+    from suspkin.dynamics.maps import NCH, AxleMap
+    s = np.linspace(-0.04, 0.04, 9)
+    rack = np.linspace(-20.0, 20.0, 5)
+    k = np.arange(NCH, dtype=float)
+
+    def f(si, r):          # value per channel
+        return 0.1 + 0.01 * k + (0.5 + 0.02 * k) * si - (2.0 + 0.1 * k) * si ** 2 + (30.0 - k) * si ** 3 + 1e-3 * k * r
+
+    def df(si, r):
+        return (0.5 + 0.02 * k) - 2 * (2.0 + 0.1 * k) * si + 3 * (30.0 - k) * si ** 2
+
+    def mk(axle, racks):
+        V = np.array([[f(si, r) for si in s] for r in racks])
+        D = np.array([[df(si, r) for si in s] for r in racks])
+        pts = np.zeros((len(racks), len(s), 1, 3))
+        return AxleMap(axle, s, np.asarray(racks, float), V, D, pts, ["WC"], has_rack=len(racks) > 1)
+
+    return mk("front", rack), mk("rear", [0.0]), f, df
+
+
+@pytest.mark.parametrize("sv, rack", [(0.013, 7.5), (-0.031, -12.0), (0.0, 0.0), (0.04, 20.0), (0.021, -3.3)])
+def test_corner_maps_interpolate_cubics_exactly(sv, rack):
+    """CarMaps: cubic Hermite in bump with the exact derivatives, linear in rack: a cubic-in-s, linear-in-rack
+    channel is reproduced exactly; the right corners carry the mirrored template at −rack (polar vectors y → −y,
+    axial vectors (Ω, the left-pointing spin axis a) the other two components), the rear the rack-free map."""
+    from suspkin.dynamics.maps import CH, CarMaps
+    front, rear, f, _ = _synthetic_maps()
+    cm = CarMaps(front, rear)
+    e = cm.evaluate(np.full(4, sv), rack)
+    want_f, want_r = f(sv, rack), f(sv, 0.0)
+    want_fr = f(sv, -rack)
+    polar, axial = np.array([1, -1, 1.0]), np.array([-1, 1, -1.0])
+    for name, (i0, w) in CH.items():
+        got = np.asarray(e[name]).reshape(4, -1)
+        np.testing.assert_allclose(got[0], want_f[i0:i0 + w], rtol=1e-12, atol=1e-12, err_msg=name)
+        np.testing.assert_allclose(got[2], want_r[i0:i0 + w], rtol=1e-12, atol=1e-12, err_msg=name)
+        mir = polar if name in ("W", "W_s", "W_ss") else axial if name in ("a", "a_s", "Om") else np.ones(1)
+        np.testing.assert_allclose(got[1], want_fr[i0:i0 + w] * mir, rtol=1e-12, atol=1e-12, err_msg=name)
+        np.testing.assert_allclose(got[3], want_r[i0:i0 + w] * mir, rtol=1e-12, atol=1e-12, err_msg=name)
+
+
+def test_corner_maps_extrapolate_linearly_beyond_the_grid():
+    """Beyond the bump grid the maps continue along the end tangent (the exact end derivative)."""
+    from suspkin.dynamics.maps import CH, CarMaps
+    front, rear, f, df = _synthetic_maps()
+    cm = CarMaps(front, rear)
+    for sv, end in ((0.05, 0.04), (-0.055, -0.04)):
+        e = cm.evaluate(np.full(4, sv), 0.0)
+        want = f(end, 0.0) + (sv - end) * df(end, 0.0)
+        i0, _ = CH["L"]
+        assert float(e["L"][0]) == pytest.approx(want[i0], rel=1e-12)
+        assert float(e["L"][2]) == pytest.approx(want[i0], rel=1e-12)
+    # and beyond the rack grid the rack is clamped to its end line
+    e1, e2 = cm.evaluate(np.zeros(4), 20.0), cm.evaluate(np.zeros(4), 35.0)
+    np.testing.assert_allclose(e1["W"], e2["W"])
