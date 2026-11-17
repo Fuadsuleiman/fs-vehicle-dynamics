@@ -207,9 +207,11 @@ def run_sweep(project: Project, request: SweepRequest, progress: Any = None, can
             raise KeyError(f"axle must be one of {sorted(project.corners)}")
         from suspkin.model.hardpoints import load_hardpoints
         from suspkin.outputs.instant import anti_config_from_vehicle
+        from suspkin.alignment.apply import project_aligned, project_files
         hf = load_hardpoints(project.corners[request.axle])
         anti = anti_config_from_vehicle({**(hf.vehicle or {}), **(project.vehicle or {})})   # project on top
-        t = sweep(project.corners[request.axle], bump=request.bump, steer=request.steer,
+        src = project_files(project)[request.axle] if project_aligned(project) else project.corners[request.axle]
+        t = sweep(src, bump=request.bump, steer=request.steer,
                   progress=rep.sub(0.0, 0.95).hook, anti=anti or False)
         tm.lap("solve_s")
         res.outputs = {k: np.asarray(v, float) for k, v in t.columns.items()}
@@ -225,11 +227,17 @@ def run_sweep(project: Project, request: SweepRequest, progress: Any = None, can
 # ------------------------------------------------------------------------------------------------ vehicle
 
 def project_vehicle(project: Project):  # noqa: ANN201
-    """The project's ``VehicleModel`` (c-factor and reference point from the project vehicle block)."""
+    """The project's ``VehicleModel`` (c-factor and reference point from the project vehicle block), with its active
+    alignment setup applied (``suspkin.alignment.apply``)."""
+    from suspkin.alignment.apply import project_aligned, project_files
     from suspkin.vehicle import build_vehicle
     v = project.vehicle
-    return build_vehicle(project.corners["front"], project.corners["rear"], c_factor=v.get("c_factor_mm_per_rev"),
-                         ref_point=v.get("ref_point_mm"), name=project.name)
+    f, r = project.corners["front"], project.corners["rear"]
+    if project_aligned(project):
+        a = project_files(project)
+        f, r = a["front"], a["rear"]
+    return build_vehicle(f, r, c_factor=v.get("c_factor_mm_per_rev"), ref_point=v.get("ref_point_mm"),
+                         name=project.name)
 
 
 def run_vehicle_motion(project: Project, request: VehicleMotionRequest, progress: Any = None,
@@ -655,7 +663,9 @@ def run_diagnostics(project: Project, request: DiagnosticsRequest, progress: Any
         if th is None and project.raw.get("check_thresholds"):
             th = project.raw["check_thresholds"]
         thp = None if th is None else (project.base_dir / th)
-        r = diagnose_vehicle(project.corners["front"], project.corners["rear"], request.preset, thp,
+        from suspkin.alignment.apply import project_aligned, project_files
+        cf = project_files(project) if project_aligned(project) else project.corners
+        r = diagnose_vehicle(cf["front"], cf["rear"], request.preset, thp,
                              dict(project.vehicle), request.only, request.corners)
         rep.report(0.8, "vehicle and corners checked")
         if request.axles:

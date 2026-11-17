@@ -733,45 +733,67 @@ def chk_mr_progression(ctx: CornerContext) -> list[Finding]:
 
 @check("damper.stroke", "corner", "damper stroke against wheel travel", "s05 motion ratio; s11 limits of operation")
 def chk_damper_stroke(ctx: CornerContext) -> list[Finding]:
+    """The damper's travel from the design position against the wheel travel. When the travel follows the car
+    (``suspkin.travel``: it ends where the damper does), the requirement is the preset's design travel: a damper that
+    ends the wheel travel short of it is critical. With a design travel set in the project, the damper must cover it."""
+    from suspkin.travel import damper_available, solved_line
     z, _ = _mr_row(ctx)
-    lim = ctx.v("damper_travel_mm")
-    stroke = ctx.vnum("damper_stroke_mm")
     L = z["damper_length_mm"]
     if not np.any(np.isfinite(L)):
         raise NotApplicable("no damper length")
     i0 = int(np.argmin(np.abs(z["bump_mm"])))
     comp = float(L[i0] - np.nanmin(L))
     ext = float(np.nanmax(L) - L[i0])
-    if isinstance(lim, (list, tuple)) and len(lim) == 2:
-        avail_b, avail_r = float(lim[0]), float(lim[1])
-    elif math.isfinite(stroke):
-        avail_b = avail_r = math.nan
-    else:
+    av = damper_available(ctx.vehicle, ctx.axle)
+    if av is None:
         return [Finding("damper.stroke", "info", "damper travel not stated: stroke not checked", comp + ext, "mm",
-                        "vehicle.damper_travel_mm [bump, rebound] or damper_stroke_mm", _where(ctx),
+                        "vehicle.damper_travel_mm [bump, rebound], or damper_stroke_mm with "
+                        "damper_compressed_at_design_mm", _where(ctx),
                         "The checker needs the damper's available travel from static to compare with the travel the "
-                        "geometry asks for.", ["add vehicle.damper_travel_mm: [bump, rebound] (mm from static)"],
+                        "geometry asks for.", ["add the damper stroke and its design position (Car data in the app, or "
+                                               "vehicle.damper_stroke_mm and damper_compressed_at_design_mm)"],
                         CHECKS["damper.stroke"].reference)]
+    avail_b, avail_r, _notes = av
     out = []
     lo, hi = ctx.travel_range()
-    if math.isfinite(avail_b):
-        for need, have, what in ((comp, avail_b, "bump"), (ext, avail_r, "rebound")):
-            # 1e-6 mm: the travel taken from the damper ends exactly at its stop (suspkin.travel), not beyond it
-            if need > have + 1e-6:
-                out.append(Finding("damper.stroke", "critical", f"damper runs out of {what} travel within the requested "
-                                   f"wheel travel ({need:.1f} mm needed, {have:g} mm available)", need, "mm",
-                                   f"<= {have:g} mm ({what})", _where(ctx, f"bump {lo:g} … {hi:g} mm"),
-                                   "The damper reaches its end stop before the wheel reaches the travel the car is "
-                                   "designed for: the stop becomes the spring, loads spike and the outputs beyond it are "
-                                   "not real.", ["use a damper with more stroke, or a lower motion ratio",
-                                                 "reduce the design wheel travel / add a bump stop that engages first",
-                                                 "re-centre the static position in the stroke (preload/ride height)"],
-                                   CHECKS["damper.stroke"].reference, {"needed": need, "available": have}))
-    elif comp + ext > stroke:
-        out.append(Finding("damper.stroke", "critical", "the requested wheel travel needs more than the damper stroke",
-                           comp + ext, "mm", f"<= {stroke:g} mm", _where(ctx, f"bump {lo:g} … {hi:g} mm"),
-                           "The damper bottoms or tops out inside the design wheel travel.",
-                           ["use a longer-stroke damper or a lower motion ratio"], CHECKS["damper.stroke"].reference))
+    why = ("The damper reaches its end stop before the wheel reaches the travel the car is designed for: the stop "
+           "becomes the spring, loads spike and the outputs beyond it are not real.")
+    fixes = ["use a damper with more stroke, or a lower motion ratio",
+             "reduce the design wheel travel / add a bump stop that engages first",
+             "re-centre the static position in the stroke (preload/ride height)"]
+    tr = ctx.travel()
+    if tr is not None and tr.design_bump.source != "design":
+        # the travel follows the car: the preset's travel is what the damper must allow
+        req = ctx.th.travel()
+        try:
+            zl, dl, _e, _q = solved_line(ctx.model)
+            d0 = float(dl[int(np.argmin(np.abs(zl)))])
+        except Exception:  # noqa: BLE001 - the needed travel is then not stated
+            zl = dl = None
+        for what, side, key, lim, have in (("bump", 1, "bump_mm", tr.bump, avail_b),
+                                           ("rebound", -1, "rebound_mm", tr.rebound, avail_r)):
+            want = float(req.get(key, 25.0))
+            c = tr.candidates.get(what, {}).get("damper")
+            if c is None or c.value_mm >= want - 1e-6:
+                continue
+            need = math.nan
+            if zl is not None:
+                dz = np.interp(side * want, zl, dl, left=math.nan, right=math.nan)
+                need = float(side * (d0 - dz)) if math.isfinite(dz) else math.nan
+            out.append(Finding("damper.stroke", "critical", f"the damper ends the {what} travel at {c.value_mm:.1f} mm "
+                               f"({c.text}), short of the {want:g} mm design travel of the preset", c.value_mm, "mm",
+                               f">= {want:g} mm ({what})", _where(ctx, f"bump {lo:g} … {hi:g} mm"), why, fixes,
+                               CHECKS["damper.stroke"].reference,
+                               {"needed": need, "available": have, "wheel_travel_mm": c.value_mm,
+                                "required_mm": want}))
+        return out
+    for need, have, what in ((comp, avail_b, "bump"), (ext, avail_r, "rebound")):
+        # 1e-6 mm: a travel that ends exactly at the damper's stop is not beyond it
+        if need > have + 1e-6:
+            out.append(Finding("damper.stroke", "critical", f"damper runs out of {what} travel within the requested "
+                               f"wheel travel ({need:.1f} mm needed, {have:g} mm available)", need, "mm",
+                               f"<= {have:g} mm ({what})", _where(ctx, f"bump {lo:g} … {hi:g} mm"), why, fixes,
+                               CHECKS["damper.stroke"].reference, {"needed": need, "available": have}))
     return out
 
 

@@ -224,11 +224,19 @@ class Session:
         self.cad: Any = None                     # visuals.CadParts of the open car (None until loaded)
         self.cad_dirty = False                   # the CAD part-to-body assignment changed since it was loaded or saved
         self._forces_axles: dict[tuple, Any] = {}
+        # alignment (server.alignment): the project's adjusters and named setups, the left-template point changes the
+        # active setup makes per axle (applied on top of the point edits, never written into the hardpoint files)
+        from suspkin.alignment.schema import default_alignment
+        self.alignment: dict[str, Any] = default_alignment()
+        self.align_points: dict[str, dict[str, list[float]]] = {"front": {}, "rear": {}}
+        self.align_error: dict[str, str] = {}
+        self.project_dirty = False               # the alignment or the car data changed since it was loaded or saved
 
     # ------------------------------------------------------------------ open
     def open(self, path: str | None = None, front: str | None = None, rear: str | None = None,
-             example: str | None = None) -> dict[str, Any]:
-        """Open a project file, a front / rear hardpoint YAML pair or a bundled example; returns ``describe()``."""
+             example: str | None = None, setup: str | None = None) -> dict[str, Any]:
+        """Open a project file, a front / rear hardpoint YAML pair or a bundled example; returns ``describe()``.
+        ``setup``: the named alignment setup to make active (Compare opens the same car with another setup)."""
         if example:
             ex = examples()
             if example not in ex:
@@ -245,9 +253,20 @@ class Session:
         else:
             raise SessionError("give a project file, a front and rear hardpoint file, or an example id")
         files = {ax: load_hardpoints(proj.corners[ax]) for ax in ("front", "rear")}
+        import copy
+        from suspkin.alignment.schema import default_alignment
+        block = copy.deepcopy(proj.alignment) if proj.alignment else default_alignment()
+        block.setdefault("setups", {}).setdefault("baseline", {})
+        block.setdefault("active", "baseline")
+        if setup is not None:
+            if setup not in block["setups"]:
+                raise SessionError(f"unknown alignment setup '{setup}' (known: {', '.join(block['setups'])})")
+            block["active"] = setup
         with self._lock:
             self.project, self.files = proj, files
             self.edits = {"front": {}, "rear": {}}
+            self.alignment = block
+            self.project_dirty = False
             self.cad = None
             self.cad_dirty = False
             self._rebuild()
@@ -257,7 +276,8 @@ class Session:
         from suspkin.app.runs import project_vehicle
         from suspkin.vehicle import build_vehicle
         assert self.project is not None
-        if any(self.edits.values()):
+        self._align()
+        if any(self.edits.values()) or any(self.align_points.values()):
             v = self.project.vehicle
             self._vm = build_vehicle(self.edited("front"), self.edited("rear"), c_factor=v.get("c_factor_mm_per_rev"),
                                      ref_point=v.get("ref_point_mm"), name=self.project.name)
@@ -271,12 +291,58 @@ class Session:
         self._tables.clear()
         self.last_solve = {}
 
+    def with_setup(self, name: str) -> "Session":
+        """A copy of this car (its unsaved point edits and alignment block too) with the named setup active: what
+        Compare shows beside the open setup."""
+        import copy
+        self._need()
+        with self._lock:
+            if name not in (self.alignment.get("setups") or {}):
+                raise SessionError(f"unknown alignment setup '{name}' (known: {', '.join(self.alignment['setups'])})")
+            b = Session()
+            b.project = copy.copy(self.project)
+            b.project.vehicle = copy.deepcopy(self.project.vehicle)
+            b.files = dict(self.files)
+            b.edits = copy.deepcopy(self.edits)
+            b.alignment = {**copy.deepcopy(self.alignment), "active": name}
+            b.project.alignment = copy.deepcopy(b.alignment)
+            b.project_dirty = self.project_dirty
+            b.compare_label = f"{self.project.name}, setup '{name}'"
+            b._rebuild()
+        return b
+
     def _need(self) -> None:
         if self.project is None:
             raise SessionError("no car is open")
 
+    def _align(self) -> None:
+        """The left-template point changes of the active alignment setup, per axle, on top of the point edits. A
+        setup an axle cannot take (a pose that does not assemble) leaves that axle at its CAD settings and says why."""
+        from suspkin.alignment.apply import active_setup, align_axle
+        from suspkin.alignment.adjust import AlignmentError
+        _, st = active_setup(self.alignment)
+        self.align_points, self.align_error = {"front": {}, "rear": {}}, {}
+        for ax in ("front", "rear"):
+            try:
+                self.align_points[ax] = align_axle(self.files[ax], self.alignment, ax, st, self.edits[ax])[0]
+            except (AlignmentError, ValueError, KeyError, np.linalg.LinAlgError) as exc:
+                self.align_error[ax] = str(exc)
+
+    def geometry_edits(self, axle: str) -> dict[str, list[float]]:
+        """The point changes the session makes on an axle's left template: the point edits, then the alignment."""
+        return {**self.edits[axle], **self.align_points[axle]}
+
+    @property
+    def aligned(self) -> bool:
+        """True when the active alignment setup moves a point."""
+        return any(self.align_points.values())
+
     def edited(self, axle: str) -> HardpointFile:
-        """The axle's hardpoint file with the session's edits applied."""
+        """The axle's hardpoint file with the session's edits and the active alignment setup applied."""
+        return _with_edits(self.files[axle], self.geometry_edits(axle))
+
+    def cad_file(self, axle: str) -> HardpointFile:
+        """The axle's hardpoint file with the point edits only (the CAD geometry the alignment starts from)."""
         return _with_edits(self.files[axle], self.edits[axle])
 
     # ------------------------------------------------------------------ description
@@ -308,6 +374,9 @@ class Session:
                              "family": FAMILY.get(k, "upright"), "label": label, "sheet_label": sheet,
                              "sheet_id": pv.get("sheet_id", ""), "source": pv.get("source", ""),
                              "note": pv.get("note", ""), "editable": k in hp.points}
+                if k in self.align_points[ax]:
+                    # moved by the alignment setup: a typed position is a CAD position, under the setup
+                    points[k]["cad_xyz"] = _arr(_left(self.cad_file(ax)).points[k])
             links = [{"a": a, "b": b, "family": f} for a, b, f in LINKS if a in P and b in P]
             top = hp.topology
             axles[ax] = {
@@ -318,7 +387,7 @@ class Session:
                 "has_rack": "rack_travel" in model.drivers, "points": points, "links": links,
                 "offset": _arr(self._vm.offsets[ax]), "wheel": self._wheel(hp, model, self.project.corners[ax]),
                 "bodies": self.bodies[ax], "anti": self._anti(ax),
-                "spring_rate_N_per_mm": finite(hf.vehicle_value("spring_rate_N_per_mm")),
+                "spring_rate_N_per_mm": finite(self.spring_rate(ax)),
                 "max_rack_travel_mm": finite(hf.vehicle_value("max_rack_travel_mm")),
                 "damper_travel_mm": self._damper_travel(hf), "edits": dict(self.edits[ax]),
                 "upright_keys": [k for k in ("LBJ", "UBJ", "TRO") if k in P],
@@ -327,11 +396,19 @@ class Session:
                 if isinstance(hp.provenance, dict) else None}
         from suspkin.diagnostics.thresholds import load_thresholds
         presets = {k: {"label": v, "travel": load_thresholds(k).travel()} for k, v in PRESETS.items()}
-        return {"name": self.project.name, "path": str(self.project.path or ""), "axles": axles, "presets": presets,
+        from suspkin.server.cardata import car_data_state
+        from suspkin.server.alignment import model_summary
+        for ax in ("front", "rear"):
+            axles[ax]["travel"] = self.travel(ax)
+            axles[ax]["align_error"] = self.align_error.get(ax, "")
+        return {"name": getattr(self, "compare_label", "") or self.project.name, "path": str(self.project.path or ""),
+                "axles": axles, "presets": presets,
+                "alignment": model_summary(self), "car_data": car_data_state(self),
                 "cad": self.cad_spec(), "cad_loaded": self.cad is not None,
                 "generation": self.generation, "frame": "ISO 8855 body frame: x forward, y left, z up (mm)",
                 "default_dir": self._default_dir(),
-                "wheelbase_mm": finite(self._vm.wheelbase_mm), "edited": any(self.edits.values())}
+                "wheelbase_mm": finite(self._vm.wheelbase_mm), "edited": any(self.edits.values()),
+                "aligned": self.aligned}
 
     def _default_dir(self) -> str:
         """Where a save dialog starts: the car's own folder, or the home folder for a bundled example (never
@@ -428,8 +505,47 @@ class Session:
         from suspkin.server.visuals import body_transforms
         return body_transforms(self.bodies[axle], self._design[axle], self._points_raw(axle, q))
 
+    def vehicle_data(self, axle: str | None = None) -> dict[str, Any]:
+        """The vehicle data the checks see: the axle's hardpoint file block (or both, front on top), then the
+        project's ``vehicle`` block (the Car data form) on top."""
+        from suspkin.diagnostics.context import _value
+        out: dict[str, Any] = {}
+        for ax in (("rear", "front") if axle is None else (axle,)):
+            out.update({k: _value(v) for k, v in (self.files[ax].vehicle or {}).items()})
+        out.update({k: _value(v) for k, v in ((self.project.vehicle if self.project else {}) or {}).items()})
+        return out
+
+    def spring_rate(self, axle: str) -> float | None:
+        """The spring rate of an axle (N/mm at the spring): the project's ``spring_rate_<axle>`` (Car data), else
+        the axle file's ``spring_rate_N_per_mm``; None when neither is set."""
+        v = ((self.project.vehicle if self.project else {}) or {}).get(f"spring_rate_{axle}")
+        if v is None:
+            v = self.files[axle].vehicle_value("spring_rate_N_per_mm")
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            return None
+        return f if math.isfinite(f) and f > 0 else None
+
+    def travel(self, axle: str) -> dict[str, Any]:
+        """The axle's wheel travel from the car (``suspkin.travel``) per checker preset: {preset: AxleTravel dict};
+        an axle whose travel cannot be measured gives {error}."""
+        from suspkin.diagnostics.thresholds import load_thresholds
+        from suspkin.travel import axle_travel
+        out: dict[str, Any] = {}
+        try:
+            model = self.models[axle]
+            if "wheel_centre_z" not in model.drivers:
+                raise ValueError("the corner is not moved by its wheel-centre height")
+            veh = self.vehicle_data(axle)
+            for k in PRESETS:
+                out[k] = axle_travel(model, veh, axle, load_thresholds(k).travel()).to_dict()
+        except Exception as exc:  # noqa: BLE001 - the slider falls back to the preset; the reason is shown
+            return {"error": str(exc)}
+        return out
+
     def _wheel_rate(self, axle: str, mr: float) -> float | None:
-        k = self.files[axle].vehicle_value("spring_rate_N_per_mm")
+        k = self.spring_rate(axle)
         if k is None or not math.isfinite(mr):
             return None
         return finite(wheel_rate(float(k), float(mr)))       # s05: K_w = MR² k_s (no static spring force term)
@@ -791,7 +907,7 @@ class Session:
             raise SessionError(f"preset must be one of {sorted(PRESETS)}")
         assert self.project is not None
         with self._lock:
-            edited = any(self.edits.values())
+            edited = any(self.edits.values()) or self.aligned or self.project_dirty
             files = {ax: self.edited(ax) for ax in ("front", "rear")}
             proj = self.project
         if not edited and proj.path is not None:

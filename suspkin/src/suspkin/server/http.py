@@ -118,7 +118,7 @@ class App:
         self.session = Session()
         self.token = token
         self.events = Events()
-        self.sim = SimSession(self.events.publish, self._opened_car, self._kin_geometry)
+        self.sim = SimSession(self.events.publish, self._opened_car, self._kin_geometry, self._kin_alignment)
         self.compare: Session | None = None        # the design compared with the open one (File, Compare with…)
         from suspkin.server.step_import import StepImport
         self.step = StepImport()                   # the STEP import wizard (server.step_import)
@@ -131,7 +131,8 @@ class App:
             self.sim._sync_car()                   # the setup follows the opened car before it is compared
         except Exception:  # noqa: BLE001 - a setup that does not build is reported by the Simulation tab
             pass
-        kin = s.project is not None and (any(s.edits.values()) or bool(getattr(s, "cad_dirty", False)))
+        kin = s.project is not None and (any(s.edits.values()) or bool(getattr(s, "cad_dirty", False))
+                                         or bool(getattr(s, "project_dirty", False)))
         sim = self.sim.raw is not None and self.sim.raw != self.sim.raw0
         return {"kinematics": bool(kin), "simulation": bool(sim), "any": bool(kin or sim),
                 "name": s.project.name if s.project is not None else ""}
@@ -207,8 +208,73 @@ class App:
         with s._lock:
             if s.project is None:
                 return None
+            from suspkin.alignment.apply import active_setup, settings_text, unlinked_right
+            name, st = active_setup(s.alignment)
             return {"files": (str(s.project.corners["front"]), str(s.project.corners["rear"])),
-                    "edits": {ax: {k: [float(x) for x in v] for k, v in s.edits[ax].items()} for ax in ("front", "rear")}}
+                    "edits": {ax: {k: [float(x) for x in v] for k, v in s.geometry_edits(ax).items()}
+                              for ax in ("front", "rear")},
+                    "point_edits": {ax: sorted(s.edits[ax]) for ax in ("front", "rear")},
+                    "alignment": {"setup": name, "aligned": s.aligned, "label": settings_text(st),
+                                  "unlinked_right": unlinked_right(st), "block": s.alignment,
+                                  "current": self._align_current(st)}}
+
+    def _align_current(self, st: Any) -> dict[str, Any]:
+        """The left corners' alignment settings and static readouts (the sweep editor's current values)."""
+        from suspkin.alignment.apply import LEFT, left_corner
+        from suspkin.alignment.schema import axle_adjusters, corner_settings
+        from suspkin.server.alignment import _readouts
+        s = self.session
+        out: dict[str, Any] = {}
+        for ax in ("front", "rear"):
+            sett = corner_settings(st, LEFT[ax])
+            cur: dict[str, Any] = dict(sett)
+            try:
+                adj = axle_adjusters(s.alignment, ax)
+                cur.update(_readouts(s, ax, left_corner(s.cad_file(ax)), adj, sett))
+                if not adj.get("caster"):
+                    cur.pop("caster_mm", None)
+            except Exception:  # noqa: BLE001 - no readouts: the sweep editor shows the settings only
+                pass
+            out[ax] = cur
+        return out
+
+    def _kin_alignment(self, axle: str, key: str, value: float) -> dict[str, Any]:
+        """The Kinematics geometry with one alignment value changed on an axle (a step of an alignment sweep): a
+        setting, or a readout target solved to its adjuster. Both corners of the axle take it."""
+        import copy as _copy
+
+        from suspkin.alignment.adjust import AlignmentError, solve_targets
+        from suspkin.alignment.apply import LEFT, active_setup, align_axle, left_corner, settings_text, unlinked_right
+        from suspkin.alignment.schema import CORNER_AXLE, TARGETS, axle_adjusters, corner_settings
+        s = self.session
+        with s._lock:
+            if s.project is None:
+                raise SessionError("no car is open in the Kinematics tab")
+            block = _copy.deepcopy(s.alignment)
+            name, st = active_setup(block)
+            st = _copy.deepcopy(st)
+            try:
+                if key in TARGETS:
+                    res = solve_targets(left_corner(s.cad_file(axle)), axle_adjusters(block, axle),
+                                        corner_settings(st, LEFT[axle]), {key: value})
+                    vals = {TARGETS[key]: res["settings"][TARGETS[key]]}
+                else:
+                    vals = {key: float(value)}
+                st[axle] = {**(st.get(axle) or {}), **vals}
+                for c, cs in (st.get("corners") or {}).items():
+                    if CORNER_AXLE[c] == axle:
+                        cs.update(vals)
+                block.setdefault("setups", {})[name] = st
+                edits = {}
+                for ax in ("front", "rear"):
+                    moved, _ = align_axle(s.files[ax], block, ax, st, s.edits[ax])
+                    edits[ax] = {k: [float(x) for x in v] for k, v in {**s.edits[ax], **moved}.items()}
+            except AlignmentError as exc:
+                raise SessionError(f"{axle} {key} {value:g}: {exc}") from None
+            return {"files": (str(s.project.corners["front"]), str(s.project.corners["rear"])), "edits": edits,
+                    "point_edits": {ax: sorted(s.edits[ax]) for ax in ("front", "rear")},
+                    "alignment": {"setup": f"{name}, {axle} {key} {value:g}", "aligned": True,
+                                  "label": settings_text(st), "unlinked_right": unlinked_right(st)}}
 
     def _opened_car(self) -> dict[str, Any] | None:
         """The car open in the kinematics workspace, for the Simulation setup."""
@@ -266,6 +332,13 @@ class App:
         if method == "GET" and path == "/api/recent":
             from suspkin.app.saving import recent
             return {"recent": recent()}
+        if method == "GET" and path == "/api/alignment":
+            from suspkin.server.alignment import state as align_state
+            return align_state(s)
+        if method == "GET" and path == "/api/car_data":
+            from suspkin.server.cardata import car_data_state
+            s._need()
+            return car_data_state(s)
         if method == "GET" and path == "/api/forces/cases":
             return {"cases": visuals.force_cases()}
         if method != "POST":
@@ -287,6 +360,10 @@ class App:
             return self._task("Opening the car", _open)
         if path == "/api/compare/open":
             def _cmp(p: Any) -> Any:
+                if body.get("setup") is not None:            # the open car with another named alignment setup
+                    b = s.with_setup(str(body["setup"]))
+                    self.compare = b
+                    return b.describe()
                 b = Session()
                 out = b.open(body.get("path"), body.get("front"), body.get("rear"), body.get("example"))
                 self.compare = b
@@ -385,6 +462,27 @@ class App:
             if not isinstance(case, dict):
                 raise SessionError("case must be {name, ax_g, ay_g, vertical_g}")
             return visuals.forces(s, case, body.get("vehicle") or {}, body.get("poses") or {})
+        if path == "/api/alignment":
+            from suspkin.server.alignment import act
+            return act(s, body)
+        if path == "/api/car_data":
+            from suspkin.server.cardata import set_car_data
+            return set_car_data(s, body.get("values") or {})
+        if path == "/api/setup_sheet":
+            from suspkin.app.report import ReportError
+            from suspkin.app.setup_sheet import build_setup_sheet
+            out_path = _full_path(body.get("path"), "the setup sheet's file path (the .pdf and .xlsx are written there)")
+            overwrite = body.get("overwrite", False)
+            if not isinstance(overwrite, bool):
+                raise SessionError("overwrite must be true or false")
+
+            def _sheet(p: Any) -> Any:
+                try:
+                    r = build_setup_sheet(s, out_path, body.get("setup"), self.sim, overwrite)
+                except ReportError as exc:
+                    raise SessionError(str(exc)) from None
+                return {"pdf": r["pdf"], "xlsx": r["xlsx"], "setup": r["data"]["setup"]}
+            return self._task("Writing the setup sheet", _sheet)
         if path == "/api/check":
             preset = str(body.get("preset", "fs"))
             return self._task(f"Running the setup checks ({preset})", lambda p: s.check(preset))

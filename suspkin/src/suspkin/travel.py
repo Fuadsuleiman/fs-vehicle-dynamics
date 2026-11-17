@@ -35,7 +35,7 @@ from suspkin.status import Status
 #: how far each side the linkage limit is searched (mm of wheel-centre travel)
 SEARCH_MM = 100.0
 #: spacing of the solved stations along the travel (mm); the crossings are interpolated between them
-STEP_MM = 1.0
+STEP_MM = 5.0
 #: the slider's margin beyond the real range, drawn as beyond-limit shading (mm)
 MARGIN_MM = 5.0
 
@@ -167,7 +167,7 @@ def _solved_line(model: CornerModel, search_mm: float, step_mm: float
                          "drivers")
     start = {driver_param(d): model.design_driver_values[d] for d in model.drivers}
     path = LinearPath(start, {driver_param("wheel_centre_z"): 1.0})
-    opts = ContinuationOptions(h0=1.0, h_max=2.0)
+    opts = ContinuationOptions(h0=1.0, h_max=5.0)
     has_d = "s_d" in model.system.scalars
     zs: list[float] = [0.0]
     ds: list[float] = [model.system.state(model.q0).sc("s_d") if has_d else math.nan]
@@ -248,16 +248,9 @@ _LINK_WHY = {"TRAVEL_LIMIT": "the linkage reaches a toggle (lock-up or over-cent
              "SINGULAR_JACOBIAN": "the linkage is singular", "NOT_CONVERGED": "the solver does not converge"}
 
 
-def axle_travel(hp: CornerHardpoints | CornerModel, vehicle: Mapping[str, Any] | None = None, axle: str | None = None,
-                preset_travel: Mapping[str, float] | None = None, search_mm: float = SEARCH_MM,
-                step_mm: float = STEP_MM, line: Any = None) -> AxleTravel:
-    """The travel of one axle's corner (left template) from the car's data (module docstring). ``preset_travel``
-    is the checker preset's ``travel`` ({bump_mm, rebound_mm}), used only when nothing is known."""
-    vehicle = dict(vehicle or {})
-    preset = {"bump": float((preset_travel or {}).get("bump_mm", 25.0)),
-              "rebound": float((preset_travel or {}).get("rebound_mm", 25.0))}
-    model = _travel_model(hp)
-    z, d, ends, qs = line if line is not None else solved_line(model, search_mm, step_mm)
+def _candidates(model: CornerModel, vehicle: Mapping[str, Any], axle: str | None, line: Any, search_mm: float
+                ) -> tuple[dict[str, dict[str, SideLimit]], list[str], dict[str, float]]:
+    z, d, ends, qs = line
     notes: list[str] = []
     cand: dict[str, dict[str, SideLimit]] = {"bump": {}, "rebound": {}}
     for side, name in ((+1, "bump"), (-1, "rebound")):
@@ -294,6 +287,40 @@ def axle_travel(hp: CornerHardpoints | CornerModel, vehicle: Mapping[str, Any] |
                 cand["bump"]["bump_stop"] = SideLimit(v, "bump_stop", f"bump stop contact ({gap:g} mm gap at the damper)")
     elif damper_available(vehicle, axle) is not None:
         notes.append("the corner has no damper in its hardpoints: the damper stroke cannot be converted to wheel travel")
+    return cand, notes, damper_mm
+
+
+#: the first search horizon (mm): far enough for the damper and bump-stop limits of a racing car; the full
+#: ``SEARCH_MM`` is searched only when a limit it needs lies beyond
+FIRST_MM = 45.0
+
+
+def axle_travel(hp: CornerHardpoints | CornerModel, vehicle: Mapping[str, Any] | None = None, axle: str | None = None,
+                preset_travel: Mapping[str, float] | None = None, search_mm: float = SEARCH_MM,
+                step_mm: float = STEP_MM, line: Any = None) -> AxleTravel:
+    """The travel of one axle's corner (left template) from the car's data (module docstring). ``preset_travel``
+    is the checker preset's ``travel`` ({bump_mm, rebound_mm}), used only when nothing is known."""
+    vehicle = dict(vehicle or {})
+    preset = {"bump": float((preset_travel or {}).get("bump_mm", 25.0)),
+              "rebound": float((preset_travel or {}).get("rebound_mm", 25.0))}
+    model = _travel_model(hp)
+    horizon = search_mm if line is not None else min(search_mm, FIRST_MM)
+    ln = line if line is not None else solved_line(model, horizon, step_mm)
+    cand, notes, damper_mm = _candidates(model, vehicle, axle, ln, horizon)
+    if line is None and horizon < search_mm:
+        known0 = any(k in ("damper", "bump_stop") for c in cand.values() for k in c)
+        need = False
+        for name in ("bump", "rebound"):
+            c = cand[name]
+            if "search" not in c:
+                continue                              # the linkage ends inside the horizon: nothing lies beyond
+            if known0 and "damper" not in c and "bump_stop" not in c:
+                need = True                           # this side's damper limit lies beyond the horizon
+            if not known0 and preset[name] > horizon - 1e-9:
+                need = True                           # the preset's travel reaches past the horizon
+        if need:
+            ln = solved_line(model, search_mm, step_mm)
+            cand, notes, damper_mm = _candidates(model, vehicle, axle, ln, search_mm)
     known = any(k in ("damper", "bump_stop") for c in cand.values() for k in c)
     real: dict[str, SideLimit] = {}
     for name in ("bump", "rebound"):

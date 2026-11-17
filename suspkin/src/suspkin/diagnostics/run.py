@@ -172,6 +172,10 @@ def diagnose_path(path: str | Path, preset: str | None = None, thresholds: Any =
             ends = {ax: f for ax, f in proj.corners.items() if is_axle_file(f)}
             if ends:                                   # a solid axle / twist beam as a vehicle end (parity 2)
                 return _diagnose_mixed(proj, ends, preset, thresholds, veh, only)
+            from suspkin.alignment.apply import project_aligned, project_files
+            if project_aligned(proj):                  # the active alignment setup is the car that is checked
+                f = project_files(proj)
+                return diagnose_vehicle(f["front"], f["rear"], preset, thresholds, veh, only)
             return diagnose_vehicle(proj.corners["front"], proj.corners["rear"], preset, thresholds, veh, only)
         hf = load_hardpoints_dict(doc, str(p))
         return diagnose_file(hf, preset, thresholds, None, only)

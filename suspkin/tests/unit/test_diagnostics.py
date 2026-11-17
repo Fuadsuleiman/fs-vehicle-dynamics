@@ -58,8 +58,10 @@ BAD_FRONT = {
     # the rocker arm turned 50° about its axis RA1-RA2 (lever length kept): the rod nears toggle at full rebound; the
     # damper gets the 50 mm rebound stroke that near-toggle motion ratio needs (stroke = ∫ MR dz), so damper.stroke
     # does not mask the linkage finding
-    "linkage.transmission": (many(point("PI", [-1.19, 302.64, 435.01]), veh("damper_travel_mm", [30.0, 50.0])),
-                             "warning"),
+    # The checked travel follows the car (suspkin.travel: here the 50 mm damper would let the wheel rebound past
+    # 40 mm, into the toggle itself): the design travel is set to the ±25 mm this car is about
+    "linkage.transmission": (many(point("PI", [-1.19, 302.64, 435.01]), veh("damper_travel_mm", [30.0, 50.0]),
+                                  veh("design_travel_mm", [25.0, 25.0])), "warning"),
     "steering.bump_steer": (setp("TRI", 2, 145.0), "critical"),                      # inner tie rod 8 mm high
     # a tie rod far longer than the ideal (rack 30 mm from the centreline), bump steer re-zeroed: the toe curve bends
     "steering.bump_steer_linearity": (many(setp("TRI", 1, 30.0), setp("TRO", 2, 160.0), setp("TRI", 2, 133.43)),
@@ -88,7 +90,10 @@ BAD_FRONT = {
     # the front taking all the braking) judged against limits meant for the actual percentage; with a 70 % front
     # brake share that tilt is an actual 86 % (a warning). The car now states its brake split and the tilt is raised
     # until the ACTUAL anti-dive is past the critical 100 %: 0.7 × 160.5 % = 112.3 %
-    "anti.pitch": (many(setp("UF", 2, 355.0), setp("UR", 2, 240.0), veh("brake_front_fraction", 0.7)), "critical"),
+    # The design travel is set to ±25 mm: the steep upper arm bends the bump-steer curve past it, and the car's own
+    # travel (27 mm, its damper) would add that unrelated linearity warning
+    "anti.pitch": (many(setp("UF", 2, 355.0), setp("UR", 2, 240.0), veh("brake_front_fraction", 0.7),
+                        veh("design_travel_mm", [25.0, 25.0])), "critical"),
     "motion_ratio.level": (point("RD", [0, 252, 450]), "critical"),
     "motion_ratio.progression": (many(point("RD", [0, 215, 495]), setp("DC", 1, 30.0)), "warning"),
     "damper.stroke": (veh("damper_travel_mm", [10.0, 10.0]), "critical"),
