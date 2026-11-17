@@ -186,7 +186,8 @@ function SetupPanel() {
         </select></div>
         <CarLine car={setup.car as any} />
         <button class="linkbtn small" data-testid="sim-assumed-toggle" onClick={() => setShowAssumed(!showAssumed)}>
-          {setup.assumed.length} values assumed{showAssumed ? '' : ': show'}</button>
+          {setup.assumed.length + ((setup as any).car_assumed?.length ?? 0)} values assumed{showAssumed ? '' : ': show'}</button>
+        {((setup as any).car_assumed ?? []).length > 0 && <div class="small muted" data-testid="sim-car-assumed">The car: {(setup as any).car_assumed.join('; ')}.</div>}
         {showAssumed && <div class="assumedlist small" data-testid="sim-assumed-list">{(setup as any).assumed_labels?.join('; ') ?? setup.assumed.join(', ')}</div>}
       </div>
       {Object.entries(groups).map(([g, fs]) => <div class="grid-sim">

@@ -26,7 +26,7 @@ export type AxleModel = { corner_id: string; name: string; file: string; topolog
   spring_rate_N_per_mm: number | null; max_rack_travel_mm: number | null; damper_travel_mm: [number, number] | null;
   edits: Record<string, Vec3>; upright_keys: string[];
   /** the STEP import's assumed steering: the steering outputs are not measured */
-  assumed?: { steering: string[]; note: string } | null };
+  assumed?: { steering: string[]; note: string; state: 'assumed' | 'stale'; changed?: string[] } | null };
 export type Model = { name: string; path: string; axles: { front: AxleModel; rear: AxleModel }; generation: number;
   frame: string; wheelbase_mm: number; edited: boolean; presets?: Record<string, { label: string; travel: Record<string, number> }>;
   cad: { step: string; frame: any; origin_offset_mm: any; deflection_mm: number | null } | null; cad_loaded: boolean };

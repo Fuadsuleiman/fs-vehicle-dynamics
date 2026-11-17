@@ -15,6 +15,8 @@ its RMS and maximum residual. ``snap`` never raises: an unexpected OpenCascade f
 """
 from __future__ import annotations
 
+import copy
+
 import math
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
@@ -880,6 +882,10 @@ def recipe_status(recipe: Mapping[str, Any]) -> str | None:
     return "fit" if m in FIT_MODES else "exact" if m in EXACT_MODES else None
 
 
+#: the extra fields of a typed point's recipe kept through a resnap
+TYPED_EXTRAS = ("vehicle", "mirror_of", "assumed")
+
+
 def typed_point(xyz: Sequence[float], step_sha256: str | None, note: str = "") -> SnapResult:
     """Coordinates the user typed (mm, CAD frame of the STEP file): status 'typed', neither exact nor a fit. Its
     recipe holds the point itself, so it survives a revised STEP file unchanged (``relocate``)."""
@@ -916,7 +922,11 @@ def resnap(assembly: Assembly, recipe: Mapping[str, Any], hit_shift: Arr | None 
         if "csys" in recipe:
             return csys_point(assembly, recipe["csys"], recipe.get("instance"), recipe.get("occurrence"))
         if recipe.get("mode") == "typed" and "face" not in recipe:
-            return typed_point(recipe["point"], getattr(assembly, "sha256", None), recipe.get("note", ""))
+            r = typed_point(recipe["point"], getattr(assembly, "sha256", None), recipe.get("note", ""))
+            # what the STEP import keeps with a typed point: its vehicle-frame coordinates, a mirror source, or that
+            # it is an assumed steering point (``server.step_import``)
+            r.recipe.update({k: copy.deepcopy(recipe[k]) for k in TYPED_EXTRAS if k in recipe})
+            return r
         hit = recipe.get("hit")
         if hit is not None and hit_shift is not None:
             hit = np.asarray(hit, float) + hit_shift

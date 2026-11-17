@@ -85,6 +85,10 @@ def _inputs_hash(s: Any, sim_raw: Any) -> str:
     return h.hexdigest()
 
 
+#: the static values that depend on the steering geometry (marked when the steering is assumed)
+STEER_DEPENDENT = ("bump_steer_deg_per_m", "toe_deg")
+
+
 def report_data(s: Any, preset: str = "fs", sim: Any = None, runs: Sequence[str] = (), compare_with: Any = None,
                 progress: Any = None) -> dict[str, Any]:
     """Everything the report shows, as plain data (the PDF and the workbook are drawn from this)."""
@@ -109,12 +113,23 @@ def report_data(s: Any, preset: str = "fs", sim: Any = None, runs: Sequence[str]
         x = [_f(v) for v in bt["x"]]
         cols = {k: [_f(v) for v in vals] for k, vals in bt["columns"].items()}
         i0 = min(range(len(x)), key=lambda j: abs(x[j]) if x[j] is not None else 1e9)
-        static = [{"key": k, "label": lab, "unit": u, "decimals": nd, "value": cols.get(k, [None] * len(x))[i0]}
+        # a steering assumed by the STEP import (not designed yet): every value that depends on it says so; once its
+        # points were moved (stale) it is measured, and says that it no longer is zero by construction
+        asm = a.get("assumed")
+        steer_note = None if not asm else (
+            "steering assumed (not designed yet): bump steer zero by construction, not measured"
+            if asm.get("state") == "assumed" else f"assumed steering moved: {asm.get('note')}")
+        akeys = set(asm.get("steering") or []) if asm else set()
+        tag = "" if not asm else " (assumed)" if asm.get("state") == "assumed" else " (assumed steering, moved: measured)"
+        static = [{"key": k, "label": lab + (tag if k in STEER_DEPENDENT else ""), "unit": u,
+                   "decimals": nd, "value": cols.get(k, [None] * len(x))[i0],
+                   "assumed": bool(steer_note and k in STEER_DEPENDENT)}
                   for k, lab, u, nd in STATIC if k in cols]
         pts = []
         for k, p in a["points"].items():
             xyz = [float(v) for v in p["xyz"]]
-            pts.append({"key": k, "label": POINT_LABELS.get(k, p.get("label", k)), "kind": p.get("kind", ""),
+            pts.append({"key": k, "label": POINT_LABELS.get(k, p.get("label", k)) + (" (assumed)" if k in akeys else ""),
+                        "kind": p.get("kind", ""),
                         "x": xyz[0] + a["offset"][0], "y": xyz[1] + a["offset"][1], "z": xyz[2] + a["offset"][2]})
         steer = None
         if a.get("has_rack"):
@@ -123,13 +138,13 @@ def report_data(s: Any, preset: str = "fs", sim: Any = None, runs: Sequence[str]
                 st = s.table("rack", ax, 0.0, -R, R, 1.0)
                 steer = {"x": [_f(v) for v in st["x"]], "cols": {k: [_f(v) for v in st["columns"][k]]
                                                               for k, *_ in STEER_CURVES if k in st["columns"]},
-                         "limits": st.get("limits")}
+                         "limits": st.get("limits"), "note": steer_note}
             except Exception as exc:  # noqa: BLE001 - reported in the report
                 steer = {"error": str(exc)}
         axles[ax] = {"label": "Front" if ax == "front" else "Rear", "file": a.get("file", ""),
                      "topology": {"suspension": topo.get("suspension", ""), "steering": topo.get("steering", ""),
                                   "rod": topo.get("rod", ""), "damper": topo.get("damper", "")},
-                     "offset": a["offset"], "points": pts, "static": static,
+                     "offset": a["offset"], "points": pts, "static": static, "assumed_steering": steer_note,
                      "bump": {"x": x, "cols": {k: cols[k] for k, *_ in BUMP_CURVES if k in cols}, "limits": bt.get("limits")},
                      "steer": steer, "anti": a.get("anti"), "spring_rate": a.get("spring_rate_N_per_mm"),
                      "max_rack": a.get("max_rack_travel_mm"), "damper_travel": a.get("damper_travel_mm"),
@@ -166,6 +181,15 @@ def report_data(s: Any, preset: str = "fs", sim: Any = None, runs: Sequence[str]
         out["compare"] = compare(s, compare_with, preset, True)
     assumed: list[dict[str, str]] = []
     for ax in ("front", "rear"):
+        a = d["axles"][ax]
+        if axles[ax]["assumed_steering"]:
+            asm = a["assumed"]
+            assumed.append({"what": f"{axles[ax]['label']} steering ({', '.join(asm['steering'])})",
+                            "value": "assumed for zero bump steer" if asm["state"] == "assumed" else "assumed, then moved",
+                            "why": asm["note"]})
+        if (a.get("skipped") or {}).get("damper"):
+            assumed.append({"what": f"{axles[ax]['label']} damper", "value": "left out (not designed yet)",
+                            "why": str(a["skipped"]["damper"])})
         an = axles[ax]["anti"]
         if an:
             assumed.append({"what": f"{axles[ax]['label']} anti percentages", "value": "full share",
@@ -308,7 +332,9 @@ def write_xlsx(data: Mapping[str, Any], path: str | Path) -> Path:
         keys = list(b["cols"])
         sheet(f"Bump {ax}", ["Bump (mm)"] + [f"{k}" for k in keys],
               [[b["x"][i]] + [b["cols"][k][i] for k in keys] for i in range(len(b["x"]))],
-              f"{data['axles'][ax]['label']} left corner over wheel-centre bump, rack 0 (the app's corner table).")
+              f"{data['axles'][ax]['label']} left corner over wheel-centre bump, rack 0 (the app's corner table)."
+              + (f" Toe and bump steer: {data['axles'][ax]['assumed_steering']}." if data["axles"][ax].get("assumed_steering")
+                 else ""))
     roll = data.get("roll") or {}
     if "x" in roll:
         hdr = ["Roll (deg)"] + [f"{c} {k}" for c in ("FL", "FR", "RL", "RR") for k, *_ in ROLL_CURVES] + \
@@ -322,7 +348,9 @@ def write_xlsx(data: Mapping[str, Any], path: str | Path) -> Path:
     if st and "x" in st:
         keys = list(st["cols"])
         sheet("Steer", ["Rack (mm)"] + keys, [[st["x"][i]] + [st["cols"][k][i] for k in keys] for i in range(len(st["x"]))],
-              "Front left corner over rack travel (toward +y positive) at bump 0.")
+              "Front left corner over rack travel (toward +y positive) at bump 0."
+              + (f" {st['note'][0].upper()}{st['note'][1:]}: these curves come from the assumed steering." if st.get("note")
+                 else ""))
     ch = data["checks"]
     sheet("Checks", ["Severity", "Check", "Corner", "Pose", "Finding", "Measured", "Limit", "Why", "Remedies", "Reference"],
           [(f["severity"], f["id"], f["corner"], f["pose"], f["title"], f["measured"], f["threshold"], f["why"],
@@ -561,12 +589,19 @@ def write_pdf(data: Mapping[str, Any], path: str | Path) -> Path:
     rows = []
     for k, lab, u, nd in STATIC:
         if k in fr or k in rr:
-            rows.append((lab, _n((fr.get(k) or {}).get("value"), nd), _n((rr.get(k) or {}).get("value"), nd), "" if u == "-" else u))
+            which = [ax for ax, d_ in (("front", fr), ("rear", rr)) if (d_.get(k) or {}).get("assumed")]
+            rows.append((lab + (f" ({' and '.join(which)} assumed)" if which else ""), _n((fr.get(k) or {}).get("value"), nd),
+                         _n((rr.get(k) or {}).get("value"), nd), "" if u == "-" else u))
     story.append(table(["Quantity", "Front", "Rear", "Unit"], rows, [78, 28, 28, 20], (1, 2)))
+    for ax in ("front", "rear"):
+        if data["axles"][ax].get("assumed_steering"):
+            story.append(P(f"{data['axles'][ax]['label']}: {data['axles'][ax]['assumed_steering']}.", "small"))
 
     story.append(P("Curves", "h1"))
     story.append(P("Left corner of each axle over wheel-centre bump at rack 0 (the app's corner tables); front solid, "
-                   "rear dashed.", "small"))
+                   "rear dashed." + "".join(f" {data['axles'][ax]['label']} toe: {data['axles'][ax]['assumed_steering']}."
+                                            for ax in ("front", "rear") if data["axles"][ax].get("assumed_steering")),
+                   "small"))
     cw, ch = W / 2 - 3 * mm, 52 * mm
     grid = []
     for k, lab, u in BUMP_CURVES:
@@ -595,7 +630,8 @@ def write_pdf(data: Mapping[str, Any], path: str | Path) -> Path:
     if stc and "x" in stc:
         g3 = [_chart([("", stc["x"], stc["cols"][k], _SERIES[0], False)], "rack (mm)", f"{lab} ({u})", cw, ch, reg)
               for k, lab, u in STEER_CURVES if k in stc["cols"]]
-        story.append(KeepTogether([P("Steer", "h2"), P("Front left corner over rack travel at bump 0.", "small"),
+        story.append(KeepTogether([P("Steer", "h2"), P("Front left corner over rack travel at bump 0." + (
+            f" Assumed steering: {stc['note']}." if stc.get("note") else ""), "small"),
                                    _pairs(g3, Table, cw)]))
 
     story.append(PageBreak())

@@ -63,8 +63,27 @@ front steering: not designed yet") is the user's explicit choice, never automati
   construction, not measured"). The setup checker shows `steering.assumed` as an info item and does not run the bump
   steer and Ackermann checks ("not measured"). The line also says where the rack goes: "for zero bump steer the inner
   tie-rod points go at x, z, y +-..., a rack about N mm between the inner ball joints".
+  The skip assumes only what is missing (or already assumed): a corner whose tie rod is in the CAD keeps it, and
+  `cad.assumed` names the corners and points that are assumed. When the inputs cannot give a real steering (the
+  wishbones lock, the toe cannot be held, a tie rod shorter than 100 mm or longer than 700 mm), the skip is refused
+  with the reason, never a silent fallback. The steering arm is placed without the brake disc and rim: the note says
+  to check that it clears them.
+- **The assumed steering follows its geometry.** In the wizard it is placed again after every change of a point it
+  rests on (a pick, typed or mirrored point, a fill, an undo, a choice of alternative, a relabel, a toe or origin
+  change, a picks file on a revised STEP file, whose rows keep their "assumed" label). Put back (or Undo on one
+  assumed row) gives the row back as missing; it is never assumed again by a later change, and the skip record names
+  only what is still assumed. The hardpoint file stores the assumed values and a frame-free signature of the points
+  they rest on (LF, LR, UF, UR, LBJ, UBJ, WC, SP: their distances). Everywhere after the export (the setup checker,
+  the point properties, the readouts, the toe plot, the report and the simulation setup) the current points are
+  compared with it: unchanged, the steering is assumed; a point it rests on moved, it is stale ("the assumed
+  steering no longer gives zero bump steer: place it again or design it"), the bump steer is measured and checked,
+  and `steering.assumed` is a warning; the assumed points themselves all moved, the steering is designed and nothing
+  says assumed any more.
 - **Damper** (RD or DC of a left corner with a rocker): the axle's damper is left out (topology damper none); the
-  corners still move, without a wheel rate. The other side's point can also be mirrored instead.
+  corners still move, without a wheel rate. The other side's point can also be mirrored instead. Step 3 shows the
+  skip with "Put the damper back" (it goes back on what it was attached to), step 4's line has the same button, the
+  hardpoint file's provenance says `skipped: damper`, the setup checker lists `topology.skipped` as an info item and
+  the report's Assumed section lists it. A topology change that gives the axle a damper again ends the skip.
 - **A right-corner point**: the right side only feeds the symmetry check, so the point is left out of it.
 
 Other points (the wishbones, the upright, the wheel) cannot be skipped: the corner does not move without them; they
@@ -122,21 +141,28 @@ warning in step 4 even when their corner solves (solving shows they are consiste
 While points are missing (or one is selected) in step 3, the right pane shows a generic double-wishbone corner seen
 from the front (a tie rod to a rack at the front, a toe link at the rear; pushrod, pull rod or a damper on a
 wishbone as the axle's topology): every point named in plain words ("Tie rod inner"), the missing ones red, the
-selected one highlighted, the found ones neutral. Clicking a point selects its row; "Show in 3D" opens the 3D view at
+selected one highlighted. The drawing and the words under it say where each point came from: found in the CAD
+(filled), proposed below high confidence (an orange ring: check it), typed, mirrored or filled from a file (hollow),
+assumed or skipped (dashed), missing (red). The rod's outer end and a damper not on a rocker are drawn on the body
+the topology attaches them to, and the steering link is a tie rod or a toe link as the topology says. The drawing is
+a group of buttons for a screen reader, each point named with its state. Clicking a point selects its row; "Show in 3D" opens the 3D view at
 the point (or at the corner's wheel centre for a missing one). Diagram and 3D view are a toggle in the pane's header.
 Points are spelled out wherever a user reads them: "Tie rod outer (TRO)".
 
 ## Step 4: only what needs the user
 
 Step 4 shows the errors (each with a fix button: Go to, and Skip where the point can be skipped), one "Assumed or
-skipped" line, and one line "N points found automatically, M at medium confidence: Show" (the accepted list, the
+skipped" line, and one line "N points found automatically, M at medium confidence: Show" (N counts only the CAD's
+own points: not the ones picked, typed, mirrored, filled or assumed; the accepted list, the
 warnings and the kinematic summaries behind it). The CAD parts and their bodies and the picks file are in a closed
 "Advanced" section; no part is ever selected unless the user selects it (a selection never carries over from another
 file). The tyre-radius note is a hint at the loaded-radius field.
 
-A rod end whose CAD ball sits up to 1 mm off its bolted clevis is kept at high confidence: the clevis point is the
-rod end's hardpoint by rule (on the synthetic cars with balls up to 1.4 mm off, it is exact every time). Beyond 1 mm,
-or without a bolt, it stays medium.
+A rod end whose CAD ball sits up to 1 mm off its bolted clevis, radially, is kept at high confidence: the clevis point
+is the rod end's hardpoint by rule. Only when the clevis itself is consistent: the bolt's axis on its lug bores within
+0.1 mm, and the ball centred along the bolt within 0.1 mm (a ball shifted along its bolt is an asymmetric spacer stack:
+the joint may be the ball, not the clevis midpoint). A ball shifted 0.8 mm along its bolt, a bolt 0.5 mm off its
+bores, an offset beyond 1 mm, or no bolt: medium.
 
 ## Workflow (four steps)
 

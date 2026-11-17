@@ -488,6 +488,9 @@ class StepImport:
         for c, rows in old.items():
             lab = self.lab["corners"].get(c) or {}
             for k, r in rows.items():
+                if r["status"] == "skipped":
+                    keep.setdefault(c, {})[k] = r            # a right-corner point left out of the symmetry check
+                    continue
                 if r["pick"] is None:
                     continue
                 if r["source"] in ("picked", "typed"):
@@ -500,6 +503,7 @@ class StepImport:
                     keep.setdefault(c, {})[k] = r
         self._rebuild_rows(keep)
         self.part_props = None
+        self._reassume()
 
     def _wheel(self, corner: str) -> Any:
         wid = self.lab.get("wheel_of", {}).get(corner)
@@ -597,7 +601,7 @@ class StepImport:
         row.update(pick=None, status="proposed" if row["proposal"] is not None else "missing", source=(
             "suggested" if row.get("suggested") else "detected") if row["proposal"] is not None else "", choice=-1,
             conf=None, note="", how=None)
-        self._live_start([CORNER_AXLE[corner]])          # an undone alternative or typed point moves the corner
+        self._changed([CORNER_AXLE[corner]])             # an undone alternative or typed point moves the corner
         return self.state()
 
     def choose(self, corner: Any, key: Any, index: Any) -> dict[str, Any]:
@@ -615,7 +619,7 @@ class StepImport:
         row.update(choice=i, pick=self._own(prop.snap), status="confirmed", source=(
             "suggested" if row.get("suggested") else "detected") if i < 0 else "alternative", conf=None, note="",
             how=None)
-        self._live_start([CORNER_AXLE[corner]])
+        self._changed([CORNER_AXLE[corner]])
         return self.state()
 
     def snap(self, face: Any, hit: Any = None, mode: Any = None, end: Any = None) -> dict[str, Any]:
@@ -643,7 +647,7 @@ class StepImport:
             raise StepImportError(f"{corner} {key}: this is a least-squares fit (RMS residual "
                                   f"{r.residual_rms_mm:.3g} mm), not an exact point: accept it as a fit explicitly")
         row.update(pick=r, status="confirmed", source="picked", choice=-1, conf=None, note="", how=None)
-        self._live_start([CORNER_AXLE[corner]])
+        self._changed([CORNER_AXLE[corner]])
         st = self.state()
         st["message"] = f"{corner} {key} assigned ({r.status}, {r.mode}) on part {out['part']}"
         return st
@@ -674,7 +678,7 @@ class StepImport:
             pick.recipe["vehicle"] = veh      # kept in vehicle terms: moves with the origin (``_rederive``)
         row.update(pick=pick, status="confirmed", source="typed",
                    choice=-1, conf=None, note="typed by hand", how="hand")
-        self._live_start([CORNER_AXLE[corner]])
+        self._changed([CORNER_AXLE[corner]])
         return self.state()
 
     def alias(self, corner: Any, key: Any, alias: Any) -> dict[str, Any]:
@@ -720,6 +724,7 @@ class StepImport:
                 "loaded_radius": dict(self.loaded_radius), "lab": self.lab, "topology": copy.deepcopy(self.topology),
                 "topology_proposed": copy.deepcopy(self.topology_proposed), "toe": dict(self.toe),
                 "frame_change": self.frame_change, "part_props": self.part_props,
+                "skipped": copy.deepcopy(self.skipped),
                 "rows": {c: {k: dict(r) for k, r in rows.items()} for c, rows in self.rows.items()}}
 
     def _restore(self, snap: Mapping[str, Any]) -> None:
@@ -901,16 +906,21 @@ class StepImport:
                             self.unconfirm(c, k)
                 self.skipped.get(ax, {}).pop("steering", None)
             else:
-                self._assume_steering(ax)
+                self._assume_steering(ax, extra=[(corner, key)])
         elif kind == "damper":
             blk = self.topology[ax]
+            has_rod = (blk.get("rod") or {}).get("type") not in (None, "none")
             if undo:
-                blk["damper"] = {"attach": "rocker"}
+                was = (self.skipped.get(ax, {}).get("damper") or {}).get("was")
+                blk["damper"] = {"attach": was if was in ("rocker", "lower_wishbone", "upper_wishbone", "upright")
+                                 and (was != "rocker" or has_rod) else "rocker" if has_rod else "lower_wishbone"}
                 self.skipped.get(ax, {}).pop("damper", None)
             else:
+                was = (blk.get("damper") or {}).get("attach")
                 blk["damper"] = {"attach": "none"}
                 self.skipped.setdefault(ax, {})["damper"] = {"text": f"the {ax} damper is left out (not designed yet): "
-                                                                     "the corners move without it; no wheel rate"}
+                                                                     "the corners move without it; no wheel rate",
+                                                             "was": was if was not in (None, "none") else None}
             self._rebuild_rows({c: rows for c, rows in self.rows.items()})
             self.part_props = None
         else:
@@ -929,23 +939,25 @@ class StepImport:
                          (self.skipped.get(ax, {}).get(kind, {}).get("text") or f"the {ax} {kind} put back"))
         return st
 
-    def _assume_steering(self, ax: str) -> None:
-        """The axle's missing tie rods (or toe links) assumed for zero bump steer (``cad.pick.assume``), on both
-        corners: typed, low confidence, labelled 'assumed: steering not designed'."""
+    def _assume_steering(self, ax: str, extra: Any = (), only_assumed: bool = False) -> None:
+        """The axle's tie rods (or toe links) assumed for zero bump steer (``cad.pick.assume``): typed, low confidence,
+        labelled 'assumed: steering not designed'. What is assumed: the rows that are missing, those already assumed,
+        and ``extra`` (the (corner, key) rows the user skipped explicitly); a tie rod the CAD holds is never replaced.
+        ``only_assumed``: place again only the rows already assumed (after a point changed). The record
+        ``skipped[ax].steering`` always lists exactly the corners and points that are assumed."""
         from suspkin.cad.pick.assume import LABEL, NOTE, zero_bump_steer
         from suspkin.cad.pick.snap import typed_point
         if not self.frame_confirmed:
             raise StepImportError("confirm the frame first (step 2): the assumed steering is placed in the vehicle frame")
         M = np.array([1.0, -1.0, 1.0])
-        done: dict[str, dict[str, Any]] = {}
+        extra = {tuple(x) for x in extra}
+        plan: dict[str, tuple[list[str], dict[str, Any]]] = {}
         for c in (LEFT_OF[ax], RIGHT_OF[ax]):
             rows = self.rows.get(c)
             if not rows:
                 continue
-            need = [k for k in ("TRO", "TRI") if k in rows and (rows[k]["status"] == "missing" or (
-                rows[k]["status"] == "proposed" and (rows[k].get("suggested") or rows[k]["proposal"] is None or
-                                                     rows[k]["proposal"].confidence == "low")) or
-                rows[k].get("how") == "assumed")]
+            need = [k for k in ("TRO", "TRI") if k in rows and (rows[k].get("how") == "assumed" or (not only_assumed and (
+                rows[k]["status"] == "missing" or (c, k) in extra)))]
             if not need:
                 continue
             sg = M if c in RIGHT_OF.values() else np.ones(3)
@@ -960,28 +972,68 @@ class StepImport:
                 res = zero_bump_steer(P)
             except ValueError as exc:
                 raise StepImportError(f"{c}: the steering cannot be assumed: {exc}") from None
+            plan[c] = (need, {**res, "sg": sg})
+        if not plan:
+            if only_assumed:
+                self.skipped.get(ax, {}).pop("steering", None)
+                return
+            raise StepImportError(f"the {ax} steering is all in the CAD: nothing to assume")
+        for c, (need, res) in plan.items():           # every corner computed before any row changes
             for k in need:
-                v = [float(x) for x in np.asarray(res[k], float) * sg]
+                v = [float(x) for x in np.asarray(res[k], float) * res["sg"]]
                 pick = typed_point(self.from_vehicle(v), self.info["sha256"], LABEL)
                 pick.recipe.update(vehicle=v, assumed="steering")
-                rows[k].update(pick=pick, status="confirmed", source="typed", choice=-1, conf="low", note=LABEL,
-                               how="assumed")
-            done[c] = {"keys": need, "TRI": [float(x) for x in np.asarray(res["TRI"]) * sg],
-                       "length_mm": res["length_mm"], "arm_mm": res["arm_mm"]}
-        if not done:
-            raise StepImportError(f"the {ax} steering is all in the CAD: nothing to assume")
-        L = done.get(LEFT_OF[ax]) or next(iter(done.values()))
-        tri = L["TRI"]
-        rack = ax == "front" and (self.topology.get(ax) or {}).get("steering", {}).get("type") == "rack"
-        where = (f"x {tri[0]:.0f} mm, z {tri[2]:.0f} mm, y +-{abs(tri[1]):.0f} mm (vehicle frame)")
+                self.rows[c][k].update(pick=pick, status="confirmed", source="typed", choice=-1, conf="low",
+                                       note=LABEL, how="assumed")
+        self._steering_record(ax, {c: res for c, (_, res) in plan.items()})
+
+    def _steering_record(self, ax: str, res: Mapping[str, Any] | None = None) -> None:
+        """``skipped[ax].steering`` from the rows that are assumed now (exactly which corners and points), with the
+        rack hint from the left corner's (or the only) placement."""
+        from suspkin.cad.pick.assume import NOTE
+        corners = {c: [k for k in ("TRO", "TRI") if (self.rows.get(c) or {}).get(k, {}).get("how") == "assumed"]
+                   for c in (LEFT_OF[ax], RIGHT_OF[ax])}
+        corners = {c: v for c, v in corners.items() if v}
+        if not corners:
+            self.skipped.get(ax, {}).pop("steering", None)
+            if ax in self.skipped and not self.skipped[ax]:
+                del self.skipped[ax]
+            return
+        old = (self.skipped.get(ax) or {}).get("steering") or {}
+        L = (res or {}).get(LEFT_OF[ax]) or next(iter((res or {}).values()), None)
+        rack = (self.topology.get(ax) or {}).get("steering", {}).get("type") == "rack"
+        if L is not None:
+            tri = [float(x) for x in np.asarray(L["TRI"]) * L["sg"]]
+            where = f"x {tri[0]:.0f} mm, z {tri[2]:.0f} mm, y +-{abs(tri[1]):.0f} mm (vehicle frame)"
+            hint = (f"for zero bump steer the inner tie-rod points go at {where}: a rack about {2 * abs(tri[1]):.0f} mm "
+                    "between the inner ball joints" if rack else
+                    f"for zero bump steer the toe links' chassis ends go at {where}")
+            length, arm = L["length_mm"], L["arm_mm"]
+        else:
+            hint, length, arm = old.get("hint", ""), old.get("tie_rod_mm"), old.get("arm_mm")
+        which = "; ".join(f"{c} {', '.join(v)}" for c, v in corners.items())
         text = (f"{ax} steering not designed: {'tie rods' if rack else 'toe links'} assumed for zero bump steer at "
-                f"design (by construction, not measured)")
-        hint = (f"for zero bump steer the inner tie-rod points go at {where}: a rack about {2 * abs(tri[1]):.0f} mm "
-                "between the inner ball joints" if rack else
-                f"for zero bump steer the toe links' chassis ends go at {where}")
-        self.skipped.setdefault(ax, {})["steering"] = {"text": text, "hint": hint, "note": NOTE,
-                                                       "corners": {c: d["keys"] for c, d in done.items()},
-                                                       "tie_rod_mm": L["length_mm"], "arm_mm": L["arm_mm"]}
+                f"design (by construction, not measured): {which}")
+        self.skipped.setdefault(ax, {})["steering"] = {"text": text, "hint": hint, "note": NOTE, "corners": corners,
+                                                       "tie_rod_mm": length, "arm_mm": arm}
+
+    def _reassume(self, axles: Any = None) -> None:
+        """Place the assumed steering again where a point it depends on changed (a pick, typed or filled point, an
+        undo, a relabel, a picks file): only the rows already assumed, never one the user put back. When it cannot be
+        placed any more, the assumed rows go back to missing (said in the record's absence)."""
+        for ax in (axles if axles is not None else list(self.topology)):
+            if not any(r.get("how") == "assumed" for c in (LEFT_OF[ax], RIGHT_OF[ax])
+                       for r in (self.rows.get(c) or {}).values()):
+                self._steering_record(ax)
+                continue
+            try:
+                self._assume_steering(ax, only_assumed=True)
+            except StepImportError:
+                for c in (LEFT_OF[ax], RIGHT_OF[ax]):
+                    for k, r in (self.rows.get(c) or {}).items():
+                        if r.get("how") == "assumed":
+                            r.update(pick=None, status="missing", source="", choice=-1, conf=None, note="", how=None)
+                self._steering_record(ax)
 
     def _mirror_source(self, corner: str, key: str) -> tuple[str, np.ndarray, Mapping[str, Any]] | None:
         """The other side's point of ``key`` (picked, confirmed or proposed) to mirror, or None."""
@@ -1010,7 +1062,7 @@ class StepImport:
         pick.recipe["mirror_of"] = [other, str(key)]      # moves with the centre plane (``_rederive``)
         row.update(pick=pick, status="confirmed", source="typed", choice=-1,
                    conf="medium" if cad else "low", note=note, how="mirror")
-        self._live_start([CORNER_AXLE[corner]])
+        self._changed([CORNER_AXLE[corner]])
         st = self.state()
         st["message"] = f"{corner} {key}: {note}"
         return st
@@ -1122,7 +1174,7 @@ class StepImport:
             rep["filled"].append(f"{c} {k}")
         rep["ok"] = True
         rep["confidence"] = conf
-        self._live_start(sorted({CORNER_AXLE[c] for c, _, _ in todo}))
+        self._changed(sorted({CORNER_AXLE[c] for c, _, _ in todo}))
         return answer(f"{len(todo)} point(s) filled from {src['name']}: " + ", ".join(rep["filled"]) +
                       f" (aligned on {fit['n']} points of the CAD on {len(corners_shared)} corner(s), RMS "
                       f"{fit['rms_mm']:.2f} mm, max {fit['max_mm']:.2f} mm" +
@@ -1278,6 +1330,11 @@ class StepImport:
             with self.lock:
                 if (self.live.get(c) or {}).get("gen") == j["gen"]:
                     self.live[c] = res
+
+    def _changed(self, axles: Any) -> None:
+        """A point of these axles changed: the assumed steering is placed again from the new points, then checked."""
+        self._reassume([a for a in axles if a in self.topology])
+        self._live_start(axles)
 
     def _live_refresh(self, axles: Any = ()) -> None:
         """The points' meaning changed (frame, origin, topology, toe, a picks file, an undo): every live result is
@@ -1451,8 +1508,8 @@ class StepImport:
                 np_.recipe.update({x: rec[x] for x in ("vehicle", "mirror_of") if x in rec})
                 row["pick"] = np_
         for ax in sorted(assumed):
-            self._assume_steering(ax)
-            n += sum(len(v) for v in self.skipped[ax]["steering"]["corners"].values())
+            self._reassume([ax])                       # the rows already assumed only (never one put back)
+            n += sum(len(v) for v in ((self.skipped.get(ax) or {}).get("steering") or {}).get("corners", {}).values())
         return n
 
     def _remap_picks(self, kept: list[tuple[str, str, dict[str, Any]]], old_lab: Mapping[str, Any]) -> None:
@@ -1533,9 +1590,14 @@ class StepImport:
         if top is None or errs:
             raise StepImportError("topology not valid: " + "; ".join(errs))
         self.topology[ax] = blk
+        if (blk.get("damper") or {}).get("attach") not in (None, "none"):
+            self.skipped.get(ax, {}).pop("damper", None)      # a damper again: no longer skipped
+            if ax in self.skipped and not self.skipped[ax]:
+                del self.skipped[ax]
         keep = {c: rows for c, rows in self.rows.items()}
         self._rebuild_rows(keep)
         self.part_props = None
+        self._reassume([ax])
         self._live_refresh([ax])
         return self.state()
 
@@ -1650,6 +1712,7 @@ class StepImport:
             lr = self.loaded_radius.get(ax)
             if lr:
                 s.set_wheel(float(lr))
+            s.damper_skipped = "damper" in self.skipped.get(ax, {})
             out[ax] = s
             if msgs and require_complete:
                 raise StepImportError("; ".join(msgs))
@@ -1911,7 +1974,7 @@ class StepImport:
         if self.scale != 1.0:
             cad["length_scale"] = float(self.scale)
         if self.skipped:
-            cad["assumed"] = {ax: {k: {kk: vv for kk, vv in v.items() if kk in ("text", "hint", "note")}
+            cad["assumed"] = {ax: {k: {kk: vv for kk, vv in v.items() if kk in ("text", "hint", "note", "corners")}
                                    for k, v in d.items()} for ax, d in self.skipped.items()}
         proj = {"schema": "suspkin.project/1", "schema_version": 1, "name": pp.stem,
                 "corners": {"front": files["front"].name, "rear": files["rear"].name}, "vehicle": {}, "cad": cad}
@@ -2114,8 +2177,12 @@ class StepImport:
                 for k, row in rep["points"].items():
                     report["points"][f"{c}.{k}"] = {kk: row.get(kk) for kk in ("status", "message", "distance_mm")}
                     if k in rep["assignments"] and row["status"] in ("unchanged", "moved"):
+                        how = rr[k].get("how") if rr[k].get("how") in ("hand", "file", "mirror", "assumed") else None
                         self.rows[c][k].update(pick=rep["assignments"][k], status="confirmed",
-                                               source=rr[k].get("source", "picked"), choice=-1, relocated=row["status"])
+                                               source=rr[k].get("source", "picked"), choice=-1, relocated=row["status"],
+                                               how=how, note=str(rr[k].get("note") or "")[:200] if how else "",
+                                               conf=rr[k].get("conf") if rr[k].get("conf") in ("medium", "low")
+                                               else None)
                     elif k in self.rows[c]:
                         self.rows[c][k]["relocated"] = row["status"]
                         self.rows[c][k]["reason"] = f"relocation: {row['status']}: {row.get('message', '')}"
@@ -2133,6 +2200,7 @@ class StepImport:
                 self.part_changes[by_key[key]] = b
         self.part_props = None
         self.relocation = report
+        self._reassume()                               # assumed steering placed again on this file's points
         self._live_refresh()
         st = self.state()
         st["relocation"] = report

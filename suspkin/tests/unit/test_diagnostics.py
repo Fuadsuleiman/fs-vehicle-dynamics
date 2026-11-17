@@ -335,7 +335,7 @@ def test_axle_checks_panhard_example_and_travel():
 def test_every_registered_check_has_a_bad_car():
     """Bites when a check is added without a deliberately bad car in this file."""
     covered = set(BAD_FRONT) | {"topology.mobility", "vehicle.roll_stiffness_split", "vehicle.roll_gradient",
-                                "vehicle.symmetry", "steering.assumed"}      # steering.assumed: the test below
+                                "vehicle.symmetry", "steering.assumed", "topology.skipped"}   # the tests below
     assert set(CHECKS) == covered, set(CHECKS) ^ covered
 
 

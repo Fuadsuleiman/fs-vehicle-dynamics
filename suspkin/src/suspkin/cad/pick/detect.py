@@ -1400,7 +1400,13 @@ def _clevises(F: Features, J: list[Joint]) -> None:
         feat = Foot(bolt.face, pair) if bolt is not None else pair
         point = _feature_point(feat)
         parts = {g.inst for g in gs} | ({bolt.inst} if bolt is not None else set())
-        j.clevis = {"feature": feat, "point": point, "radial": radial * s,
+        # how far the bolt's axis is from the lug bores it sits in (a bolt mated off its bores moves the clevis point)
+        bolt_lug = 0.0
+        if bolt is not None:
+            for f in (ea[0], eb[0]):
+                v = np.asarray(f.oc, float) - oc
+                bolt_lug = max(bolt_lug, float(np.linalg.norm(v - float(v @ d) * d)) * s)
+        j.clevis = {"feature": feat, "point": point, "radial": radial * s, "bolt_lug": bolt_lug,
                     "offset": float(np.linalg.norm(point - c)) * s, "axial": abs(0.5 * (lo + hi) - t_b) * s,
                     "gap": (hi - lo) * s, "bolt": bolt.inst if bolt is not None else None, "parts": parts,
                     "lugs": sorted({ea[0].inst, eb[0].inst}), "axis": d}
@@ -2856,10 +2862,12 @@ def _label_corner(det: Detection, r: Roles, fr: FrameProposal, corner: str, is_f
                             "point" if cl["offset"] > ON_BALL_MM else
                             f"; the rod-end ball agrees within {cl['offset']:.3f} mm")] + ev
                 if cl["offset"] > ON_BALL_MM:
-                    if cl["bolt"] is not None and cl["offset"] <= CLEVIS_HIGH_MM:
-                        # a clean clevis (a bolt through two lugs): the rod end's hardpoint is the clevis point by
-                        # rule, whatever the CAD ball's mate; the confidence is not lowered (on the synthetic cars
-                        # with rod ends up to 1.4 mm off, the clevis point is the hardpoint every time)
+                    if cl["bolt"] is not None and cl["offset"] <= CLEVIS_HIGH_MM and \
+                            cl.get("bolt_lug", 0.0) <= ON_BALL_MM and cl["axial"] <= ON_BALL_MM:
+                        # a clean clevis: a bolt on its lugs' bores (within ON_BALL_MM), the ball off the bolt only
+                        # radially (an assembly mate that is not exact): the rod end's hardpoint is the clevis point
+                        # by rule, and the confidence is not lowered. A ball shifted along its bolt (uneven spacers)
+                        # or a bolt mated off its bores moves the true joint, so those stay medium
                         e.append(f"the CAD ball is {cl['offset']:.2f} mm from it (an assembly mate that is not "
                                  "exact): the clevis point is the rod end's hardpoint")
                     elif CONF_ORDER[conf] < CONF_ORDER["medium"]:

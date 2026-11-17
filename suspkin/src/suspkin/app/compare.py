@@ -141,6 +141,20 @@ def checker_diff(fa: list[dict[str, Any]], fb: list[dict[str, Any]]) -> dict[str
     return out
 
 
+def _assumptions(sess: Any) -> dict[str, list[str]]:
+    """Per axle, what the car's hardpoint file says was assumed (``assume.corner_assumptions``)."""
+    from suspkin.cad.pick.assume import corner_assumptions
+    out = {}
+    for ax in ("front", "rear"):
+        try:
+            hf = sess.edited(ax)
+            hp = next(c for c in hf.corners.values() if not c.mirrored)
+            out[ax] = corner_assumptions(hp, ax)
+        except Exception:  # noqa: BLE001 - only a label
+            out[ax] = []
+    return out
+
+
 def compare(a: Any, b: Any, preset: str = "fs", with_checks: bool = True) -> dict[str, Any]:
     """The whole comparison of sessions ``a`` (open car) and ``b`` (the compared one)."""
     ca, cb = curves(a), curves(b)
@@ -148,6 +162,14 @@ def compare(a: Any, b: Any, preset: str = "fs", with_checks: bool = True) -> dic
                            "b": {"name": b.project.name, "path": str(b.project.path or b.project.corners["front"])},
                            "hardpoints": hardpoint_diff(a, b), "results": results_diff(ca, cb),
                            "curves": {"a": ca, "b": cb}, "quantities": [list(q) for q in QUANTITIES]}
+    # a steering assumed by the STEP import (or a damper left out): the steering results of that car are not
+    # measured, and the comparison says so per car and per row
+    asm = {nm: _assumptions(sess) for nm, sess in (("a", a), ("b", b))}
+    out["assumed"] = asm
+    for part in ("design", "travel"):
+        for r in out["results"][part]:
+            if r["key"] in ("toe_deg", "bump_steer_deg_per_m"):
+                r["assumed"] = [nm for nm in ("a", "b") if any("steering" in t for t in asm[nm].get(r["axle"], []))]
     if with_checks:
         ra, rb = a.check(preset), b.check(preset)
         out["checks"] = {**checker_diff(ra.get("findings", []), rb.get("findings", [])),

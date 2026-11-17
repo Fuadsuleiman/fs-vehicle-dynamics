@@ -57,6 +57,14 @@ def _jsonable(x: Any) -> Any:
     return x
 
 
+def _car_assumed(setup: Any) -> list[str]:
+    from suspkin.cad.pick.assume import file_assumptions
+    try:
+        return file_assumptions(setup.front_file, setup.rear_file)
+    except Exception:  # noqa: BLE001 - only a label
+        return []
+
+
 def save_run(run: Run, store: str | Path, setup: Any = None, run_id: str | None = None) -> str:
     """Write ``run`` into the store folder; returns its id."""
     root = Path(store)
@@ -72,6 +80,9 @@ def save_run(run: Run, store: str | Path, setup: Any = None, run_id: str | None 
     if setup is not None:
         doc["setup"] = {"name": setup.name, "values": setup.values, "sources": setup.sources,
                         "assumed": setup.assumed, "front_file": str(setup.front_file), "rear_file": str(setup.rear_file),
+                        # the car's own assumptions (the STEP import's assumed steering, a damper left out): every
+                        # result of this run depends on them
+                        "car_assumed": _car_assumed(setup),
                         "raw": setup.raw, "base_dir": str(setup.base_dir)}
     (d / "run.json").write_text(json.dumps(_jsonable(doc), indent=1), encoding="utf-8")
     arrays = {f"ch__{k}": v for k, v in run.channels.items()}

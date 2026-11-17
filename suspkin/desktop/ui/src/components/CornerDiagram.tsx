@@ -19,27 +19,58 @@ function layout(top: any, front: boolean): Layout {
     UBJ: [520, 160], LBJ: [530, 350], WC: [640, 255], SP: [590, 255], CP: [640, 440],
     TRO: [548, 300], TRI: [230, 280],
   };
+  // the rod's outer end and a damper that is not on the rocker sit on the body their attach names
+  const rodAt = top?.rod?.attach ?? (pull ? 'upper_wishbone' : 'lower_wishbone');
+  const ON: Record<string, XY> = { lower_wishbone: [470, 347], upper_wishbone: [470, 158], upright: [524, 236] };
+  const dmp = top?.damper?.attach && top.damper.attach !== 'none' ? String(top.damper.attach) : null;
+  const onRocker = !!rod && (dmp === 'rocker' || dmp === null && !top?.damper);
   if (rod) {
     Object.assign(pts, pull
-      ? { PO: [490, 178], PI: [360, 400], RA1: [300, 392], RA2: [325, 414], RD: [230, 424], DC: [90, 372] }
-      : { PO: [470, 344], PI: [360, 70], RA1: [300, 90], RA2: [325, 112], RD: [230, 42], DC: [90, 110] });
-  } else if (top?.damper?.attach && top.damper.attach !== 'none') {
-    Object.assign(pts, { RD: [450, 352], DC: [390, 80] });
+      ? { PO: ON[rodAt] ?? [490, 178], PI: [360, 400], RA1: [300, 392], RA2: [325, 414] }
+      : { PO: ON[rodAt] ?? [470, 344], PI: [360, 70], RA1: [300, 90], RA2: [325, 112] });
+    if (onRocker) Object.assign(pts, pull ? { RD: [230, 424], DC: [90, 372] } : { RD: [230, 42], DC: [90, 110] });
   }
+  if (dmp && dmp !== 'rocker') {
+    // damper on a wishbone or the upright: its moving end on that body, the chassis end above it
+    const rd: XY = dmp === 'upper_wishbone' ? [430, 157] : dmp === 'upright' ? [523, 210] : [430, 346];
+    Object.assign(pts, { RD: rd, DC: [rd[0] - 50, dmp === 'upper_wishbone' ? 40 : 80] });
+  }
+  // the topology says whether the steering link is a rack's tie rod or a fixed toe link
+  const st = typeof top?.steering === 'string' ? top.steering : top?.steering?.type;
+  const link = st === 'rack' ? 'Tie rod' : st === 'fixed_toe_link' ? 'Toe link' : front ? 'Tie rod' : 'Toe link';
   const parts: Layout['parts'] = [
     { label: 'Upper wishbone', at: [340, 207], family: 'upper', path: `M${P(pts.UF)} L${P(pts.UBJ)} L${P(pts.UR)} Z` },
     { label: 'Lower wishbone', at: [400, 398], family: 'lower', path: `M${P(pts.LF)} L${P(pts.LBJ)} L${P(pts.LR)} Z` },
     { label: 'Upright', at: [516, 228], family: 'upright', path: `M${P(pts.UBJ)} L${P(pts.LBJ)} M525,255 L${P(pts.WC)} M527,300 L${P(pts.TRO)}` },
-    { label: front ? 'Tie rod' : 'Toe link', at: [370, 272], family: 'tierod', path: `M${P(pts.TRI)} L${P(pts.TRO)}` },
+    { label: link, at: [370, 272], family: 'tierod', path: `M${P(pts.TRI)} L${P(pts.TRO)}` },
   ];
   if (rod) {
-    parts.push({ label: pull ? 'Pull rod' : 'Pushrod', at: pull ? [470, 236] : [436, 222], family: 'rod', path: `M${P(pts.PO)} L${P(pts.PI)}` });
-    parts.push({ label: 'Rocker', at: pull ? [330, 452] : [392, 100], family: 'rod', path: `M${P(pts.PI)} L${P(pts.RA1)} L${P(pts.RD)} Z M${P(pts.RA1)} L${P(pts.RA2)}` });
-    parts.push({ label: 'Damper', at: pull ? [150, 380] : [130, 64], family: 'rod', path: `M${P(pts.RD)} L${P(pts.DC)}` });
-  } else if (pts.RD) {
-    parts.push({ label: 'Damper', at: [440, 200], family: 'rod', path: `M${P(pts.RD)} L${P(pts.DC)}` });
+    const mid: XY = [(pts.PO[0] + pts.PI[0]) / 2, (pts.PO[1] + pts.PI[1]) / 2];
+    parts.push({ label: pull ? 'Pull rod' : 'Pushrod', at: [mid[0] + 34, mid[1] + (pull ? -20 : 10)], family: 'rod', path: `M${P(pts.PO)} L${P(pts.PI)}` });
+    parts.push({ label: 'Rocker', at: pull ? [330, 452] : [392, 100], family: 'rod',
+      path: onRocker ? `M${P(pts.PI)} L${P(pts.RA1)} L${P(pts.RD)} Z M${P(pts.RA1)} L${P(pts.RA2)}` : `M${P(pts.PI)} L${P(pts.RA1)} L${P(pts.RA2)}` });
+  }
+  if (pts.RD) {
+    const at: XY = onRocker ? (pull ? [150, 380] : [130, 64]) : [(pts.RD[0] + pts.DC[0]) / 2 + 30, (pts.RD[1] + pts.DC[1]) / 2 - 6];
+    parts.push({ label: 'Damper', at, family: 'rod', path: `M${P(pts.RD)} L${P(pts.DC)}` });
   }
   return { pts, parts };
+}
+
+/** What the diagram says about a point: where it came from, in words a user can act on. */
+export function pointState(r: Row): { cls: string; word: string; text: string } {
+  if (r.status === 'missing') return { cls: 'missing', word: 'missing', text: 'Not found in the CAD.' };
+  if (r.status === 'skipped') return { cls: 'skipped', word: 'skipped', text: 'Skipped.' };
+  if (r.how === 'assumed') return { cls: 'assumed', word: 'assumed', text: 'Assumed: the steering is not designed yet.' };
+  if (r.how === 'mirror') return { cls: 'typed', word: 'mirrored', text: `Mirrored from the other side${r.mirror ? ` (${r.mirror})` : ''}.` };
+  if (r.how === 'file') return { cls: 'typed', word: 'filled', text: 'Filled from a file.' };
+  if (r.how === 'hand' || r.source === 'typed' || r.pick_status === 'typed') return { cls: 'typed', word: 'typed', text: 'Typed by you.' };
+  if (r.source === 'picked') return { cls: 'found', word: 'picked', text: 'Picked by you in 3D.' };
+  if (r.status === 'proposed' && r.confidence && r.confidence !== 'high')
+    return { cls: 'unsure', word: `proposed, ${r.confidence} confidence`, text: `Proposed at ${r.confidence} confidence: check it in 3D.` };
+  if (r.status === 'proposed') return { cls: 'found', word: 'found, not confirmed yet', text: 'Found in the CAD, not confirmed yet.' };
+  return { cls: 'found', word: r.confidence && r.confidence !== 'high' ? `found, ${r.confidence} confidence` : 'found',
+    text: r.confidence && r.confidence !== 'high' ? `Found in the CAD at ${r.confidence} confidence.` : 'Found in the CAD.' };
 }
 
 const INBOARD = new Set(['LF', 'LR', 'UF', 'UR', 'TRI', 'RA1', 'RA2', 'DC']);
@@ -63,13 +94,12 @@ export function CornerDiagram(p: { rows: Row[]; selected: string | null; corner:
   const keys = Object.keys(L.pts).filter((k) => byKey[k]);
   const missing = p.rows.filter((r) => r.status === 'missing').length;
   const side = p.corner.endsWith('L') ? 'left' : 'right';
-  const state = (r: Row) => r.status === 'missing' ? 'missing' : r.status === 'skipped' ? 'skipped' : r.how === 'assumed' ? 'assumed' : 'found';
   return <div class="sw-diagram" data-testid="sw-diagram">
     <div class="sw-dcap small">
-      <b>{front ? 'Front' : 'Rear'} {side} corner</b><span class="muted">, a generic double wishbone seen from the front of the car{side === 'right' ? ' (drawn as the left one)' : ''}</span>
+      <span><b>{front ? 'Front' : 'Rear'} {side} corner</b><span class="muted">, a generic double wishbone seen from the front of the car{side === 'right' ? ' (drawn as the left one)' : ''}</span></span>
       {missing > 0 && <span class="sw-dmiss" data-testid="sw-diagram-missing">{missing} missing, in red</span>}
     </div>
-    <svg viewBox="0 0 720 470" role="img" aria-label={`Diagram of the ${front ? 'front' : 'rear'} corner with its hardpoints`}>
+    <svg viewBox="0 0 720 470" role="group" aria-label={`Diagram of the ${front ? 'front' : 'rear'} ${side} corner: click a point to select it`}>
       <rect class="tyre" x="620" y="70" width="40" height="370" rx="16" />
       <line class="ground" x1="20" y1="440" x2="700" y2="440" />
       {L.parts.map((m) => <g class={`member ${m.family}`}>
@@ -80,11 +110,11 @@ export function CornerDiagram(p: { rows: Row[]; selected: string | null; corner:
       {keys.map((k) => {
         const r = byKey[k];
         const [x, y] = L.pts[k];
-        const st = state(r);
+        const st = pointState(r);
         const [dx, dy, anchor] = (p.top?.rod?.type === 'pullrod' && LABEL_PULL[k]) || LABEL_AT[k] || [0, 20, 'middle'];
         const isSel = k === p.selected;
-        return <g class={`hp ${st}${isSel ? ' sel' : ''}`} data-testid={`sw-dp-${k}`} role="button" tabIndex={0}
-          aria-label={`${plainName(k, p.top)} (${k}), ${st}`} onClick={() => p.onPick(k)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); p.onPick(k); } }}>
+        return <g class={`hp ${st.cls}${isSel ? ' sel' : ''}`} data-testid={`sw-dp-${k}`} data-state={st.word} role="button" tabIndex={0}
+          aria-label={`${plainName(k, p.top)} (${k}), ${st.word}`} onClick={() => p.onPick(k)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); p.onPick(k); } }}>
           {isSel && <circle class="halo" cx={x} cy={y} r="13" />}
           {INBOARD.has(k) ? <rect x={x - 6} y={y - 6} width="12" height="12" /> : <circle cx={x} cy={y} r="6.5" />}
           <text x={x + dx} y={y + dy} text-anchor={anchor}>{plainName(k, p.top)}</text>
@@ -94,9 +124,10 @@ export function CornerDiagram(p: { rows: Row[]; selected: string | null; corner:
     <div class="sw-dsel small" data-testid="sw-diagram-sel">
       {sel ? <>
         <b>{plainName(sel.key, p.top)} ({sel.key})</b><span>: {plainWhat(sel.key, p.top)}.</span>
-        <span class="muted"> {sel.status === 'missing' ? 'Not found in the CAD.' : sel.status === 'skipped' ? 'Skipped.' : sel.how === 'assumed' ? 'Assumed: the steering is not designed yet.' : 'Found.'}</span>
+        <span class="muted" data-testid="sw-diagram-state"> {pointState(sel).text}</span>
         {' '}<button class="btn tbtn" data-testid="sw-diagram-3d" onClick={p.onShow3d}>Show in 3D</button>
-      </> : <span class="muted">Click a point to select it. Red points are not in the CAD.</span>}
+      </> : <span class="muted" data-testid="sw-diagram-key">Click a point to select it. Red: not in the CAD. Orange ring: proposed below high confidence, check it.
+        Hollow: typed, mirrored or filled. Dashed: assumed or skipped.</span>}
     </div>
   </div>;
 }

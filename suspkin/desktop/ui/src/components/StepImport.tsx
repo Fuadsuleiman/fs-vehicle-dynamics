@@ -348,7 +348,9 @@ function StepPoints() {
   const asked = new Set((w.express?.missing ?? []).map((m) => `${m.corner} ${m.key}`));
   const keep = (c: string, r: Row) => !w.onlyMissing || r.status === 'missing' || asked.has(`${c} ${r.key}`);
   const allCorners = Object.keys(st.corners ?? {});
-  const corners = w.onlyMissing ? allCorners.filter((c) => st.corners![c].rows.some((r) => keep(c, r))) : allCorners;
+  const asking = allCorners.filter((c) => st.corners![c].rows.some((r) => keep(c, r)));
+  // nothing left to ask for (every point given, or skipped): the corners stay reachable
+  const corners = w.onlyMissing && asking.length ? asking : allCorners;
   const cs = st.corners?.[w.corner];
   const tbl = useRef<HTMLTableSectionElement>(null);
   const rows = (cs?.rows ?? []).filter((r) => keep(w.corner, r));
@@ -408,8 +410,11 @@ function StepPoints() {
         .map((ax) => <> <button class="btn tbtn" data-testid={`sw-skip-steering-${ax}`} disabled={!!w.busy}
           title="Assume the tie rods (or toe links) for zero bump steer, labelled as assumed everywhere"
           onClick={() => { const m = missing.find(([c]) => st.corners![c].axle === ax)!; void stepApi.skip(m[0], m[1]); }}>Skip the {ax} steering: not designed yet</button></>)}</span></div>}
+    {cs && st.skipped?.[cs.axle]?.damper && <DamperSkipped axle={cs.axle} />}
     {suggested.length > 0 && <div class="sw-note small" data-testid="sw-suggested"><Icon name="info-circle" size={14} /><span>Suggested from the other
       side (a member the CAD holds on one side only): {byCorner(suggested)}. Check each one before you confirm it.</span></div>}
+    {w.onlyMissing && cs && rows.length === 0 && <div class="sw-note small" data-testid="sw-none-left"><Icon name="circle-check" size={14} class="sev-ok" />
+      <span>Nothing left to give in this corner.{' '}<button class="btn tbtn" onClick={() => wiz.set({ onlyMissing: false })}>Show every point</button></span></div>}
     <div class="sw-table" onKeyDown={onKey}>
       <table class="cmptab sw-rows" data-testid="sw-rows" aria-label={`Hardpoints of the ${CORNER_LABEL[w.corner] ?? w.corner} corner`}>
         <thead><tr><th>Status</th><th>Point</th><th>Confidence</th><th class="num">x</th><th class="num">y</th><th class="num">z</th></tr></thead>
@@ -592,7 +597,9 @@ function StepSave() {
   const notes = issues.filter((i) => i.severity !== 'error');
   // found automatically: the CAD's own points the import took; how many of them are below high confidence
   const rows = Object.entries(w.st.corners ?? {}).flatMap(([c, cs]) => cs.rows.map((r) => ({ c, r })));
-  const found = rows.filter(({ r }) => r.status === 'confirmed' && ['detected', 'suggested', 'alternative', 'picked'].includes(r.source));
+  // (points the user picked in 3D or typed are theirs, not found: they are left out of the count)
+  const found = rows.filter(({ r }) => r.status === 'confirmed' && ['detected', 'suggested', 'alternative'].includes(r.source)
+    && r.pick_status !== 'typed' && !r.how);
   const medium = found.filter(({ r }) => r.confidence && r.confidence !== 'high').length;
   const hints = Object.values(w.st.skipped ?? {}).flatMap((d) => (d.steering?.hint ? [d.steering.hint] : []));
   const assumed: string[] = v?.assumed ?? [];
@@ -608,7 +615,9 @@ function StepSave() {
       {!v.issues && <ul class="sw-ev small">{v.errors.map((e: string) => <li class="vcrit">{e}</li>)}</ul>}
     </div>}
     {assumed.length > 0 && <div class="sw-note small" data-testid="sw-assumed-line"><Icon name="info-circle" size={14} />
-      <span><b>Assumed or skipped:</b> {assumed.join('; ')}.{hints.map((h) => ` ${h[0].toUpperCase()}${h.slice(1)}.`).join('')}</span></div>}
+      <span><b>Assumed or skipped:</b> {assumed.join('; ')}.{hints.map((h) => ` ${h[0].toUpperCase()}${h.slice(1)}.`).join('')}
+        {(['front', 'rear'] as const).filter((ax) => w.st.skipped?.[ax]?.damper).map((ax) => <>{' '}
+          <button class="btn tbtn" data-testid={`sw-damper-putback-${ax}`} disabled={!!w.busy} onClick={() => void stepApi.skip(ax === 'front' ? 'FL' : 'RL', 'DC', true)}>Put the {ax} damper back</button></>)}</span></div>}
     {found.length > 0 && <div class="sw-note small" data-testid="sw-found-line"><Icon name="circle-check" size={14} class="sev-ok" />
       <span>{found.length} points found automatically{medium ? `, ${medium} at medium confidence` : ''}{w.fill?.ok ? `; ${w.fill.filled.length} filled from ${w.fill.file}` : ''}.{' '}
         <button class="btn tbtn" aria-expanded={more} data-testid="sw-more" onClick={() => setMore(!more)}>{more ? 'Hide' : 'Show'}</button></span></div>}
@@ -654,6 +663,17 @@ function StepSave() {
       </div>
     </details>
   </div>;
+}
+
+/** A skipped damper has no rows left to select: this note says so and puts it back on the rocker. */
+function DamperSkipped(p: { axle: 'front' | 'rear' }) {
+  const text = useWiz((w) => w.st.skipped?.[p.axle]?.damper?.text);
+  const busy = useWiz((w) => w.busy);
+  if (!text) return null;
+  const corner = p.axle === 'front' ? 'FL' : 'RL';
+  return <div class="sw-note small" data-testid={`sw-damper-skipped-${p.axle}`}><Icon name="info-circle" size={14} />
+    <span>{text[0].toUpperCase() + text.slice(1)}.{' '}
+      <button class="btn tbtn" data-testid={`sw-damper-putback-${p.axle}`} disabled={!!busy} onClick={() => void stepApi.skip(corner, 'DC', true)}>Put the damper back</button></span></div>;
 }
 
 /** The one-click resolution of an error about a missing point that can be skipped (the steering not designed yet). */

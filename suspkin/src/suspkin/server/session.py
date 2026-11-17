@@ -108,6 +108,17 @@ def _arr(a: Any, nd: int = 6) -> list[float | None]:
     return [finite(x, nd) for x in np.asarray(a, float).ravel()]
 
 
+
+
+def _assumed_of(hp: Any) -> dict[str, Any] | None:
+    """The corner's assumed steering as it stands for its current points (an edit makes it stale, or drops it when
+    the user placed every assumed point): {steering, state, note}, or None."""
+    from suspkin.cad.pick.assume import assumed_status
+    prov = hp.provenance if isinstance(hp.provenance, dict) else {}
+    st = assumed_status(hp.points, prov.get("assumed"))
+    return None if st is None else {"steering": st["keys"], "state": st["state"], "note": st["note"],
+                                    "changed": st["changed"]}
+
 class SessionError(ValueError):
     """A request the session cannot serve (no car open, unknown corner, bad value); the message is for the user."""
 
@@ -252,7 +263,13 @@ class Session:
             hp = _left(hf)
             model = self.models[ax]
             P = model.system.all_points(model.q0)
-            prov = (hp.provenance or {}).get("points", {}) if isinstance(hp.provenance, dict) else {}
+            prov = dict((hp.provenance or {}).get("points", {}) if isinstance(hp.provenance, dict) else {})
+            asm = _assumed_of(hp)
+            for k in [k for k, v in prov.items() if isinstance(v, dict) and str(v.get("source", "")).startswith("assumed")]:
+                if asm is None or k not in asm["steering"]:
+                    prov.pop(k)                    # moved by the user: no longer the assumed point
+                elif asm["state"] == "stale":
+                    prov[k] = dict(prov[k], note=asm["note"])
             points = {}
             order = list(POINT_NAMES) + [k for k in P if k not in POINT_NAMES]
             for k, v in sorted(P.items(), key=lambda kv: order.index(kv[0])):
@@ -279,7 +296,8 @@ class Session:
                 "damper_travel_mm": self._damper_travel(hf), "edits": dict(self.edits[ax]),
                 "upright_keys": [k for k in ("LBJ", "UBJ", "TRO") if k in P],
                 # the STEP import's assumed steering ("skip: not designed yet"): the steering outputs are not measured
-                "assumed": (hp.provenance or {}).get("assumed") if isinstance(hp.provenance, dict) else None}
+                "assumed": _assumed_of(hp), "skipped": (hp.provenance or {}).get("skipped")
+                if isinstance(hp.provenance, dict) else None}
         from suspkin.diagnostics.thresholds import load_thresholds
         presets = {k: {"label": v, "travel": load_thresholds(k).travel()} for k, v in PRESETS.items()}
         return {"name": self.project.name, "path": str(self.project.path or ""), "axles": axles, "presets": presets,

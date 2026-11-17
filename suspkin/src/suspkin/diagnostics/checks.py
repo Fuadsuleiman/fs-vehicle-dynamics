@@ -291,28 +291,48 @@ def chk_transmission(ctx: CornerContext) -> list[Finding]:
 # ================================================================================================ corner: steering
 
 def _assumed(ctx: CornerContext) -> dict[str, Any] | None:
-    """The corner's assumed steering (the STEP import's "skip: not designed yet"), or None."""
+    """The corner's assumed steering (the STEP import's "skip: not designed yet") as it stands for the current
+    points (``assume.assumed_status``: 'assumed' or 'stale'), or None."""
+    from suspkin.cad.pick.assume import assumed_status
     prov = ctx.hp.provenance if isinstance(ctx.hp.provenance, dict) else {}
-    a = prov.get("assumed")
-    return a if isinstance(a, dict) and a.get("steering") else None
+    return assumed_status(ctx.hp.points, prov.get("assumed"))
 
 
 def _not_measured(ctx: CornerContext) -> None:
-    if _assumed(ctx) is not None:
+    a = _assumed(ctx)
+    if a is not None and a["state"] == "assumed":
         raise NotApplicable("the steering is assumed (not designed yet): zero bump steer by construction, not "
                             "measured; Ackermann and the steering ratio are not known either")
+
+
+@check("topology.skipped", "corner", "a member left out as not designed yet", "docs/step_import.md, Skip")
+def chk_skipped(ctx: CornerContext) -> list[Finding]:
+    prov = ctx.hp.provenance if isinstance(ctx.hp.provenance, dict) else {}
+    sk = prov.get("skipped")
+    if not isinstance(sk, dict) or not sk.get("damper"):
+        return []
+    return [Finding("topology.skipped", "info", "damper not designed yet: left out of the model", None, "", "",
+                    _where(ctx), str(sk["damper"]), ["design the damper and import the STEP file again"],
+                    CHECKS["topology.skipped"].reference, {"skipped": ["damper"]})]
 
 
 @check("steering.assumed", "corner", "steering assumed, not designed", "docs/step_import.md, assumed steering")
 def chk_steering_assumed(ctx: CornerContext) -> list[Finding]:
     a = _assumed(ctx)
+    out: list[Finding] = []
     if a is None:
-        return []
-    keys = ", ".join(str(k) for k in a["steering"])
-    return [Finding("steering.assumed", "info", f"steering not designed: {keys} assumed", None, "", "",
-                    _where(ctx), str(a.get("note") or "assumed: steering not designed"),
-                    ["design the steering (rack or toe link) and import the STEP file again, or type its points"],
-                    CHECKS["steering.assumed"].reference, {"assumed": list(a["steering"])})]
+        return out
+    keys = ", ".join(str(k) for k in a["keys"])
+    if a["state"] == "stale":
+        return out + [Finding("steering.assumed", "warning", f"assumed steering ({keys}) no longer zero bump steer",
+                              None, "", "", _where(ctx), a["note"],
+                              ["skip the steering again in Import STEP (it is placed again for zero bump steer)",
+                               "design the steering (rack or toe link) and type or import its points"],
+                              CHECKS["steering.assumed"].reference, {"assumed": a["keys"], "moved": a["changed"]})]
+    return out + [Finding("steering.assumed", "info", f"steering not designed: {keys} assumed", None, "", "",
+                          _where(ctx), a["note"],
+                          ["design the steering (rack or toe link) and import the STEP file again, or type its points"],
+                          CHECKS["steering.assumed"].reference, {"assumed": a["keys"]})]
 
 
 @check("steering.bump_steer", "corner", "bump steer magnitude at ride height", "s02 bump steer, s04, Dixon §6")

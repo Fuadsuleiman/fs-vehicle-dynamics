@@ -673,7 +673,8 @@ def test_skip_a_damper_and_a_symmetry_point(si_env):
     assert any(r["key"] == "DC" for r in st["corners"]["RL"]["rows"])
 
 
-@pytest.mark.parametrize("layout,naming,off", [("creo", "unnamed", 0.5), ("catia", "named", 0.9), ("solidworks", "odd", 0.3)])
+@pytest.mark.parametrize("layout,naming,off", [("creo", "unnamed", 0.5), ("creo", "named", 0.5), ("catia", "named", 0.9),
+                                               ("solidworks", "odd", 0.3)])
 def test_rod_end_on_a_bolted_clevis_is_high_and_exact(tmp_path, layout, naming, off):
     """A rod end whose CAD ball sits up to 1 mm off its bolted clevis (an assembly mate that is not exact) is the
     clevis point by rule: kept high, and on every synthetic car it is the hardpoint exactly (the confident-wrong rule
@@ -694,5 +695,60 @@ def test_rod_end_on_a_bolted_clevis_is_high_and_exact(tmp_path, layout, naming, 
                 assert err < 1e-9, (c, k, err)
             if any("disagree by 1.4" in e for e in p.evidence):
                 assert p.confidence != "high", (c, k)
-    # the unnamed car's offset pushrods are not recognised at all (missing, never wrong): only the exactness holds there
-    assert raised >= (0 if naming == "unnamed" else 4)
+    # the four pushrod outer ends are raised; the unnamed car's offset pushrods are not recognised as pushrods at all
+    # (missing, never wrong), so nothing is raised there and the exactness above is what holds
+    assert raised == (0 if naming == "unnamed" else 4), raised
+    if naming == "unnamed":
+        assert all(cc["proposals"].get("PO") is None or cc["proposals"]["PO"].confidence != "high"
+                   for cc in lab["corners"].values())
+
+
+def _clevis_car(tmp_path, monkeypatch, name, *, ball_along=0.0, bolt_off=0.0):
+    """A car whose rear toe-link rod ends are mated off their clevis: (a) the ball shifted ``ball_along`` mm along the
+    bolt (an asymmetric spacer stack), or (b) the bolt part ``bolt_off`` mm off its lug bores."""
+    import suspkin.cad.demo as demo
+    cm0, re0, tb0, cyl0 = demo.corner_members, demo._rod_end, demo._tube_between, demo._cyl
+    cur = {}
+
+    def cm(P, top, tag, side, rack, options=None):
+        cur["P"], cur["tag"] = P, tag
+        return cm0(P, top, tag, side, rack, options)
+
+    def on_link(c):
+        P = cur.get("P")
+        return P is not None and cur["tag"].startswith("R") and any(
+            k in P and np.linalg.norm(np.asarray(c, float) - P[k]) < 1e-9 for k in ("TRO", "TRI"))
+
+    def shifted(c):
+        return np.asarray(c, float) + np.array([0.0, 0.0, ball_along]) if ball_along and on_link(c) else c
+
+    def cyl(c, d, r, L):
+        if bolt_off and abs(r - 3.5) < 1e-9 and abs(L - 24.0) < 1e-9 and on_link(c):
+            c = np.asarray(c, float) + np.array([bolt_off, 0.0, 0.0])
+        return cyl0(c, d, r, L)
+    monkeypatch.setattr(demo, "corner_members", cm)
+    monkeypatch.setattr(demo, "_rod_end", lambda c, toward, bolt, r: re0(shifted(c), shifted(toward), bolt, r))
+    monkeypatch.setattr(demo, "_tube_between", lambda a, b, *args: tb0(shifted(a), shifted(b), *args))
+    monkeypatch.setattr(demo, "_cyl", cyl)
+    tr = realistic_car(FRONT, REAR, tmp_path / f"{name}.step", layout="creo", naming="named")
+    monkeypatch.undo()
+    return tr
+
+
+@pytest.mark.parametrize("case", ["a_ball_along_the_bolt", "b_bolt_off_its_bores"])
+def test_clevis_point_is_not_raised_when_the_ball_or_the_bolt_disagree(tmp_path, monkeypatch, case):
+    """The clevis rule raises a rod end to high only when the ball, the bolt axis and the lug bores agree within
+    0.1 mm: (a) the ball 0.8 mm along its bolt, (b) the bolt 0.5 mm off its bores stay medium."""
+    from suspkin.cad.pick import load_assembly
+    from suspkin.cad.pick.detect import detect, label
+    tr = _clevis_car(tmp_path, monkeypatch, case, **({"ball_along": 0.8} if case.startswith("a") else {"bolt_off": 0.5}))
+    det = detect(load_assembly(tmp_path / f"{case}.step", mesh=False))
+    lab = label(det)
+    for c in ("RL", "RR"):
+        for k in ("TRO", "TRI"):
+            p = lab["corners"][c]["proposals"][k]
+            assert p is not None and p.confidence != "high", (c, k, p.confidence, p.evidence[:1])
+            assert not any("the clevis point is the rod end's hardpoint" in e for e in p.evidence)
+            j = det.joints[p.joint]
+            if case.startswith("a") and j.clevis:
+                assert j.clevis["axial"] > 0.5

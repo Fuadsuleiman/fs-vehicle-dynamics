@@ -200,8 +200,8 @@ def test_checker_matches_the_cli(server):
     exp = [(f.id, f.severity, f.where["corner"], f.where["pose"]) for f in cli.sorted()]
     assert got == exp and rep["counts"] == cli.counts()
     c = cli.counts()
-    # 46 run (steering.assumed on each axle's left corner: clean here), 4 errors, 5 warnings
-    assert rep["passed"] == len(cli.evaluated) - c["critical"] - c["warning"] == 37
+    # 48 run (steering.assumed and topology.skipped on each axle's left corner: clean here), 4 errors, 5 warnings
+    assert rep["passed"] == len(cli.evaluated) - c["critical"] - c["warning"] == 39
     damper = next(f for f in rep["findings"] if f["id"] == "damper.stroke" and f["where"]["corner"] == "FL")
     assert damper["pose"]["bump"] == -25.0 and damper["area"] == "Damper and motion ratio"
     assert damper["why"] and damper["remedies"]

@@ -30,10 +30,13 @@ import numpy as np
 ARM_MM = 70.0
 #: the wheel travel of the outer two of the three positions (mm)
 DELTA_MM = 10.0
+#: a tie rod (or toe link) outside this length (mm) is not a sensible assumption: the steering is asked for instead
+TIE_ROD_MM = (100.0, 700.0)
 #: the label every assumed point carries
 LABEL = "assumed: steering not designed"
 NOTE = ("assumed: steering not designed. Placed for zero bump steer at design by construction (three-position "
-        "synthesis on the wishbones' motion): the bump steer, Ackermann and steering ratio of this car are not measured")
+        "synthesis on the wishbones' motion): the bump steer, Ackermann and steering ratio of this car are not measured. "
+        "The steering arm is placed without the brake disc and rim: check that it clears them")
 
 
 def _unit(v: np.ndarray) -> np.ndarray:
@@ -110,7 +113,9 @@ def zero_bump_steer(P: Mapping[str, Any], arm_mm: float = ARM_MM, delta_mm: floa
 
         def f(ph: float) -> float:
             return float(np.linalg.norm(cu + r_u * (math.cos(ph) * u + math.sin(ph) * v) - lbj)) - d_lu
-        ph = brentq(f, -0.6, 0.6) if f(-0.6) * f(0.6) < 0 else 0.0
+        if f(-0.6) * f(0.6) >= 0:
+            raise ValueError("the upper ball joint cannot follow the lower wishbone here (the wishbones lock)")
+        ph = brentq(f, -0.6, 0.6)
         ubj = cu + r_u * (math.cos(ph) * u + math.sin(ph) * v)
         R1 = _align(k0, _unit(ubj - lbj))
         k = _unit(ubj - lbj)
@@ -121,7 +126,10 @@ def zero_bump_steer(P: Mapping[str, Any], arm_mm: float = ARM_MM, delta_mm: floa
             M = np.column_stack(Rk) @ R1
             a = M @ a0
             return _toe(a) - toe0
-        psi = brentq(toe_err, -0.5, 0.5) if toe_err(-0.5) * toe_err(0.5) < 0 else 0.0
+        if toe_err(-0.5) * toe_err(0.5) >= 0:
+            raise ValueError("the toe cannot be held about the kingpin over the travel (a kingpin nearly along the "
+                             "spin axis?)")
+        psi = brentq(toe_err, -0.5, 0.5)
         Mk = np.column_stack([_rot(np.eye(3)[i], np.zeros(3), k, psi) for i in range(3)])
         return Mk @ R1, lbj, ubj
 
@@ -155,5 +163,93 @@ def zero_bump_steer(P: Mapping[str, Any], arm_mm: float = ARM_MM, delta_mm: floa
     t = (float(tro0[0] - c[0]) / n[0]) if abs(n[0]) > 0.2 else 0.0
     tri = c + t * n
     L = [float(np.linalg.norm(x - tri)) for x in T]
+    if not TIE_ROD_MM[0] <= L[1] <= TIE_ROD_MM[1]:
+        raise ValueError(f"the tie rod for zero bump steer would be {L[1]:.0f} mm long (outside {TIE_ROD_MM[0]:.0f} to "
+                         f"{TIE_ROD_MM[1]:.0f} mm): this geometry needs a steering designed by hand")
+    if float(np.linalg.norm(tri - c)) > 5000.0:
+        raise ValueError("the outer tie-rod point moves on a nearly straight line: no inner point gives zero bump steer")
     return {"TRO": tro0, "TRI": tri, "tro_given": given, "length_mm": L[1], "check_mm": max(L) - min(L),
             "arm_mm": None if given else arm_mm}
+
+
+# ------------------------------------------------------------------------------------------------ does it still hold?
+
+#: the points the assumed steering was placed from (the wishbones, the kingpin, the spin axis)
+INPUT_KEYS = ("LF", "LR", "UF", "UR", "LBJ", "UBJ", "WC", "SP")
+#: a distance that changed by more than this (mm) means the point was moved
+SIG_TOL_MM = 0.01
+STALE = "the assumed steering no longer gives zero bump steer (points it was placed from were moved): place it again " \
+        "or design it"
+
+
+def signature(points: Mapping[str, Any], assumed: Any) -> dict[str, float]:
+    """Distances between the input points, and from each assumed point to the inputs and to the other assumed ones
+    (mm): unchanged by a move or turn of the whole corner (any frame, either side), changed by moving any point."""
+    P = {k: np.asarray(v, float).reshape(3) for k, v in points.items() if k in INPUT_KEYS or k in assumed}
+    keys = [k for k in INPUT_KEYS if k in P] + [k for k in sorted(assumed) if k in P]
+    out = {}
+    for i, a in enumerate(keys):
+        for b in keys[i + 1:]:
+            out[f"{a}-{b}"] = round(float(np.linalg.norm(P[a] - P[b])), 6)
+    return out
+
+
+def assumed_status(points: Mapping[str, Any], rec: Any) -> dict[str, Any] | None:
+    """Whether a corner's assumed steering (its ``provenance.assumed``) still holds for its current points:
+    {state: 'assumed' (as placed: zero bump steer by construction), 'stale' (a point it was placed from, or one of
+    the assumed pair, moved: measure it), keys (still the assumed ones), changed (the assumed ones moved), note}, or
+    None when there is no assumed steering or every assumed point was moved (designed: measured as any car)."""
+    if not isinstance(rec, Mapping) or not rec.get("steering"):
+        return None
+    keys = [str(k) for k in rec["steering"]]
+    sig = rec.get("signature")
+    note = str(rec.get("note") or NOTE)
+    if not isinstance(sig, Mapping):
+        return {"state": "assumed", "keys": keys, "changed": [], "note": note}
+    now = signature(points, keys)
+
+    def moved(pair: str) -> bool:
+        return pair in sig and (pair not in now or abs(float(now[pair]) - float(sig[pair])) > SIG_TOL_MM)
+    inputs = [p for p in sig if all(x in INPUT_KEYS for x in p.split("-"))]
+    if any(moved(p) for p in inputs):
+        # a point the steering was placed from moved: whatever else moved, it no longer holds
+        return {"state": "stale", "keys": keys, "changed": [], "note": STALE}
+    changed = [k for k in keys if any(moved(p) for p in sig if k in p.split("-") and
+                                        all(x in INPUT_KEYS or x == k for x in p.split("-")))]
+    left = [k for k in keys if k not in changed]
+    if not left:
+        return None                 # every assumed point was placed by the user: a designed steering
+    if changed:
+        return {"state": "stale", "keys": left, "changed": changed, "note": STALE}
+    return {"state": "assumed", "keys": keys, "changed": [], "note": note}
+
+
+def corner_assumptions(hp: Any, axle: str = "") -> list[str]:
+    """What a corner of a hardpoint file says was assumed or skipped by the STEP import, in words (empty: nothing):
+    an assumed steering as it stands for the current points, a damper left out."""
+    prov = hp.provenance if isinstance(getattr(hp, "provenance", None), dict) else {}
+    out = []
+    st = assumed_status(hp.points, prov.get("assumed"))
+    who = f"{axle} " if axle else ""
+    if st is not None:
+        out.append(f"{who}steering assumed (not designed yet; {', '.join(st['keys'])}): bump steer zero by construction, "
+                   "not measured" if st["state"] == "assumed" else f"{who}assumed steering moved: {st['note']}")
+    sk = prov.get("skipped")
+    if isinstance(sk, Mapping) and sk.get("damper"):
+        out.append(f"{who}damper not designed yet: left out of the model")
+    return out
+
+
+def file_assumptions(*paths: Any) -> list[str]:
+    """``corner_assumptions`` of the first left corner of each hardpoint file (unreadable files: nothing)."""
+    from suspkin.model.hardpoints import load_hardpoints
+    out = []
+    for p in paths:
+        try:
+            hf = load_hardpoints(p)
+        except Exception:  # noqa: BLE001 - only a label: the run reports the file's own problems
+            continue
+        hp = next((c for c in hf.corners.values() if not c.mirrored), None)
+        if hp is not None:
+            out += corner_assumptions(hp, str(hf.axle or ""))
+    return out
