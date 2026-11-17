@@ -9,7 +9,17 @@ export type Alt = { point: number[]; vehicle: number[] | null; confidence: strin
 export type Row = { key: string; description: string; alias: string; status: 'proposed' | 'confirmed' | 'missing'; source: string;
   reason: string; relocated: string | null; confidence: 'high' | 'medium' | 'low' | null; point: number[] | null; vehicle: number[] | null;
   mode: string | null; exact: boolean; pick_status: string | null; evidence: string[]; faces: number[]; instance: number | null;
-  part: string | null; choice: number; alternatives: Alt[]; suggested?: boolean };
+  part: string | null; choice: number; alternatives: Alt[]; suggested?: boolean;
+  /** how a typed point came: by hand, filled from a file, mirrored from the other side */
+  note?: string; how?: 'hand' | 'file' | 'mirror' | null; mirror?: string | null };
+export type Problem = { corner: string; text: string; culprits: string[]; key: string | null; link: string | null; fix: string };
+export type Live = { state: 'running' | 'ok' | 'fail' | 'incomplete' | 'error'; corner: string; text: string; problems?: Problem[]; notes?: string[];
+  exported?: boolean; proposed?: string[] };
+export type Issue = { severity: 'error' | 'warning'; axle: string | null; text: string; fix: string; goto: { step: number; corner: string | null; key: string | null } };
+export type Express = { accepted: { corner: string | null; key: string | null; step: number; confidence: string; suggested?: boolean; what: string }[];
+  n_accepted: number; missing: { corner: string; key: string; mirror: boolean }[]; notes: string[]; next: 3 | 4 };
+export type FillReport = { file: string; ok: boolean; poor?: boolean; message: string; rms_mm?: number; n_shared?: number; filled: string[]; absent: string[];
+  worst?: { point: string; mm: number }[]; path?: string };
 export type FreeSteer = { corners: Record<string, { cad_toe_deg: number; angle_deg?: number; free: boolean }>; free: string[]; steer_deg: number;
   turned: boolean; default_toe_deg: number; target_toe_deg: number | null; kept: boolean };
 export type CornerState = { axle: 'front' | 'rear'; side: 'left' | 'right'; exported: boolean; found: boolean; rows: Row[]; notes: string[];
@@ -25,7 +35,8 @@ export type ImportState = { loaded: boolean; worker?: boolean; loading?: boolean
   wheels?: { id: number; centre: number[]; axis: number[]; corner: string | null; tyre_radius_mm: number | null }[];
   topology?: Record<string, any>; topology_proposed?: Record<string, any>; corners?: Record<string, CornerState>;
   summary?: { confirmed: number; proposed: number; missing: number; high: number }; use_right?: boolean; relocation?: any; message?: string;
-  free_steer?: Record<string, FreeSteer>; toe?: Record<string, number | null> };
+  free_steer?: Record<string, FreeSteer>; toe?: Record<string, number | null>; live?: Record<string, Live>;
+  axes?: { aligned: boolean; axes: Record<string, string> }; express?: Express; fill?: FillReport; validation?: any };
 export type SnapPreview = { face: number; surface: string; part: string; path: string; hit: number[];
   results: { status: string; mode: string; message: string; point: number[] | null; exact: boolean; radius: number | null;
     residual_rms_mm: number | null; suggestion: string | null; end?: string }[] };
@@ -36,12 +47,15 @@ export type Wiz = {
   open: boolean; step: 1 | 2 | 3 | 4; st: ImportState; busy: string; error: string; corner: string; key: string | null;
   picking: boolean; preview: SnapPreview | null; validation: any; parts: PartRow[] | null; bodies: string[];
   partSel: number[]; meshVersion: number; done: string; reading: boolean;
+  /** the express path's answer (what was accepted below high confidence, what was missing) */
+  express: Express | null; onlyMissing: boolean; fill: FillReport | null;
 };
 
 type L = () => void;
 class WizStore {
   s: Wiz = { open: false, step: 1, st: { loaded: false }, busy: '', error: '', corner: 'FL', key: null, picking: false, preview: null,
-    validation: null, parts: null, bodies: [], partSel: [], meshVersion: 0, done: '', reading: false };
+    validation: null, parts: null, bodies: [], partSel: [], meshVersion: 0, done: '', reading: false,
+    express: null, onlyMissing: false, fill: null };
   private ls = new Set<L>();
   get() { return this.s; }
   set(p: Partial<Wiz>) { this.s = { ...this.s, ...p }; this.ls.forEach((l) => l()); }
@@ -97,7 +111,7 @@ export const stepApi = {
         throw e;
       } finally { wiz.set({ reading: false }); }
     }).finally(() => { loadsInFlight--; });
-    if (st) { adopt(st); wiz.set({ meshVersion: wiz.get().meshVersion + 1, key: null, preview: null }); }
+    if (st) { adopt(st); wiz.set({ meshVersion: wiz.get().meshVersion + 1, key: null, preview: null, express: null, fill: null, onlyMissing: false }); }
     return st;
   },
   /** Stop the file being read, at once (not queued behind it: the engine kills its worker). */
@@ -125,9 +139,39 @@ export const stepApi = {
   async confirm(body: any) { const st = await run('Confirming', () => api<ImportState>('/api/step/confirm', body)); if (st) adopt(st); return st; },
   async unconfirm(corner: string, key: string) { const st = await run('Undoing', () => api<ImportState>('/api/step/unconfirm', { corner, key })); if (st) adopt(st); },
   async choose(corner: string, key: string, index: number) { const st = await run('Choosing', () => api<ImportState>('/api/step/choose', { corner, key, index })); if (st) adopt(st); },
-  async coords(corner: string, key: string, xyz: number[]) { const st = await run('Setting the coordinates', () => api<ImportState>('/api/step/coords', { corner, key, xyz })); if (st) adopt(st); },
+  async coords(corner: string, key: string, xyz: number[], frame: 'cad' | 'vehicle' = 'cad') {
+    const st = await run('Setting the coordinates', () => api<ImportState>('/api/step/coords', { corner, key, xyz, frame }));
+    if (st) { adopt(st); void pollLive(); }
+  },
+  async mirror(corner: string, key: string) {
+    const st = await run('Mirroring from the other side', () => api<ImportState>('/api/step/mirror', { corner, key }));
+    if (st) { adopt(st); void pollLive(); }
+  },
+  /** Fill the missing points from a hardpoint file, project or team workbook (aligned on the points both hold). */
+  async fill(path: string, acceptPoor = false) {
+    const st = await run('Filling the missing points from the file', () => api<ImportState>('/api/step/fill', { path, accept_poor: acceptPoor }));
+    if (st) { adopt(st); wiz.set({ fill: st.fill ? { ...st.fill, path } : null }); void pollLive(); }
+    return st;
+  },
+  /** Accept and check: the proposed frame, every proposal, then the checks (step 4), or step 3 with what is missing. */
+  async express(loadedRadius: { front?: number; rear?: number }) {
+    const st = await run('Accepting the proposals and checking the car', () => api<ImportState>('/api/step/express', { loaded_radius: loadedRadius }));
+    if (!st || !st.express) return st;
+    adopt(st);
+    const ex = st.express;
+    const first = ex.missing[0];
+    wiz.set({ express: ex, validation: st.validation ?? null, step: ex.next, onlyMissing: ex.next === 3, fill: null,
+      picking: false, preview: null, ...(first ? { corner: first.corner, key: first.key } : { key: null }) });
+    if (ex.next === 3) void pollLive();
+    return st;
+  },
   async alias(corner: string, key: string, alias: string) { const st = await run('Renaming', () => api<ImportState>('/api/step/alias', { corner, key, alias })); if (st) adopt(st); },
   async right(use: boolean) { const st = await run('', () => api<ImportState>('/api/step/right', { use })); if (st) adopt(st); },
+  /** Go to the point or step a message is about. */
+  goTo(g: { step: number; corner?: string | null; key?: string | null }) {
+    wiz.set({ step: (g.step || 3) as any, picking: false, preview: null, onlyMissing: false,
+      ...(g.corner ? { corner: g.corner, key: g.key ?? null } : {}) });
+  },
   async snap(face: number, hit: number[]) {
     const r = await run('Snapping to the exact face', () => api<SnapPreview>('/api/step/snap', { face, hit }));
     if (r) wiz.set({ preview: { ...r, hit } });
@@ -160,6 +204,25 @@ export const stepApi = {
   async savePicks(path: string, overwrite = false) { return api<any>('/api/step/picks/save', { path, overwrite }); },
   async loadPicks(path: string) { const st = await run('Reading the picks file', () => api<ImportState>('/api/step/picks/load', { path })); if (st) adopt(st); return st; },
 };
+
+// the live checks run in the engine's background: their results are read until none is running (only the live part of
+// the state is taken, so nothing else on screen is reset)
+let polling = false;
+async function pollLive() {
+  if (polling) return;
+  polling = true;
+  try {
+    for (let i = 0; i < 600; i++) {
+      const live = wiz.get().st.live ?? {};
+      if (!Object.values(live).some((l) => l.state === 'running')) return;
+      await new Promise((r) => setTimeout(r, 400));
+      try {
+        const s = await api<ImportState>('/api/step/state');
+        if (s.loaded && s.sha256 === wiz.get().st.sha256) wiz.set({ st: { ...wiz.get().st, live: s.live } });
+      } catch { return; }
+    }
+  } finally { polling = false; }
+}
 
 /** The engine's mesh of the loaded STEP file. */
 export async function fetchStepMesh(): Promise<ArrayBuffer> {

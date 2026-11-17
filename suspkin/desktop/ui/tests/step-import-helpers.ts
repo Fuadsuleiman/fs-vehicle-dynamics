@@ -42,6 +42,18 @@ export function makeHabitsStep() {
   }
 }
 
+// the generic car with the front tie rods and the rack left out of the CAD (the points come from a hardpoint file)
+export const NOTIE_STEP = path.join(OUT, 'no_tie_rods_car.step');
+export const FRONT_YAML = path.join(GEN, 'front.yaml');
+export function makeNoTieStep() {
+  fs.mkdirSync(OUT, { recursive: true });
+  if (!fs.existsSync(NOTIE_STEP)) {
+    execFileSync('python', ['-m', 'suspkin.cad.demo', path.join(GEN, 'front.yaml'), path.join(GEN, 'rear.yaml'), NOTIE_STEP, '--realistic',
+      '--layout', 'creo', '--naming', 'unnamed', '--origin', '12.5', '-30', '400', '--omit', 'FL:tie_rod', 'FR:tie_rod', 'FL:steering', 'FR:steering'],
+    { cwd: SUSPKIN, env: { ...process.env, PYTHONPATH: path.join(SUSPKIN, 'src') }, stdio: 'inherit' });
+  }
+}
+
 export async function api(page: Page, p: string, body?: unknown) {
   const r = body === undefined
     ? await page.request.get(p, { headers: { 'X-Suspkin-Token': TOKEN } })
