@@ -123,3 +123,23 @@ def test_spec_dictionary_identifies_the_bar(bar_and_corner):
     assert a["blade"]["thickness_mm"] == 4.0 and a != b
     assert a["points"] == b["points"] and a["type"] == "blade"
     assert "blade" not in spec.to_dict()
+
+
+def test_drop_link_member_in_the_corner_loads_keeps_its_length(bar_and_corner):
+    """The drop link is a rigid two-force member: applied to the corner load solve as a point load on the rocker,
+    it is reported with its axial force and with the spec's link length at every pose, and the bar bearing carries
+    the opposite force."""
+    from suspkin.forces.structure import PatchLoad, corner_loads
+    spec, m = bar_and_corner
+    for z in (-15.0, 0.0, 18.0):
+        p = solve_pose(m, wheel_centre_z=z)
+        other = lever_state(spec, m, solve_pose(m, wheel_centre_z=-z).q)
+        pl, info = drop_link_point_load(spec, m, p.q, other.theta, "left")
+        r = corner_loads(m, p.q, PatchLoad(force=(0.0, 400.0, 2000.0)), point_loads=[pl])
+        assert r.ok
+        link = [mf for mf in r.members if mf.name == "arb_drop_link"]
+        assert len(link) == 1
+        assert link[0].length_mm == pytest.approx(spec.drop_link_length_mm, rel=1e-9)
+        assert link[0].axial_N == pytest.approx(info["axial_N"])
+        bearing = [pk for pk in r.pickups["truss"] if pk.point == "ARB_B"]
+        np.testing.assert_allclose(bearing[0].force_N, pl.reaction_force)

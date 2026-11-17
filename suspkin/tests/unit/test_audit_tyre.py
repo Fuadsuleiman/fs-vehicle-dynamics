@@ -490,3 +490,12 @@ def test_mf61_without_ptyx_or_carcass_stiffness_keeps_the_mf52_floor():
     t = make61(pressure=90000.0, PTY1=0.0)
     sk, sa = t.relaxation_lengths(np.array([800.0]))
     assert float(sa[0]) == 0.005
+
+
+def test_mf61_uncombined_forces_are_the_pure_slip_forces(t61):
+    """combined=False: Fx and Fy are the pure-slip forces at each slip (no G weighting, no κ-induced side force)."""
+    Fz, k, a, g = 1100.0, 0.06, -0.05, 0.02
+    u = t61.forces(Fz, k, a, g, combined=False)
+    assert float(u.Fx) == pytest.approx(float(t61.forces(Fz, k, 0.0, g).Fx), rel=1e-12)
+    assert float(u.Fy) == pytest.approx(float(t61.fy0(np.array(Fz), np.array(a), np.array(g))["Fy0"]), rel=1e-12)
+    assert abs(float(t61.forces(Fz, k, a, g).Fx)) < abs(float(u.Fx))
