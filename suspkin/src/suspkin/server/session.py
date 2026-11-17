@@ -330,6 +330,17 @@ class Session:
                 "note": "brakes outboard, rear drive outboard; brake and drive shares unknown, so the percentages "
                         "are for this axle taking the whole force (full share)"}
 
+    def thresholds_path(self) -> Path | None:
+        """The project's ``check_thresholds`` file (overrides of the checker limits), resolved against the project's
+        folder; None when the project names none."""
+        if self.project is None:
+            return None
+        ct = (self.project.raw or {}).get("check_thresholds") if isinstance(self.project.raw, dict) else None
+        if not ct:
+            return None
+        p = Path(str(ct))
+        return p if p.is_absolute() else self.project.base_dir / p
+
     def cad_spec(self) -> dict[str, Any] | None:
         """The project's ``cad`` block (STEP file, frame, origin offset, tessellation, assignment rules), paths
         resolved; None when the project names no STEP file."""
@@ -734,7 +745,9 @@ class Session:
         if not edited and proj.path is not None:
             rep = diagnose_path(proj.path, preset)
         else:
-            rep = diagnose_vehicle(files["front"], files["rear"], preset, None, dict(proj.vehicle or {}))
+            # the project's own limits apply to the edited car too (as ``diagnose_path`` applies them unedited)
+            rep = diagnose_vehicle(files["front"], files["rear"], preset, self.thresholds_path(),
+                                   dict(proj.vehicle or {}))
         d = rep.to_dict()
         for f, fd in zip(rep.sorted(), d["findings"]):
             fd["pose"] = parse_pose(f.where, f.threshold, f.title)
