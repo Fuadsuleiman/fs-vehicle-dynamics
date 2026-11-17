@@ -96,11 +96,25 @@ class AxleHardpoints:
 
 # ------------------------------------------------------------------------------------------------ loading
 
-def _mirror_points(raw: Mapping[str, Any]) -> dict[str, Any]:
+def _mirror_points(raw: Mapping[str, Any], conv: Any = None) -> dict[str, Any]:
+    """Every *_L point without a *_R partner mirrored onto the right side. The mirror is the vehicle centre plane
+    (s01: y = 0 of the reference frame, M = diag(1, −1, 1)), so in a file whose frame is not ISO the point is taken
+    to the reference frame, mirrored and written back in the file's frame and units (audit-invariants #5: mirroring
+    the file's own second coordinate is right only for an ISO-like frame with no lateral origin offset)."""
+    from suspkin.model.frames import from_reference
     out = dict(raw)
     for k, v in raw.items():
         if k.endswith("_L") and f"{k[:-2]}_R" not in raw:
-            out[f"{k[:-2]}_R"] = [v[0], -v[1], v[2]]
+            if conv is None:
+                out[f"{k[:-2]}_R"] = [v[0], -v[1], v[2]]
+                continue
+            try:
+                r = to_reference({k: v}, conv[0], conv[1], conv[2])[k]
+            except (TypeError, ValueError):
+                out[f"{k[:-2]}_R"] = v            # not a 3-vector: reported by the point check below
+                continue
+            m = from_reference({k: r * np.array([1.0, -1.0, 1.0])}, conv[0], conv[1], conv[2])[k]
+            out[f"{k[:-2]}_R"] = [float(x) for x in m]
     return out
 
 
@@ -237,7 +251,7 @@ def axle_from_dict(doc: Any, source: str = "<dict>") -> AxleHardpoints:
         issues.append(Issue(Status.INPUT_OUT_OF_RANGE, "points block missing"))
         raise AxleError(source, issues)
     if doc.get("symmetric", False):
-        raw = _mirror_points(raw)
+        raw = _mirror_points(raw, conv)
     pts: dict[str, Arr] = {}
     for k, v in raw.items():
         try:
@@ -259,8 +273,19 @@ def axle_from_dict(doc: Any, source: str = "<dict>") -> AxleHardpoints:
         _need(top, pts, issues, frozenset(str(k) for k in raw) - set(pts))
     if issues or conv is None or top is None:
         raise AxleError(source, issues)
-    from suspkin.model.frames import UNITS
+    from suspkin.model.frames import UNITS, direction_to_reference
     P = to_reference(pts, conv[0], conv[1], conv[2])
+    # directions of the topology block are in the file's frame, as the corner's rack axis (audit-invariants #6)
+    top = dict(top)
+    if top.get("locators"):
+        top["locators"] = [dict(lc, pivot_axis=[float(x) for x in direction_to_reference(
+            np.asarray(lc["pivot_axis"], float), conv[0])]) if lc.get("type") == "watts" and "pivot_axis" in lc
+            else lc for lc in top["locators"]]          # no pivot_axis: the default stays fore-aft (+x of ISO 8855)
+    if top.get("steering") is not None:
+        st = dict(top["steering"])
+        st["drag_link"] = dict(st["drag_link"], axis=[float(x) for x in direction_to_reference(
+            np.asarray(st["drag_link"]["axis"], float), conv[0])])
+        top["steering"] = st
     R_L *= UNITS[conv[1]]
     warns = []
     if P["WC_L"][1] <= 0 or P["WC_R"][1] >= 0:

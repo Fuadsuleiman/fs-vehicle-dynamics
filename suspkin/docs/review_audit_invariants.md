@@ -74,3 +74,32 @@ solved and reported 158 channels for an invalid input.
 
 **Fix.** A non-finite motion returns a `VehiclePose` whose corners and axle ends all carry INPUT_OUT_OF_RANGE, with
 the motion in the warning; no channel is reported.
+
+### 5. `symmetric: true` axle files mirrored in the file's frame, not about the centre plane (medium)
+
+**What was wrong.** `topology.axle.axle_from_dict` completed a symmetric axle file by copying every `*_L` point to
+`*_R` with the file's second coordinate negated, before the frame transform. That is the vehicle centre plane only
+when the file's second axis is the lateral one and its origin offset has no lateral part. In a `CAD_AXES` file with
++Z forward and +Y up (lateral = CAD X) the twist-beam example's right half landed 1.5 m away (the Hotchkiss example's
+1.36 m) and the axle did not solve; in an ISO-axes file with a lateral `origin_offset` the right half was mirrored
+about the wrong plane. Corner files were not affected (their right partner is mirrored in the reference frame).
+
+**Cause.** `_mirror_points` worked on the raw numbers.
+
+**Fix.** The point is taken to the reference frame, mirrored with M = diag(1, −1, 1) (s01: y = 0 is mid-track) and
+written back in the file's frame and units, so the rest of the loader is unchanged. Found by the frame-invariance
+property on the axle files.
+
+### 6. Watt's pivot axis and drag-link axis of an axle file not rotated into the reference frame (medium)
+
+**What was wrong.** The points of an axle file go through the file's frame (s01 r = s R (r_src − o)), but the Watt's
+linkage `pivot_axis` and the steered axle's `drag_link.axis` were used as typed, as ISO 8855 components. A Watt's
+axle written in a +Z forward / +Y up frame (its pivot axis correctly given as CAD +Z) was built with a vertical crank
+axis and refused as degenerate; a steered axle's drag link slid along the wrong direction. The corner's rack axis is
+rotated (`direction_to_reference`), so the two kinds of file disagreed.
+
+**Cause.** The axle topology parser has no frame argument; the directions were never transformed.
+
+**Fix.** `axle_from_dict` rotates `pivot_axis` (when given; the default stays fore-aft, ISO +x) and `drag_link.axis`
+with the file's rotation, as the corner loader does for the rack axis. All shipped axle examples are ISO 8855, so
+their results are unchanged.

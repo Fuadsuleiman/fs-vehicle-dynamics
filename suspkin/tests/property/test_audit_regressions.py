@@ -95,3 +95,45 @@ def test_4_non_finite_body_motion_returns_input_out_of_range(field, value):
     vp = solve_motion(vm, VehicleMotion(**{field: value}))
     assert vp.status is Status.INPUT_OUT_OF_RANGE and not vp.ok
     assert pose_channels(vp) == {}
+
+
+# ------------------------------------------------------------------------------------------------ #5, #6 axle files
+def test_5_symmetric_axle_file_in_a_cad_frame_mirrors_about_the_centre_plane():
+    """A symmetric twist-beam file written in a +Z forward / +Y up frame: the loader mirrored the file's own second
+    coordinate (CAD Y is up there), so the right half came out 1.5 m away and the axle did not solve."""
+    from suspkin.topology.axle import axle_from_dict, build_axle, solve_axle
+
+    doc = G.random_axle_doc("twist_beam", 0)
+    a = axle_from_dict(doc)
+    for fwd, up, off in (("+Z", "+Y", (0.0, 0.0, 0.0)), ("+X", "+Z", (0.0, 120.0, 0.0))):
+        b = axle_from_dict(G.axle_to_source_frame(doc, fwd, up, "mm", np.array(off)))
+        for k in ("WC_R", "SP_R", "B_R"):
+            assert np.allclose(b.points[k], a.points[k], atol=1e-9), (fwd, k)
+        assert solve_axle(build_axle(b), heave_mm=10.0).ok
+
+
+def test_6_watts_pivot_axis_and_drag_link_axis_are_in_the_file_frame():
+    """The Watt's crank pivot axis (and the steered axle's drag-link slide axis) were used as typed, as if the file
+    were ISO 8855, while the points were rotated: in a +Z forward / +Y up file the crank axis came out lateral
+    and the build failed as degenerate."""
+    from suspkin.topology.axle import axle_from_dict, axle_outputs, build_axle, solve_axle
+
+    doc = G.random_axle_doc("solid_watts", 0)
+    ma = build_axle(axle_from_dict(doc))
+    mb = build_axle(axle_from_dict(G.axle_to_source_frame(doc, "+Z", "+Y", "in", np.array([1.0, 2.0, 3.0]))))
+    a, b = axle_outputs(solve_axle(ma, heave_mm=10.0, roll_deg=1.0)), axle_outputs(solve_axle(mb, heave_mm=10.0,
+                                                                                               roll_deg=1.0))
+    assert all(np.isclose(a[k], b[k], rtol=1e-7, atol=1e-7, equal_nan=True) for k in a)
+    # the drag-link axis of a steered beam axle (tests/unit/test_parity3_gaps.py geometry, lateral slider)
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "unit"))
+    from test_parity3_gaps import _steered
+    s = _steered()
+    sa = build_axle(axle_from_dict(s))
+    sb = build_axle(axle_from_dict(G.axle_to_source_frame(s, "+Z", "+Y", "mm", np.zeros(3))))
+    pa, pb = solve_axle(sa, steer_mm=8.0), solve_axle(sb, steer_mm=8.0)
+    assert pa.ok and pb.ok
+    oa, ob = axle_outputs(pa), axle_outputs(pb)
+    assert oa["steer_deg_L"] == pytest.approx(ob["steer_deg_L"], abs=1e-9)
+    assert oa["steer_deg_R"] == pytest.approx(ob["steer_deg_R"], abs=1e-9)

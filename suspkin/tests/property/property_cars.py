@@ -266,3 +266,25 @@ def random_axle_doc(key: str, index: int, rng: np.random.Generator | None = None
             d[1] = 0.0 if abs(pts[k][1]) < 1e-9 else d[1]
         pts[k] = [float(x) for x in np.asarray(pts[k], float) + d]
     return doc
+
+
+def axle_to_source_frame(doc: dict[str, Any], forward: str, up: str, units: str, offset: np.ndarray) -> dict[str, Any]:
+    """An axle document written in a CAD_AXES frame, unit and origin offset (as ``to_source_frame``). A symmetric
+    file keeps its flag and only its own points, so the loader's mirror is exercised in the new frame; the Watt's
+    pivot axis and the drag-link axis take Rᵀ."""
+    from suspkin.model.frames import UNITS, rotation_from_axes
+
+    R = rotation_from_axes(forward, up)
+    s = UNITS[units]
+    out = copy.deepcopy(doc)
+    out["conventions"] = {"frame": "CAD_AXES", "cad_axes": {"forward": forward, "up": up}, "units": units,
+                          "origin": "ground, mid-track, axle line", "origin_offset": [float(x) for x in offset]}
+    out["points"] = {k: [float(x) for x in R.T @ (np.asarray(v, float) / s) + offset] for k, v in doc["points"].items()}
+    for loc in out["topology"].get("locators") or []:
+        if "pivot_axis" in loc:
+            loc["pivot_axis"] = [float(x) for x in R.T @ np.asarray(loc["pivot_axis"], float)]
+    st = out["topology"].get("steering")
+    if st and st.get("drag_link"):
+        st["drag_link"]["axis"] = [float(x) for x in R.T @ np.asarray(st["drag_link"]["axis"], float)]
+    out["wheel"]["loaded_radius"] = float(doc["wheel"]["loaded_radius"]) / s
+    return out
