@@ -2,6 +2,15 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
+## Unreleased: test-strength audit and engine caches
+
+- Simulation caches (corner maps, link-load influence, compliance tables, GG-V envelopes) and the STEP
+  tessellation cache are keyed on a fingerprint of the engine code. A map built by an older engine was reused
+  after an update before; an update now starts from an empty cache and removes the old folders.
+- Mutation and coverage audit (docs/review_audit_mutation.md): 200 new tests; the Newton solver accepts a solve
+  that lands on a lock-up root, build_corner refuses a corner without one driver per degree of freedom, and ARB
+  sizing refuses a target the blades cannot reach instead of returning a bar labelled with it.
+
 ## 0.2.8 (2026-11-17): audit fixes: physics, app, and invariants on random cars (docs/review_audit_invariants.md)
 
 - **[output definition] Blade ARB stiffness by unsymmetric bending (D44).** A blade's tip rate along the drop-link

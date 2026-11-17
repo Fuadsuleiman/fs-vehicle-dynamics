@@ -221,8 +221,48 @@ def _derivatives(V: Arr, s: Arr) -> Arr:
 
 # ------------------------------------------------------------------------------------------- cache
 
+_FINGERPRINT: str | None = None
+
+
+def engine_fingerprint() -> str:
+    """A short hash of the engine's code: the source of every suspkin module, or, in a frozen build (no .py files),
+    the version and the executable's size and time. Cached maps, influence tables, compliance tables and GG-V
+    envelopes are kept under it, so a result built by another engine version is never reused."""
+    global _FINGERPRINT
+    if _FINGERPRINT is None:
+        import sys
+
+        import suspkin
+        h = hashlib.sha256(suspkin.__version__.encode())
+        root = Path(suspkin.__file__).resolve().parent
+        files = sorted(root.rglob("*.py"))
+        if files and not getattr(sys, "frozen", False):
+            for f in files:
+                h.update(f.relative_to(root).as_posix().encode())
+                h.update(f.read_bytes())
+        else:
+            st = Path(sys.executable).stat()
+            h.update(f"{sys.executable}|{st.st_size}|{st.st_mtime_ns}".encode())
+        _FINGERPRINT = h.hexdigest()[:12]
+    return _FINGERPRINT
+
+
+def cache_root() -> Path:
+    """``SUSPKIN_CACHE`` (or ``~/.cache/suspkin``) / ``engine-<fingerprint>``; folders of other engine versions are
+    removed the first time (best effort), so an update starts from an empty cache."""
+    import shutil
+    base = Path(os.environ.get("SUSPKIN_CACHE", Path.home() / ".cache" / "suspkin"))
+    d = base / f"engine-{engine_fingerprint()}"
+    if not d.is_dir():
+        d.mkdir(parents=True, exist_ok=True)
+        for old in list(base.glob("engine-*")) + [base / "maps", base / "linkloads"]:
+            if old != d and old.is_dir():
+                shutil.rmtree(old, ignore_errors=True)
+    return d
+
+
 def cache_dir() -> Path:
-    d = Path(os.environ.get("SUSPKIN_CACHE", Path.home() / ".cache" / "suspkin")) / "maps"
+    d = cache_root() / "maps"
     d.mkdir(parents=True, exist_ok=True)
     return d
 

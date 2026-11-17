@@ -390,12 +390,12 @@ def build_axle_influence(model: Any, axle_map: Any, spec: Any, axle: str, progre
 
 def cached_axle_influence(hf_path: Path, model: Any, axle_map: Any, spec: Any, arb_doc: Any, axle: str,
                           progress: Any = None, use_cache: bool = True) -> AxleInfluence:
-    from suspkin.dynamics.maps import cache_dir
+    from suspkin.dynamics.maps import cache_root
     h = hashlib.sha256()
     h.update(Path(hf_path).read_bytes())
     h.update(json.dumps([INFLUENCE_VERSION, axle, [float(x) for x in axle_map.s], [float(x) for x in axle_map.rack],
                          arb_doc], sort_keys=True, default=str).encode())
-    d = cache_dir().parent / "linkloads"
+    d = cache_root() / "linkloads"
     d.mkdir(parents=True, exist_ok=True)
     f = d / f"{h.hexdigest()[:24]}.pkl"
     if use_cache and f.is_file():

@@ -353,8 +353,9 @@ def auto_deflection(asm: Any) -> float:
 
 
 def cache_file(sha: str, deflection: float | None = None, angular: float = 0.5) -> Path:
+    from suspkin.dynamics.maps import engine_fingerprint
     tag = "auto" if deflection is None else f"{float(deflection):g}"
-    return cache_dir() / f"{sha[:24]}_{tag}_{angular:g}.npz"
+    return cache_dir() / f"{sha[:24]}_{tag}_{angular:g}_{engine_fingerprint()}.npz"    # another engine re-reads
 
 
 def write_tessellation(asm: Any, m: Any, defl: float, out: str | Path) -> None:
