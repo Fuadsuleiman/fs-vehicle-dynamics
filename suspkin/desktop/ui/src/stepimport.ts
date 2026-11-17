@@ -18,7 +18,8 @@ export type Live = { state: 'running' | 'ok' | 'fail' | 'incomplete' | 'error'; 
 export type Issue = { severity: 'error' | 'warning'; axle: string | null; text: string; fix: string; goto: { step: number; corner: string | null; key: string | null } };
 export type Express = { accepted: { corner: string | null; key: string | null; step: number; confidence: string; suggested?: boolean; what: string;
   kind?: 'frame' | 'toe'; axle?: string }[];
-  n_accepted: number; missing: { corner: string; key: string; mirror: boolean; low?: boolean }[]; low?: { corner: string; key: string }[];
+  n_accepted: number; missing: { corner: string; key: string; mirror: boolean; low?: boolean; exported?: boolean }[];
+  low?: { corner: string; key: string; what: string; exported: boolean }[];
   notes: string[]; next: 2 | 3 | 4; loaded_radius?: { front?: number; rear?: number }; frame?: { confidence: string; why: string } };
 export type FillReport = { file: string; ok: boolean; poor?: boolean; shifted?: boolean; refused?: string; confidence?: string; message: string; rms_mm?: number; n_shared?: number; filled: string[]; absent: string[];
   worst?: { point: string; mm: number }[]; path?: string };
@@ -160,7 +161,7 @@ export const stepApi = {
     // on the quick path, a fill that gives every point left goes straight to the checks (the fill's note is shown there)
     const w = wiz.get();
     const left = Object.values(st.corners ?? {}).some((c) => c.rows.some((r) => r.status === 'missing'))
-      || (w.express?.missing ?? []).some((m) => st.corners?.[m.corner]?.rows.find((r) => r.key === m.key)?.status !== 'confirmed');
+      || blocking(w.express, st).length > 0;
     if (st.fill?.ok && w.express && !left) wiz.set({ step: 4, picking: false, preview: null, onlyMissing: false });
     return st;
   },
@@ -215,6 +216,12 @@ export const stepApi = {
   async savePicks(path: string, overwrite = false) { return api<any>('/api/step/picks/save', { path, overwrite }); },
   async loadPicks(path: string) { const st = await run('Reading the picks file', () => api<ImportState>('/api/step/picks/load', { path })); if (st) adopt(st); return st; },
 };
+
+/** The asked-for rows not given yet: missing ones, and low-confidence ones on an exported (left) corner (a right corner
+ * is for the symmetry check only, so a low point there is listed but does not hold the import up). */
+export function blocking(ex: Express | null | undefined, st: ImportState) {
+  return (ex?.missing ?? []).filter((m) => (!m.low || m.exported) && st.corners?.[m.corner]?.rows.find((r) => r.key === m.key)?.status !== 'confirmed');
+}
 
 // the live checks run in the engine's background: their results are read until none is running (only the live part of
 // the state is taken, so nothing else on screen is reset)

@@ -18,16 +18,27 @@ radius of each axle (filled with the tyre's radius in the CAD, which is usually 
 radius if you know it). One click confirms the proposed frame, accepts every proposed point (high, medium and
 suggested), and runs the checks of step 4 (`POST /api/step/express`):
 
-- nothing missing: the wizard opens step 4 with the results. What was accepted at less than high confidence (and a
-  frame proposed below high) is listed under "Accepted for you at less than high confidence", each with a **Go to**
-  that opens it in step 3 (or step 2);
+- a frame proposed below high confidence (which axle is the front, or which way is up, is inferred) stops on step 2
+  first, with the reason in one line; **Confirm the frame and continue** goes on (`frame_ok`);
+- a point proposed at low confidence is never accepted: it is listed ("Not taken: low confidence") and asked for
+  with the missing ones. One on a right corner (used for the symmetry check only) does not hold the import up;
+- nothing missing: the wizard opens step 4 with the results. What was taken at less than high confidence is listed
+  under "Accepted for you at less than high confidence", on step 3 and step 4, frame first, then one item per axle
+  whose uprights nothing holds in the CAD (the toe they are turned to, and where that toe came from: the default or
+  typed in step 2), then the points; each with a **Go to** that opens it in step 3 (or step 2);
 - points the CAD does not hold (a tie rod or a rack left out): the wizard stops on step 3 showing only those rows,
-  with the ways to give them (below); every corner is checked as soon as its points are complete, and **Check and
-  save** opens step 4.
+  with the ways to give them (below); every corner is checked as soon as its points are complete. A fill that gives
+  every point left goes straight to step 4 (its note shown there); otherwise **Check and save** opens it.
+
+When the loaded radius is the radius of the tyre drawn in the CAD (the default), step 4 says so: a CAD tyre is
+usually drawn unloaded, so every height in the vehicle frame is off by its deflection. Correcting it in step 2 moves
+the origin (the wizard says by how much); points typed in the vehicle frame or mirrored keep their meaning and move
+with it. If express fails part way, the frame, the points and the loaded radius are put back.
 
 Clicks from a STEP file to a saved car: Browse (the file is read on choosing it), Accept and check, Save hardpoints
-and project, OK in the save dialog. With points missing from the CAD add Fill missing from a hardpoint file, the
-file, and Check and save. The four steps stay available for anyone who wants to review each point.
+and project, OK in the save dialog; with a frame below high add Confirm the frame and continue; with points missing
+from the CAD add Fill missing from a hardpoint file and the file. The four steps stay available for anyone who wants
+to review each point.
 
 ## Points the CAD does not hold
 
@@ -36,11 +47,18 @@ file, and Check and save. The four steps stay available for anyone who wants to 
   rear files) or the team workbook (`python -m suspkin import-xlsx` format, read with `suspkin.io.xlsx_import`). Its
   points are brought into the vehicle frame by its own conventions, then into the STEP file's axes with the
   confirmed frame and origin, and aligned by the points both hold: a least-squares rigid fit (rotation and
-  translation, Kabsch; never a scale) on the points found in the CAD geometry as it sits (not typed, suggested or
-  turned points), since the two origins (and a small pitch of the axle) may differ. The RMS, the number of shared
-  points and the worst ones are reported. Only the missing rows are filled: status typed, medium confidence, the
-  note "from <file>" (kept in the picks file). An RMS above 2 mm fills nothing: the file is probably another car or
-  another version; **Fill anyway** fills with the fit as it is.
+  translation, Kabsch; never a scale; in mm whatever the file's unit) on the points found in the CAD geometry as it
+  sits (not typed, suggested or turned points), since the two origins (and a small pitch of the axle) may differ.
+  Both sets are already in the STEP file's axes, so the fit is a check as much as an alignment. Nothing is filled
+  when the shared points cannot tell a wrong file apart: fewer than six unless they are on two corners; on a line or
+  in a plane (three points, or the four wheel centres: a mirrored or left/right-swapped file fits a plane exactly
+  with a half turn); a mirror image; a turn above 3 deg. Nothing is filled either when the alignment is poor: an
+  RMS above 2 mm, one residual above 3 mm, or an error above 3 mm at the farthest filled point (the residual
+  scaled by its distance from the shared points); **Fill anyway, at low confidence** then fills with the RMS in
+  the note. An origin more than 50 mm from ours is asked about (**Fill with its own origin**). The RMS, the number
+  of shared points, the worst ones and the file loader's own warnings (a wheel centre on the wrong side) are always
+  reported. Only the missing rows are filled: status typed, medium confidence, the note "from <file>" (kept in the
+  picks file).
 - **Mirror from FR** (or the other side, `POST /api/step/mirror`): for any missing (or typed) point whose other side
   has a point, the mirror image about the vehicle's centre plane: typed, medium when the other side's point is CAD
   geometry, low otherwise.
@@ -56,12 +74,18 @@ When a point is typed, filled, mirrored or picked, each corner of that axle is c
 solve, `suspkin.cad.pick.culprit` says why: it follows the linkage one link at a time (the lower wishbone turned
 about LF-LR, UBJ on its circle about UF-UR at the upright's length, TRO on its circle about the kingpin, PI on its
 circle about the rocker axis) until a link cannot reach, and names that link, its length, the bump or rack travel
-where it locks, and which end point is probably wrong. Suspects are ranked by where each point came from: typed by
-hand first, then filled from a file or mirrored, suggested or low confidence, medium, and exact CAD points last; the
-other side's length of the same link and the usual range for an FS car are added as hints. For example: "the tie rod
+where it locks, and which point is probably wrong among those that decide whether the link reaches: the tie rod's
+TRO, TRI and the kingpin LBJ, UBJ; the rod's PO, PI, the rocker axis RA1, RA2 and the points of the body carrying PO.
+Suspects are ranked by where each point came from: typed by hand first, then filled from a file or mirrored,
+suggested or low confidence, medium; an exact CAD point is never named: when every point of the link is CAD
+geometry the message says no typed or uncertain point is suspected. The other side's length of the same link and the
+usual range for an FS car are added as hints. For example: "the tie rod
 (TRO to TRI) is 412 mm long and locks at -10 mm bump: TRI is probably wrong (TRI typed by hand); the FR side's is
 330 mm". The suspect row is marked and the corner's note has a Go to. A typed tie rod that solves but steers more
-than 1 deg over the bump travel is noted too.
+than 1 deg over the bump travel is noted too. The checks run one at a time in one background thread, the latest
+per corner (a superseded one is dropped); every result is dropped and checked again when the frame, the origin, the
+toe, the topology or a picks file changes what the points mean, and after any undo. Points typed or filled stay a
+warning in step 4 even when their corner solves (solving shows they are consistent, not that they are right).
 
 ## Workflow (four steps)
 

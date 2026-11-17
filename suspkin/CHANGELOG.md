@@ -4,6 +4,28 @@ Dated, newest first. Changes to an output definition are flagged **[output defin
 
 ## Unreleased: Import STEP from a file to a saved car in a few clicks
 
+Review fixes:
+
+- Fill from a file never places a point from a mirrored or left/right-swapped file: the shared points must span
+  three directions (a coplanar set, such as three points or the four wheel centres, fitted a mirrored file exactly
+  with a half turn and put points 480 to 700 mm off at medium), at least six of them or two corners; a mirror image
+  or a turn above 3 deg is refused; one residual above 3 mm, or an error above 3 mm at the farthest filled point, is
+  a poor fit too (Fill anyway gives low confidence, the RMS in the note); an origin 50 mm or more away is asked
+  about. The fit works in mm (a unit override in metres refused every file). The file loader's warnings are shown.
+- Accept and check stops at step 2 when the frame is below high confidence (one line why), never accepts a low
+  point (listed, and asked for unless it is on a symmetry-only corner), and lists the frame first and the toe used
+  for free uprights, on steps 3 and 4.
+- A point typed in the vehicle frame (allowed once the frame is confirmed) or mirrored keeps its vehicle meaning
+  when the origin moves (a corrected loaded radius moved it 28 mm); a frame change resets it. The wizard says how
+  far the origin moved.
+- Live checks are never stale: dropped and run again on a frame, origin, toe, topology or picks change and on every
+  undo; one worker, superseded jobs dropped; the UI follows them after every change.
+- The culprit considers every point that decides the locking link (the kingpin for a tie rod, the rocker axis and
+  PO's body for a rod) and never names an exact CAD point.
+- Points typed or filled stay a warning in step 4 per corner, whether or not the corner solves.
+- Express puts the frame, points and loaded radius back when it fails; axle names in a file are read as whole words;
+  a topology with `rod: {type: none}` loads (it crashed the checklist).
+
 - **Accept and check** (step 1): confirms the proposed frame with the loaded radius shown (the CAD tyre's radius
   until one is typed), accepts every proposal, runs the checks and opens step 4; what was accepted below high
   confidence is listed with Go to. With points missing it stops on step 3 showing only those rows.

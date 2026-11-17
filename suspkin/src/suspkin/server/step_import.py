@@ -766,8 +766,10 @@ class StepImport:
                 continue
             tgt = rec.get("target_toe_deg")
             if tgt is None:
-                how = "kept as they sit in the CAD" + (" (as you chose in step 2)" if ax in self.toe else
-                                                         " (mirror images: not steered)")
+                one = len(free) == 1
+                how = ("kept as it sits in the CAD" if one else "kept as they sit in the CAD") + (
+                    " (as you chose in step 2)" if ax in self.toe else
+                    " (the other side's mirror image: not turned)" if one else " (mirror images: not steered)")
             else:
                 src = ("typed by you in step 2" if ax in self.toe else
                        "the default: the steer removed, the static toe kept" if len(free) == 2 else
@@ -787,7 +789,8 @@ class StepImport:
                 prop = row["proposal"] if row["choice"] < 0 else row["proposal"].alternatives[row["choice"]]
                 why_p = prop.evidence[-1] if prop.evidence else ""
                 if prop.confidence == "low":
-                    low.append({"corner": c, "key": k, "low": True, "what": why_p,
+                    low.append({"corner": c, "key": k, "low": True, "what": why_p, "step": 3,
+                                "exported": c in LEFT_OF.values(),
                                 "mirror": self._mirror_source(c, k) is not None})
                     continue
                 if prop.confidence != "high" or row.get("suggested"):
@@ -800,7 +803,8 @@ class StepImport:
         missing = [{"corner": c, "key": k, "mirror": self._mirror_source(c, k) is not None}
                    for c, rows in self.rows.items() for k, r in rows.items() if r["status"] == "missing"]
         out: dict[str, Any] = {}
-        if not missing and not low:
+        blocking = missing + [x for x in low if x["exported"]]   # a right corner is for the symmetry check only
+        if not blocking:
             if progress:
                 progress(0.2, "checking the car")
             out["validation"] = self.validate()
@@ -809,13 +813,13 @@ class StepImport:
         st = self.state()
         st.update(out)
         st["express"] = {"accepted": accepted, "n_accepted": n, "missing": missing + low, "low": low,
-                         "notes": notes, "next": 3 if (missing or low) else 4, "loaded_radius": lr}
+                         "notes": notes, "next": 3 if blocking else 4, "loaded_radius": lr}
         parts = [f"{n} hardpoints accepted"]
         if missing:
             parts.append(f"{len(missing)} not in the CAD")
         if low:
             parts.append(f"{len(low)} at low confidence left for you to look at")
-        st["message"] = "; ".join(parts) + (": give them in step 3" if (missing or low) else "; checked")
+        st["message"] = "; ".join(parts) + (": give them in step 3" if blocking else "; checked")
         return st
 
     def _frame_doubt(self) -> str:
