@@ -169,3 +169,29 @@ def test_corner_maps_extrapolate_linearly_beyond_the_grid():
     # and beyond the rack grid the rack is clamped to its end line
     e1, e2 = cm.evaluate(np.zeros(4), 20.0), cm.evaluate(np.zeros(4), 35.0)
     np.testing.assert_allclose(e1["W"], e2["W"])
+
+
+def test_mean_steer_and_replay_points_of_the_corner_maps():
+    """mean_steer: a left-pointing spin axis turned by δ about z is (−sin δ, cos δ, 0), so the front axle's mean steer
+    at a rack travel is δ (left turn +) when the right corner mirrors the left (δ(−r) = −δ(r)). corner_points: the
+    replay hardpoints are bilinear in bump and rack, exact for points that move linearly in both."""
+    from suspkin.dynamics.maps import CH, AxleMap, CarMaps, NCH
+    s = np.linspace(-0.04, 0.04, 9)
+    rack = np.linspace(-20.0, 20.0, 5)
+    delta = lambda r: 0.012 * r                                       # noqa: E731  rad per mm of rack
+    i0, _ = CH["a"]
+
+    def mk(axle, racks):
+        V = np.zeros((len(racks), len(s), NCH))
+        for j, r in enumerate(racks):
+            V[j, :, i0:i0 + 3] = (-math.sin(delta(r)), math.cos(delta(r)), 0.0)
+        pts = np.array([[[[1.0 + 2.0 * si + 0.01 * r, 3.0 - 0.5 * si, 0.2 * r]] for si in s] for r in racks])
+        return AxleMap(axle, s, np.asarray(racks, float), V, np.zeros_like(V), pts, ["P"], has_rack=len(racks) > 1)
+
+    cm = CarMaps(mk("front", rack), mk("rear", [0.0]))
+    for r in (-20.0, -10.0, 0.0, 10.0, 20.0):
+        assert cm.mean_steer(r) == pytest.approx(delta(r), abs=1e-14)
+    for si, r in ((0.013, 7.5), (-0.031, -12.0), (0.037, 19.0)):          # inside the grid (its ends are clipped)
+        p = cm.corner_points("front", si, r)
+        np.testing.assert_allclose(p, [[1.0 + 2.0 * si + 0.01 * r, 3.0 - 0.5 * si, 0.2 * r]], atol=1e-12)
+    np.testing.assert_allclose(cm.corner_points("rear", 0.01, 0.0), [[1.02, 2.995, 0.0]], atol=1e-12)
