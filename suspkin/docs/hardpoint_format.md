@@ -34,6 +34,8 @@ corners:                              # one corner, or two (an axle)
       ARB_DROPLINK: [x, y, z]
     wheel:
       loaded_radius: 230.0            # file units; needed unless CP is given
+      rim_preset: fs_13in             # optional clearance rim (library rims.yaml), or rim: {barrel_radius: ...}:
+                                      # the rim parameters are mm, whatever the file's units (as an envelope file)
     alignment:                        # optional, deg: stated static values, checked against the points
       camber_deg: -1.5
       toe_deg: 0.0

@@ -359,6 +359,17 @@ def _pos(s: Setup, key: str, allow_zero: bool = False) -> float:
     return x
 
 
+def _finite_value(s: Setup, key: str) -> float:
+    v = s.get(key)
+    try:
+        x = float(v)
+    except (TypeError, ValueError) as exc:
+        raise SetupError(f"{s.source}: {key} must be a number, got {v!r}") from exc
+    if not math.isfinite(x):
+        raise SetupError(f"{s.source}: {key} must be finite, got {x}")
+    return x
+
+
 def validate(s: Setup) -> None:
     """Range checks with messages that name the key."""
     for k in ("mass.total_kg", "mass.cg_height_mm", "aero.air_density_kg_m3", "steering.max_rack_mm",
@@ -373,6 +384,23 @@ def validate(s: Setup) -> None:
     for k in ("aero.front_split", "brakes.bias_front"):
         if not 0.0 <= float(s.get(k)) <= 1.0:
             raise SetupError(f"{s.source}: {k} must be between 0 and 1")
+    # audit-invariants #8: masses, inertias, the CG offset, the damper forces and the stops were not range-checked,
+    # so a NaN or negative value reached the run (a numerical_failure, a RuntimeError from the static solve, or a
+    # silently wrong run with a stop pushing the wrong way)
+    for k in ("mass.unsprung_kg", "mass.wheel_inertia_kgm2"):
+        v = s.get(k)
+        try:
+            ok = len(v) == 2 and all(math.isfinite(float(x)) and float(x) > 0 for x in v)
+        except (TypeError, ValueError):
+            ok = False
+        if not ok:
+            raise SetupError(f"{s.source}: {k} must be [front, rear], two numbers > 0, got {v!r}")
+    for k in ("mass.gyration_roll_of_track", "mass.gyration_pitch_of_wheelbase", "mass.gyration_yaw_of_wheelbase"):
+        _pos(s, k)
+    _finite_value(s, "mass.cg_y_mm")
+    for k, v in (_get_or(s.values, "mass.inertia", None) or {}).items():
+        if v not in (None, ""):
+            _pos(s, f"mass.inertia.{k}")
     for ax in AXLES:
         _pos(s, f"springs.{ax}.rate_N_per_mm")
         _pos(s, f"arb.{ax}.at_bar_Nm_per_deg", allow_zero=True)
@@ -383,6 +411,11 @@ def validate(s: Setup) -> None:
             v = [float(r[0]) for r in tab]
             if any(b <= a for a, b in zip(v, v[1:])) or v[0] != 0.0:
                 raise SetupError(f"{s.source}: dampers.{ax}.{side} velocities must start at 0 and increase")
+            if not all(math.isfinite(float(r[0])) and math.isfinite(float(r[1])) and float(r[1]) >= 0 for r in tab):
+                raise SetupError(f"{s.source}: dampers.{ax}.{side} forces must be finite and >= 0 (N, a magnitude)")
+        for k in ("bump_gap_mm", "droop_gap_mm", "bump_rate_N_per_mm", "droop_rate_N_per_mm"):
+            _pos(s, f"stops.{ax}.{k}", allow_zero=True)
+        _pos(s, f"stops.{ax}.progression_mm")
     if s.get("powertrain.layout") not in LAYOUTS:
         raise SetupError(f"{s.source}: powertrain.layout must be one of {LAYOUTS}")
     if s.get("powertrain.torque_split") not in ("axle_load", "load"):

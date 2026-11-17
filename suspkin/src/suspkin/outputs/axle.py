@@ -6,8 +6,8 @@ M = diag(1, −1, 1); its vehicle-frame values come from ``outputs.side.for_side
 
 Kinematic roll centre (KRC, Dixon's GRC): each side's swing-arm line runs from its disc contact point P
 through its FVIC in the transverse plane; the KRC is the homogeneous intersection K = l_L × l_R
-(s03 steps 1–5), finite when |K_3| > 1e-9 mm⁻¹·|(K_1, K_2)| ("1e-6 per 1000 mm"), coincident lines on the
-ground give (0, 0). Heights are body frame, z = 0 the static ground. For symmetric heave the cross-check is
+(s03 steps 1–5), finite when |K_3| > 1e-9 mm⁻¹·|(K_1, K_2)| ("1e-6 per 1000 mm"); coincident lines give the
+common line's crossing of the centre plane Y = 0 ((0, 0) when the line lies on the ground). Heights are body frame, z = 0 the static ground. For symmetric heave the cross-check is
 Dixon's velocity form h = Z_P + Y_P·v_y/v_z (s03, s07 "Kinematic RC, velocity form"), which equals the IC
 construction exactly because v_P is perpendicular to the line P–FVIC.
 
@@ -76,7 +76,12 @@ def kinematic_roll_centre(P_L: Arr, vP_L: Arr, w_L: Arr, P_R: Arr, vP_R: Arr, w_
     irc = [(-l[2] / l[1]) if l[1] != 0.0 else math.nan for l in (lL, lR)]
     scale = np.linalg.norm(lL) * np.linalg.norm(lR)
     if np.linalg.norm(K) <= 1e-12 * scale:
-        return RollCentre(0.0, 0.0, False, True, None, sin_a, irc[0], irc[1], eL, eR)
+        # coincident lines: every point of the common line is an intersection; report its crossing of the centre
+        # plane Y = 0 (the IRC), which is the ground point (0, 0) only when the line lies on the static ground
+        # (audit-invariants #1: a heaved trailing arm's horizontal lines through the displaced contact points)
+        if abs(lL[1]) > 1e-12 * float(np.linalg.norm(lL[:2])):
+            return RollCentre(0.0, float(-lL[2] / lL[1]), False, True, None, sin_a, irc[0], irc[1], eL, eR)
+        return RollCentre(float(-lL[2] / lL[0]), 0.0, False, True, None, sin_a, irc[0], irc[1], eL, eR)
     if abs(K[2]) > 1e-9 * float(np.linalg.norm(K[:2])):
         return RollCentre(float(K[0] / K[2]), float(K[1] / K[2]), False, False, None, sin_a, irc[0], irc[1], eL, eR)
     return RollCentre(math.nan, math.nan, True, False, K[:2] / np.linalg.norm(K[:2]), sin_a, irc[0], irc[1], eL, eR)
@@ -214,8 +219,8 @@ def roll_state(model: CornerModel, phi_deg: float, tol: float = 1e-12, max_iter:
 
 
 def _failed_roll(phi_deg: float, z: float, st: Status) -> RollState:
-    nan = math.nan
-    return RollState(phi_deg, z, *([nan] * 15), None, st)
+    nan = math.nan       # the 14 float fields between z_mm and krc (audit-invariants #3: 15 shifted krc into status)
+    return RollState(phi_deg, z, *([nan] * 14), krc=None, status=st)
 
 
 def _ground_camber_rate(a: Arr, adot: Arr, phi: float, dphi_dz: float) -> tuple[float, float]:
