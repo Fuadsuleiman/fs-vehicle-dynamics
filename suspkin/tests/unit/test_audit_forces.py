@@ -104,6 +104,15 @@ def test_morse_starkey_lateral_split_and_axle_equilibrium(split):
     want_right = {"equal": 0.5, 0.7: 0.7}.get(split, s.fz_right / (s.fz_left + s.fz_right))
     assert s.fy_right == pytest.approx(want_right * W * a, rel=1e-9)
     assert s.fz_right > s.fz_left and s.roll_deg > 0.0
+    # the chassis carries the sprung share only: tyre forces plus the unsprung weight and inertia (−m_u g, −m_u a_y)
+    # reach the pickups as W_s (a_y, 1) turned into the body frame by the roll angle
+    phi = np.radians(s.roll_deg)
+    c_, s_ = np.cos(phi), np.sin(phi)
+    Rg = np.array([[1, 0, 0], [0, c_, -s_], [0, s_, c_]])
+    Ws = 120.0 * 9.81
+    on_chassis = sum((np.asarray(p.force_N) for r in (s.loads_left, s.loads_right) for p in r.pickups["truss"]),
+                     np.zeros(3))
+    np.testing.assert_allclose(on_chassis, Rg.T @ np.array([0.0, Ws * a, Ws]), rtol=1e-6, atol=1e-6 * Ws)
 
 
 @pytest.mark.parametrize("path, arm", [("data/examples/macpherson_blundell_2_3_2.yaml", "lower_arm"),
@@ -161,3 +170,43 @@ def test_equilibrium_self_check_covers_every_body():
     assert "upright" in r.equilibrium and len(r.equilibrium) >= 3
     for body, (fr, mr) in r.equilibrium.items():
         assert fr < 1e-9 and mr < 1e-9, body
+
+
+def test_rainflow_histograms_of_the_astm_example():
+    """ASTM E1049 example cycles binned by hand: ranges {3: ½, 4: 1½, 6: ½, 8: 1, 9: ½}, unit bins from 0 to 10; the
+    range × mean matrix puts the full cycle (range 4, mean 1) and the half cycles in their cells."""
+    from suspkin.forces.rainflow import rainflow, range_histogram, range_mean_matrix
+    c = rainflow([-2, 1, -3, 5, -1, 3, -4, 4, -2])
+    edges, counts, means = range_histogram(c, bins=10, max_range=10.0)
+    np.testing.assert_allclose(edges, np.arange(11.0))
+    want = np.zeros(10)
+    want[[3, 4, 6, 8, 9]] = [0.5, 1.5, 0.5, 1.0, 0.5]
+    np.testing.assert_allclose(counts, want)
+    assert counts.sum() == c.total == 4.0
+    # the mean of the cycle means in the range-4 bin: one full cycle at mean 1 and one half cycle
+    r4 = [(m, n) for r, m, n in c.to_rows() if r == 4.0]
+    assert means[4] == pytest.approx(sum(m * n for m, n in r4) / sum(n for _, n in r4))
+    assert np.isnan(means[0])
+    # default edges: equal bins up to the largest range, which lands in the last bin
+    e2, c2, _ = range_histogram(c, bins=3)
+    np.testing.assert_allclose(e2, [0.0, 3.0, 6.0, 9.0]) and np.testing.assert_allclose(c2, [0.0, 2.0, 2.0])
+    M = range_mean_matrix(c, np.arange(11.0), np.array([-2.0, 0.0, 2.0]))
+    assert M.shape == (10, 2) and M.sum() == 4.0
+    assert M[4, 1] == pytest.approx(sum(n for r, m, n in c.to_rows() if r == 4.0 and m >= 0.0))
+    for r, m, n in c.to_rows():
+        assert M[int(r), 0 if m < 0.0 else 1] >= n
+
+
+def test_right_wheel_force_state_is_the_mirror_of_the_left():
+    """Left/right symmetry of the s09 wheel force state: contact point and its velocity mirror as polar vectors,
+    the upright angular velocity as an axial vector, and the lateral scrub rates change sign."""
+    from conftest import PUSHROD_YAML
+
+    from suspkin.forces.rollcentre import wheel_force_state
+    m = build_corner(load_hardpoints(PUSHROD_YAML).corners["FL"])
+    p = solve_pose(m, wheel_centre_z=9.0)
+    L, R = wheel_force_state(m, p, "left"), wheel_force_state(m, p, "right")
+    np.testing.assert_allclose(R.P, L.P * [1, -1, 1]) and np.testing.assert_allclose(R.v_P, L.v_P * [1, -1, 1])
+    np.testing.assert_allclose(R.omega, L.omega * [-1, 1, -1], atol=1e-15)
+    assert R.scrub_rate_kinematic == -L.scrub_rate_kinematic and R.motion_ratio == L.motion_ratio
+    assert L.scrub_rate_link_loads == pytest.approx(L.scrub_rate_kinematic, rel=1e-6)    # s09: the two agree
