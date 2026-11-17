@@ -20,6 +20,14 @@ python -m suspkin dynamics line endurance    # the minimum-curvature line and it
 python -m suspkin serve --ui desktop/ui/dist # the desktop app: Simulation tab
 ```
 
+In the app a run of the car open in the Kinematics workspace simulates that car with its unsaved edits: the edited
+hardpoint files (and the project file the setup names) are written to a snapshot in the run store
+(`<store>/geometry/<hash>/`), the run's setup points at it, and the corner maps are built for it (their cache is keyed
+on the files' bytes, so on the edited geometry). The setup panel says which geometry the next run simulates, and each
+run stores and shows the geometry it simulated (`meta.geometry`); the design report repeats it per run. A setup for
+another car (the generic example) never takes the edits, and says so. A cancelled sweep says how many of its runs
+finished.
+
 ## 1. Model
 
 ### Bodies and coordinates
