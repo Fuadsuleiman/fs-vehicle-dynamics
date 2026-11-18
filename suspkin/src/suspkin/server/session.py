@@ -921,16 +921,21 @@ class Session:
         if preset not in PRESETS:
             raise SessionError(f"preset must be one of {sorted(PRESETS)}")
         assert self.project is not None
+        from suspkin.diagnostics.run import alignment_refusal, note_alignment
         with self._lock:
             edited = any(self.edits.values()) or self.aligned or self.project_dirty
             files = {ax: self.edited(ax) for ax in ("front", "rear")}
             proj = self.project
+            block = dict(self.alignment)
+        refused = alignment_refusal(block, proj.name)
+        if refused is not None:                    # an unlinked right corner, the approximation not accepted
+            raise SessionError(refused.findings[0].why)
         if not edited and proj.path is not None:
             rep = diagnose_path(proj.path, preset)
         else:
             # the project's own limits apply to the edited car too (as ``diagnose_path`` applies them unedited)
-            rep = diagnose_vehicle(files["front"], files["rear"], preset, self.thresholds_path(),
-                                   dict(proj.vehicle or {}))
+            rep = note_alignment(diagnose_vehicle(files["front"], files["rear"], preset, self.thresholds_path(),
+                                                  dict(proj.vehicle or {})), block)
         d = rep.to_dict()
         for f, fd in zip(rep.sorted(), d["findings"]):
             fd["pose"] = parse_pose(f.where, f.threshold, f.title)

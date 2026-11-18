@@ -214,8 +214,17 @@ def compare(a: Any, b: Any, preset: str = "fs", with_checks: bool = True) -> dic
         for r in out["results"][part]:
             if r["key"] in ("toe_deg", "bump_steer_deg_per_m"):
                 r["assumed"] = [nm for nm in ("a", "b") if any("steering" in t for t in asm[nm].get(r["axle"], []))]
+    # an alignment setup with an unlinked right corner: its symmetric approximation (or its refusal) is said
+    from suspkin.alignment.apply import active_setup, asymmetry
+    out["asymmetry"] = {nm: asymmetry(active_setup(getattr(x, "alignment", None) or {})[1])["text"]
+                        for nm, x in (("a", a), ("b", b))}
     if with_checks:
-        ra, rb = a.check(preset), b.check(preset)
+        from suspkin.server.session import SessionError
+        try:
+            ra, rb = a.check(preset), b.check(preset)
+        except SessionError as exc:            # an unaccepted asymmetric setup: the checks are not compared
+            out["checks_refused"] = str(exc)
+            return out
         out["checks"] = {**checker_diff(ra.get("findings", []), rb.get("findings", [])),
                          "counts": {"a": ra.get("counts"), "b": rb.get("counts")}, "preset": preset}
     return out

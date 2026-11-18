@@ -142,6 +142,24 @@ def settings_text(setup: Mapping[str, Any]) -> str:
     return "; ".join(parts) or "every adjuster as CAD"
 
 
+def asymmetry(setup: Mapping[str, Any]) -> dict[str, Any]:
+    """Right corners set apart from their left corner, whether the user accepted the symmetric approximation
+    (``symmetric: true``) and the sentence that says so: {corners, accepted, text}."""
+    right = unlinked_right(setup)
+    acc = bool(setup.get("symmetric")) and bool(right)
+    if not right:
+        return {"corners": [], "accepted": False, "text": ""}
+    who = ", ".join(right)
+    if acc:
+        text = (f"Symmetric approximation: {who} set on its own, but the 3D view, the curves, the checks and the "
+                "simulation use the left corner's setting for both sides (the user's choice)")
+    else:
+        text = (f"{who} is set on its own and differs from the left corner: the kinematic model and the simulation "
+                "are symmetric, so the checks and the simulation of this setup are refused until the corner is "
+                "linked or 'use the left setting for both sides (symmetric approximation)' is chosen")
+    return {"corners": right, "accepted": acc, "text": text}
+
+
 def unlinked_right(setup: Mapping[str, Any]) -> list[str]:
     """Right corners whose settings differ from their axle's left corner (not in the symmetric kinematic model)."""
     out = []
@@ -153,4 +171,5 @@ def unlinked_right(setup: Mapping[str, Any]) -> list[str]:
 
 
 __all__ = ["AlignmentError", "active_setup", "align_axle", "aligned_files", "is_baseline", "left_corner",
-           "project_aligned", "project_files", "settings_text", "snapshot_files", "unlinked_right", "with_points"]
+           "project_aligned", "project_files", "settings_text", "snapshot_files", "unlinked_right", "with_points",
+           "asymmetry"]

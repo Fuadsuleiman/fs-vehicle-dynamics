@@ -104,6 +104,8 @@ class Report:
                      f"{len(self.evaluated)} checks run, {len(self.skipped)} not applicable")
         if str(self.meta.get("preset_source", "")).startswith("default"):
             lines.append(f"thresholds: preset {self.meta.get('preset')} ({self.meta['preset_source']})")
+        if self.meta.get("alignment"):
+            lines.append(f"alignment: {self.meta['alignment']}")
         return "\n".join(lines)
 
     def to_markdown(self) -> str:
@@ -113,7 +115,8 @@ class Report:
                f"{c['critical']} critical, {c['warning']} warning, {c['info']} info. Preset: "
                f"{self.meta.get('preset', '-')}"
                + (f" ({self.meta['preset_source']})" if str(self.meta.get("preset_source", "")).startswith("default")
-                  else "") + f". Checks run: {len(self.evaluated)}.", ""]
+                  else "") + f". Checks run: {len(self.evaluated)}."
+               + (f" Alignment: {self.meta['alignment']}." if self.meta.get("alignment") else ""), ""]
         for f in self.sorted():
             out += [f"## [{f.severity}] {f.title} (`{f.id}`)", "",
                     f"- Where: {f.where.get('corner', '-')} {f.where.get('pose', '')}".rstrip(),

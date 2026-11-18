@@ -120,6 +120,7 @@ class App:
         self.events = Events()
         self.sim = SimSession(self.events.publish, self._opened_car, self._kin_geometry, self._kin_alignment)
         self.compare: Session | None = None        # the design compared with the open one (File, Compare with…)
+        self.compare_setup: str | None = None     # set when B is another alignment setup of the open car
         from suspkin.server.step_import import StepImport
         self.step = StepImport()                   # the STEP import wizard (server.step_import)
         self.ui_dir = ui_dir
@@ -208,8 +209,9 @@ class App:
         with s._lock:
             if s.project is None:
                 return None
-            from suspkin.alignment.apply import active_setup, settings_text, unlinked_right
+            from suspkin.alignment.apply import active_setup, asymmetry, settings_text, unlinked_right
             name, st = active_setup(s.alignment)
+            asym = asymmetry(st)
             return {"files": (str(s.project.corners["front"]), str(s.project.corners["rear"])),
                     "edits": {ax: {k: [float(x) for x in v] for k, v in s.geometry_edits(ax).items()}
                               for ax in ("front", "rear")},
@@ -218,6 +220,7 @@ class App:
                     "unsaved_car_data": bool(s.project_dirty),
                     "alignment": {"setup": name, "aligned": s.aligned, "label": settings_text(st),
                                   "unlinked_right": unlinked_right(st), "block": s.alignment,
+                                  "symmetric": asym["accepted"], "asymmetry": asym["text"],
                                   "current": self._align_current(st)}}
 
     def _align_current(self, st: Any) -> dict[str, Any]:
@@ -273,10 +276,14 @@ class App:
                     edits[ax] = {k: [float(x) for x in v] for k, v in {**s.edits[ax], **moved}.items()}
             except AlignmentError as exc:
                 raise SessionError(f"{axle} {key} {value:g}: {exc}") from None
+            from suspkin.alignment.apply import asymmetry
+            asym = asymmetry(st)
             return {"files": (str(s.project.corners["front"]), str(s.project.corners["rear"])), "edits": edits,
                     "point_edits": {ax: sorted(s.edits[ax]) for ax in ("front", "rear")},
+                    "project_vehicle": dict(s.project.vehicle or {}), "unsaved_car_data": bool(s.project_dirty),
                     "alignment": {"setup": f"{name}, {axle} {key} {value:g}", "aligned": True,
-                                  "label": settings_text(st), "unlinked_right": unlinked_right(st)}}
+                                  "label": settings_text(st), "unlinked_right": unlinked_right(st),
+                                  "symmetric": asym["accepted"], "asymmetry": asym["text"]}}
 
     def _opened_car(self) -> dict[str, Any] | None:
         """The car open in the kinematics workspace, for the Simulation setup."""
@@ -363,17 +370,31 @@ class App:
         if path == "/api/compare/open":
             def _cmp(p: Any) -> Any:
                 if body.get("setup") is not None:            # the open car with another named alignment setup
-                    b = s.with_setup(str(body["setup"]))
+                    self.compare_setup = str(body["setup"])
+                    b = s.with_setup(self.compare_setup)
                     self.compare = b
                     return b.describe()
+                self.compare_setup = None
                 b = Session()
                 out = b.open(body.get("path"), body.get("front"), body.get("rear"), body.get("example"))
                 self.compare = b
                 return out
             return self._task("Opening the design to compare with", _cmp)
         if path == "/api/compare/close":
-            self.compare = None
+            self.compare, self.compare_setup = None, None
             return {"model": None}
+        if path in ("/api/compare/table", "/api/compare/diff") and self.compare is not None and \
+                getattr(self, "compare_setup", None):
+            # another setup of the open car: rebuilt from the car as it is now (its edits, car data and setups)
+            import json as _json
+            key = (s.generation, self.compare_setup, _json.dumps(s.alignment, sort_keys=True, default=str))
+            try:
+                if getattr(self, "_compare_key", None) != key:
+                    self.compare = s.with_setup(self.compare_setup)
+                    self._compare_key = key
+            except SessionError:
+                self.compare, self.compare_setup = None, None
+                raise SessionError("the compared setup no longer exists") from None
         if path == "/api/compare/table":
             if self.compare is None:
                 raise SessionError("no design to compare with is open")

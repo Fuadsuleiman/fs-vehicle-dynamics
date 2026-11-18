@@ -306,7 +306,12 @@ def solve_targets(hp: CornerHardpoints, adj: Mapping[str, Any], settings: Mappin
             f0 = f(s[key])
             if math.isfinite(f0) and abs(f0) <= tol[out]:
                 continue
-            lo, hi = _assembling(f, lo, hi, s[key] if math.isfinite(f0) else 0.5 * (lo + hi))
+            x0 = s[key] if math.isfinite(f0) else 0.5 * (lo + hi)
+            br = _bracket(f, x0, lo, hi)
+            if br is not None:
+                s[key] = float(brentq(f, br[0], br[1], xtol=1e-10, rtol=1e-12, maxiter=200))
+                continue
+            lo, hi = _assembling(f, lo, hi, x0)
             fl, fh = f(lo), f(hi)
             if not (math.isfinite(fl) and math.isfinite(fh)) or fl * fh > 0:
                 reach = [v + want for v in (fl, fh) if math.isfinite(v)]
@@ -322,6 +327,39 @@ def solve_targets(hp: CornerHardpoints, adj: Mapping[str, Any], settings: Mappin
         bad = [o for o, v in targets.items() if abs(r[o] - float(v)) > tol[o]]
         raise AlignmentError(f"the targets {', '.join(bad)} could not all be met together")
     return {"settings": s, "readouts": ro(s), "iterations": it}
+
+
+def _bracket(f: Any, x0: float, lo: float, hi: float) -> tuple[float, float] | None:
+    """The nearest sign change of f around ``x0`` inside [lo, hi], walking out on both sides in growing steps over
+    settings that assemble (a range end that does not assemble is never needed); None when there is none."""
+    f0 = f(x0)
+    if not math.isfinite(f0):
+        return None
+    if f0 == 0.0:
+        return (x0, x0 + 1e-12) if x0 + 1e-12 <= hi else (x0 - 1e-12, x0)
+    h0 = (hi - lo) / 400.0
+    state = {+1: (x0, f0, h0, True), -1: (x0, f0, h0, True)}
+    for _ in range(200):
+        moved = False
+        for d in (+1, -1):
+            x, fx, h, alive = state[d]
+            if not alive:
+                continue
+            xn = min(hi, x + h) if d > 0 else max(lo, x - h)
+            if xn == x:
+                state[d] = (x, fx, h, False)
+                continue
+            fn = f(xn)
+            if not math.isfinite(fn):
+                state[d] = (x, fx, h, False)          # the corner stops assembling: no root that way
+                continue
+            if (fn > 0) != (fx > 0) or fn == 0.0:
+                return (x, xn) if d > 0 else (xn, x)
+            state[d] = (xn, fn, h * 1.6, True)
+            moved = True
+        if not moved:
+            return None
+    return None
 
 
 def _assembling(f: Any, lo: float, hi: float, mid: float, iters: int = 40) -> tuple[float, float]:

@@ -45,14 +45,15 @@ def _f(x: Any, nd: int = 6) -> float | None:
 def model_summary(s: Any) -> dict[str, Any]:
     """The alignment line of ``describe()``: active setup, the setups, what it changes, notes."""
     name, st = active_setup(s.alignment)
-    right = unlinked_right(st)
+    from suspkin.alignment.apply import asymmetry
+    asym = asymmetry(st)
+    right = asym["corners"]
     notes = [f"{ax} axle: {msg}; that axle is shown at its CAD settings" for ax, msg in s.align_error.items()]
     if right:
-        notes.append(f"{', '.join(right)} unlinked: the kinematic model of an axle is its left corner mirrored, so the "
-                     "3D view, the curves, the checks and the simulation use the left corner's settings; the right "
-                     "corner's own values are in the Alignment panel and on the setup sheet")
+        notes.append(asym["text"])
     return {"active": name, "setups": list((s.alignment.get("setups") or {}).keys()), "label": settings_text(st),
-            "aligned": bool(s.aligned), "unlinked_right": right, "notes": notes, "dirty": bool(s.project_dirty)}
+            "aligned": bool(s.aligned), "unlinked_right": right, "symmetric": asym["accepted"],
+            "notes": notes, "dirty": bool(s.project_dirty)}
 
 
 def _supported(s: Any, axle: str) -> str:
@@ -155,6 +156,15 @@ def act(s: Any, body: Mapping[str, Any]) -> dict[str, Any]:
         setups = block.setdefault("setups", {})
         name = block.get("active") or "baseline"
         setups.setdefault(name, {})
+        created = ""
+        if name == "baseline" and a in ("set", "solve", "unlink"):
+            # the baseline is the CAD geometry, read-only: the first change makes a new setup from it
+            i = 1
+            while f"setup {i}" in setups:
+                i += 1
+            name = created = f"setup {i}"
+            setups[name] = {}
+            block["active"] = name
         st = setups[name] = dict(setups.get(name) or {})
         solved: dict[str, Any] = {}
         try:
@@ -200,6 +210,13 @@ def act(s: Any, body: Mapping[str, Any]) -> dict[str, Any]:
                     st["corners"] = cs
                 else:
                     st.pop("corners", None)
+            elif a == "symmetric":
+                # the user's choice for unlinked right corners: use the left setting for both sides (the kinematic
+                # model and the simulation are symmetric); false withdraws it
+                if body.get("accept", True):
+                    st["symmetric"] = True
+                else:
+                    st.pop("symmetric", None)
             elif a == "reset":
                 note = st.get("note")
                 st.clear()
@@ -212,6 +229,8 @@ def act(s: Any, body: Mapping[str, Any]) -> dict[str, Any]:
                 block["active"] = nm
             elif a == "new":
                 nm = str(body.get("name", "")).strip()
+                if nm == "baseline":
+                    raise AlignmentError("'baseline' is the CAD geometry: pick another name")
                 if not NAME_RE.match(nm):
                     raise AlignmentError("a setup name is 1 to 40 letters, digits, spaces, '-', '_' or '.'")
                 if nm in setups:
@@ -221,6 +240,8 @@ def act(s: Any, body: Mapping[str, Any]) -> dict[str, Any]:
                 block["active"] = nm
             elif a == "rename":
                 old, new = str(body.get("name", "")), str(body.get("to", "")).strip()
+                if old == "baseline" or new == "baseline":
+                    raise AlignmentError("the baseline is the CAD geometry: it keeps its name")
                 if old not in setups:
                     raise AlignmentError(f"no setup named '{old}'")
                 if not NAME_RE.match(new) or (new in setups and new != old):
@@ -230,6 +251,8 @@ def act(s: Any, body: Mapping[str, Any]) -> dict[str, Any]:
                     block["active"] = new
             elif a == "delete":
                 nm = str(body.get("name", ""))
+                if nm == "baseline":
+                    raise AlignmentError("the baseline is the CAD geometry: it cannot be deleted")
                 if nm not in setups:
                     raise AlignmentError(f"no setup named '{nm}'")
                 if len(setups) == 1:
@@ -238,6 +261,8 @@ def act(s: Any, body: Mapping[str, Any]) -> dict[str, Any]:
                 if block.get("active") == nm:
                     block["active"] = "baseline" if "baseline" in setups else next(iter(setups))
             elif a == "note":
+                if name == "baseline":
+                    raise AlignmentError("the baseline is the CAD geometry: select or make a setup to note")
                 note = str(body.get("note", ""))
                 if note:
                     st["note"] = note
@@ -250,8 +275,24 @@ def act(s: Any, body: Mapping[str, Any]) -> dict[str, Any]:
                 spec = body.get("adjusters")
                 if not isinstance(spec, Mapping):
                     raise AlignmentError("adjusters must be a mapping")
-                adjs = dict(block.get("adjusters") or {})
-                adjs[ax] = {k: v for k, v in spec.items() if v not in (None, {}, False)}
+                # merged into the axle's declaration: a key the form does not show (a range, an axis) is kept; a null
+                # adjuster (caster: null) or a null key removes it
+                adjs = copy.deepcopy(dict(block.get("adjusters") or {}))
+                cur = dict(adjs.get(ax) or {})
+                for name, v in spec.items():
+                    if v is None or v is False:
+                        cur.pop(name, None)
+                    elif isinstance(v, Mapping):
+                        base = dict(cur.get(name) or {}) if isinstance(cur.get(name), Mapping) else {}
+                        for kk, vv in v.items():
+                            if vv is None:
+                                base.pop(kk, None)
+                            else:
+                                base[kk] = vv
+                        cur[name] = base
+                    else:
+                        cur[name] = v
+                adjs[ax] = cur
                 block["adjusters"] = adjs
             elif a == "restore":
                 blk = body.get("block")
@@ -260,8 +301,8 @@ def act(s: Any, body: Mapping[str, Any]) -> dict[str, Any]:
                 block = copy.deepcopy(dict(blk))
                 block.setdefault("setups", {}).setdefault(block.get("active") or "baseline", {})
             else:
-                raise AlignmentError(f"unknown action '{a}' (set, solve, unlink, link, reset, select, new, rename, "
-                                     "delete, note, adjusters, restore)")
+                raise AlignmentError(f"unknown action '{a}' (set, solve, unlink, link, symmetric, reset, select, new, "
+                                     "rename, delete, note, adjusters, restore)")
             issues = validate_alignment(block)
             if issues:
                 raise AlignmentError("; ".join(issues))
@@ -291,7 +332,7 @@ def act(s: Any, body: Mapping[str, Any]) -> dict[str, Any]:
             s.project.alignment = copy.deepcopy(block)
         s.project_dirty = True
         return {"alignment": state(s), "model": s.describe(), "solved": solved, "before": before,
-                "block": copy.deepcopy(block)}
+                "block": copy.deepcopy(block), "created": created}
 
 
 __all__ = ["READOUT_KEYS", "act", "model_summary", "state"]

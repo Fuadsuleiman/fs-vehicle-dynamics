@@ -176,10 +176,15 @@ def diagnose_path(path: str | Path, preset: str | None = None, thresholds: Any =
             if ends:                                   # a solid axle / twist beam as a vehicle end (parity 2)
                 return _diagnose_mixed(proj, ends, preset, thresholds, veh, only)
             from suspkin.alignment.apply import project_aligned, project_files
+            refused = alignment_refusal(proj.alignment, str(p))
+            if refused is not None:
+                return refused
             if project_aligned(proj):                  # the active alignment setup is the car that is checked
                 f = project_files(proj)
-                return diagnose_vehicle(f["front"], f["rear"], preset, thresholds, veh, only)
-            return diagnose_vehicle(proj.corners["front"], proj.corners["rear"], preset, thresholds, veh, only)
+                rep = diagnose_vehicle(f["front"], f["rear"], preset, thresholds, veh, only)
+            else:
+                rep = diagnose_vehicle(proj.corners["front"], proj.corners["rear"], preset, thresholds, veh, only)
+            return note_alignment(rep, proj.alignment)
         hf = load_hardpoints_dict(doc, str(p))
         return diagnose_file(hf, preset, thresholds, None, only)
     except HardpointError as exc:
@@ -199,6 +204,39 @@ def diagnose_path(path: str | Path, preset: str | None = None, thresholds: Any =
         return rep
     except Exception as exc:  # noqa: BLE001 - every other input problem is reported, never raised
         return _load_error(str(p), f"{type(exc).__name__}: {exc}")
+
+
+def alignment_refusal(block: Any, subject: str) -> Report | None:
+    """A report that refuses the checks (one critical finding) when the active alignment setup sets a right corner
+    apart from its left one and the user has not accepted the symmetric approximation; None otherwise."""
+    from suspkin.alignment.apply import active_setup, asymmetry
+    name, st = active_setup(block or {})
+    asym = asymmetry(st)
+    if not asym["corners"] or asym["accepted"]:
+        return None
+    rep = Report(subject, meta={"alignment": f"setup '{name}'"})
+    rep.findings.append(Finding("alignment.asymmetric", "critical", f"setup '{name}': {', '.join(asym['corners'])} "
+                                "set apart from the left corner: not checked", None, "", "linked corners",
+                                {"corner": ", ".join(asym["corners"]), "pose": "design"}, asym["text"] + ".",
+                                ["link the corner in the Alignment panel",
+                                 "or choose 'use the left setting for both sides (symmetric approximation)'"],
+                                "docs/alignment.md, Symmetry"))
+    return rep
+
+
+def note_alignment(rep: Report, block: Any) -> Report:
+    """The active alignment setup in the report's meta (the CLI and the app print it), and an info finding when the
+    symmetric approximation was accepted for an unlinked right corner."""
+    from suspkin.alignment.apply import active_setup, asymmetry, settings_text
+    name, st = active_setup(block or {})
+    rep.meta["alignment"] = f"setup '{name}' ({settings_text(st)})"
+    asym = asymmetry(st)
+    if asym["accepted"]:
+        rep.findings.append(Finding("alignment.symmetric_approximation", "info", "symmetric approximation: "
+                                    f"{', '.join(asym['corners'])} checked with the left corner's setting", None, "",
+                                    "", {"corner": ", ".join(asym["corners"]), "pose": "design"}, asym["text"] + ".",
+                                    ["link the corner to check the car as it is set"], "docs/alignment.md, Symmetry"))
+    return rep
 
 
 def _diagnose_mixed(proj: Any, ends: Mapping[str, Any], preset: str | None, thresholds: Any,

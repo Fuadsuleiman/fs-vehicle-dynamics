@@ -184,16 +184,33 @@ def set_car_data(s: Any, values: Mapping[str, Any]) -> dict[str, Any]:
         issues = [i for i in validate_project(doc, s.project.base_dir, check_files=False) if i.startswith("vehicle")]
         if issues:
             raise SessionError("; ".join(issues))
-        before = s.project.vehicle
+        before, dirty = s.project.vehicle, s.project_dirty
         s.project.vehicle = veh
         try:
+            # everything the app reads must build with the new values: the car, its description, the form, the
+            # travel and the anti geometry; any failure leaves the car exactly as it was
             s._rebuild()
+            s.project_dirty = True
+            out = {"car_data": car_data_state(s), "model": s.describe(), "warnings": _warnings(veh)}
+            for ax in ("front", "rear"):
+                s.anti_config(ax)
         except Exception as exc:  # noqa: BLE001 - keep the car as it was
-            s.project.vehicle = before
+            s.project.vehicle, s.project_dirty = before, dirty
             s._rebuild()
             raise SessionError(f"The car data was refused: {exc}") from None
-        s.project_dirty = True
-        return {"car_data": car_data_state(s), "model": s.describe()}
+        return out
+
+
+def _warnings(veh: Mapping[str, Any]) -> list[str]:
+    """Plausible but suspicious values: one line each (the value is kept)."""
+    out = []
+    cg = veh.get("cg_height_mm")
+    if isinstance(cg, (int, float)) and not isinstance(cg, bool) and 0 < cg < 50:
+        out.append(f"CG height {cg:g} mm is very low: a value in metres? (0.28 m is 280 mm)")
+    m = veh.get("mass_kg")
+    if isinstance(m, (int, float)) and not isinstance(m, bool) and 0 < m < 100:
+        out.append(f"total mass {m:g} kg is light for a car with its driver")
+    return out
 
 
 __all__ = ["FIELDS", "car_data_state", "field_id", "missing", "set_car_data"]

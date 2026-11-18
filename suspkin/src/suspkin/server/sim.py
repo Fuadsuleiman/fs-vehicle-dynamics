@@ -610,8 +610,8 @@ class SimSession:
             else:
                 label = "the Kinematics geometry with " + " and ".join(parts) + f", not the CAD files {names}"
             if al.get("unlinked_right"):
-                label += (f"; {', '.join(al['unlinked_right'])} unlinked: the simulation is symmetric and uses each "
-                          "axle's left corner settings")
+                label += (f"; symmetric approximation: {', '.join(al['unlinked_right'])} set on its own, the "
+                          "simulation uses each axle's left corner setting for both sides")
             return {"edited": True, "car_files": files, "edits": edits, "label": label,
                     "alignment": {k: al.get(k) for k in ("setup", "label", "unlinked_right")} if al.get("aligned")
                     else None}
@@ -638,6 +638,10 @@ class SimSession:
         st = setup_from_dict(raw, self.base_dir, self.source)
         kg = self._kin() if kg is None else kg
         g = self.geometry(st, kg)
+        al = (kg or {}).get("alignment") or {}
+        same = bool(kg) and list(self._key(*kg["files"])) == list(g["car_files"])
+        if same and al.get("unlinked_right") and not al.get("symmetric"):
+            raise SessionError(al.get("asymmetry") or "an unlinked right corner differs from the left one")
         if not g["edited"] or kg is None:
             return raw, g
         src = {"front": Path(g["car_files"][0]), "rear": Path(g["car_files"][1])}

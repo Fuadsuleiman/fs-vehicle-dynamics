@@ -97,6 +97,37 @@ def _reaction_ok(v: Any) -> bool:
                                                        for k, x in v.items())
 
 
+#: car data that is a share of something: 0 to 1
+FRACTIONS = ("front_weight_fraction", "brake_front_fraction", "drive_front_fraction", "aero_balance_front")
+#: car data that must be positive
+POSITIVE = ("mass_kg", "cg_height_mm", "wheelbase_mm", "spring_rate_front", "spring_rate_rear",
+            "unsprung_mass_front_kg", "unsprung_mass_rear_kg", "tyre_vertical_stiffness_N_per_mm",
+            "air_density_kg_m3", "c_factor_mm_per_rev")
+
+
+def _range_issue(k: str, v: float) -> str:
+    """The plausibility problem of one numeric vehicle value ('' when fine)."""
+    if k in FRACTIONS and not 0.0 <= v <= 1.0:
+        hint = f" (did you mean {v / 100:g}?)" if 1.0 < v <= 100.0 else ""
+        return f"vehicle.{k} is a share from 0 to 1, got {v:g}{hint}"
+    if k in POSITIVE and not v > 0:
+        return f"vehicle.{k} must be positive, got {v:g}"
+    return ""
+
+
+def _damper_position_issues(veh: Mapping[str, Any]) -> list[str]:
+    """The damper compressed at ride height cannot exceed its stroke (per axle)."""
+    out = []
+    for ax in ("front", "rear"):
+        def get(key: str) -> Any:
+            v = veh.get(key)
+            return v.get(ax) if isinstance(v, Mapping) else v
+        st, c = get("damper_stroke_mm"), get("damper_compressed_at_design_mm")
+        if _num_ok(st) and _num_ok(c) and c > st:
+            out.append(f"vehicle.damper_compressed_at_design_mm ({ax}) is {c:g} mm, more than the {st:g} mm stroke")
+    return out
+
+
 class ProjectError(ValueError):
     """A project file that does not validate; ``issues`` lists every problem found."""
 
@@ -247,6 +278,12 @@ def validate_project(doc: Any, base_dir: Path, source: str = "<project>", check_
                                   "rear}: outboard | inboard)")
             elif not isinstance(v, (int, float)) or isinstance(v, bool) or v != v:
                 issues.append(f"vehicle.{k} must be a finite number")
+            else:
+                msg = _range_issue(k, float(v))
+                if msg:
+                    issues.append(msg)
+    if isinstance(veh, Mapping):
+        issues += _damper_position_issues(veh)
     for sec in SECTIONS:
         block = doc.get(sec, {}) or {}
         if not isinstance(block, Mapping):

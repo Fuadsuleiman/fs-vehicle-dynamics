@@ -16,7 +16,12 @@ alignment:
       rear: {rod_turns: 1.0}
       corners: {FR: {camber_shim_mm: 1.5}}              # an unlinked corner: its own values on top of the axle's
       note: free text
+      symmetric: true             # unlinked right corners: use the left setting for both sides (symmetric model)
 ```
+
+``baseline`` is the CAD geometry and holds no settings. ``symmetric`` is the user's acceptance that the kinematic
+model and the simulation, which are symmetric, use each axle's left-corner settings for an unlinked right corner that
+differs; without it the checks and the simulation of such a setup are refused.
 
 Settings are changes from the CAD geometry: ``camber_shim_mm`` the shim stack at the upper ball joint (mm, more
 shims positive), ``toe_turns`` the tie rod / toe link (rod-end turns, longer positive: "out"), ``rod_turns`` the push or
@@ -152,10 +157,16 @@ def validate_alignment(block: Any) -> list[str]:
         if not isinstance(st, Mapping):
             issues.append(f"{where} must be a mapping")
             continue
+        if name == "baseline" and any(k != "note" for k in st):
+            issues.append("alignment.setups.baseline is the CAD geometry and holds no settings: put them in a named "
+                          "setup")
         for k, v in st.items():
             if k == "note":
                 if not isinstance(v, str):
                     issues.append(f"{where}.note must be text")
+            elif k == "symmetric":
+                if not isinstance(v, bool):
+                    issues.append(f"{where}.symmetric must be true (use the left setting for both sides) or false")
             elif k in ("front", "rear"):
                 issues += _settings_issues(f"{where}.{k}", v)
             elif k == "corners":
@@ -168,7 +179,7 @@ def validate_alignment(block: Any) -> list[str]:
                     else:
                         issues += _settings_issues(f"{where}.corners.{c}", cv)
             else:
-                issues.append(f"{where}.{k}: unknown key (front, rear, corners, note)")
+                issues.append(f"{where}.{k}: unknown key (front, rear, corners, symmetric, note)")
     act = block.get("active")
     if act is not None and act not in setups and act != "baseline":
         issues.append(f"alignment.active '{act}' is not one of the setups ({', '.join(map(str, setups)) or 'none'})")
