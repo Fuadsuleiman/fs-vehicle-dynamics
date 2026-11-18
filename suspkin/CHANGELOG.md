@@ -2,7 +2,7 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
-## Unreleased: alignment setups, travel from the car, car data (docs/alignment.md)
+## 0.2.9 (2026-11-18): alignment setups, travel from the car, car data (docs/alignment.md); Import STEP picks snap to joint centres
 
 - **Review fixes.**
   - Camber shims and caster spacers no longer drag a pushrod or damper pickup on the upper wishbone: the point stays
@@ -75,7 +75,7 @@ Dated, newest first. Changes to an output definition are flagged **[output defin
   New project vehicle keys: `damper_compressed_at_design_mm`, `bump_stop_gap_mm`, `design_travel_mm`.
   `damper_stroke_mm` and `damper_travel_mm` also take `{front, rear}`.
 
-## Unreleased: test-strength audit and engine caches
+## 0.2.9 (2026-11-18): test-strength audit and engine caches
 
 - **Import STEP: a long session keeps what the detection found.** A state fuzzer (`tests/unit/step_fuzz.py`) drives
   the wizard's routes through random sessions (express, the frame confirmed, swapped, flipped and set again, loaded
