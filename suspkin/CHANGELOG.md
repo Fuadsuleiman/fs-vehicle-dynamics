@@ -2,7 +2,7 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
-## 0.3.1 (unreleased): guards against typed hardpoints and car data; a model that failed is not a spin
+## 0.3.1 (2026-11-18): guards against typed hardpoints and car data; a model that failed is not a spin
 
 - **Plausibility guards** (`suspkin/model/guards.py`), one set of thresholds shared by the workbook's Checks sheet
   (Excel 2007 formulas), its importer (the same severity, naming the sheet and cell), the STEP import's typed
