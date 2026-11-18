@@ -2,7 +2,7 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
-## Unreleased (0.3.2): ride height and ground clearance (docs/clearance.md)
+## 0.3.2 (2026-11-18): ride height and ground clearance (docs/clearance.md)
 
 - **Clearance points** (`suspkin.ground`): named points of the sprung mass in the car's frame, stored in the project's
   new `ground_clearance` block and never mixed into the hardpoints. Five defaults ("Front wing lowest point, left" and
