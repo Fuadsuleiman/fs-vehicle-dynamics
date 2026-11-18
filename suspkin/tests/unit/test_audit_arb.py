@@ -103,7 +103,9 @@ def test_sizing_with_blades_returns_the_target(bar_and_corner):
     bl = Blade(25.0, 4.0, 90.0, 30.0)
     kb = bl.rotational_rate_Nmm_per_rad()
     T = 1200.0
-    for target in (40.0, 100.0):
+    # since the physics audit a 30° blade is the free-tip (drop link with rod ends) rate, far softer than the old
+    # guided formula: the blades alone allow about 15.5 N·m/deg here
+    for target in (5.0, 12.0):
         sized = size_bar_for_target(blade_spec, m, T, target)
         assert arb_summary(sized, m, T).k_phi_Nm_per_deg == pytest.approx(target, rel=1e-10)
         st = sized.stiffness
@@ -111,8 +113,8 @@ def test_sizing_with_blades_returns_the_target(bar_and_corner):
         assert torsion_rate(st.od_mm, 0.0, st.active_length_mm) == pytest.approx(st.torsion_Nmm_per_rad, rel=1e-10)
         assert st.target_at_wheels_Nm_per_deg == target
     limit = arb_summary(blade_spec.with_stiffness(BarStiffness(kb / 2.0, "blades only")), m, T).k_phi_Nm_per_deg
-    assert 100.0 < limit < 150.0
-    for target in (150.0, 1e9):
+    assert 12.0 < limit < 20.0
+    for target in (20.0, 1e9):
         with pytest.raises(ARBError, match="beyond what these blades allow"):
             size_bar_for_target(blade_spec, m, T, target)
     # without blades any target is reachable
