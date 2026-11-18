@@ -219,3 +219,17 @@ def compare(a: Any, b: Any, preset: str = "fs", with_checks: bool = True) -> dic
         out["checks"] = {**checker_diff(ra.get("findings", []), rb.get("findings", [])),
                          "counts": {"a": ra.get("counts"), "b": rb.get("counts")}, "preset": preset}
     return out
+
+
+class _CallableModule(__import__("types").ModuleType):
+    """``suspkin.app.compare`` is also the name of the results-store function ``suspkin.app.compare`` (exported by
+    the package from ``app.store``). Importing this module rebinds the package attribute to the module, so the module
+    itself answers a call as that function: ``from suspkin.app import compare; compare(a, b)`` works whichever was
+    imported first."""
+
+    def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        from suspkin.app.store import compare as store_compare
+        return store_compare(*args, **kwargs)
+
+
+__import__("sys").modules[__name__].__class__ = _CallableModule
