@@ -34,6 +34,8 @@ test('alignment panel: a shim changes the camber on both sides, a typed target s
   const shim = page.getByTestId('align-FL-camber_shim_mm');
   await shim.click(); await shim.fill('1'); await shim.press('Enter');
   await expect(page.getByTestId('align-FL-camber_shim_mm-garage')).toHaveText('add 1 shim of 1.0 mm');
+  // the baseline is the CAD geometry: the change went into a new setup
+  await expect(page.getByTestId('align-setup')).toHaveValue('setup 1');
   await expect.poll(() => num(page, 'align-FL-camber_deg')).toBeGreaterThan(cam0 + 0.1);
   const cam1 = await num(page, 'align-FL-camber_deg');
   expect(await num(page, 'align-FR-camber_deg')).toBeCloseTo(cam1, 3);
@@ -42,6 +44,11 @@ test('alignment panel: a shim changes the camber on both sides, a typed target s
   await expect(page.getByTestId('ro-camber')).not.toHaveText(ro0 ?? '');
   expect(parseFloat((await page.getByTestId('ro-camber').textContent())!)).toBeCloseTo(cam1, 3);
   await expect(page.getByTestId('window-title')).toContainText('*');
+  // a point the setup moved: Properties edit its CAD position and show the aligned one
+  await page.evaluate(() => (window as any).__store.set({ selection: { type: 'point', corner: 'FL', key: 'UBJ' } }));
+  await expect(page.getByTestId('pos-head')).toContainText('CAD position');
+  await expect(page.getByTestId('pos-aligned')).toBeVisible();
+  await page.evaluate(() => (window as any).__store.set({ selection: null }));
   await page.screenshot({ path: path.join(SHOTS, 'alignment-panel.png') });
   // type a target: camber -2.0 deg; the shims are solved and shown in garage units
   const cam = page.getByTestId('align-FL-camber_deg');
@@ -70,7 +77,16 @@ test('alignment panel: a shim changes the camber on both sides, a typed target s
   await fr.click(); await fr.fill('0'); await fr.press('Enter');
   await expect.poll(() => num(page, 'align-FR-camber_deg')).toBeCloseTo(cam0, 3);
   expect(await num(page, 'align-FL-camber_deg')).toBeCloseTo(-2.0, 3);
-  await expect(page.getByTestId('align-panel')).toContainText('FR unlinked');
+  // the right corner differs from the left: refused until the symmetric approximation is chosen, said everywhere
+  await expect(page.getByTestId('align-asym')).toContainText('FR is set on its own');
+  await expect(page.getByTestId('asym-banner')).toBeVisible();
+  await page.evaluate(() => (window as any).__store.set({ active: 'FR' }));
+  await expect(page.getByTestId('ro-asym')).toContainText("Alignment panel");
+  await page.getByTestId('align-symmetric').click();
+  await expect(page.getByTestId('align-asym')).toContainText('Symmetric approximation');
+  await expect(page.getByTestId('ro-asym')).toContainText("left corner's setting");
+  await expect(page.getByTestId('asym-banner')).toContainText('Symmetric approximation');
+  await page.evaluate(() => (window as any).__store.set({ active: 'FL' }));
   // a named setup, then reset to baseline
   await page.getByTestId('align-new').click();
   await page.getByTestId('name-field').fill('wet');
@@ -78,8 +94,11 @@ test('alignment panel: a shim changes the camber on both sides, a typed target s
   await expect(page.getByTestId('align-setup')).toHaveValue('wet');
   await page.getByTestId('align-reset').click();
   await expect.poll(() => num(page, 'align-FL-camber_deg')).toBeCloseTo(cam0, 3);
-  await page.getByTestId('align-setup').selectOption('baseline');
+  await page.getByTestId('align-setup').selectOption('setup 1');
   await expect.poll(() => num(page, 'align-FL-camber_deg')).toBeCloseTo(-2.0, 3);
+  await page.getByTestId('align-setup').selectOption('baseline');
+  await expect.poll(() => num(page, 'align-FL-camber_deg')).toBeCloseTo(cam0, 3);
+  await expect(page.getByTestId('align-baseline-note')).toBeVisible();
 });
 
 test('setup sheet: PDF and workbook of a named setup', async ({ page }) => {
@@ -142,17 +161,30 @@ test('car data: missing lines, the form, and the bump slider following the dampe
   await expect(slider).toHaveAttribute('min', String(Math.floor((t.range[0] - t.margin_mm) * 4) / 4));
   await expect(page.locator('.motionbar .hint')).toContainText(`bump ${t.bump.value_mm.toFixed(1)} mm: damper fully compressed`);
   await expect(page.getByTestId('beyond-hi')).toBeVisible();
+  // the beyond-limit shading has its tooltip: the slider's title names the limit under the pointer
+  const box = (await slider.boundingBox())!;
+  await page.mouse.move(box.x + box.width - 3, box.y + box.height / 2);
+  await expect(slider).toHaveAttribute('title', /Beyond the bump travel: damper fully compressed/);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(slider).toHaveAttribute('title', '');
   // beyond the damper's bump end the slider still moves, and the banner says which limit it is past
   await page.getByTestId('slider-value').fill(String(Math.ceil(t.range[1]) + 2));
   await page.getByTestId('slider-value').press('Enter');
   await expect(page.getByTestId('limit')).toContainText('Beyond the bump travel');
   await expect(page.getByTestId('ro-bump')).toHaveText((Math.ceil(t.range[1]) + 2).toFixed(2));     // solved there
   await page.screenshot({ path: path.join(SHOTS, 'slider-damper-travel.png') });
-  // a stiffer design position: less compressed at ride height gives more bump travel
+  // a stiffer design position: less compressed at ride height gives more bump travel; a CG in metres is warned
   await page.getByTestId('rb-cardata').click();
+  await page.getByTestId('cd-cg_height_mm').fill('0.28');
   await page.getByTestId('cd-damper_compressed_at_design_mm.front').fill('10');
   await page.getByTestId('cardata-apply').click();
   await expect(page.getByTestId('cardata-done')).toContainText('Applied');
+  await expect(page.getByTestId('cardata-warning')).toContainText('metres');
+  // a share typed as a percentage is refused with the hint, and nothing changes
+  await page.getByTestId('cd-front_weight_fraction').fill('47');
+  await page.getByTestId('cardata-apply').click();
+  await expect(page.getByTestId('cardata-error')).toContainText('did you mean 0.47?');
+  await page.getByTestId('cd-front_weight_fraction').fill('');
   const t2 = await page.evaluate(() => (window as any).__store.get().model.axles.front.travel.fs);
   expect(t2.range[1]).toBeGreaterThan(t.range[1] + 5);
   await expect(slider).toHaveAttribute('max', String(Math.ceil((t2.range[1] + t2.margin_mm) * 4) / 4));

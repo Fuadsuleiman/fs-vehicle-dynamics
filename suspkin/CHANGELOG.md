@@ -4,6 +4,42 @@ Dated, newest first. Changes to an output definition are flagged **[output defin
 
 ## Unreleased: alignment setups, travel from the car, car data (docs/alignment.md)
 
+- **Review fixes.**
+  - Camber shims and caster spacers no longer drag a pushrod or damper pickup on the upper wishbone: the point stays
+    on the arm. On the bundled team car's front, +2 mm of shims now raises the car 0.45 mm; it lowered it 0.73 mm
+    before.
+  - Each corner's checks use its own axle file's vehicle block plus the project's per axle, never the front file's for
+    the rear.
+  - The project's damper stroke and design position replace a file's `damper_travel_mm` as a group, and the notes say
+    which source was used.
+  - The project's spring rates reach the roll stiffness check, the compliance check and the load cases.
+- **Car data is validated and rolled back.** Shares must be 0 to 1 ("did you mean 0.65?"), masses, CG height and
+  rates positive, and the compressed length at most the stroke. A CG in metres is warned. Any failure leaves the car
+  and its project unchanged, so a saved project always opens.
+- **Travel.**
+  - A side the damper does not end takes the preset's travel, capped by the linkage, with a note. It is never the
+    linkage limit or the 100 mm search horizon by itself.
+  - The bump stop no longer ends the checked travel. Where it engages is shown as a slider mark and tooltip and a
+    `damper.stroke` info finding.
+  - The sweep placards and the simulation's stops use the same source.
+- **The active setup reaches everything.**
+  - Project loads, clearance and tolerance runs.
+  - A simulation setup of a project that is not open, through a snapshot of its files.
+  - The simulation snapshot also carries unsaved car data.
+  - The CLI check report names the active setup.
+- **Asymmetric setups.** A right corner set apart from its left one refuses the checks (app and CLI) and the
+  simulation until the user chooses "use the left setting for both sides (symmetric approximation)". Once chosen,
+  every output says so, and the viewport never shows the left values labelled as the right corner.
+- **Setups and adjusters.**
+  - `baseline` is the CAD geometry and read-only; the first change makes "setup 1".
+  - Settings outside their range, or a negative shim stack, are refused.
+  - Target solves find a reachable target when a range end does not assemble.
+  - The Adjusters form merges into the declaration and keeps declared ranges.
+  - New `thread: single | turnbuckle` (a turnbuckle is twice the pitch per turn).
+  - Garage text says "lengthen" or "shorten".
+  - Compare with another setup follows the open car.
+  - Properties show a moved point's CAD position and its position with the setup.
+
 - **Alignment panel with real adjusters** (Kinematics tab, ribbon Setup group). Per corner: camber, toe, caster, KPI,
   ride-height change and the adjusters that set them. The adjusters are camber shims at the upper ball joint, tie-rod or
   toe-link turns, push or pullrod turns, and caster spacers when declared. Each adjuster is an exact hardpoint change:
