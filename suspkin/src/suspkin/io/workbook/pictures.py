@@ -15,11 +15,14 @@ and the damper), a line under the front view says the drawn position is only ind
 point is the joint the sheet's "where to measure" names, wherever the car has it.
 
 The renderer is plain Python (Pillow, drawn at 3x and reduced for smooth lines; the bundled Source Sans 3 font), so the
-PNG files are reproducible: ``python scripts/make_workbook_pictures.py`` writes ``io/workbook/img/`` and ``--check``
-compares the shipped files with a fresh render.
+PNG files are reproducible: ``python scripts/make_workbook_pictures.py`` writes ``io/workbook/img/`` with
+``drawing.json``, the hash of each picture's drawing calls (``drawing_hash``, the same on every platform), and
+``--check`` compares the drawings on any platform and the pixels on Linux, where the shipped files are made.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 from functools import lru_cache
 from pathlib import Path
@@ -165,8 +168,20 @@ class _Canvas:
         self.img = Image.new("RGB", (size[0] * SS, size[1] * SS), (255, 255, 255))
         self.d = ImageDraw.Draw(self.img)
         self.size = size
+        #: every drawing call (rounded): the picture's geometry, the same on every platform (``drawing_hash``)
+        self.ops: list[tuple[Any, ...]] = []
+
+    def _op(self, *a: Any) -> None:
+        def r(v: Any) -> Any:
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                return round(float(v), 1) + 0.0
+            if isinstance(v, (list, tuple)):
+                return [r(x) for x in v]
+            return v
+        self.ops.append(tuple(r(x) for x in a))
 
     def line(self, a: Sequence[float], b: Sequence[float], col: tuple[int, int, int], w: float) -> None:
+        self._op("line", a, b, col, w)
         A, B = [c * SS for c in a], [c * SS for c in b]
         ww = max(1, int(round(w * SS)))
         self.d.line([tuple(A), tuple(B)], fill=col, width=ww)
@@ -176,16 +191,19 @@ class _Canvas:
 
     def poly(self, pts: Sequence[Sequence[float]], fill: tuple[int, int, int], outline: Any = None,
              w: float = 1.0) -> None:
+        self._op("poly", pts, fill, outline, w)
         self.d.polygon([(x * SS, y * SS) for x, y in pts], fill=fill, outline=outline,
                        width=max(1, int(round(w * SS))))
 
     def circle(self, c: Sequence[float], r: float, fill: Any, outline: Any = None, w: float = 1.0) -> None:
+        self._op("circle", c, r, fill, outline, w)
         x, y = c[0] * SS, c[1] * SS
         R = r * SS
         self.d.ellipse([x - R, y - R, x + R, y + R], fill=fill, outline=outline, width=max(1, int(round(w * SS))))
 
     def rect(self, a: Sequence[float], b: Sequence[float], fill: Any, outline: Any = None, w: float = 1.0,
              radius: float = 0.0) -> None:
+        self._op("rect", a, b, fill, outline, w, radius)
         box = [a[0] * SS, a[1] * SS, b[0] * SS, b[1] * SS]
         if radius:
             self.d.rounded_rectangle(box, radius=radius * SS, fill=fill, outline=outline,
@@ -195,6 +213,7 @@ class _Canvas:
 
     def text(self, at: Sequence[float], s: str, col: tuple[int, int, int], size: float = 11.5, bold: bool = False,
              anchor: str = "ls") -> None:
+        self._op("text", at, s, col, size, bold, anchor)
         self.d.text((at[0] * SS, at[1] * SS), s, fill=col, font=_font(int(round(size * SS)), bold), anchor=anchor)
 
     def done(self) -> Any:
@@ -311,6 +330,10 @@ def placement_note(key: str, steer: str = "tie rod", rocker: bool = True) -> str
 
 def render(steering: str, layout: str, key: str) -> Any:
     """The picture of one point (a Pillow image, palette PNG-ready)."""
+    return _draw(steering, layout, key).done()
+
+
+def _draw(steering: str, layout: str, key: str) -> "_Canvas":
     P = corner_points(steering, layout)
     if key not in P:
         raise KeyError(f"{key} is not a point of the {layout} variant")
@@ -319,12 +342,16 @@ def render(steering: str, layout: str, key: str) -> Any:
     _view(cv, P, mem, key, front_xy, 0.0, False, "Front view (the wheel on the right)")
     cv.line((PANEL_W, 8), (PANEL_W, SIZE[1] - 8), (0xE3, 0xE6, 0xE9), 1.0)
     _view(cv, P, mem, key, side_xy, float(PANEL_W), True, "Side view, from the car's left")
-    return cv.done()
+    return cv
 
 
 def render_axes() -> Any:
     """The Setup sheet's picture of suspkin's frame: a car from above and from the side, x forward, y left, z up,
     the origin O on the ground, on the centreline, on the front axle line."""
+    return _draw_axes().done()
+
+
+def _draw_axes() -> "_Canvas":
     W, H = 560, 220
     cv = _Canvas((W, H))
     x_col, y_col, z_col = FAMILY["lower"], (0xC0, 0x39, 0x2B), FAMILY["upper"]
@@ -374,7 +401,7 @@ def render_axes() -> Any:
     cv.text((gx + 8, gy - 6), "O", RED, 12, True)
     cv.text((W * 0.75, H - 24), "O: ground, centreline, front axle line", RED, 10.5, True, "ms")
     cv.text((W * 0.75, H - 6), "Seen from the left", MUTED, 11, False, "ms")
-    return cv.done()
+    return cv
 
 
 def axes_path() -> Path:
@@ -395,7 +422,26 @@ def render_all(out_dir: str | Path | None = None) -> list[Path]:
     p = out / "axes.png"
     render_axes().save(p, optimize=True)
     paths.append(p)
+    (out / DRAWING_FILE).write_text(json.dumps(drawing_hashes(), indent=0, sort_keys=True) + "\n", encoding="utf-8")
     return paths
+
+
+#: the geometry record of the shipped pictures (file name -> ``drawing_hash``), written with them
+DRAWING_FILE = "drawing.json"
+
+
+def drawing_hash(steering: str | None = None, layout: str | None = None, key: str | None = None) -> str:
+    """sha256 of a picture's drawing calls (points, sizes, colours, words; the axes picture with no arguments),
+    rounded to 0.1 px: the same on every platform, unlike the pixels (font hinting and antialiasing differ)."""
+    cv = _draw_axes() if steering is None else _draw(steering, layout or "", key or "")
+    return hashlib.sha256(json.dumps(cv.ops).encode("utf-8")).hexdigest()
+
+
+def drawing_hashes() -> dict[str, str]:
+    """``drawing_hash`` of every shipped picture, by file name."""
+    out = {picture_path(st, lay, k).name: drawing_hash(st, lay, k) for st, lay in variants() for k in keys_of(lay)}
+    out["axes.png"] = drawing_hash()
+    return out
 
 
 def difference(a: Any, b: Any) -> float:
@@ -408,5 +454,5 @@ def difference(a: Any, b: Any) -> float:
     return float(np.mean(np.abs(A - B)))
 
 
-__all__ = ["render", "render_axes", "render_all", "picture_path", "axes_path", "variants", "keys_of", "variant_id",
+__all__ = ["render", "render_axes", "render_all", "drawing_hash", "drawing_hashes", "DRAWING_FILE", "picture_path", "axes_path", "variants", "keys_of", "variant_id",
            "corner_points", "IMG_DIR", "SIZE", "difference"]

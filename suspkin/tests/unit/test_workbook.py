@@ -6,6 +6,7 @@ the CLI (and the team's old sheet, which still imports), and the app's routes.""
 from __future__ import annotations
 
 import copy
+import json
 import re
 import shutil
 from pathlib import Path
@@ -189,8 +190,20 @@ def test_pictures_exist_for_every_point_of_every_double_wishbone_variant():
 
 
 def test_pictures_are_reproducible(tmp_path):
-    """The shipped PNGs are what the renderer draws (scripts/make_workbook_pictures.py --check on a sample)."""
+    """The shipped pictures are what the renderer draws: their drawing calls (geometry, colours, words) match the
+    record shipped with them on every platform; their pixels match a fresh render where the files are made (Linux:
+    font hinting and antialiasing differ between operating systems)."""
+    import sys
+
     from PIL import Image
+    rec = json.loads((pictures.IMG_DIR / pictures.DRAWING_FILE).read_text(encoding="utf-8"))
+    assert rec == pictures.drawing_hashes()
+    assert set(rec) == {p.name for p in pictures.IMG_DIR.glob("*.png")}
+    # a changed drawing changes its record
+    assert pictures.drawing_hash("rack", "pushrod:lower_wishbone", "LF") != pictures.drawing_hash(
+        "rack", "pushrod:lower_wishbone", "LR")
+    if not sys.platform.startswith("linux"):
+        return
     for st, lay, k in (("rack", "pushrod:lower_wishbone", "LF"), ("fixed_toe_link", "pullrod:upper_wishbone", "RA2"),
                        ("rack", "none:upright", "DC")):
         fresh = tmp_path / "x.png"
