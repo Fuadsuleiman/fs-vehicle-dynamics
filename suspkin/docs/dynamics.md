@@ -267,7 +267,8 @@ the design pose is static.
   camber is 32.0° (from WC and SP): fix the hardpoints first". The app shows **Run anyway** under it, and the CLI
   takes `dynamics run … --run-anyway`. A run made anyway carries the issues as its first events.
 * **A model that failed is not a spin.** The run stops as `model_failed` when the state is not a car's: |a_x| or
-  |a_y| over 5 g, a tyre or suspension force over 100 kN, a yaw rate over 300°/s or a roll rate over 200°/s. The
+  |a_y| over 5 g, a tyre or suspension force over 100 kN, or a yaw rate over 300°/s or a roll rate over 200°/s
+  while a corner's forces have left a car's range (a car rolling over with plausible forces is still a rollover). The
   event names the corner that went first (the first whose tyre or suspension force passed 10 times its static
   load) and the inputs to check. After the run, a link force over 100 kN in the link loads also makes the run
   `model_failed`, naming the link that passed first, for example "RL toe link force 600 kN at 0.40 s: check the RL

@@ -161,9 +161,11 @@ def _blow_up(st: State, acc: Arr, ev: dict[str, Any], hot: dict[str, Any]) -> st
         what = f"|a_{'y' if abs(ay) >= abs(ax) else 'x'}| {max(abs(ax), abs(ay)):.1f} g (over {PC.ACCEL_MAX_G:g} g)"
     elif float(score.max()) > PC.UPRIGHT_MAX_N:
         what = f"a force of {float(score.max()) / 1e3:.0f} kN at a wheel (over {PC.UPRIGHT_MAX_N / 1e3:g} kN)"
-    elif abs(r) > PC.YAW_RATE_MAX_DEG_S:
+    # body rates: a car tipping over or spinning reaches a few hundred deg/s with plausible forces (a rollover, a
+    # spin, reported as such); with a corner's forces already past a car's, or beyond any car, the model failed
+    elif abs(r) > PC.YAW_RATE_MAX_DEG_S and ("corner" in hot or abs(r) > PC.BODY_RATE_ABSURD_DEG_S):
         what = f"yaw rate {r:.0f} deg/s (over {PC.YAW_RATE_MAX_DEG_S:g} deg/s)"
-    elif abs(p_) > PC.ROLL_RATE_MAX_DEG_S:
+    elif abs(p_) > PC.ROLL_RATE_MAX_DEG_S and ("corner" in hot or abs(p_) > PC.BODY_RATE_ABSURD_DEG_S):
         what = f"roll rate {p_:.0f} deg/s (over {PC.ROLL_RATE_MAX_DEG_S:g} deg/s)"
     if not what:
         return ""

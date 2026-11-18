@@ -126,9 +126,12 @@ ACCEL_MAX_G = 5.0
 LINK_MAX_N = 100e3
 #: a tyre or upright force above this (N) in the run: the model failed (checked at every log sample)
 UPRIGHT_MAX_N = 100e3
-#: body rates above these (deg/s) are not a car's (a spinning FS car stays well under them)
+#: body rates above these (deg/s) are a failed model when a corner's forces have also left a car's range (a car
+#: rolling over or spinning reaches them with plausible forces: that is a rollover or a spin)
 YAW_RATE_MAX_DEG_S = 300.0
 ROLL_RATE_MAX_DEG_S = 200.0
+#: a body rate above this (deg/s) is a failed model whatever the forces
+BODY_RATE_ABSURD_DEG_S = 1000.0
 
 MODEL_FAILED = "model_failed"
 
@@ -148,5 +151,5 @@ def failure_hint(corner: str | None, what: str) -> str:
 
 
 __all__ = ["ACCEL_MAX_G", "BUMP_STEER_DEG_PER_M", "GeometryRefused", "LINK_MAX_N", "MODEL_FAILED", "ROLL_RATE_MAX_DEG_S",
-           "UPRIGHT_MAX_N", "YAW_RATE_MAX_DEG_S", "bump_steer_deg_per_m", "check", "corner_issues", "failure_hint",
+           "UPRIGHT_MAX_N", "YAW_RATE_MAX_DEG_S", "BODY_RATE_ABSURD_DEG_S", "bump_steer_deg_per_m", "check", "corner_issues", "failure_hint",
            "geometry_issues", "map_issues", "refusal_text"]
