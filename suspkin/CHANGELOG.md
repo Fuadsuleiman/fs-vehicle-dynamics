@@ -42,6 +42,15 @@ Dated, newest first. Changes to an output definition are flagged **[output defin
   inner point was kept (from the CAD, or mirrored from the other side) put TRO on the assumed steering arm at the wheel
   centre's height and kept the TRI that was not synthesised with it: that corner had about -131 deg/m of bump steer.
   TRO is now placed for the kept TRI (zero bump steer at design, tested).
+- **Review fixes before release.** The workbook importer keeps a typed TRI when TRO is assumed (it gave the same
+  -130 deg/m as the wizard). The envelope says which assumed car data its tyre deflection rests on, makes those minima
+  amber at least and shows the rigid-tyre minimum beside them. The bump stop's force beyond its gap is in the full-bump
+  tyre load when its rate is given (new Car data field), else the full-bump rows are marked approximate. T8.2.1 is red
+  at static with and without the driver (new Car data field, 75 kg assumed) and amber at full rebound; a point over
+  500 mm behind the front axle without the head restraint's station is amber. The 250 mm zone starts at the front
+  tyre's most inboard point under camber. T2.2.1 has an amber margin above 30 mm. The workbook takes more than three
+  user points and their ride-height flag; a default floor point whose ride height was cleared stays cleared; the
+  ride-height target solves an unlinked right corner too.
 - **Fix: undo back to the baseline setup.** The Kinematics car's vehicle model was built from the project's alignment
   block, which still held the setup undone, until the next change: roll poses and the vehicle readouts showed the
   undone setup. The car is now built from the session's geometry whenever the project's block moves points.

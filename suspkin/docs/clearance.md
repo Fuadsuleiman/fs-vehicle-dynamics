@@ -16,8 +16,8 @@ Check your competition's current rules: the limits below are what this version c
 |---|---|
 | T2.2.1 | static ground clearance of any part other than the tyres, with the driver: at least 30 mm |
 | T2.2.2 | aero devices must not touch the track by design, fabrication or as a consequence of moving: red when an aero point reaches the ground in any condition |
-| T8.2.1 | aero height limits: lower than 250 mm in front of the front axle and outboard of the front tyre's inboard point; lower than 500 mm forward of the head restraint; lower than 1.1 m behind it. Checked at static and at full rebound |
-| T8.2.4 | the T8.2.1 limits apply with or without the driver and in any suspension setup: the full-rebound condition is the car's highest pose over its travel |
+| T8.2.1 | aero height limits: lower than 250 mm in front of the front axle and outboard of the front tyre's inboard point; lower than 500 mm forward of the head restraint; lower than 1.1 m behind it. Red at static with and without the driver; amber at full rebound |
+| T8.2.4 | the T8.2.1 limits apply with or without the driver and in any suspension setup: the car without its driver is solved at rest (the driver's mass from Car data, else 75 kg assumed); full rebound, the highest the travel takes the car, is amber |
 | T2.5.1 | at least 50 mm of usable wheel travel, at least 25 mm of it jounce, with the driver seated: from the travel source |
 
 ## Clearance points
@@ -55,7 +55,8 @@ Three ways to enter them:
    writes them into the project.
 2. **On the workbook's Setup sheet** (docs/hardpoint_workbook.md): a "Ground clearance points" section with the five
    defaults, each with a picture of where it is on a generic car (side and front view, the point in red), and three
-   rows for points of your own. X, Y, Z are in your CAD's units and axes, like the corner sheets; the import converts
+   rows for points of your own (more are added when a car with more is written), with a "gives the ride height"
+   column (front, rear or blank). X, Y, Z are in your CAD's units and axes, like the corner sheets; the import converts
    them to the car's frame and writes the project's block, each point's source naming its cells. A row with only some
    of X, Y, Z is an error naming the cells.
 3. **From a CAD vertex** of a car whose CAD parts are loaded (a project from a STEP, or CAD parts, Load): the
@@ -72,7 +73,8 @@ h = n0·r − d0. The front and rear ride heights are the static heights of the 
 The **Alignment tab** shows both ride heights. Typing a target at a floor point solves that axle's push or pullrod
 turns: the target is turned into the axle's ride-height change for the existing ride-height solve (docs/alignment.md,
 "Target solve"), weighted by where the point is between the axles, and the static height is computed again on the
-re-assembled car until it is within 0.005 mm. Both corners of the axle take the turns; the change is one undo step and
+re-assembled car until it is within 0.005 mm. Both corners of the axle take the turns (a right corner set on its own is solved too,
+and that is said); the change is one undo step and
 goes into a named setup as any alignment change.
 
 ## Worst case over the travel limits (geometric envelope)
@@ -109,10 +111,18 @@ follow from the plane; given back to the vehicle solve (`solve_motion`) they put
 
 **Tyre deflection** (the "Tyre deflection" option, on by default). Each tyre's radius is R_L − ΔF/k_t at its travel,
 with ΔF the spring's extra wheel load there (virtual work: F_s(z) MR(z) − F_s0 MR0, the spring force from the exact
-damper length and preloaded by the static corner load). A wheel never extends past its unloaded radius. The bump stop
-and the anti-roll bar are not in this load: the envelope is the support at the travel limits, not an equilibrium.
-k_t is the Car data's tyre vertical stiffness, else the wheel spec's tyre or rim preset, else **95 N/mm, assumed**
-(the rims library's generic 13 in FS tyre) and said.
+damper length and preloaded by the static corner load). A wheel never extends past its unloaded radius. A bump stop
+whose gap is below full bump adds its force beyond the gap when its rate is given (Car data: bump stop rate, N/mm at
+the damper); without the rate the full-bump conditions are marked "approximate: bump stop load not included" and their
+minima are amber at least. The anti-roll bar is not in this load: the envelope is the support at the travel limits,
+not an equilibrium. k_t is the Car data's tyre vertical stiffness, else the wheel spec's tyre or rim preset, else
+**95 N/mm, assumed** (the rims library's generic 13 in FS tyre).
+
+The tyre deflection rests on car data: k_t, the spring rates, the mass and weight split, the unsprung masses. When any
+of them is assumed, every envelope result says which ones, the minima that rest on them are amber at least ("it rests
+on assumed car data (...): 7.6 mm with rigid tyres"), and the table shows the lowest value with rigid tyres beside it,
+so the spread the missing data makes is in view (on the generic car an unentered spring rate of 45 or 90 N/mm moves
+the front wing's minimum from -17.7 to -39.8 mm; 7.6 mm with rigid tyres).
 
 The table gives every point in every condition (mm above the ground), the lowest of each row outlined, the condition
 that sets it (with the corner states for "any combination") and the lowest of all. The eye button of a condition
@@ -151,13 +161,15 @@ The Checks view of the tab lists, with the rule numbers:
 
 * a point at or below the ground in any condition: **red** (for an aero device: FS Rules 2026 T2.2.2);
 * a point above the ground but within the margin (default 5 mm, the Margin field): **amber**;
-* a static clearance under 30 mm: **red** (T2.2.1);
-* an aero point above its T8.2.1 limit at static or at full rebound: **red**; within the margin under it: **amber**. The
-  250 mm limit applies to a point in front of the front axle and outboard of the front tyre's inboard point (the
-  wheel centre's lateral place less half the tyre width: the wheel spec's tyre or rim preset, else 200 mm assumed and
-  said); else 500 mm forward of the head restraint and 1.1 m behind it. Without `head_restraint_x_mm` a point behind the
-  front axle is held to 1.1 m and that is said. A clearance point is usually a device's lowest point: add its highest
-  point too to check the height limit properly;
+* a static clearance under 30 mm: **red**; within the margin above 30 mm: **amber** (T2.2.1);
+* an aero point above its T8.2.1 limit at static, with or without the driver: **red**; above it only at full
+  rebound, or within the margin under it: **amber**. The 250 mm limit applies to a point in front of the front axle and
+  outboard of the front tyre's most inboard point (the inboard sidewall under the static camber: its centre half the
+  tyre width in along the spin axis, reaching R sqrt(1 - a_y²) further in; the width from the wheel spec's tyre or
+  rim preset, else 200 mm assumed and said); else 500 mm forward of the head restraint and 1.1 m behind it. Without
+  `head_restraint_x_mm` a point behind the front axle is held to 1.1 m, and one higher than 500 mm less the margin is
+  amber: "give the head restraint's station to check T8.2.1". A clearance point is usually a device's lowest point:
+  add its highest point too to check the height limit properly;
 * per axle, the wheel travel from the travel source: at least 50 mm, at least 25 mm of it jounce (T2.5.1): **red**
   below; **amber** when the travel is the preset's, not the car's.
 
@@ -166,7 +178,10 @@ The Checks view of the tab lists, with the rule numbers:
 A run of a car with clearance points (the open car's points, saved or not; or those of the project the setup names)
 logs, at every sample, each point's height above the road under it:
 h(t) = h_static + (z_world(t) − z_road(x, y) − z_body), the static clearance plus the change the run makes (the
-same definition as the run's "ride height change at the axles").
+same definition as the run's "ride height change at the axles"). This is the run's own world: its tyre model's
+radius at the static load may differ from the hardpoint file's loaded radius, and the clearance at rest then differs
+from the static clearance by that difference. Tested against the kinematic engine: the body placed from the run's
+four wheel travels and its tyres' radii gives every channel to 0.05 mm.
 
 | Channel | Unit | |
 |---|---|---|
@@ -186,6 +201,8 @@ point, left at t = 3.42 s (52 m)". The 4-post rig has no clearance channels (its
 | tyre vertical stiffness | `tyre_vertical_stiffness_N_per_mm` | N/mm | the wheel spec's tyre or rim preset, else 95 N/mm assumed |
 | maximum braking deceleration | `max_braking_g` | g | 1.6 g assumed |
 | maximum lateral acceleration | `max_lateral_g` | g | 1.6 g assumed |
+| bump stop rate | `bump_stop_rate_N_per_mm: {front, rear}` | N/mm at the damper | full-bump clearance marked approximate |
+| driver mass | `driver_mass_kg` | kg | 75 kg assumed (the car without its driver, T8.2.4) |
 
 ## API
 
