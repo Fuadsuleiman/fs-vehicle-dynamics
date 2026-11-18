@@ -376,7 +376,8 @@ def test_partial_and_wrong_rows_status_checks_and_importer(tmp_path, generic):
         return next(r for r in ch if r[0].startswith(text) and r[1] == where)
     assert find("Every needed point", "FL")[3:] == ("error: 1 row(s) with text in a number cell", 2)
     assert find("Points on the corner's own side", "FL")[4] == 2
-    assert find("Rocker axis points apart", "FL")[3].startswith("error: RA1 and RA2 coincide")
+    assert find("Rocker axis points apart", "FL")[3:] == ("error: RA1 and RA2 are 0 mm apart: use the two bearing "
+                                                          "mid-planes, as far apart as the rocker allows", 2)
     assert find("Pushrod (PO to PI)", "FL")[3].startswith("check: outside the usual range")
     assert find("Front loaded tyre radius", "Setup")[3].startswith("error: give it")
     assert find("TRO left and right", "FL, FR")[3] == "not compared"
@@ -391,7 +392,7 @@ def test_partial_and_wrong_rows_status_checks_and_importer(tmp_path, generic):
     assert lines["FL!F12"].severity == "error" and "partial row" in lines["FL!F12"].text
     assert lines["FL!E11"].severity == "error" and "'5.0 mm' is not a number" in lines["FL!E11"].text
     assert lines["FL!F13"].severity == "error" and "other side of the centreline" in lines["FL!F13"].text
-    assert lines["FL!E21"].severity == "error" and "RA1 and RA2 coincide" in lines["FL!E21"].text
+    assert lines["FL!E21"].severity == "error" and "RA1 and RA2 are 0.0 mm apart" in lines["FL!E21"].text
     assert any(x.where == "FL!E19" and "outside the usual" in x.text for x in rep.warnings)
     assert any(x.sheet == "Setup" and "loaded tyre radius" in x.text for x in rep.errors)
     assert lines["RL!F12"].severity == "error" and lines["RL!E14"].text == "TRI (Toe link inner (fixed, no steering)) is missing"
@@ -491,7 +492,9 @@ def test_wrong_side_corner_is_an_error(tmp_path, generic):
     dc = list(read_workbook(b).sheets["FL"]["DC"].raw)
     fill_workbook(b, b, {"FR": {"TRO": [tro[0], -tro[1], tro[2]]}, "FL": {"DC": [dc[0], -20.0, dc[2]]}})
     rep = import_workbook(b)
-    assert [x.where for x in rep.errors] == ["FR!F13"]
+    # the sign slip, and (both sides typed) TRO and DC more than 10 mm from their mirror images
+    assert [x.where for x in rep.errors] == ["FR!F13", "FR!E13", "FR!E23"]
+    assert all("probably measured on a face" in x.text for x in rep.errors[1:])
     assert any(x.where == "FL!E23" and "other side" in x.text for x in rep.warnings)   # DC near the centreline
     assert xlsx_recalc.recalc(b)["total_errors"] == 0
     ws = _values(b)["FR"]
