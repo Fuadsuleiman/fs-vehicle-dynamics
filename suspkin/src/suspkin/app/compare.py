@@ -27,17 +27,7 @@ QUANTITIES: tuple[tuple[str, str, str, int], ...] = (
 BUMP = (-25.0, 25.0, 2.5)
 
 
-def design_travel(s: Any, ax: str, preset: str = "fs") -> tuple[float, float, float]:
-    """(lo, hi, step) of the comparison's bump sweep of an axle: the open car's design travel (``suspkin.travel``,
-    as the checker judges it), in 20 steps; the preset's when the session cannot give it."""
-    try:
-        t = s.travel(ax)[preset]
-        lo, hi = (round(float(x), 6) for x in t["design_range"])
-        if hi > lo:
-            return lo, hi, round((hi - lo) / 20.0, 9)
-    except Exception:  # noqa: BLE001 - the preset's travel
-        pass
-    return BUMP
+from suspkin.travel import design_travel  # noqa: E402  (the shared travel source, re-exported here)
 
 
 def _f(x: Any) -> float | None:

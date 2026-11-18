@@ -49,6 +49,9 @@ def test_setups_in_the_session_save_reopen_and_never_touch_the_hardpoint_files(t
     s.open(str(pp))
     cam0 = s.solve("FL", 0.0)["readouts"]["camber_deg"]
     r = act(s, {"action": "set", "corner": "FL", "settings": {"camber_shim_mm": 1.0}})
+    # the baseline is the CAD geometry: the first change went into a new setup
+    assert r["created"] == "setup 1" and r["alignment"]["active"] == "setup 1"
+    assert s.alignment["setups"]["baseline"] == {}
     fl = r["alignment"]["corners"]["FL"]
     assert fl["linked"] and r["alignment"]["corners"]["FR"]["settings"]["camber_shim_mm"] == 1.0
     cam1 = s.solve("FL", 0.0)["readouts"]["camber_deg"]
@@ -62,23 +65,36 @@ def test_setups_in_the_session_save_reopen_and_never_touch_the_hardpoint_files(t
     act(s, {"action": "set", "corner": "FR", "settings": {"toe_turns": 0.5}})
     st = state(s)
     assert not st["corners"]["FR"]["linked"] and st["corners"]["FL"]["settings"]["toe_turns"] == 0.0
-    assert st["summary"]["unlinked_right"] == ["FR"] and "left corner mirrored" in st["summary"]["notes"][0]
+    assert st["summary"]["unlinked_right"] == ["FR"] and "refused" in st["summary"]["notes"][0]
+    with pytest.raises(SessionError, match="refused"):
+        s.check("fs")                                # an unlinked right corner: refused until accepted or linked
+    act(s, {"action": "symmetric"})
+    rep = s.check("fs")
+    assert any(f["id"] == "alignment.symmetric_approximation" for f in rep["findings"])
+    assert "setup 'wet'" in rep["meta"]["alignment"]
     from suspkin.app.saving import save_kinematics
     save_kinematics(s)
     assert not s.project_dirty
     for f, b in before.items():
         assert (tmp_path / "car" / f).read_bytes() == b, f            # the CAD hardpoints are never rewritten
     doc = yaml.safe_load(pp.read_text())
-    assert doc["alignment"]["active"] == "wet" and set(doc["alignment"]["setups"]) == {"baseline", "wet"}
+    assert doc["alignment"]["active"] == "wet" and set(doc["alignment"]["setups"]) == {"baseline", "setup 1", "wet"}
+    assert doc["alignment"]["setups"]["wet"]["symmetric"] is True
     s2 = Session()
     s2.open(str(pp))
     assert s2.alignment == s.alignment
     assert s2.solve("RL", 0.0)["readouts"]["camber_deg"] == pytest.approx(-1.5, abs=0.005)
-    # the other setup, and back to the CAD
-    act(s2, {"action": "select", "name": "baseline"})
+    # the other setup, the baseline (the CAD), and a setup reset to it
+    act(s2, {"action": "select", "name": "setup 1"})
     assert s2.solve("FL", 0.0)["readouts"]["camber_deg"] == pytest.approx(cam1, abs=1e-6)
+    act(s2, {"action": "select", "name": "baseline"})
+    assert s2.solve("FL", 0.0)["readouts"]["camber_deg"] == pytest.approx(cam0, abs=1e-9) and not s2.aligned
+    act(s2, {"action": "select", "name": "setup 1"})
     act(s2, {"action": "reset"})
     assert s2.solve("FL", 0.0)["readouts"]["camber_deg"] == pytest.approx(cam0, abs=1e-9) and not s2.aligned
+    for bad in ({"action": "rename", "name": "baseline", "to": "x"}, {"action": "delete", "name": "baseline"}):
+        with pytest.raises(SessionError, match="CAD geometry"):
+            act(s2, bad)
 
 
 def test_save_as_keeps_the_setups_and_the_cad_files(tmp_path):
@@ -91,7 +107,8 @@ def test_save_as_keeps_the_setups_and_the_cad_files(tmp_path):
         save_kinematics(s)                                  # a bundled example
     out = save_kinematics(s, tmp_path / "mine.yaml")
     q = load_project(out["path"])
-    assert q.alignment["setups"]["baseline"]["front"] == {"rod_turns": 1.0} and q.vehicle["spring_rate_front"] == 41.0
+    assert q.alignment["setups"]["setup 1"]["front"] == {"rod_turns": 1.0} and q.vehicle["spring_rate_front"] == 41.0
+    assert q.alignment["setups"]["baseline"] == {} and q.alignment["active"] == "setup 1"
     f = yaml.safe_load((tmp_path / "mine_front.yaml").read_text())
     g = yaml.safe_load((GENERIC / "front.yaml").read_text())
     assert f["corners"][0]["points"] == g["corners"][0]["points"]
@@ -105,7 +122,8 @@ def test_refusals_leave_the_car_as_it_was():
     for body, msg in (({"action": "set", "corner": "FL", "settings": {"camber_shim_mm": 200.0}}, "refused"),
                       ({"action": "set", "corner": "XX", "settings": {"camber_shim_mm": 1.0}}, "unknown corner"),
                       ({"action": "solve", "corner": "FL", "targets": {"camber_deg": 40.0}}, "out of reach"),
-                      ({"action": "new", "name": "baseline"}, "exists"), ({"action": "delete", "name": "baseline"}, "last"),
+                      ({"action": "new", "name": "baseline"}, "CAD geometry"),
+                      ({"action": "delete", "name": "baseline"}, "CAD geometry"),
                       ({"action": "set", "corner": "FL", "settings": {"caster_mm": 1.0}}, "caster")):
         with pytest.raises(SessionError, match=msg):
             act(s, body)
@@ -177,7 +195,7 @@ def test_setup_sheet_pdf_and_xlsx(tmp_path):
     st = state(s)
     assert rows["Camber (deg)"][0] == pytest.approx(st["corners"]["FL"]["readouts"]["camber_deg"], abs=1e-4)
     assert rows["Camber shims"][0] == "add 2 shims of 1.0 mm plus 0.40 mm"
-    assert rows["Tie rod / toe link"][1] == "0.80 turns out (+1.00 mm, about 5 flats)"
+    assert rows["Tie rod / toe link"][1] == "lengthen 0.80 turns (+1.00 mm, about 5 flats)"
     assert rows["Spring"][0] == "45 N/mm"
     with pytest.raises(Exception, match="already exist"):
         build_setup_sheet(s, tmp_path / "sheet", overwrite=False)

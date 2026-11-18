@@ -248,8 +248,10 @@ def test_garage_text():
     stack = axle_adjusters({"adjusters": {"front": {"camber_shim": {"stack_mm": 3.0, "shim_mm": 0.5}}}}, "front")
     assert garage_text("camber_shim_mm", -0.75, stack) == "stack 4 shims of 0.5 mm plus 0.25 mm (CAD 6 shims of 0.5 mm)"
     assert garage_text("camber_shim_mm", -4.0, stack).startswith("not possible")
-    assert garage_text("toe_turns", 0.8, adj) == "0.80 turns out (+1.00 mm, about 5 flats)"
-    assert garage_text("rod_turns", -0.05, adj) == "0.05 turns in (-0.06 mm, less than a flat)"
+    assert garage_text("toe_turns", 0.8, adj) == "lengthen 0.80 turns (+1.00 mm, about 5 flats)"
+    assert garage_text("rod_turns", -0.05, adj) == "shorten 0.05 turns (-0.06 mm, less than a flat)"
+    tb = axle_adjusters({"adjusters": {"front": {"toe_link": {"thread": "turnbuckle"}}}}, "front")
+    assert garage_text("toe_turns", 0.8, tb) == "lengthen 0.80 turns (+2.00 mm, about 5 flats, turnbuckle)"
     assert garage_text("toe_turns", 0.0, adj) == "as CAD"
 
 

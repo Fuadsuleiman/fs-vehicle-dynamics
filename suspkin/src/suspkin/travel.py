@@ -394,8 +394,10 @@ def axle_travel(hp: CornerHardpoints | CornerModel, vehicle: Mapping[str, Any] |
     for name in ("bump", "rebound"):
         c = cand[name]
         link = c.get("linkage")
-        if "damper" in c:
-            real[name] = min([c["damper"]] + ([link] if link else []), key=lambda s_: s_.value_mm)
+        if "damper" in c or (damper_mm and link):
+            # the damper's data is known: it ends this side, or the linkage stops before it does
+            real[name] = min(([c["damper"]] if "damper" in c else []) + ([link] if link else []),
+                             key=lambda s_: s_.value_mm)
             known_sides.append(name)
             continue
         why = (f"the damper does not end the {name} travel within the {search_mm:g} mm searched" if damper_mm
@@ -435,6 +437,19 @@ def vehicle_axle_travel(hf: Any, vehicle: Mapping[str, Any] | None, axle: str | 
     return axle_travel(hp, merged, ax, preset_travel)
 
 
+def design_travel(s: Any, ax: str, preset: str = "fs") -> tuple[float, float, float]:
+    """(lo, hi, step) of the comparison's bump sweep of an axle: the open car's design travel (``suspkin.travel``,
+    as the checker judges it), in 20 steps; the preset's when the session cannot give it."""
+    try:
+        t = s.travel(ax)[preset]
+        lo, hi = (round(float(x), 6) for x in t["design_range"])
+        if hi > lo:
+            return lo, hi, round((hi - lo) / 20.0, 9)
+    except Exception:  # noqa: BLE001 - the preset's travel
+        pass
+    return (-25.0, 25.0, 2.5)
+
+
 def integrate_mr(z: Sequence[float], mr: Sequence[float]) -> np.ndarray:
     """Damper compression from design by trapezoidal integration of the motion ratio over the wheel travel (the
     hand check of ``axle_travel``; z sorted, containing 0)."""
@@ -450,5 +465,5 @@ def integrate_mr(z: Sequence[float], mr: Sequence[float]) -> np.ndarray:
 
 
 __all__ = ["AxleTravel", "DAMPER_GROUP", "MARGIN_MM", "PER_AXLE", "SEARCH_MM", "SideLimit", "axle_travel",
-           "axle_value", "axle_vehicle", "damper_available",
+           "axle_value", "axle_vehicle", "damper_available", "design_travel",
            "integrate_mr", "solved_line", "vehicle_axle_travel"]

@@ -112,7 +112,7 @@ def report_data(s: Any, preset: str = "fs", sim: Any = None, runs: Sequence[str]
         a = d["axles"][ax]
         topo = a.get("topology") or {}
         # over the car's design travel (suspkin.travel: the same source as the checks, the app's slider and compare)
-        from suspkin.app.compare import design_travel
+        from suspkin.travel import design_travel
         lo_t, hi_t, _ = design_travel(s, ax, preset) if hasattr(s, "travel") else (TRAVEL[0], TRAVEL[1], 1.0)
         bt = s.table("bump", ax, 0.0, lo_t, hi_t, (hi_t - lo_t) / 50.0)
         x = [_f(v) for v in bt["x"]]

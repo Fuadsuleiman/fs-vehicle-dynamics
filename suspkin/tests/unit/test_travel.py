@@ -83,11 +83,12 @@ def test_each_limit_governs_in_turn():
     # (a) the damper: both sides
     tr = axle_travel(hp, {"damper_travel_mm": [30.0, 30.0]}, "front", FS)
     assert (tr.bump.source, tr.rebound.source) == ("damper", "damper")
-    # (b) a bump stop 12 mm in at the damper ends the bump side first
+    # (b) a bump stop 12 mm in at the damper does not end the travel (it is checked through to full damper
+    # compression); where it engages is reported
     tr = axle_travel(hp, {"damper_travel_mm": [30.0, 30.0], "bump_stop_gap_mm": 12.0}, "front", FS)
-    assert tr.bump.source == "bump_stop" and tr.rebound.source == "damper"
-    assert tr.bump.value_mm == pytest.approx(_hand(hp, 12.0, +1), abs=0.02)
-    assert "bump stop contact" in tr.summary()
+    assert tr.bump.source == "damper" and tr.rebound.source == "damper"
+    assert tr.bump_stop_mm == pytest.approx(_hand(hp, 12.0, +1), abs=0.02) and tr.bump_stop_mm < tr.bump.value_mm
+    assert any("bump stop engages at" in n for n in tr.notes)
     # (c) a damper far longer than the linkage: the toggle ends the bump travel
     tr = axle_travel(hp, {"damper_travel_mm": [200.0, 30.0]}, "front", FS)
     assert tr.bump.source == "linkage" and tr.rebound.source == "damper"
