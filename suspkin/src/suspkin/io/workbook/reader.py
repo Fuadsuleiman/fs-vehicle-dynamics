@@ -489,7 +489,7 @@ def _corner_document(data: WorkbookData, c: _Collect, rep: WorkbookReport, o: S.
     for side, cid, sname in sides:
         pts, rows, _ = cc[side]
         pts = dict(pts)
-        prov: dict[str, Any] = {"points": {k: {"source": rows[k].note or "Unknown", "cell": rows[k].span(cid)}
+        prov: dict[str, Any] = {"points": {k: {"source": rows[k].note or "Unknown", "sheet_id": rows[k].span(cid)}
                                            for k in pts}}
         need_steer = [k for k in ("TRO", "TRI") if k not in pts]
         if steer_skip and o.topology == "double_wishbone" and need_steer:
@@ -568,7 +568,7 @@ def _axle_corner(data: WorkbookData, c: _Collect, o: S.AxleOptions, ax: str, fr:
            "symmetric": bool(ex.get("symmetric", False)), "topology": copy.deepcopy(ex["topology"]),
            "points": {k: [float(v) + 0.0 for v in pts[k]] for k in ex["points"] if k in pts},
            "wheel": {"loaded_radius": float(_num(lr) or 0.0)},
-           "provenance": {"points": {k: {"source": rows[k].note or "Unknown", "cell": rows[k].span(sheet)}
+           "provenance": {"points": {k: {"source": rows[k].note or "Unknown", "sheet_id": rows[k].span(sheet)}
                                      for k in pts}, "importer": "suspkin.io.workbook", "sha256": data.sha256}}
     return doc
 
