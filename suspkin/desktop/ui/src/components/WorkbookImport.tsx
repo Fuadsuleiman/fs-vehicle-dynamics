@@ -55,7 +55,8 @@ function NewWorkbook() {
     wbApi.options().then((x) => { setO(x); setFront({ ...x.defaults.front }); setRear({ ...x.defaults.rear }); })
       .catch((e) => setErr(e.message));
   }, []);
-  useLayoutEffect(() => { root.current?.querySelector<HTMLElement>('select, button.primary')?.focus(); }, [o]);
+  // focus inside the dialog at once (Escape closes it while the choices load), then on the first choice
+  useLayoutEffect(() => { (root.current?.querySelector<HTMLElement>('select, button.primary') ?? root.current)?.focus(); }, [o]);
   const close = () => wb.set({ newOpen: false });
   const create = async () => {
     const p = await askPath('New hardpoint workbook', 'Workbook to write (.xlsx)', fullPath('hardpoint_workbook.xlsx'), 'save', XLSX_FILTERS);
@@ -73,7 +74,7 @@ function NewWorkbook() {
     } catch (e: any) { setErr(e.message || String(e)); } finally { setBusy(false); }
   };
   return <div class="backdrop" onClick={(e) => { if (e.target === e.currentTarget) close(); }} onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } }}>
-    <div class="dialog wb-new" role="dialog" aria-modal="true" aria-label="New hardpoint workbook" data-testid="wb-new-dialog" ref={root}>
+    <div class="dialog wb-new" role="dialog" aria-modal="true" aria-label="New hardpoint workbook" data-testid="wb-new-dialog" ref={root} tabIndex={-1}>
       <div class="phead"><Icon name="table-plus" size={15} />New hardpoint workbook<button class="iconbtn" aria-label="Close" onClick={close}><Icon name="x" size={14} /></button></div>
       <div class="body">
         <p class="sw-intro small">An Excel workbook made for suspkin: a picture of every hardpoint beside its symbol, where to measure it, your CAD's

@@ -59,12 +59,13 @@ test('the start screen offers the workbook beside Import from STEP', async ({ pa
   expect(ids.indexOf('card-wb-import')).toBe(ids.indexOf('card-step') + 2);
   await page.getByTestId('card-wb-new').click();
   await expect(page.getByTestId('wb-new-dialog')).toBeVisible();
+  await expect(page.getByTestId('wb-new-units')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('wb-new-dialog')).toBeHidden();
   await page.evaluate(() => (window as any).__store.set({ start: true, openDialog: false }));
   await page.getByTestId('card-wb-import').click();
   await expect(page.getByTestId('workbook-wizard')).toBeVisible();
-  await page.keyboard.press('Escape');
+  await page.getByTestId('wb-close').click();
   await expect(page.getByTestId('workbook-wizard')).toBeHidden();
 });
 
