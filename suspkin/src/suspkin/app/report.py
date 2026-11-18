@@ -204,6 +204,10 @@ def report_data(s: Any, preset: str = "fs", sim: Any = None, runs: Sequence[str]
         if w.get("default"):
             assumed.append({"what": f"{axles[ax]['label']} wheel drawing size (clearance to the rim)",
                             "value": f"{_n(w.get('radius_mm'), 1)} mm radius", "why": str(w.get("source"))})
+    al = d.get("alignment") or {}
+    if al.get("unlinked_right"):
+        assumed.append({"what": f"Alignment setup {al.get('active')}", "value": "symmetric approximation",
+                        "why": next((n for n in al.get("notes", []) if "Symmetric approximation" in n), "")})
     sim_raw = None
     if sim is not None:
         prog(0.88, "simulation")

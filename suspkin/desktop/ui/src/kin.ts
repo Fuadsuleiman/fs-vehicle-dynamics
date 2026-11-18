@@ -27,7 +27,7 @@ type RollTable = { x: number[]; poses: RollPose[]; limits: Limits; compute_s: nu
 type Side = { value_mm: number; source: string; text: string };
 /** suspkin/travel.py AxleTravel.to_dict */
 export type CarTravel = { bump: Side; rebound: Side; design_bump: Side; design_rebound: Side; known: boolean; range: [number, number];
-  design_range: [number, number]; margin_mm: number; summary: string; notes: string[] };
+  design_range: [number, number]; margin_mm: number; summary: string; notes: string[]; known_sides?: string[]; bump_stop_mm?: number | null };
 
 export const STEP_MM = 0.25;
 export const STEP_DEG = 0.1;

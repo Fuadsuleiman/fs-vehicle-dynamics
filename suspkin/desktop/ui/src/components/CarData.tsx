@@ -41,6 +41,7 @@ export function CarDataDialog() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [done, setDone] = useState('');
+  const [warn, setWarn] = useState('');
   useEffect(() => {
     if (!open || !model) return;
     setErr(''); setDone('');
@@ -78,6 +79,7 @@ export function CarDataDialog() {
       setFields(r.car_data.fields);
       await adoptModel(r.model);
       const n = r.car_data.missing.length;
+      setWarn((r.warnings ?? []).join(' '));
       setDone(`Applied to the car${canSave ? '; File, Save writes it into the project' : '; this car has no project file, so use File, Save as to keep it'}.${n ? ` ${n} value${n > 1 ? 's' : ''} still missing.` : ''}`);
       store.set({ message: 'Car data applied' });
     } catch (e: any) { if (!(e instanceof EngineDown)) setErr(e.message); } finally { setBusy(false); }
@@ -108,6 +110,7 @@ export function CarDataDialog() {
         </div>
         {err && <div class="err" data-testid="cardata-error">{err}</div>}
         {done && <div class="small" data-testid="cardata-done">{done}</div>}
+        {warn && <div class="small" style={{ color: 'var(--warning-text)' }} data-testid="cardata-warning">{warn}</div>}
       </div>
       <div class="row"><button class="btn" onClick={close}>Close</button>
         <button class="btn primary" data-testid="cardata-apply" disabled={busy} onClick={() => void apply()}>{busy ? 'Applying…' : 'Apply'}</button></div>

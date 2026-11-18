@@ -71,6 +71,18 @@ function EngineBanner() {
   </div>;
 }
 
+/** An unlinked right corner that differs from the left one: the 3D view, curves, checks, Compare and the simulation
+ *  are symmetric. Shown on every tab while it holds: as the accepted approximation, or as the reason they refuse. */
+function AsymBanner() {
+  const al = useStore((s) => (s.model as any)?.alignment as { unlinked_right: string[]; symmetric: boolean; notes: string[]; active: string } | undefined);
+  if (!al || !al.unlinked_right?.length) return null;
+  const text = al.notes.find((n) => /set on its own|Symmetric approximation/.test(n)) ?? '';
+  return <div class={'asymbanner' + (al.symmetric ? '' : ' refused')} role="status" data-testid="asym-banner">
+    <Icon name="alert-triangle" size={14} class={al.symmetric ? 'sev-warning' : 'sev-critical'} /><span>Setup {al.active}: {text}.</span>
+    <button class="btn link" onClick={() => store.set({ tab: 'kinematics', bottom: 'alignment' })}>Alignment</button>
+  </div>;
+}
+
 function App() {
   const tab = useStore((s) => s.tab);
   const covered = useStartShown();
@@ -109,6 +121,7 @@ function App() {
     <TitleBar />
     <Ribbon covered={covered} />
     <div class="covered" inert={covered} aria-hidden={covered || undefined}>
+    <AsymBanner />
     <div class="work" style={{ display: tab === 'checks' || tab === 'simulation' ? 'none' : 'flex' }}>
       <ModelTree />
       <div class="center">

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { useEffect, useRef } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { Icon } from '../icons';
 import { cmp, ghostPoints, onCompareModel } from '../compare';
 import { kin } from '../kin';
@@ -153,6 +153,9 @@ export function ViewportPanel() {
   }, [sel, model]);
 
   const ax = model ? model.axles[active === 'FL' || active === 'FR' ? 'front' : 'rear'] : null;
+  // a right corner set apart from its left one: the drawn values are the left corner's mirrored, never labelled as it
+  const al = (model as any)?.alignment;
+  const asym: '' | 'approx' | 'refused' = al?.unlinked_right?.includes(active) ? (al.symmetric ? 'approx' : 'refused') : '';
   const wf = model?.axles.front.wheel;
   const wheelNote = !wf ? '' : wf.tyre?.default ? 'Tyres and rims: default visual size (no wheel spec in the file)'
     : `Tyres ${fmt(wf.tyre.section_width_mm, 0)}/${fmt(wf.tyre.aspect_ratio * 100, 0)} R${fmt(wf.tyre.rim_diameter_mm / 25.4, 0)}, ${wf.rim.spokes} spokes (${wf.tyre.source.replace(/^wheel spec: /, '')})`;
@@ -183,8 +186,13 @@ export function ViewportPanel() {
         </div>
       </div>
       <div class="readout num" ref={ro} style={{ left: 0, top: 0, visibility: 'hidden' }} data-testid="readout">
-        {model && readouts && <>
-          <div class="h"><span>{CORNER_NAME[active]}</span><span data-testid="readout-source">{source === 'exact' ? 'exact' : source === 'interpolated' ? 'interpolated' : 'solving'}</span></div>
+        {model && readouts && asym === 'refused' && <>
+          <div class="h"><span>{CORNER_NAME[active]}</span><span data-testid="readout-source">set on its own</span></div>
+          <div class="sub" data-testid="ro-asym" style={{ maxWidth: '230px', whiteSpace: 'normal' }}>This corner's alignment differs from the left corner's and the model is symmetric: its values are in the Alignment panel.</div>
+        </>}
+        {model && readouts && asym !== 'refused' && <>
+          <div class="h"><span>{CORNER_NAME[active]}{asym === 'approx' ? ', left setting' : ''}</span><span data-testid="readout-source">{source === 'exact' ? 'exact' : source === 'interpolated' ? 'interpolated' : 'solving'}</span></div>
+          {asym === 'approx' && <div class="sub" data-testid="ro-asym">Symmetric approximation: the left corner's setting</div>}
           <div class="r"><span>Bump</span><b data-testid="ro-bump">{fmt(readouts.bump_mm, 2)}</b><i>mm</i></div>
           <div class="r"><span>Motion ratio</span><b data-testid="ro-mr">{fmt(readouts.motion_ratio, 4)}</b><i /></div>
           <div class="r"><span>Wheel rate</span><b data-testid="ro-wr" title={readouts.wheel_rate_N_per_mm == null ? 'Spring rate not set: Car data' : ''}>{readouts.wheel_rate_N_per_mm == null ? 'not set' : fmt(readouts.wheel_rate_N_per_mm, 2)}</b><i>N/mm</i></div>
@@ -230,15 +238,26 @@ function MotionBar(p: { hasRack: boolean }) {
   const hint = motion === 'bump' ? bumpHint(sp) : motion === 'roll'
     ? `deg of ${-R} to ${R}, right side down positive` : `mm of ${-R} to ${R}, toward the left positive`;
   const pct = (x: number) => `${((x - min) / (max - min)) * 100}%`;
+  const [tip, setTip] = useState('');
   return <div class="motionbar">
     <button class="play" aria-label={playing ? 'Stop' : 'Play'} onClick={() => kin.play()} data-testid="play"><Icon name={playing ? 'player-pause' : 'player-play'} size={14} /></button>
     <label for="motion-slider">{label}</label>
     <div class="slidewrap">
       {motion === 'bump' && <>
         <span class="beyond" data-testid="beyond-lo" title={`Beyond the rebound travel: ${sp.t?.rebound.text ?? 'preset design travel'}`} style={{ left: 0, width: pct(sp.lo) }} />
+        {sp.t?.bump_stop_mm != null && <span class="stopmark" data-testid="bump-stop-mark" style={{ left: pct(sp.t.bump_stop_mm) }} />}
         <span class="beyond" data-testid="beyond-hi" title={`Beyond the bump travel: ${sp.t?.bump.text ?? 'preset design travel'}`} style={{ left: pct(sp.hi), right: 0 }} />
       </>}
       <input id="motion-slider" data-testid="slider" type="range" min={min} max={max} step={motion === 'roll' ? 0.05 : 0.25} value={val}
+        title={tip} onMouseMove={(e) => {
+          if (motion !== 'bump') { setTip(''); return; }
+          const r = (e.currentTarget as HTMLInputElement).getBoundingClientRect();
+          const x = min + (max - min) * (e.clientX - r.left) / Math.max(1, r.width);
+          const bs = sp.t?.bump_stop_mm;
+          if (bs != null && Math.abs(x - bs) < (max - min) / 60) { setTip(`The bump stop engages at ${fmt(bs, 1)} mm of bump`); return; }
+          setTip(x > sp.hi ? `Beyond the bump travel: ${sp.t?.bump.text ?? 'preset design travel'} at ${fmt(sp.hi, 1)} mm`
+            : x < sp.lo ? `Beyond the rebound travel: ${sp.t?.rebound.text ?? 'preset design travel'} at ${fmt(-sp.lo, 1)} mm` : '');
+        }}
         onInput={(e) => set(parseFloat((e.target as HTMLInputElement).value), true)}
         onChange={(e) => set(parseFloat((e.target as HTMLInputElement).value), false)} disabled={motion === 'steer' && !p.hasRack} />
     </div>

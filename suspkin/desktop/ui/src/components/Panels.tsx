@@ -232,13 +232,18 @@ export function Properties() {
       void kin.edit(AXLE_OF[corner], sel.key, n);
     };
     who = <div class="who"><b>{sel.key}, {p.label}</b><span class="muted">{CORNER_NAME[corner]} corner, {p.kind === 'inboard' ? 'on the chassis' : 'moves with the wheel'}</span></div>;
+    const moved = (p as any).cad_xyz as Vec3 | undefined;
     pos = <div class="grid2">
-      <div class="gh">Design position (mm)</div>
+      <div class="gh" data-testid="pos-head">{moved ? 'CAD position (mm), moved by the alignment setup' : 'Design position (mm)'}</div>
       {(['x, forward', 'y, left', 'z, up'] as const).map((l, i) => <>
         <label class="gc l">{l}</label>
         <PosInput value={i === 1 ? xyz[1] * mirror : xyz[i]} edited={!!ax.edits[sel.key]} disabled={!p.editable} label={`${sel.key} ${l}`}
           onCommit={(v) => commit(i, v)} testid={`pos-${'xyz'[i]}`} />
       </>)}
+      {moved && <>
+        <div class="gh">With the setup (mm)</div>
+        <span class="gc l">x, y, z</span><span class="gc num" data-testid="pos-aligned">{fmt(p.xyz[0], 3)}, {fmt(p.xyz[1] * mirror, 3)}, {fmt(p.xyz[2], 3)}</span>
+      </>}
       <div class="gh">Source</div>
       <span class="gc l">Sheet</span><span class="gc wrap">{p.sheet_id || '-'}{(p as any).sheet_label ? `, ${(p as any).sheet_label}` : ''}{p.source ? ` (${p.source})` : ''}</span>
       <span class="gc l">Frame</span><span class="gc wrap" data-testid="pos-frame">ISO 8855, {SIDE_OF[corner] === 'right' ? 'mirrored from the left' : 'left template'}{ax.offset[0] || ax.offset[2] ? `, axle offset x ${fmt(ax.offset[0], 1)} mm, z ${fmt(ax.offset[2], 1)} mm (added in the body frame)` : ''}</span>

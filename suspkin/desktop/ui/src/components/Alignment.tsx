@@ -76,8 +76,8 @@ export function AlignmentPanel() {
         onChange={(e) => void alignApi.act({ action: 'select', name: (e.target as HTMLSelectElement).value })}>
         {names.map((n) => <option value={n}>{n}</option>)}</select></label>
       <button class="btn" data-testid="align-new" disabled={busy} onClick={() => void newSetup()}><Icon name="plus" size={14} />New</button>
-      <button class="btn" disabled={busy} onClick={() => void rename()}>Rename</button>
-      <button class="btn" disabled={busy || names.length < 2} onClick={() => void del()}><Icon name="trash" size={14} />Delete</button>
+      <button class="btn" disabled={busy || st.active === 'baseline'} title={st.active === 'baseline' ? 'The baseline is the CAD geometry' : ''} onClick={() => void rename()}>Rename</button>
+      <button class="btn" disabled={busy || st.active === 'baseline'} title={st.active === 'baseline' ? 'The baseline is the CAD geometry' : ''} onClick={() => void del()}><Icon name="trash" size={14} />Delete</button>
       <button class="btn" data-testid="align-reset" disabled={busy} title="Every adjuster of this setup back to its CAD setting"
         onClick={() => void alignApi.act({ action: 'reset' }, true, `Setup ${st.active} reset to the CAD geometry`)}>Reset to baseline</button>
       <button class="btn" data-testid="align-sheet" onClick={() => store.set({ setupSheetDialog: true })}><Icon name="clipboard-list" size={14} />Setup sheet</button>
@@ -86,6 +86,13 @@ export function AlignmentPanel() {
       <span class="muted" data-testid="align-status">{busy ? 'Solving…' : st.summary.label}</span>
     </div>
     {err && <div class="err" style={{ padding: '2px 8px' }} data-testid="align-error">{err}</div>}
+    {st.active === 'baseline' && <div class="small muted" style={{ padding: '2px 8px' }} data-testid="align-baseline-note">The baseline is the CAD geometry: the first change makes a new setup from it.</div>}
+    {st.summary.unlinked_right.length > 0 && <div class="asym" data-testid="align-asym">
+      <Icon name="alert-triangle" size={14} class={st.summary.symmetric ? 'sev-warning' : 'sev-critical'} />
+      <span>{st.summary.notes.find((n) => /set on its own|Symmetric approximation/.test(n))}</span>
+      <button class="btn" data-testid="align-symmetric" disabled={busy} onClick={() => void alignApi.act({ action: 'symmetric', accept: !st.summary.symmetric })}>
+        {st.summary.symmetric ? 'Withdraw the approximation' : 'Use the left setting for both sides (symmetric approximation)'}</button>
+    </div>}
     <div class="ascroll">
       {adjOpen && <Adjusters />}
       <table class="findings align" data-testid="align-table">
@@ -145,16 +152,16 @@ const label = (k: string) => ({ camber_shim_mm: 'camber shims', toe_turns: 'toe'
 function Adjusters() {
   const st = useAlign((s) => s.state)!;
   const busy = useAlign((s) => s.busy);
+  // only the changed key goes to the engine, which merges it into the declaration (a declared range or axis stays);
+  // null removes a key, or the caster spacers
   const put = (ax: 'front' | 'rear', name: string, key: string, v: any) => {
-    const a = st.adjusters[ax];
-    const cur: any = { camber_shim: { shim_mm: a.camber_shim.shim_mm, stack_mm: a.camber_shim.stack_mm ?? undefined },
-      toe_link: { pitch_mm: a.toe_link.pitch_mm }, rod: { pitch_mm: a.rod.pitch_mm }, caster: a.caster ? { spacer_mm: a.caster.spacer_mm } : undefined };
-    if (a.camber_shim.axis) cur.camber_shim.axis = a.camber_shim.axis;
-    if (name === 'caster' && key === 'on') cur.caster = v ? { spacer_mm: 2.0 } : undefined;
-    else cur[name] = { ...(cur[name] ?? {}), [key]: v };
-    for (const k of Object.keys(cur)) { if (cur[k] === undefined) delete cur[k]; else for (const kk of Object.keys(cur[k])) if (cur[k][kk] === undefined) delete cur[k][kk]; }
-    void alignApi.act({ action: 'adjusters', axle: ax, adjusters: cur }, true, `${ax} adjusters changed`);
+    const spec = name === 'caster' && key === 'on' ? { caster: v ? { spacer_mm: 2.0 } : null } : { [name]: { [key]: v === undefined ? null : v } };
+    void alignApi.act({ action: 'adjusters', axle: ax, adjusters: spec }, true, `${ax} adjusters changed`);
   };
+  const thread = (ax: 'front' | 'rear', name: 'toe_link' | 'rod', v: string, lab: string) =>
+    <label>{lab}<select aria-label={`${ax} ${lab}`} data-testid={`adj-${ax}-${name}-thread`} disabled={busy} value={v ?? 'single'}
+      onChange={(e) => put(ax, name, 'thread', (e.target as HTMLSelectElement).value)}>
+      <option value="single">single rod end</option><option value="turnbuckle">turnbuckle (2x pitch per turn)</option></select></label>;
   const num = (ax: 'front' | 'rear', name: string, key: string, v: number | null, lab: string, allowEmpty = false) =>
     <label>{lab}<input class="field num" style={{ width: '58px' }} aria-label={`${ax} ${lab}`} data-testid={`adj-${ax}-${name}-${key}`} disabled={busy}
       value={v === null || v === undefined ? '' : String(v)} onChange={(e) => {
@@ -170,12 +177,15 @@ function Adjusters() {
         {!a.supported ? <span class="muted">{a.reason}</span> : <>
           {num(ax, 'camber_shim', 'shim_mm', a.camber_shim.shim_mm, 'Shim mm')}
           {num(ax, 'camber_shim', 'stack_mm', a.camber_shim.stack_mm, 'CAD stack mm', true)}
-          {num(ax, 'toe_link', 'pitch_mm', a.toe_link.pitch_mm, `${a.toe_link_kind === 'tie rod' ? 'Tie rod' : 'Toe link'} mm per turn`)}
-          {a.has_rod && num(ax, 'rod', 'pitch_mm', a.rod.pitch_mm, `${a.rod_kind === 'pullrod' ? 'Pullrod' : 'Pushrod'} mm per turn`)}
+          {num(ax, 'toe_link', 'pitch_mm', a.toe_link.pitch_mm, `${a.toe_link_kind === 'tie rod' ? 'Tie rod' : 'Toe link'} pitch mm`)}
+          {thread(ax, 'toe_link', a.toe_link.thread, 'thread')}
+          {a.has_rod && num(ax, 'rod', 'pitch_mm', a.rod.pitch_mm, `${a.rod_kind === 'pullrod' ? 'Pullrod' : 'Pushrod'} pitch mm`)}
+          {a.has_rod && thread(ax, 'rod', a.rod.thread, 'thread')}
           <label class="chk"><input type="checkbox" checked={!!a.caster} data-testid={`adj-${ax}-caster`} disabled={busy}
             onChange={(e) => put(ax, 'caster', 'on', (e.target as HTMLInputElement).checked)} />Caster spacers</label>
           {a.caster && num(ax, 'caster', 'spacer_mm', a.caster.spacer_mm, 'Spacer mm')}
-          <span class="muted small">Shim axis: {a.camber_shim.axis ? `[${a.camber_shim.axis.join(', ')}]` : 'the upper wishbone\'s outboard direction'}</span>
+          <span class="muted small">Shim axis: {a.camber_shim.axis ? `[${a.camber_shim.axis.join(', ')}]` : 'the upper wishbone\'s outboard direction'}.
+            One turn of a single rod end changes the link by the pitch, a turnbuckle by twice it.</span>
         </>}
       </div>;
     })}

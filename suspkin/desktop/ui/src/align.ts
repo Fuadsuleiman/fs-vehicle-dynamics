@@ -12,7 +12,7 @@ export type AlignCorner = { axle: 'front' | 'rear'; settings: Record<string, num
 export type AlignState = {
   active: string; setups: Record<string, { note: string; label: string }>;
   adjusters: Record<'front' | 'rear', any>; corners: Record<Corner, AlignCorner>;
-  summary: { active: string; label: string; aligned: boolean; unlinked_right: string[]; notes: string[] };
+  summary: { active: string; label: string; aligned: boolean; unlinked_right: string[]; symmetric: boolean; notes: string[] };
   keys: Record<string, string>; targets: Record<string, string>;
 };
 type S = { state: AlignState | null; busy: boolean; error: string; solved: any };
@@ -61,7 +61,8 @@ export const alignApi = {
       align.set({ state: r.alignment, solved: r.solved && Object.keys(r.solved).length ? r.solved : null });
       if (record) store.set((st) => ({ undo: [...st.undo, { kind: 'alignment', before: r.before, after: r.block } as any], redo: [] }));
       await adoptModel(r.model);
-      store.set({ message: message || `Alignment: ${r.alignment.summary.label}` });
+      store.set({ message: r.created ? `The baseline is the CAD geometry: the change went into a new setup, ${r.created}`
+        : message || `Alignment: ${r.alignment.summary.label}` });
       return true;
     } catch (e: any) {
       if (!(e instanceof EngineDown)) align.set({ error: e.message });

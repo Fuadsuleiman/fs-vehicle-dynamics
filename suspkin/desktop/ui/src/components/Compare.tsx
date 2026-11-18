@@ -128,6 +128,9 @@ export function ComparePanel() {
       <button class="btn" data-testid="cmp-close" onClick={() => void cmpApi.close()}>Close comparison</button>
     </div>
     {err && <div class="err">{err}</div>}
+    {d && ((d as any).asymmetry?.a || (d as any).asymmetry?.b || (d as any).checks_refused) && <div class="small asymnote" data-testid="cmp-asym">
+      {(d as any).asymmetry?.a && <div>A: {(d as any).asymmetry.a}.</div>}{(d as any).asymmetry?.b && <div>B: {(d as any).asymmetry.b}.</div>}
+      {(d as any).checks_refused && <div>Checks not compared: {(d as any).checks_refused}</div>}</div>}
     {!d ? <div class="empty">{busy ? 'Comparing the designs…' : ''}</div>
       : tab === 'hardpoints' ? <Hardpoints d={d} /> : tab === 'results' ? <Results d={d} /> : <Checks d={d} />}
   </div>;

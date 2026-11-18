@@ -12,8 +12,8 @@ import time
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-from suspkin.alignment.adjust import AlignmentError, adjust_corner, corner_readouts, garage_text
-from suspkin.alignment.apply import active_setup, left_corner, settings_text, unlinked_right
+from suspkin.alignment.adjust import AlignmentError, adjust_corner, corner_readouts, garage_text, per_turn
+from suspkin.alignment.apply import active_setup, asymmetry, left_corner, settings_text, unlinked_right
 from suspkin.alignment.schema import CORNER_AXLE, axle_adjusters, corner_settings, linked
 from suspkin.app.report import ReportError, _fonts, _need, _t, report_paths
 
@@ -75,7 +75,8 @@ def sheet_data(s: Any, setup: str | None = None, sim: Any = None) -> dict[str, A
         arb, arb_src = _arb(sim, s, ax)
         axles[ax] = {"spring": "not set" if k is None else f"{k:g} N/mm", "arb": arb, "arb_source": arb_src,
                      "shim_mm": adj["camber_shim"]["shim_mm"], "stack_mm": adj["camber_shim"].get("stack_mm"),
-                     "toe_pitch_mm": adj["toe_link"]["pitch_mm"], "rod_pitch_mm": adj["rod"]["pitch_mm"],
+                     "toe_pitch_mm": per_turn(adj["toe_link"]), "rod_pitch_mm": per_turn(adj["rod"]),
+                     "toe_thread": adj["toe_link"].get("thread", "single"), "rod_thread": adj["rod"].get("thread", "single"),
                      "caster": adj["caster"], "toe_link": "tie rod" if hp.topology.steering == "rack" else "toe link",
                      "rod": getattr(hp.topology.rod, "kind", None)}
         for c in [c for c in CORNERS if CORNER_AXLE[c] == ax]:
@@ -90,6 +91,7 @@ def sheet_data(s: Any, setup: str | None = None, sim: Any = None) -> dict[str, A
     return {"name": s.project.name, "setup": name, "note": str(st.get("note") or ""), "label": settings_text(st),
             "created": time.strftime("%Y-%m-%d %H:%M"), "version": __version__, "corners": corners, "axles": axles,
             "unlinked_right": unlinked_right(st), "edited": any(s.edits.values()),
+            "asymmetry": asymmetry(st)["text"],
             "frame": "angles relative to the body; toe in positive; camber top outboard positive; ride height: the "
                      "body's change from the CAD at that corner, up positive"}
 
@@ -155,11 +157,14 @@ def write_xlsx(data: Mapping[str, Any], path: str | Path) -> Path:
     for r in sett:
         ws.append(r)
     ws.append([])
+    if data["unlinked_right"]:
+        ws.append([data["asymmetry"]])
     for ax in ("front", "rear"):
         a = data["axles"][ax]
         ws.append([f"{ax.capitalize()} adjusters", f"shims {a['shim_mm']:g} mm" + (
             f", CAD stack {a['stack_mm']:g} mm" if a["stack_mm"] is not None else ""),
-            f"{a['toe_link']} thread {a['toe_pitch_mm']:g} mm per turn", f"rod thread {a['rod_pitch_mm']:g} mm per turn",
+            f"{a['toe_link']} {a['toe_pitch_mm']:g} mm per turn ({a['toe_thread']})",
+            f"rod {a['rod_pitch_mm']:g} mm per turn ({a['rod_thread']})",
             f"anti-roll bar from the {a['arb_source']}" if a["arb_source"] else ""])
     for col, w in zip("ABCDE", (30, 34, 34, 34, 34)):
         ws.column_dimensions[col].width = w
@@ -215,12 +220,11 @@ def write_pdf(data: Mapping[str, Any], path: str | Path) -> Path:
         a = data["axles"][ax]
         notes.append(f"{ax.capitalize()}: shims of {a['shim_mm']:g} mm at the upper ball joint"
                      + (f" (CAD stack {a['stack_mm']:g} mm)" if a["stack_mm"] is not None else "")
-                     + f"; {a['toe_link']} {a['toe_pitch_mm']:g} mm per turn, out lengthens it"
-                     + (f"; {a['rod']} {a['rod_pitch_mm']:g} mm per turn" if a["rod"] else "")
+                     + f"; {a['toe_link']} {a['toe_pitch_mm']:g} mm per turn ({a['toe_thread']} thread)"
+                     + (f"; {a['rod']} {a['rod_pitch_mm']:g} mm per turn ({a['rod_thread']} thread)" if a["rod"] else "")
                      + (f"; anti-roll bar from the {a['arb_source']}" if a["arb_source"] else "") + ".")
     if data["unlinked_right"]:
-        notes.append(f"{', '.join(data['unlinked_right'])} set on their own (unlinked); the kinematic model and the "
-                     "simulation are symmetric and use the left corner of each axle.")
+        notes.append(data["asymmetry"] + ". The values of each corner above are its own.")
     if data["edited"]:
         notes.append("The car has unsaved point edits: the values are for the edited geometry.")
     for n in notes:
