@@ -341,7 +341,7 @@ def test_an_unlinked_right_corner_is_refused_until_accepted(tmp_path):
     save_kinematics(s)
     rep = diagnose_path(pp, "fs")
     assert "alignment.symmetric_approximation" in [f.id for f in rep.findings]
-    assert "alignment: setup 'setup 1'" in rep.to_text()
+    assert "alignment: setup 'setup 1'" in rep.table() and "Alignment: setup" in rep.to_markdown()
 
 
 # ------------------------------------------------------------------ 9-12
