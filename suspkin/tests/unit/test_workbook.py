@@ -190,20 +190,21 @@ def test_pictures_exist_for_every_point_of_every_double_wishbone_variant():
 
 
 def test_pictures_are_reproducible(tmp_path):
-    """The shipped pictures are what the renderer draws: their drawing calls (geometry, colours, words) match the
-    record shipped with them on every platform; their pixels match a fresh render where the files are made (Linux:
-    font hinting and antialiasing differ between operating systems)."""
+    """The shipped pictures are what the renderer draws. Everywhere: one picture per point of every variant, each
+    one renders, and a changed drawing changes its record. Where the files are made (Linux), the drawing calls match
+    the shipped record and the pixels a fresh render: elsewhere the label layout follows the platform's font metrics
+    (FreeType widths), so the record differs by design while the shipped PNGs are the same files."""
     import sys
 
     from PIL import Image
     rec = json.loads((pictures.IMG_DIR / pictures.DRAWING_FILE).read_text(encoding="utf-8"))
-    assert rec == pictures.drawing_hashes()
-    assert set(rec) == {p.name for p in pictures.IMG_DIR.glob("*.png")}
-    # a changed drawing changes its record
+    names = {pictures.picture_path(st, lay, k).name for st, lay in pictures.variants() for k in pictures.keys_of(lay)}
+    assert set(rec) == {p.name for p in pictures.IMG_DIR.glob("*.png")} == names | {"axes.png"}
     assert pictures.drawing_hash("rack", "pushrod:lower_wishbone", "LF") != pictures.drawing_hash(
         "rack", "pushrod:lower_wishbone", "LR")
     if not sys.platform.startswith("linux"):
         return
+    assert rec == pictures.drawing_hashes()
     for st, lay, k in (("rack", "pushrod:lower_wishbone", "LF"), ("fixed_toe_link", "pullrod:upper_wishbone", "RA2"),
                        ("rack", "none:upright", "DC")):
         fresh = tmp_path / "x.png"
