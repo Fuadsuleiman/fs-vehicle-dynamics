@@ -64,9 +64,14 @@ def main() -> int:
         print("sidecar: WITHOUT OpenCascade: STEP import will report that CAD support is not installed")
     # the package's own data (library YAML, report fonts), added explicitly: --collect-data finds nothing when the
     # build environment's suspkin is an editable install of another checkout
+    # one glob per folder and extension, not one argument per file: hundreds of files (the workbook pictures)
+    # pushed the command line past Windows' 32 767-character limit (WinError 206)
+    globs: set[tuple[Path, str]] = set()
     for f in sorted((ROOT / "src" / "suspkin").rglob("*")):
         if f.is_file() and f.suffix not in (".py", ".pyc") and "__pycache__" not in f.parts:
-            args += ["--add-data", f"{f}{sep}{f.parent.relative_to(ROOT / 'src')}"]
+            globs.add((f.parent, f"*{f.suffix}" if f.suffix else f.name))
+    for folder, pattern in sorted(globs):
+        args += ["--add-data", f"{folder / pattern}{sep}{folder.relative_to(ROOT / 'src')}"]
     for f, dest in bundled_data(data):
         args += ["--add-data", f"{f}{sep}{dest}"]
     args.append(str(HERE / "suspkin_server.py"))
