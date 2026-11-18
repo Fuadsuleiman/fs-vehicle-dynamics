@@ -594,3 +594,12 @@ table.findings.align tr:hover td { background: transparent; }
 .asymbanner span { flex: 1; min-width: 0; }
 .asymnote { padding: 3px 8px; color: var(--warning-text); }
 .motionbar .stopmark { position: absolute; top: 2px; bottom: 2px; width: 2px; margin-left: -1px; background: var(--warning); pointer-events: none; }
+
+/* The hardpoint workbook (components/WorkbookImport.tsx): the New dialog; the import uses the STEP wizard's layout */
+.dialog.wb-new { width: 680px; }
+.wb-axles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.wb-axle { border: 1px solid var(--border-subtle); padding: 4px 8px 8px; margin: 0; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.wb-axle legend { font-weight: 600; padding: 0 4px; }
+.dialog .body .wb-axle label { grid-template-columns: 110px minmax(0, 1fr); }
+.wb-axle select { min-width: 0; }
+.dialog .phead svg { margin-right: 6px; }

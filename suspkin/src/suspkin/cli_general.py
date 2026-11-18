@@ -11,6 +11,8 @@
     python -m suspkin library list | show NAME [KEY]
     python -m suspkin axle AXLE.yaml [--heave A B STEP] [--roll A B STEP] --out axle.csv
     python -m suspkin project new DIR --wizard [--defaults]
+    python -m suspkin workbook-template [--topology NAME] [--out F.xlsx] | import-workbook F.xlsx --out-dir DIR
+    (the hardpoint input workbook: suspkin/io/workbook/cli.py)
 
 ``check`` exits 0 when no critical finding, 2 with a critical finding, 1 when the input could not be loaded.
 """
@@ -66,6 +68,8 @@ def add_parsers(sub: Any) -> None:
     ax.add_argument("--heave", nargs=3, type=float, default=(-30.0, 30.0, 10.0), metavar=("A", "B", "STEP"))
     ax.add_argument("--roll", nargs=3, type=float, default=None, metavar=("A", "B", "STEP"), help="body roll, deg")
     ax.add_argument("--out", required=True)
+    from suspkin.io.workbook.cli import add_parsers as add_workbook
+    add_workbook(sub)
 
 
 def _check(a: argparse.Namespace) -> int:
@@ -196,5 +200,8 @@ def wizard(folder: str | Path, use_defaults: bool = False, name: str = "") -> Pa
 HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "check": _check, "topologies": _topologies, "template": _template, "convert": _convert, "library": _library,
     "axle": _axle}
+from suspkin.io.workbook.cli import HANDLERS as _WORKBOOK  # noqa: E402 - the workbook commands live with the workbook
+
+HANDLERS.update(_WORKBOOK)
 
 __all__ = ["add_parsers", "HANDLERS", "wizard"]

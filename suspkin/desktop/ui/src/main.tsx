@@ -21,6 +21,7 @@ import { useCmp } from './compare';
 import { StartScreen, useStartShown } from './components/Start';
 import { runTour, Tour, TourOffer } from './components/Tour';
 import { StepImport } from './components/StepImport';
+import { Workbook } from './components/WorkbookImport';
 import { AlignmentPanel, NameDialog, SetupSheetDialog } from './components/Alignment';
 import { CarDataDialog, CarDataOffer } from './components/CarData';
 import { offerTourOnce, refreshCadAvailable } from './welcome';
@@ -136,6 +137,7 @@ function App() {
     </div>
     <StartScreen />
     <StepImport />
+    <Workbook />
     <OpenDialog />
     <FileMenu />
     <CompareDialog />

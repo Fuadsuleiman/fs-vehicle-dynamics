@@ -2,9 +2,10 @@
 
 A STEP file rarely holds every hardpoint (a tie rod or a rack left out of the CAD). The team usually has the missing
 numbers in another file: a hardpoint YAML (``suspkin.hardpoints/1``, any frame, units and origin), a project
-(``suspkin.project/1``, its front and rear files) or the team workbook (``python -m suspkin import-xlsx``, read with
-``suspkin.io.xlsx_import``). ``read_source`` loads any of them into vehicle axes (ISO 8855, mm, each corner on its
-own side); the STEP import maps them into the STEP file's axes with its confirmed frame and origin, and ``rigid_fit``
+(``suspkin.project/1``, its front and rear files), the suspkin hardpoint workbook (``suspkin.io.workbook``) or the
+team workbook (``python -m suspkin import-xlsx``, read with ``suspkin.io.xlsx_import``). ``read_source`` loads any
+of them into vehicle axes (ISO 8855, mm, each corner on its own side); the STEP import maps them into the STEP file's
+axes with its confirmed frame and origin, and ``rigid_fit``
 then aligns them by the points both hold (a least-squares rotation and translation, never a scale: the two origins
 and the frame details may differ), with its RMS and the worst points.
 """
@@ -55,6 +56,15 @@ def _corners(hf: Any, axle: str | None = None) -> list[dict[str, Any]]:
     return out
 
 
+def _is_suspkin_workbook(p: Path) -> bool:
+    """A suspkin hardpoint workbook (``io.workbook``), not the team's old sheet."""
+    from suspkin.io.workbook.reader import FORMAT_SUSPKIN, WorkbookError, detect_format
+    try:
+        return detect_format(p) == FORMAT_SUSPKIN
+    except WorkbookError:
+        return False
+
+
 def read_source(path: str | Path) -> dict[str, Any]:
     """The points of a hardpoint source: {name, kind, corners: [{axle, side, id, points {key: ISO 8855 mm, the
     corner's own side}}], notes}. Raises ``FillError`` with a plain message for a file that is not one."""
@@ -66,7 +76,24 @@ def read_source(path: str | Path) -> dict[str, Any]:
     notes: list[str] = []
     corners: list[dict[str, Any]] = []
     suf = p.suffix.lower()
-    if suf in (".xlsx", ".xlsm"):
+    if suf in (".xlsx", ".xlsm") and _is_suspkin_workbook(p):
+        from suspkin.io.workbook.reader import WorkbookError, read_workbook, workbook_to_documents
+        try:
+            wrep = workbook_to_documents(read_workbook(p))
+        except (WorkbookError, KeyError, OSError) as exc:
+            raise FillError(f"{p.name}: {exc}") from None
+        # the points the workbook gives, in suspkin's frame, even when other rows have errors: only those rows are
+        # left out; its problems become the fill's notes
+        for cid, pts in wrep.points_mm.items():
+            if pts:
+                side = "left" if cid in ("FL", "RL") else "right"
+                corners.append({"axle": "front" if cid.startswith("F") else "rear", "side": side, "id": cid,
+                                "points": {k: np.asarray(v, float) for k, v in pts.items()}, "warnings": []})
+        notes += [f"{p.name}: {x.line()}" for x in wrep.problems]
+        if not corners:
+            raise FillError(f"{p.name}: no hardpoints read: " + "; ".join(x.line() for x in wrep.errors[:3]))
+        kind = "workbook"
+    elif suf in (".xlsx", ".xlsm"):
         from suspkin.io.xlsx_import import read_suspension_sheet, sheet_to_documents
         try:
             rep = sheet_to_documents(read_suspension_sheet(p))

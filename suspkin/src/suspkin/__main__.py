@@ -26,6 +26,8 @@
     python -m suspkin dynamics run | sweep | validate | bench | tyre ...   (full-vehicle dynamics, dynamics/cli.py)
     python -m suspkin topologies | template TOPOLOGY --out F | convert IN --out OUT | library list | axle A.yaml
     (suspkin/cli_general.py)
+    python -m suspkin workbook-template [--topology NAME] [--out F.xlsx]   (the hardpoint input workbook)
+    python -m suspkin import-workbook F.xlsx --out-dir DIR   (that workbook, or the team sheet as import-xlsx)
 
 Exit codes: 0 success; 1 the input was rejected (hardpoint, import, problem or tolerance file; the problems are
 printed); 2 the sweep ran but at least one point did not solve (the CSV marks those rows with their status), or

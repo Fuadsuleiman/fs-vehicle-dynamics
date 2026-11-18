@@ -60,6 +60,9 @@ CAD spin-axis point as `extra_points.SP_CAD`, the tyre-bottom point as `CP_CAD` 
 `python -m suspkin import-xlsx Team/Hardpoints/FS_Car_Suspension_Input.xlsx --out-dir suspkin/data`; never edit
 them by hand.
 
+To type a car's points by hand, use the hardpoint workbook (`python -m suspkin workbook-template`,
+`docs/hardpoint_workbook.md`): its importer writes these files.
+
 `damper` uses the key `attach`, not `on`, because YAML 1.1 reads a bare `on` as the boolean `true`.
 
 ## Points

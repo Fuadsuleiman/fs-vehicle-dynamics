@@ -205,7 +205,7 @@ export function OpenDialog() {
   </div>;
 }
 
-/** The File menu: open, save, save as, compare, report, recent files. */
+/** The File menu: open, the hardpoint workbook (new, import), save, save as, compare, report, recent files. */
 export function FileMenu() {
   const open = useFiles((f) => f.menu);
   const recent = useFiles((f) => f.recent) ?? [];
@@ -235,6 +235,8 @@ export function FileMenu() {
     <div class="filemenu" role="menu" aria-label="File" ref={ref} onKeyDown={onKey}>
       {item('home', 'Start screen', '', () => store.set({ start: true, openDialog: false }), 'fm-start')}
       {item('folder-open', 'Open car…', '', () => store.set({ openDialog: true }), 'fm-open')}
+      {item('table-plus', 'New hardpoint workbook…', '', () => void import('../workbook').then((m) => m.wb.set({ newOpen: true })), 'fm-wb-new')}
+      {item('table-import', 'Import hardpoint workbook…', '', () => void import('../workbook').then((m) => m.wbApi.open()), 'fm-wb-import')}
       {item('device-floppy', 'Save', 'Ctrl+S', () => void save(), 'fm-save', !has)}
       {item('device-floppy', 'Save as…', 'Ctrl+Shift+S', () => void saveAs(), 'fm-saveas', !has)}
       <div class="msep" />
