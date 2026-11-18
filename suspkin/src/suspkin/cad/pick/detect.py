@@ -3143,6 +3143,19 @@ def pick_features(det: Detection, face: int, inst: int | None, hit: Any = None) 
             return {c.face for c in x.faces}
         return set(_feature_faces(x))
 
+    # the joints the recognised members use: a part that only hosts a joint (a tube aimed at it) offers it only when
+    # it is one of these (a tube's axis also runs through balls of other members, an old design, a drop link)
+    role: set[int] = set()
+    for r in det.roles.values():
+        role |= set(r.upright_joints)
+        for a in r.arms:
+            role |= {a["bj"], *a["pivots"]}
+        for m, ks in ((r.steer, ("outer", "inner")), (r.rod, ("outer", "inner")), (r.damper, ("moving", "chassis"))):
+            if m is not None:
+                role |= {m[k] for k in ks if m.get(k) is not None}
+        if r.rocker is not None:
+            role |= {r.rocker["pivot"], *r.rocker["eyes"]}
+
     for j in det.joints:
         own = set(j.faces)
         for _, a in j.alts:
@@ -3163,7 +3176,7 @@ def pick_features(det: Detection, face: int, inst: int | None, hit: Any = None) 
         if j.kind == "sphere":
             on_ball = face in own or (inst is not None and inst in j.parts)
             on_clevis = face in cl_faces or (inst is not None and inst in cl_parts)
-            host = inst is not None and inst in j.hosts and not on_ball and not on_clevis
+            host = inst is not None and inst in j.hosts and not on_ball and not on_clevis and j.id in role
             if on_ball:
                 add(f"j{j.id}", "sphere centre", True, j.id)
             elif host:

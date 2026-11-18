@@ -72,6 +72,21 @@ def test_random_sessions_keep_what_the_detection_found(habits_car):
     assert s["with_violation"] == 0, (s, worst)
 
 
+def test_random_sessions_with_unit_changes_and_reading_the_file_again(habits_car):
+    """The same invariants with the unit changed (cm and back) and the file read again among the actions; the
+    import's scale is always its detection's (before the fix 28 of 120 such sessions broke it)."""
+    a, tmp, tr = habits_car
+    fz = StepFuzz(a, LR, tmp, w_scale=3, w_reload=1)
+    import random
+    try:
+        res = [fz.run(seed, random.Random(seed).randint(10, 16)) for seed in range(100, 108)]
+    finally:
+        fz.close()
+    s = summarise(res)
+    assert s["with_violation"] == 0, (s, shortest(res, ""))
+    assert any(st["path"] == "/api/step/scale" and st["ok"] for r in res for st in r["steps"])
+
+
 # ================================================================================================= a pick snaps to the joint
 
 #: part (the member's sub-assembly and the part's name in a 'named' car) -> the hardpoint its click is

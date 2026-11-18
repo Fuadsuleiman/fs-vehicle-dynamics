@@ -305,7 +305,7 @@ class StepFuzz:
             return "/api/step/state", {}, set()
         f = rng.choice(faces)
         return "*pick", {"corner": c, "key": key, "face": f, "hit": [float(x) for x in self.hits[f]],
-                         "accept_fit": rng.random() < 0.3}, {row}
+                         "accept_fit": rng.random() < 0.3, "which": rng.random()}, {row}
 
     def do(self, path: str, body: dict[str, Any]) -> tuple[bool, Any]:
         if path == "*picks":
@@ -324,7 +324,7 @@ class StepFuzz:
             res = [r for r in pv["results"] if r["point"] is not None]
             if not res:
                 return False, "no snap"
-            r = res[0] if len(res) == 1 else res[hash(str(body)) % len(res)]
+            r = res[min(len(res) - 1, int(body.get("which", 0.0) * len(res)))]      # a snap the user chose
             return self.call("/api/step/assign", {"corner": body["corner"], "key": body["key"], "face": body["face"],
                                                   "hit": body["hit"], "mode": r["mode"], "end": r.get("end"),
                                                   "accept_fit": body["accept_fit"]})
@@ -378,8 +378,9 @@ class StepFuzz:
                 for j in range(i + 1, len(eng)):
                     if float(np.linalg.norm(eng[i][1] - eng[j][1])) < 1e-6:
                         bad.append(f"joint: {c} {eng[i][0]} and {eng[j][0]} on the same point")
-        # ---- by elimination with both wishbones found
-        for wh in st.get("wheels") or []:
+        # ---- by elimination with both wishbones found (in the fresh detection: at another unit the detection is
+        # another one, whose wishbones may be gone)
+        for wh in (st.get("wheels") or []) if scale_same else []:
             c = wh["corner"]
             if c in corners and self.base["both_arms"].get(wh["id"]):
                 for r in corners[c]["rows"]:
