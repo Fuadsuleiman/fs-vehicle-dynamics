@@ -222,7 +222,10 @@ class _Book:
                       "from Setup.", None),
             ("Pictures", "The pictures are generic drawings of a double wishbone corner, not of your car. They are "
                          "drawn for the layout chosen when the workbook was made; Checks says when Setup now names "
-                         "another layout (make a new workbook for matching pictures). Other topologies (MacPherson, "
+                         "another layout (make a new workbook for matching pictures). Where a part's place varies "
+                         "between cars (the tie rod or toe link, where the rod attaches, the rocker and the damper) "
+                         "the drawn place is only indicative: measure the joint 'Where to measure' names, wherever "
+                         "your car has it. Other topologies (MacPherson, "
                          "multilink, trailing arms, axles) have names and 'where to measure' but no pictures.", None),
             ("Points", "The symbols (LF, UBJ, TRO …) are the ones suspkin uses everywhere: docs/hardpoint_format.md "
                        "and docs/TOPOLOGIES.md.", None),
@@ -373,11 +376,11 @@ class _Book:
                 p = picture_path(o.steering, lay, pr.key)
                 if p.exists():
                     img = Image(str(p))
-                    img.width, img.height = 300, 125
+                    img.width, img.height = 300, 131
                     ws.add_image(img, f"A{r}")
                 else:
                     self.cell(ws, f"A{r}", "Not used by this layout (no picture).", st.sub, align=st.wrap)
-                ws.row_dimensions[r].height = 96
+                ws.row_dimensions[r].height = 100
             else:
                 self.cell(ws, f"A{r}", "No picture for this topology.", st.sub, align=st.wrap)
                 ws.row_dimensions[r].height = 42

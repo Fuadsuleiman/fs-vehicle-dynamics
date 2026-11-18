@@ -34,7 +34,7 @@ def add_parsers(sub: Any) -> None:
         wt.add_argument(f"--{ax}-damper", choices=("upright", "arm", "none"),
                         help="the damper of a multilink (upright) or trailing arm (arm); none: no damper")
     wt.add_argument("--units", choices=S.UNIT_CHOICES, default="mm")
-    wt.add_argument("--forward", default="+X", help="CAD axis pointing forward (+X, -Z, ...)")
+    wt.add_argument("--forward", default="+X", help="CAD axis pointing forward (+X, ...; a minus code as --forward=-Z)")
     wt.add_argument("--up", default="+Z", help="CAD axis pointing up")
     wt.add_argument("--origin", nargs=3, type=float, default=(0.0, 0.0, 0.0), metavar=("X", "Y", "Z"),
                     help="suspkin's origin (ground, centreline, front axle line) in CAD coordinates")

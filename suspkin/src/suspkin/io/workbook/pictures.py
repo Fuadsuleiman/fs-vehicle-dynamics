@@ -10,6 +10,10 @@ path, one of ``spec.LAYOUTS``), projected twice:
 * side view, seen from the car's left, the front of the car to the left: here "front pivot" and "rear pivot" are
   obvious.
 
+Where a member's place varies between cars (the tie rod or toe link, where the push or pullrod attaches, the rocker
+and the damper), a line under the front view says the drawn position is only indicative (``placement_note``): the
+point is the joint the sheet's "where to measure" names, wherever the car has it.
+
 The renderer is plain Python (Pillow, drawn at 3x and reduced for smooth lines; the bundled Source Sans 3 font), so the
 PNG files are reproducible: ``python scripts/make_workbook_pictures.py`` writes ``io/workbook/img/`` and ``--check``
 compares the shipped files with a fresh render.
@@ -27,7 +31,7 @@ from suspkin.io.workbook.spec import DW_KEYS, INBOARD, LAYOUTS
 
 IMG_DIR = Path(__file__).resolve().parent / "img"
 #: size of one picture (px): the two views side by side
-SIZE = (600, 250)
+SIZE = (600, 262)
 PANEL_W = 300
 SS = 3                          # supersampling
 
@@ -274,6 +278,9 @@ def _view(cv: _Canvas, P: Mapping[str, np.ndarray], mem: list[dict[str, Any]], k
         for (nm, fam), w in zip(names, widths):
             cv.text((x, 240), nm, FAMILY[fam], 11, True, "ls")
             x += w + gap
+        note = placement_note(key, steering_word(mem))
+        if note:
+            cv.text((ox + PANEL_W / 2, 256), note, MUTED, 10.5, False, "ms")
     else:
         # the direction of travel, so front and rear are never guessed
         y = 236.0
@@ -281,6 +288,23 @@ def _view(cv: _Canvas, P: Mapping[str, np.ndarray], mem: list[dict[str, Any]], k
         cv.line((cx - 62, y), (cx - 18, y), TEXT, 1.4)
         cv.poly([(cx - 68, y), (cx - 60, y - 4), (cx - 60, y + 4)], TEXT)
         cv.text((cx - 12, y + 4), "front of the car", TEXT, 11, True, "ls")
+
+
+def steering_word(mem: list[dict[str, Any]]) -> str:
+    """'tie rod' or 'toe link' (the drawn steering link)."""
+    return "toe link" if any(m["name"].startswith("toe link") for m in mem) else "tie rod"
+
+
+def placement_note(key: str, steer: str = "tie rod") -> str:
+    """The line under the front view for a member whose place varies between cars: the drawing shows one place, the
+    joint is what to measure."""
+    if key in ("TRO", "TRI"):
+        return f"{steer[0].upper()}{steer[1:]}: height and position indicative, they vary by car"
+    if key in ("PO", "PI"):
+        return "Rod: where it attaches is indicative, it varies by car"
+    if key in ("RA1", "RA2", "RD", "DC"):
+        return "Rocker and damper: position indicative, it varies by car"
+    return ""
 
 
 def render(steering: str, layout: str, key: str) -> Any:

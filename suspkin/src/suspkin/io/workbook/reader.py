@@ -256,6 +256,7 @@ def _options(data: WorkbookData, c: _Collect) -> dict[str, S.AxleOptions]:
             if dmp == "rocker" and rod == "none":
                 c.error(f"{A} damper attaches to the rocker, but there is no push or pull rod (so no rocker)", "Setup",
                         _setup(data, f"{ax}.damper")[1], "Choose a rod, or the body the damper acts on")
+                dmp = "none"                    # reported: the rows are read as without a damper meanwhile
             out[ax] = S.AxleOptions("double_wishbone", rod, att if rod != "none" else None, dmp, steering)
         else:
             dmp = g.damper

@@ -292,14 +292,16 @@ _WHERE_DW: dict[str, str] = {
     "UR": "Bolt axis of the rear inboard pivot, midway between the two chassis lugs (the bush or rod-end centre).",
     "LBJ": "Centre of the ball of the lower spherical bearing in the upright (on its bolt axis).",
     "UBJ": "Centre of the ball of the upper spherical bearing in the upright (on its bolt axis).",
-    "TRO": "Centre of the rod-end ball on the upright's steering arm.",
-    "TRI": "Centre of the inner ball joint at the end of the rack, with the rack centred (wheels straight ahead).",
+    "TRO": "The tie rod's outer joint: the centre of its rod-end ball (or spherical bearing) where it bolts to the "
+           "upright, wherever the arm puts it.",
+    "TRI": "The tie rod's inner joint: the centre of its ball joint at the end of the rack, with the rack centred "
+           "(wheels straight ahead).",
     "WC": "On the spin axis, in the wheel's centre plane (midway across the rim).",
     "SP": "Any second point on the spin axis, 30 to 100 mm inboard of the wheel centre (for example the inner bearing "
           "centre of the hub).",
     "CP": "Optional: where the tyre touches the ground at ride height. Leave blank to use the loaded radius on Setup.",
-    "PO": "Centre of the rod-end ball (or bearing) of the rod's outer end, on its bracket.",
-    "PI": "Centre of the rod-end ball of the rod's inner end, on the rocker.",
+    "PO": "The rod's outer joint: the centre of its rod-end ball, on the bolt axis at the mid-gap of its bracket's lugs.",
+    "PI": "The rod's inner joint: the centre of its rod-end ball, on the bolt axis at the mid-gap of the rocker's lugs.",
     "RA1": "On the rocker's pivot axis: the mid-plane of one bearing (the rear one in the picture).",
     "RA2": "On the rocker's pivot axis: the mid-plane of the other bearing, at least 20 mm from the first.",
     "RD": "Centre of the damper's eye on the rocker: on the eye bolt's axis, midway across the eye.",
@@ -311,17 +313,21 @@ def where_to_measure(key: str, opts: AxleOptions) -> str:
     """Where on the part the point is (one or two sentences)."""
     t = opts.topology
     if key == "TRI" and opts.steering == "fixed_toe_link":
-        return "Centre of the toe link's rod-end ball on its chassis bracket."
+        return ("The toe link's inner joint: on the bolt axis of its chassis bracket, at the mid-gap between the lugs "
+                "(the rod-end ball centre), wherever the car has it (often near a wishbone's rear pivot).")
     if key == "TRO" and opts.steering == "fixed_toe_link":
-        return "Centre of the toe link's rod-end ball on the upright's arm."
+        return ("The toe link's outer joint: the centre of its rod-end ball (or spherical bearing) where it bolts to the "
+                "upright, wherever the arm puts it.")
     if key == "RD" and (opts.rod == "none" or opts.damper not in ("rocker", "none")):
         body = {"strut": "strut", "arm": "arm"}.get(opts.damper, opts.damper.replace("_", " "))
         return f"Centre of the damper's moving eye on the {body}: on the eye bolt's axis, midway across the eye."
     if key == "PO" and opts.rod != "none":
-        return (f"Centre of the {'pull rod' if opts.rod == 'pullrod' else 'pushrod'}'s outer rod-end ball, on its "
-                f"bracket on the {(opts.rod_attach or 'lower_wishbone').replace('_', ' ')}.")
+        return (f"The {'pull rod' if opts.rod == 'pullrod' else 'pushrod'}'s outer joint: the centre of its rod-end ball, "
+                "on the bolt axis at the mid-gap of its bracket's lugs (on the body chosen on Setup), wherever the "
+                "bracket sits.")
     if key == "PI" and opts.rod != "none":
-        return f"Centre of the {'pull rod' if opts.rod == 'pullrod' else 'pushrod'}'s inner rod-end ball, on the rocker."
+        return (f"The {'pull rod' if opts.rod == 'pullrod' else 'pushrod'}'s inner joint: the centre of its rod-end ball, "
+                "on the bolt axis at the mid-gap of the rocker's lugs.")
     if (t == "double_wishbone" or key in ("WC", "SP", "CP", "TRO", "TRI", "DC")) and key in _WHERE_DW:
         return _WHERE_DW[key]
     other = {
