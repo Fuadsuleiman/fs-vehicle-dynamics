@@ -344,7 +344,8 @@ def test_partial_and_wrong_rows_status_checks_and_importer(tmp_path, generic):
     assert st["TRO"][0].startswith("check: wrong side (y -560") and st["TRO"][1] == 1
     assert st["LF"] == ("ok", 0) and st["CP"] == ("optional", 3)
     # the colours: one conditional format per severity on the status column, from the hidden severity column
-    rules = [(r.formula[0], r.dxf.fill.fgColor.rgb) for cf in openpyxl.load_workbook(p)["FL"].conditional_formatting
+    # (read from the workbook as written: LibreOffice's own copy stores the formats its way)
+    rules = [(r.formula[0], r.dxf.fill.fgColor.rgb) for cf in openpyxl.load_workbook(generic[0])["FL"].conditional_formatting
              for r in cf.rules]
     assert [(f, c[-6:]) for f, c in rules] == [(f"$O7={k}", v[0]) for k, v in sorted(
         __import__("suspkin.io.workbook.template", fromlist=["SEV"]).SEV.items())]
