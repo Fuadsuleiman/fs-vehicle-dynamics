@@ -73,7 +73,7 @@ export const PLOT_CHANNELS = ['time', 'distance', 'speed', 'v_target', 'ay', 'ax
   'slip_angle_FL', 'slip_angle_FR', 'slip_angle_RL', 'slip_angle_RR', 'camber_ground_FL', 'camber_ground_FR', 'camber_ground_RL',
   'camber_ground_RR', 'bumpstop_contact_FL', 'bumpstop_contact_FR', 'bumpstop_contact_RL', 'bumpstop_contact_RR', 'throttle', 'brake',
   'steering_torque', 'rack_force', 'compliance_steer_FL', 'compliance_steer_FR', 'compliance_steer_RL', 'compliance_steer_RR',
-  'ride_height_front', 'ride_height_rear', 'aero_balance'];
+  'ride_height_front', 'ride_height_rear', 'aero_balance', 'ride_height_abs_front', 'ride_height_abs_rear', 'ground_clearance_min'];
 
 export const simApi = {
   async loadSetup(body?: any) {

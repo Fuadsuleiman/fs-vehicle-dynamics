@@ -404,6 +404,72 @@ def _draw_axes() -> "_Canvas":
     return cv
 
 
+#: the ground clearance's default points (``suspkin.ground.spec.DEFAULTS``): a generic FS car seen from the left and
+#: from the front, the point in red. Car outline in picture pixels (side view: forward to the left)
+GROUND_IDS = ("front_wing_left", "front_wing_right", "floor_front", "floor_rear", "chassis_lowest")
+GROUND_SIZE = (560, 200)
+
+
+def ground_picture_path(pid: str) -> Path:
+    """The shipped picture of a default clearance point."""
+    return IMG_DIR / f"ground__{pid}.png"
+
+
+def render_ground(pid: str) -> Any:
+    """The Setup sheet's picture of a clearance point: where it is on a generic car, side view and front view."""
+    return _draw_ground(pid).done()
+
+
+def _draw_ground(pid: str) -> "_Canvas":
+    W, H = GROUND_SIZE
+    cv = _Canvas((W, H))
+    body_fill, body_edge = (0xE4, 0xE8, 0xEC), (0xAE, 0xB6, 0xBE)
+    tyre, rim = (0x5A, 0x64, 0x70), (0xD5, 0xDA, 0xDF)
+    wing = FAMILY["lower"]
+    gy = 168.0
+    # ---- side view, from the car's left: forward to the left
+    fx, rx, r = 92.0, 232.0, 30.0
+    cv.poly([(42, gy - 16), (40, gy - 26), (70, gy - 44), (150, gy - 54), (170, gy - 82), (196, gy - 84),
+             (212, gy - 60), (262, gy - 56), (276, gy - 30), (272, gy - 16)], body_fill, body_edge, 1.2)
+    cv.rect((20, gy - 14), (60, gy - 9), wing)                       # front wing ahead of the front wheel
+    cv.rect((18, gy - 24), (22, gy - 9), wing)                       # its endplate
+    for x in (fx, rx):
+        cv.circle((x, gy - r), r, tyre)
+        cv.circle((x, gy - r), r * 0.55, rim)
+    cv.line((10, gy), (290, gy), GROUND, 1.4)
+    for i in range(14, 290, 9):
+        cv.line((i, gy + 1), (i - 5, gy + 6), GROUND, 0.8)
+    cv.text((150, H - 8), "Seen from the left (front to the left)", MUTED, 10.5, False, "ms")
+    # ---- front view: the car's left on the right of the picture
+    cx = 430.0
+    cv.line((W / 2 + 4, 10), (W / 2 + 4, H - 10), (0xE3, 0xE6, 0xE9), 1.0)
+    cv.poly([(cx - 34, gy - 16), (cx - 40, gy - 50), (cx - 18, gy - 86), (cx + 18, gy - 86), (cx + 40, gy - 50),
+             (cx + 34, gy - 16)], body_fill, body_edge, 1.2)
+    for sx in (-1, 1):
+        cv.rect((cx + sx * 92 - 14, gy - 2 * r), (cx + sx * 92 + 14, gy), tyre, radius=4)
+    cv.rect((cx - 108, gy - 14), (cx + 108, gy - 9), wing)           # front wing across the front
+    for sx in (-1, 1):
+        cv.rect((cx + sx * 106 - 2, gy - 26), (cx + sx * 106 + 2, gy - 9), wing)
+    cv.line((W / 2 + 12, gy), (W - 10, gy), GROUND, 1.4)
+    for i in range(int(W / 2 + 16), W - 10, 9):
+        cv.line((i, gy + 1), (i - 5, gy + 6), GROUND, 0.8)
+    cv.text((cx - 112, 22), "right", MUTED, 10.5)
+    cv.text((cx + 112, 22), "left", MUTED, 10.5, False, "rs")
+    cv.text((cx, H - 8), "Seen from the front", MUTED, 10.5, False, "ms")
+    # ---- the point, red, in both views
+    side = {"front_wing_left": (22, gy - 9), "front_wing_right": (22, gy - 9), "floor_front": (fx, gy - 16),
+            "floor_rear": (rx, gy - 16), "chassis_lowest": (160, gy - 16)}[pid]
+    front = {"front_wing_left": (cx + 106, gy - 9), "front_wing_right": (cx - 106, gy - 9),
+             "floor_front": (cx, gy - 16), "floor_rear": (cx, gy - 16), "chassis_lowest": (cx, gy - 16)}[pid]
+    for pt in (side, front):
+        cv.circle(pt, 5.5, RED, (255, 255, 255), 1.4)
+    word = {"front_wing_left": "lowest point of the front wing, left", "front_wing_right":
+            "lowest point of the front wing, right", "floor_front": "floor at the front axle, centreline",
+            "floor_rear": "floor at the rear axle, centreline", "chassis_lowest": "lowest point of the chassis or skid"}
+    cv.text((12, 20), word[pid], RED, 12, True)
+    return cv
+
+
 def axes_path() -> Path:
     """The shipped axes picture."""
     return IMG_DIR / "axes.png"
@@ -422,6 +488,10 @@ def render_all(out_dir: str | Path | None = None) -> list[Path]:
     p = out / "axes.png"
     render_axes().save(p, optimize=True)
     paths.append(p)
+    for pid in GROUND_IDS:
+        p = out / ground_picture_path(pid).name
+        render_ground(pid).save(p, optimize=True)
+        paths.append(p)
     (out / DRAWING_FILE).write_text(json.dumps(drawing_hashes(), indent=0, sort_keys=True) + "\n", encoding="utf-8")
     return paths
 
@@ -441,6 +511,8 @@ def drawing_hashes() -> dict[str, str]:
     """``drawing_hash`` of every shipped picture, by file name."""
     out = {picture_path(st, lay, k).name: drawing_hash(st, lay, k) for st, lay in variants() for k in keys_of(lay)}
     out["axes.png"] = drawing_hash()
+    for pid in GROUND_IDS:
+        out[ground_picture_path(pid).name] = hashlib.sha256(json.dumps(_draw_ground(pid).ops).encode("utf-8")).hexdigest()
     return out
 
 
@@ -454,5 +526,5 @@ def difference(a: Any, b: Any) -> float:
     return float(np.mean(np.abs(A - B)))
 
 
-__all__ = ["render", "render_axes", "render_all", "drawing_hash", "drawing_hashes", "DRAWING_FILE", "picture_path", "axes_path", "variants", "keys_of", "variant_id",
+__all__ = ["GROUND_IDS", "ground_picture_path", "render_ground", "render", "render_axes", "render_all", "drawing_hash", "drawing_hashes", "DRAWING_FILE", "picture_path", "axes_path", "variants", "keys_of", "variant_id",
            "corner_points", "IMG_DIR", "SIZE", "difference"]

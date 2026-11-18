@@ -13,7 +13,7 @@ from suspkin.io.workbook import spec as S
 
 
 def fill_workbook(template: str | Path, out: str | Path, points: Mapping[str, Mapping[str, Any]] | None = None,
-                  setup: Mapping[str, Any] | None = None) -> Path:
+                  setup: Mapping[str, Any] | None = None, ground: Sequence[Mapping[str, Any]] | None = None) -> Path:
     """Write ``out``: the workbook ``template`` with ``setup`` ({Setup key: value}) and ``points`` ({sheet: {key: [x,
     y, z] | (xyz, note) | None}}; None clears the row, a list may hold text or blanks to make a wrong row) typed in.
     Raises ``KeyError`` for a Setup key or point the workbook does not have."""
@@ -26,6 +26,24 @@ def fill_workbook(template: str | Path, out: str | Path, points: Mapping[str, Ma
             if k not in rows:
                 raise KeyError(f"Setup has no row '{k}'")
             ws.cell(rows[k], 2).value = v
+    if ground:
+        # the ground clearance rows of Setup: a default point by its id, the user's own into the free rows
+        ws = wb["Setup"]
+        rows = {str(ws.cell(r, 5).value)[7:]: r for r in range(1, ws.max_row + 1)
+                if str(ws.cell(r, 5).value or "").startswith("ground:")}
+        free = [k for k in rows if k.startswith("extra")]
+        for g in ground:
+            gid = str(g["id"])
+            if gid not in rows:
+                if not free:
+                    raise KeyError(f"Setup has no free ground clearance row for '{gid}'")
+                gid = free.pop(0)
+                ws.cell(rows[gid], 1).value = g.get("name")
+                ws.cell(rows[gid], 2).value = g.get("kind", "aero")
+            for i, x in enumerate(g.get("xyz") or [None, None, None]):
+                ws.cell(rows[gid], 6 + i).value = x
+            if g.get("note"):
+                ws.cell(rows[gid], 9).value = g["note"]
     for sheet, pts in (points or {}).items():
         ws = wb[sheet]
         rows = {str(ws.cell(r, 2).value): r for r in range(1, ws.max_row + 1) if ws.cell(r, 2).value}
@@ -150,7 +168,14 @@ def template_from_project(out: str | Path, project: str | Path, units: str = "mm
             v = v[0 if it.extra["pair"] == "bump" else 1]
         if v is not None and not isinstance(v, Mapping):
             setup[it.key] = v
-    return fill_workbook(out, out, sheets, setup)
+    gc = []
+    for g in ((doc.get("ground_clearance") or {}).get("points") or []):
+        if g.get("xyz") is None:
+            continue
+        xyz = from_iso({"p": g["xyz"]}, forward, up, units, origin)["p"]
+        gc.append({"id": g["id"], "name": g["name"], "kind": g.get("kind", "aero"),
+                   "xyz": [float(x) for x in xyz], "note": g.get("source") or ""})
+    return fill_workbook(out, out, sheets, setup, gc)
 
 
 __all__ = ["fill_workbook", "options_from_block", "car_points", "template_from_project"]

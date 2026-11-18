@@ -76,7 +76,7 @@ class GroundAnalysis:
                 corners[k] = {"ok": True, "status": "OK", "points": {kk: [_f(x, 4) for x in v] for kk, v in pts.items()},
                               "transforms": body_transforms(body_points(model), {kk: vc.to_vehicle(v) for kk, v in P0.items()},
                                                             pts),
-                              "readouts": {"bump_mm": _f(cs.z_mm)}}
+                              "readouts": self._readouts_support(k, cs)}
         else:
             n, d = sp.n, sp.d
             vp = sp.pose
@@ -93,12 +93,35 @@ class GroundAnalysis:
                 corners[k] = {"ok": True, "status": "OK", "points": {kk: [_f(x, 4) for x in v] for kk, v in pts.items()},
                               "transforms": body_transforms(body_points(model), {kk: vc.to_vehicle(v) for kk, v in P0.items()},
                                                             pts),
-                              "readouts": {"bump_mm": _f(sp.travel_mm.get(k))}}
+                              "readouts": self._readouts_vehicle(vp, k)}
         heights = {p.id: _f(float(np.asarray(n) @ p.xyz - d), 3) for p in self.spec.set_points()}
         return {"ok": all(c.get("ok") for c in corners.values()), "corners": corners,
                 "transform": display_transform(np.asarray(n, float), float(d)), "heights": heights,
                 "axles": {"front": {"krc_y_mm": None, "krc_z_mm": None}, "rear": {"krc_y_mm": None, "krc_z_mm": None}},
                 "placards": [], "roll": 0.0, "status": "OK"}
+
+    KEYS = ("camber_deg", "toe_deg", "caster_deg", "kpi_deg", "scrub_radius_mm", "trail_mm")
+
+    def _readouts_support(self, k: str, cs: Any) -> dict[str, Any]:
+        """The corner's readouts at a support pose (body frame, the corner's own signs)."""
+        from suspkin.outputs.side import for_side
+        from suspkin.outputs.wheel import wheel_outputs
+        out: dict[str, Any] = {"bump_mm": _f(cs.z_mm), "damper_length_mm": _f(cs.L),
+                               "motion_ratio": _f(self.geom.motion_ratio(k, cs.z_mm), 4)}
+        try:
+            w = for_side(wheel_outputs(self.geom.models[k], cs.q), self.geom.vm.corners[k].side)
+            out.update({kk: _f(getattr(w, kk), 4) for kk in self.KEYS})
+        except Exception:  # noqa: BLE001 - the readout box shows what it has
+            pass
+        return out
+
+    def _readouts_vehicle(self, vp: Any, k: str) -> dict[str, Any]:
+        from suspkin.vehicle.outputs import corner_outputs
+        o = corner_outputs(vp, k, gradients=False)
+        out = {"bump_mm": _f(o.get("bump_wc_mm")), "damper_length_mm": _f(o.get("damper_length_mm")),
+               "motion_ratio": _f(o.get("motion_ratio"), 4)}
+        out.update({kk: _f(o.get(kk), 4) for kk in self.KEYS})
+        return out
 
     def to_dict(self) -> dict[str, Any]:
         pts = self.spec.set_points()

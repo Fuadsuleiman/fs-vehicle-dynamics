@@ -338,6 +338,67 @@ class _Book:
         img.width, img.height = 420, 165
         ws.add_image(img, f"F{self.setup_row['units']}")
         ws.freeze_panes = "A5"
+        self.write_ground(ws, ws.max_row + 2)
+
+    def write_ground(self, ws: Any, row: int) -> None:
+        """The ground clearance points on Setup (docs/clearance.md): the five defaults with a picture of where each
+        is, and three rows for the user's own points. X, Y, Z in the CAD's units and axes, as the corner sheets;
+        the importer writes them into the project's ground_clearance block (never into the hardpoints)."""
+        from openpyxl.drawing.image import Image
+        from openpyxl.worksheet.datavalidation import DataValidation
+        from suspkin.ground.spec import DEFAULTS, KINDS
+        from suspkin.io.workbook.pictures import ground_picture_path
+        st = self.st
+        for c, w in (("F", 11), ("G", 11), ("H", 11), ("I", 26), ("J", 44)):
+            ws.column_dimensions[c].width = w
+        for c in "ABCDEFGHIJ":
+            self.cell(ws, f"{c}{row}", "Ground clearance points (optional)" if c == "A" else "", st.accent, st.section)
+        self.ground_first = row
+        self.cell(ws, f"A{row + 1}", "Body points whose height above the ground matters: the app checks them against "
+                                     "FS Rules 2026 T2.2.1 (30 mm static clearance with the driver), T2.2.2 (aero devices "
+                                     "must not touch the track) and T8.2.1 (aero height limits), at static and over the "
+                                     "travel limits. X, Y, Z in your CAD's units and axes, like the corner sheets. Leave a "
+                                     "row empty when not known. Check your competition's current rules.", st.sub,
+                  align=st.wrap)
+        ws.merge_cells(f"A{row + 1}:J{row + 1}")
+        ws.row_dimensions[row + 1].height = 30
+        for j, h in enumerate(("Point", "Kind", "Unit", "Where to measure", "", "X", "Y", "Z", "Source (optional)",
+                               "Where it is")):
+            if h:
+                self.cell(ws, f"{'ABCDEFGHIJ'[j]}{row + 2}", h, st.bold, st.head, border=True)
+        num_dv = DataValidation(type="decimal", operator="between", formula1="-1E+12", formula2="1E+12",
+                                allow_blank=True, errorStyle="warning", error="Type a number.", errorTitle="A number")
+        kind_dv = DataValidation(type="list", formula1='"' + ",".join(KINDS) + '"', allow_blank=True,
+                                 error="Choose one of the list.", errorTitle="Choose from the list")
+        ws.add_data_validation(num_dv)
+        ws.add_data_validation(kind_dv)
+        r = row + 3
+        rows = [(pid, name, kind, where, True) for pid, name, kind, _rh, where in DEFAULTS]
+        rows += [(f"extra{i}", "", "aero", "Your own point: type its name (a diffuser edge, a jacking point, an endplate "
+                                           "corner) and choose its kind.", False) for i in (1, 2, 3)]
+        for pid, name, kind, where, default in rows:
+            self.cell(ws, f"A{r}", name or None, st.font if default else st.font, None if default else st.input, st.top,
+                      True)
+            self.cell(ws, f"B{r}", kind, st.code, None if default else st.input, st.top, True)
+            if not default:
+                kind_dv.add(f"B{r}")
+            self.cell(ws, f"C{r}", "=sk_units", st.sub, align=st.top)
+            self.cell(ws, f"D{r}", where, st.sub, align=st.wrap)
+            self.cell(ws, f"E{r}", f"ground:{pid}", st.sub)
+            for c in "FGH":
+                self.cell(ws, f"{c}{r}", None, st.font, st.input, st.top, True)
+                num_dv.add(f"{c}{r}")
+                ws[f"{c}{r}"].number_format = "General"
+            self.cell(ws, f"I{r}", None, st.sub, st.input, st.wrap, True)
+            if default:
+                img = Image(str(ground_picture_path(pid)))
+                img.width, img.height = 300, 107
+                ws.add_image(img, f"J{r}")
+                ws.row_dimensions[r].height = 82
+            else:
+                ws.row_dimensions[r].height = 30
+            self.setup_row[f"ground:{pid}"] = r
+            r += 1
 
     # ------------------------------------------------------------------------------------------- corner sheets
     def needed_formula(self, key: str, axle: str, right: bool) -> str:
