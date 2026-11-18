@@ -113,9 +113,9 @@ def _overrides(hp: CornerHardpoints, model: CornerModel, adj: Mapping[str, Any],
     if d or c:
         foot, e, _ = _upper_frame(hp)
         b = upper_joint_on_arm(hp, adj, settings) - foot     # relative to the CAD foot and axis (baked in the model)
-        h = float(b @ e)
-        ov["h:upper_wishbone"] = h
-        ov["R:upper_wishbone"] = float(np.linalg.norm(b - h * e))
+        # the model's revolute is plane + sphere about the CAD foot A: (r - A)·e = h and |r - A| = R
+        ov["h:upper_wishbone"] = float(b @ e)
+        ov["R:upper_wishbone"] = float(np.linalg.norm(b))
     t = float(settings.get("toe_turns", 0.0))
     if t:
         dl = t * float(adj["toe_link"]["pitch_mm"])
