@@ -103,13 +103,18 @@ def report_data(s: Any, preset: str = "fs", sim: Any = None, runs: Sequence[str]
     d = s.describe()
     out: dict[str, Any] = {"name": d["name"], "path": d.get("path", ""), "version": __version__, "preset": preset,
                            "created": time.strftime("%Y-%m-%d %H:%M"), "edited": any(s.edits.values()),
+                           "alignment": (d.get("alignment") or {}).get("active", "baseline") + ": "
+                           + (d.get("alignment") or {}).get("label", "every adjuster as CAD"),
                            "frame": "ISO 8855 (x forward, y left, z up), mm, origin on the ground at the front axle line"}
     axles: dict[str, Any] = {}
     for i, ax in enumerate(("front", "rear")):
         prog(0.05 + 0.3 * i, f"{ax} axle tables")
         a = d["axles"][ax]
         topo = a.get("topology") or {}
-        bt = s.table("bump", ax, 0.0, TRAVEL[0], TRAVEL[1], TRAVEL[2])
+        # over the car's design travel (suspkin.travel: the same source as the checks, the app's slider and compare)
+        from suspkin.app.compare import design_travel
+        lo_t, hi_t, _ = design_travel(s, ax, preset) if hasattr(s, "travel") else (TRAVEL[0], TRAVEL[1], 1.0)
+        bt = s.table("bump", ax, 0.0, lo_t, hi_t, (hi_t - lo_t) / 50.0)
         x = [_f(v) for v in bt["x"]]
         cols = {k: [_f(v) for v in vals] for k, vals in bt["columns"].items()}
         i0 = min(range(len(x)), key=lambda j: abs(x[j]) if x[j] is not None else 1e9)
@@ -332,7 +337,8 @@ def write_xlsx(data: Mapping[str, Any], path: str | Path) -> Path:
     ws.title = "Summary"
     rows = [("Car", data["name"]), ("Project", data.get("path", "")), ("Created", data["created"]),
             ("Engine", f"suspkin {data['version']}"), ("Inputs sha256", data["inputs_sha256"]),
-            ("Unsaved edits included", "yes" if data.get("edited") else "no"), ("Frame", data["frame"]),
+            ("Unsaved edits included", "yes" if data.get("edited") else "no"),
+            ("Alignment setup", data.get("alignment") or "-"), ("Frame", data["frame"]),
             ("Checker limits", data["preset"]), ("Wheelbase (mm)", _f(data.get("wheelbase_mm")))]
     for ax in ("front", "rear"):
         a = data["axles"][ax]
@@ -610,6 +616,7 @@ def write_pdf(data: Mapping[str, Any], path: str | Path) -> Path:
             ("Wheelbase", f"{_n(data.get('wheelbase_mm'), 1)} mm"),
             ("Checker limits", PRESET_NAMES.get(data["preset"], data["preset"])),
             ("Unsaved edits included", "yes" if data.get("edited") else "no"),
+            ("Alignment setup", data.get("alignment") or "-"),
             ("Engine", f"suspkin {data['version']}"), ("Inputs sha256", data["inputs_sha256"])]
     for ax in ("front", "rear"):
         a = data["axles"][ax]

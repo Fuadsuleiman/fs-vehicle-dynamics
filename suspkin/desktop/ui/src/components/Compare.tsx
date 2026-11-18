@@ -90,7 +90,7 @@ function Results(p: { d: CmpDiff }) {
       <tbody>{r.design.map((x) => <tr class={x.d !== null && Math.abs(x.d) > 0.5 * 10 ** -x.decimals ? 'chg' : ''}>
         <td>{AXLE[x.axle]}</td><td>{x.label}{(x as any).assumed?.length ? <span class="muted" title="Steering assumed in the STEP import (not designed yet): not measured" data-testid="cmp-assumed"> (assumed in {(x as any).assumed.map((n: string) => n.toUpperCase()).join(' and ')})</span> : null}</td><td class="num">{num(x.a, x.decimals)}{unit(x.unit)}</td><td class="num">{num(x.b, x.decimals)}{unit(x.unit)}</td>
         <td class="num">{signed(x.d, x.decimals)}</td></tr>)}</tbody></table>
-    <div class="cmph">Over the travel, bump {fmt(r.travel_mm[0], 0)} to {fmt(r.travel_mm[1], 0)} mm</div>
+    <div class="cmph">Over the design travel of A, {(r as any).travel_by_axle ? `front bump ${fmt((r as any).travel_by_axle.front[0], 1)} to ${fmt((r as any).travel_by_axle.front[1], 1)} mm, rear ${fmt((r as any).travel_by_axle.rear[0], 1)} to ${fmt((r as any).travel_by_axle.rear[1], 1)} mm` : `bump ${fmt(r.travel_mm[0], 0)} to ${fmt(r.travel_mm[1], 0)} mm`}</div>
     <table class="cmptab" data-testid="cmp-results-travel"><thead><tr><th>Axle</th><th>Result</th><th>Change, A</th><th>Change, B</th><th>A − B</th><th>Largest A − B</th></tr></thead>
       <tbody>{r.travel.map((x) => <tr class={x.d_max !== null && Math.abs(x.d_max) > 0.5 * 10 ** -x.decimals ? 'chg' : ''}>
         <td>{AXLE[x.axle]}</td><td>{x.label}{(x as any).assumed?.length ? <span class="muted"> (assumed in {(x as any).assumed.map((n: string) => n.toUpperCase()).join(' and ')})</span> : null}</td><td class="num">{signed(x.a_change, x.decimals)}{unit(x.unit)}</td><td class="num">{signed(x.b_change, x.decimals)}{unit(x.unit)}</td>

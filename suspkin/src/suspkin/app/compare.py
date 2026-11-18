@@ -23,8 +23,21 @@ QUANTITIES: tuple[tuple[str, str, str, int], ...] = (
     ("anti_braking_full_share_pct", "Anti-dive / anti-lift in braking (full share)", "%", 1),
     ("anti_driving_full_share_pct", "Anti-squat / anti-lift in driving (full share)", "%", 1),
 )
-#: the bump sweep of the comparison (mm): the app's default travel
+#: the bump sweep of the comparison (mm) when the car's travel is not known (the fs preset's design travel)
 BUMP = (-25.0, 25.0, 2.5)
+
+
+def design_travel(s: Any, ax: str, preset: str = "fs") -> tuple[float, float, float]:
+    """(lo, hi, step) of the comparison's bump sweep of an axle: the open car's design travel (``suspkin.travel``,
+    as the checker judges it), in 20 steps; the preset's when the session cannot give it."""
+    try:
+        t = s.travel(ax)[preset]
+        lo, hi = (round(float(x), 6) for x in t["design_range"])
+        if hi > lo:
+            return lo, hi, round((hi - lo) / 20.0, 9)
+    except Exception:  # noqa: BLE001 - the preset's travel
+        pass
+    return BUMP
 
 
 def _f(x: Any) -> float | None:
@@ -79,17 +92,18 @@ def layout_diff(a: Any, b: Any) -> list[dict[str, Any]]:
     return rows
 
 
-def _sweeps(s: Any, ax: str) -> Any:
+def _sweeps(s: Any, ax: str, bump: tuple[float, float, float] = BUMP) -> Any:
     from suspkin.sweeps import sweep
     hf = s.edited(ax)
-    return sweep(hf, bump=BUMP, corner_id=_left(hf).corner_id, anti=s.anti_config(ax) or False)
+    return sweep(hf, bump=bump, corner_id=_left(hf).corner_id, anti=s.anti_config(ax) or False)
 
 
-def curves(s: Any) -> dict[str, dict[str, list[float | None]]]:
-    """Bump-sweep columns of both axles (the comparison's curves): {axle: {bump_mm: [...], column: [...]}}."""
+def curves(s: Any, travel: dict[str, tuple[float, float, float]] | None = None) -> dict[str, dict[str, list[float | None]]]:
+    """Bump-sweep columns of both axles (the comparison's curves): {axle: {bump_mm: [...], column: [...]}}, over
+    ``travel`` per axle (default: the preset's)."""
     out: dict[str, dict[str, list[float | None]]] = {}
     for ax in ("front", "rear"):
-        t = _sweeps(s, ax)
+        t = _sweeps(s, ax, (travel or {}).get(ax, BUMP))
         out[ax] = {"bump_mm": [_f(x) for x in t["bump_mm"]]}
         for q, *_ in QUANTITIES:
             if q in t.columns:
@@ -104,12 +118,14 @@ def _at(xs: list[float | None], ys: list[float | None], x: float) -> float | Non
     return None
 
 
-def results_diff(ca: dict[str, Any], cb: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+def results_diff(ca: dict[str, Any], cb: dict[str, Any],
+                 travel_by_axle: dict[str, tuple[float, float, float]] | None = None) -> dict[str, Any]:
     """Results at design (bump 0) and over the travel (both ends, the change across it, and the largest A − B
     anywhere on it), from the curves of A and B."""
     design, travel = [], []
-    lo, hi = BUMP[0], BUMP[1]
+    tb = {ax: (travel_by_axle or {}).get(ax, BUMP) for ax in ("front", "rear")}
     for ax in ("front", "rear"):
+        lo, hi = tb[ax][0], tb[ax][1]
         A, B = ca[ax], cb[ax]
         for q, label, unit, nd in QUANTITIES:
             if q not in A and q not in B:
@@ -130,7 +146,8 @@ def results_diff(ca: dict[str, Any], cb: dict[str, Any]) -> dict[str, list[dict[
                            "b_bump": ends["b"][1], "a_change": ch["a"], "b_change": ch["b"],
                            "d_change": None if ch["a"] is None or ch["b"] is None else ch["a"] - ch["b"],
                            "d_max": dmax})
-    return {"design": design, "travel": travel, "travel_mm": [lo, hi]}
+    return {"design": design, "travel": travel, "travel_mm": [tb["front"][0], tb["front"][1]],
+            "travel_by_axle": {ax: [v[0], v[1]] for ax, v in tb.items()}}
 
 
 def checker_diff(fa: list[dict[str, Any]], fb: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
@@ -181,11 +198,13 @@ def _assumptions(sess: Any) -> dict[str, list[str]]:
 
 def compare(a: Any, b: Any, preset: str = "fs", with_checks: bool = True) -> dict[str, Any]:
     """The whole comparison of sessions ``a`` (open car) and ``b`` (the compared one)."""
-    ca, cb = curves(a), curves(b)
+    # both cars over the open car's design travel (the same source as its checks, sweeps and reports)
+    tr = {ax: design_travel(a, ax, preset) for ax in ("front", "rear")}
+    ca, cb = curves(a, tr), curves(b, tr)
     out: dict[str, Any] = {"a": {"name": a.project.name, "edited": any(a.edits.values())},
                            "b": {"name": b.project.name, "path": str(b.project.path or b.project.corners["front"])},
                            "hardpoints": hardpoint_diff(a, b), "layout": layout_diff(a, b),
-                           "results": results_diff(ca, cb),
+                           "results": results_diff(ca, cb, tr),
                            "curves": {"a": ca, "b": cb}, "quantities": [list(q) for q in QUANTITIES]}
     # a steering assumed by the STEP import (or a damper left out): the steering results of that car are not
     # measured, and the comparison says so per car and per row

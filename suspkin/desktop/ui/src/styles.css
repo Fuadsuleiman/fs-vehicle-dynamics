@@ -585,3 +585,4 @@ table.findings.align tr:hover td { background: transparent; }
 .cdrow .field, .cdrow select { width: 96px; }
 .cdrow .u { color: var(--text-3); }
 .cdrow .why { color: var(--text-muted); font-size: 11.5px; }
+.apanel .atools .btn { display: inline-flex; align-items: center; gap: 4px; }
