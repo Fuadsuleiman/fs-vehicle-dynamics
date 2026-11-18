@@ -2,7 +2,7 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
-## Unreleased: the hardpoint workbook (docs/hardpoint_workbook.md)
+## 0.3.0 (2026-11-18): the hardpoint workbook (docs/hardpoint_workbook.md)
 
 - **A hardpoint input workbook made for suspkin.** `python -m suspkin workbook-template` and File, New hardpoint
   workbook… write an Excel workbook for the car's layout. It is generated from the importer's own definitions: the
