@@ -184,6 +184,14 @@ def set_car_data(s: Any, values: Mapping[str, Any]) -> dict[str, Any]:
         issues = [i for i in validate_project(doc, s.project.base_dir, check_files=False) if i.startswith("vehicle")]
         if issues:
             raise SessionError("; ".join(issues))
+        # the FS ranges (model.guards): a value that reads as an FS value in another unit (a spring rate in N/m or
+        # lbf/in) is refused with that reading; any other value outside its range is kept with a warning (the form's
+        # rule: a CG in metres is warned), as the workbook's Checks sheet marks it
+        from suspkin.model.guards import car_data_guards
+        bad = [t for sev, fid, t in car_data_guards(veh) if sev == "error" and fid in values and "did you mean" in t
+               and fid.startswith("spring_rate")]
+        if bad:
+            raise SessionError("; ".join(t[0].upper() + t[1:] for t in bad))
         before, dirty = s.project.vehicle, s.project_dirty
         s.project.vehicle = veh
         try:
@@ -203,7 +211,8 @@ def set_car_data(s: Any, values: Mapping[str, Any]) -> dict[str, Any]:
 
 def _warnings(veh: Mapping[str, Any]) -> list[str]:
     """Plausible but suspicious values: one line each (the value is kept)."""
-    out = []
+    from suspkin.model.guards import car_data_guards
+    out = [t[0].upper() + t[1:] for _sev, _f, t in car_data_guards(veh)]
     cg = veh.get("cg_height_mm")
     if isinstance(cg, (int, float)) and not isinstance(cg, bool) and 0 < cg < 50:
         out.append(f"CG height {cg:g} mm is very low: a value in metres? (0.28 m is 280 mm)")

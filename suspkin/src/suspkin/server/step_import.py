@@ -1877,6 +1877,12 @@ class StepImport:
                     for w in kin["warnings"]:
                         if not w.startswith("the corner does not"):
                             self._classified(add, "warning", ax, w)
+                    # plausibility (model.guards, as the workbook's checks): a picked or typed point that is a face or
+                    # edge instead of the joint centre, or a typing slip, tilts the wheel or crosses the arms
+                    from suspkin.model.guards import corner_guards
+                    for g in corner_guards(hp.points, hp.topology.suspension, hp.topology.rod is not None):
+                        add(g.severity, ax, f"{L}: {g.text}", "Pick or enter the joint centre (ball centre, bolt axis "
+                            "at mid-gap, bearing mid-plane), never a face or edge, in step 3.", 3, L, g.keys[0])
             # points that are not CAD geometry stay a warning even when the corner solves: solving says the points
             # are consistent, not that they are right. One message per corner (each its own Go to)
             for c in (L, Rc):

@@ -194,4 +194,78 @@ def left_template(P: Mapping[str, Any], right: bool) -> dict[str, np.ndarray]:
     return {k: np.asarray(v, float) * M for k, v in P.items()}
 
 
-__all__ = ["Guard", "alignment", "corner_guards", "axle_guards", "ground_guards", "left_template", "MEASURE_CENTRES"]
+
+
+# ------------------------------------------------------------------------------------------------ car data
+#: spring rate at the spring (N/mm): error below, warning below, warning above, error above
+SPRING_N_PER_MM = (2.0, 5.0, 500.0, 1000.0)
+#: plausible ranges of the other car data (error outside), by the project's vehicle key
+CAR_RANGES: dict[str, tuple[float, float, str]] = {
+    "damper_stroke_mm": (20.0, 150.0, "mm"), "bump_stop_gap_mm": (0.0, 100.0, "mm"),
+    "mass_kg": (150.0, 450.0, "kg"), "cg_height_mm": (150.0, 450.0, "mm"),
+    "front_weight_fraction": (0.3, 0.8, ""), "brake_front_fraction": (0.3, 0.8, "")}
+CAR_NAMES = {"damper_stroke_mm": "damper stroke", "bump_stop_gap_mm": "bump stop gap", "mass_kg": "total mass",
+             "cg_height_mm": "CG height", "front_weight_fraction": "front weight fraction",
+             "brake_front_fraction": "brake bias (front share)"}
+#: a wheel rate above this (N/mm) is shown with a warning: the spring rate is probably in another unit
+WHEEL_RATE_MAX = 1000.0
+LBF_IN = 0.17512683524647636          # N/mm per lbf/in
+
+
+def spring_hint(v: float) -> str:
+    """'did you mean X N/mm (the value looks like N/m)?' for a spring rate outside the FS range, else ''."""
+    lo_w, hi_w = SPRING_N_PER_MM[1], SPRING_N_PER_MM[2]
+    for f, unit in ((1e-3, "N/m"), (LBF_IN, "lbf/in")):
+        if lo_w <= v * f <= hi_w:
+            return f"did you mean {v * f:.4g} N/mm (the value looks like {unit})?"
+    if lo_w <= v * 1000.0 <= hi_w:
+        return f"did you mean {v * 1000.0:.4g} N/mm (the value looks like kN/mm)?"
+    return ""
+
+
+def car_data_guards(veh: Mapping[str, Any]) -> list[tuple[str, str, str]]:
+    """(severity, field id as the Car data form names it, words) of the project's vehicle block values outside
+    their FS range: a spring rate typed in N/m or lbf/in, a mass with or without the driver, a share as a percentage."""
+    def val(v: Any) -> Any:
+        return v.get("value") if isinstance(v, Mapping) and "value" in v else v
+
+    def num(v: Any) -> float | None:
+        v = val(v)
+        return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else None
+    out: list[tuple[str, str, str]] = []
+    e_lo, w_lo, w_hi, e_hi = SPRING_N_PER_MM
+    for key in ("spring_rate_front", "spring_rate_rear"):
+        v = num(veh.get(key))
+        if v is None:
+            continue
+        ax = key.rsplit("_", 1)[1]
+        if v < e_lo or v > e_hi:
+            out.append(("error", key, f"{ax} spring rate {v:g} N/mm is not an FS spring ({w_lo:g} to {w_hi:g} N/mm)"
+                                      + (f": {spring_hint(v)}" if spring_hint(v) else "")))
+        elif v < w_lo or v > w_hi:
+            out.append(("warning", key, f"{ax} spring rate {v:g} N/mm is unusual for an FS car ({w_lo:g} to "
+                                        f"{w_hi:g} N/mm)" + (f": {spring_hint(v)}" if spring_hint(v) else "")))
+    for key, (lo, hi, unit) in CAR_RANGES.items():
+        v = veh.get(key)
+        items = ([(f"{key}.{ax}", num(x)) for ax, x in v.items()] if isinstance(v, Mapping) and "value" not in v
+                 else [(key, num(v))])
+        for fid, x in items:
+            if x is None or lo <= x <= hi:
+                continue
+            what = CAR_NAMES[key] if "." not in fid else f"{fid.split('.')[1]} {CAR_NAMES[key]}"
+            hint = (f" (did you mean {x / 100:g}?)" if unit == "" and 1 < x <= 100 else
+                    f" (a value in metres? {x * 1000:g} mm)" if unit == "mm" and 0 < x < 1 else "")
+            out.append(("error", fid, f"{what} {x:g}{' ' + unit if unit else ''} is outside the FS range {lo:g} to "
+                                      f"{hi:g}{' ' + unit if unit else ''}{hint}"))
+    s, d = veh.get("damper_stroke_mm"), veh.get("damper_compressed_at_design_mm")
+    if isinstance(s, Mapping) and isinstance(d, Mapping):
+        for ax in ("front", "rear"):
+            if num(s.get(ax)) is not None and num(d.get(ax)) is not None and not 0 <= num(d.get(ax)) <= num(s.get(ax)):
+                out.append(("error", f"damper_compressed_at_design_mm.{ax}", f"the {ax} damper is compressed "
+                                                                             f"{num(d.get(ax)):g} mm, outside its "
+                                                                             f"stroke 0 to {num(s.get(ax)):g} mm"))
+    return out
+
+
+__all__ = ["Guard", "alignment", "corner_guards", "axle_guards", "ground_guards", "left_template", "MEASURE_CENTRES",
+           "car_data_guards", "spring_hint", "WHEEL_RATE_MAX"]

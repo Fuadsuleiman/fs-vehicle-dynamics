@@ -565,25 +565,37 @@ class _Book:
                     f'=IF(LEN({n}&"")=0,"not set",IF({_vname(it.key)}<>"?","ok","error: choose from the list"))',
                     f'=IF(LEN({n}&"")=0,3,IF({_vname(it.key)}<>"?",0,2))')
                 continue
-            if fid in ("front_weight_fraction", "brake_front_fraction"):
-                ok, why = f"AND({n}>=0,{n}<=1)", '"error: a share from 0 to 1 (65 % is 0.65)"'
-            elif fid.startswith("damper_compressed_at_design_mm"):
-                ax = fid.split(".")[1]
-                stroke = _name(f"car.damper_stroke_mm.{ax}")
-                ok = f"AND({n}>=0,OR(NOT(ISNUMBER({stroke})),{n}<={stroke}))"
-                why = '"error: from 0 to the damper stroke"'
-            elif fid.startswith("bump_stop_gap_mm") or fid.startswith("design_travel_mm"):
-                ok, why = f"{n}>=0", '"error: must be 0 or more"'
-            else:
-                ok, why = f"{n}>0", '"error: must be above 0"'
-            extra = ""
-            if fid == "cg_height_mm":
-                extra = f',IF({n}<50,"check: very low; a value in metres? (0.28 m is 280 mm)",'
-            add(it.label, "Setup", f'=IF(ISNUMBER({n}),{n},"")', it.unit or None, None,
-                f'=IF(LEN({n}&"")=0,"not set",IF(NOT(ISNUMBER({n})),"error: not a number",IF({ok}'
-                + (f"{extra}\"ok\"),{why})))" if extra else f',"ok",{why})))'),
-                f'=IF(LEN({n}&"")=0,3,IF(NOT(ISNUMBER({n})),2,IF({ok},' + (f"IF({n}<50,1,0),2)))" if extra
-                                                                             else "0,2)))"))
+            # the FS ranges of model.guards (the importer and the Car data form refuse the same values)
+            key = fid.split(".")[0]
+            status, sev = '"ok"', "0"
+            tests: list[tuple[str, int, str]] = []
+            if key in ("spring_rate_front", "spring_rate_rear"):
+                e_lo, w_lo, w_hi, e_hi = G.SPRING_N_PER_MM
+                hint = (f'IF(AND({n}/1000>={w_lo:g},{n}/1000<={w_hi:g}),": did you mean "&ROUND({n}/1000,3)&" N/mm '
+                        f'(the value looks like N/m)?",IF(AND({n}*{G.LBF_IN!r}>={w_lo:g},{n}*{G.LBF_IN!r}<={w_hi:g}),'
+                        f'": did you mean "&ROUND({n}*{G.LBF_IN!r},1)&" N/mm (the value looks like lbf/in)?",""))')
+                tests = [(f"OR({n}<{e_lo:g},{n}>{e_hi:g})", 2, f'"error: not an FS spring ({w_lo:g} to {w_hi:g} '
+                                                               f'N/mm)"&{hint}'),
+                         (f"OR({n}<{w_lo:g},{n}>{w_hi:g})", 1, f'"check: unusual for an FS car ({w_lo:g} to {w_hi:g} '
+                                                               f'N/mm)"&{hint}')]
+            elif key in G.CAR_RANGES:
+                lo, hi, unit = G.CAR_RANGES[key]
+                u = f" {unit}" if unit else ""
+                tip = (' (65 % is 0.65)' if unit == "" else ' (a value in metres?)' if unit == "mm" else "")
+                tests = [(f"OR({n}<{lo:g},{n}>{hi:g})", 2, f'"error: outside the FS range {lo:g} to {hi:g}{u}{tip}"')]
+            if key == "damper_compressed_at_design_mm":
+                stroke = _name(f"car.damper_stroke_mm.{fid.split('.')[1]}")
+                tests.append((f"OR({n}<0,AND(ISNUMBER({stroke}),{n}>{stroke}))", 2,
+                              '"error: from 0 to the damper stroke"'))
+            elif key == "design_travel_mm":
+                tests.append((f"{n}<0", 2, '"error: must be 0 or more"'))
+            for test, code, msg in reversed(tests):
+                status, sev = f"IF({test},{msg},{status})", f"IF({test},{code},{sev})"
+            add(it.label, "Setup", f'=IF(ISNUMBER({n}),{n},"")', it.unit or None,
+                f"{G.SPRING_N_PER_MM[1]:g} to {G.SPRING_N_PER_MM[2]:g}" if key.startswith("spring_rate") else
+                f"{G.CAR_RANGES[key][0]:g} to {G.CAR_RANGES[key][1]:g}" if key in G.CAR_RANGES else None,
+                f'=IF(LEN({n}&"")=0,"not set",IF(NOT(ISNUMBER({n})),"error: not a number",{status}))',
+                f'=IF(LEN({n}&"")=0,3,IF(NOT(ISNUMBER({n})),2,{sev}))')
         # --- points
         head("Points filled")
         for name, info in self.sheets.items():

@@ -680,20 +680,9 @@ def _car_data(data: WorkbookData, c: _Collect) -> dict[str, Any]:
                 c.error(f"{it.label} is {v!r}, not a number", "Setup", cell, f"Type a number in {it.unit or 'the unit'}"
                                                                               " shown, or leave it blank")
                 continue
-            if key in ("front_weight_fraction", "brake_front_fraction"):
-                if not 0.0 <= val <= 1.0:
-                    c.error(f"{it.label} is {val:g}", "Setup", cell,
-                            f"A share from 0 to 1{f' (did you mean {val / 100:g}?)' if 1 < val <= 100 else ''}")
-                    continue
-            elif key in ("bump_stop_gap_mm", "design_travel_mm", "damper_compressed_at_design_mm"):
-                if val < 0:
-                    c.error(f"{it.label} is {val:g}", "Setup", cell, "Must be 0 or more")
-                    continue
-            elif val <= 0:
-                c.error(f"{it.label} is {val:g}", "Setup", cell, "Must be above 0")
+            if key == "design_travel_mm" and val < 0:
+                c.error(f"{it.label} is {val:g}", "Setup", cell, "Must be 0 or more")
                 continue
-            if key == "cg_height_mm" and val < 50:
-                c.warn(f"{it.label} is {val:g} mm, very low", "Setup", cell, "A value in metres? 0.28 m is 280 mm")
         if it.extra.get("pair"):
             pairs.setdefault(fid, {})[it.extra["pair"]] = (val, cell)
             continue
@@ -709,13 +698,12 @@ def _car_data(data: WorkbookData, c: _Collect) -> dict[str, Any]:
                     "Give both bump and rebound, or neither")
             continue
         veh.setdefault(key, {})[axle] = [ends["bump"][0], ends["rebound"][0]]
-    for ax in S.AXLES:
-        s = (veh.get("damper_stroke_mm") or {}).get(ax)
-        d = (veh.get("damper_compressed_at_design_mm") or {}).get(ax)
-        if s is not None and d is not None and d > s:
-            cell = _setup(data, f"car.damper_compressed_at_design_mm.{ax}")[1]
-            c.error(f"the {ax} damper is compressed {d:g} mm at ride height, more than its stroke {s:g} mm", "Setup",
-                    cell, "From 0 to the damper stroke")
+    # the FS ranges (model.guards: the Checks sheet and the Car data form say the same)
+    from suspkin.model.guards import car_data_guards
+    for sev, fid, text in car_data_guards(veh):
+        cell = _setup(data, f"car.{fid}")[1]
+        (c.error if sev == "error" else c.warn)(text, "Setup", cell, "Check the value and its unit (Setup's Unit "
+                                                                     "column)")
     return veh
 
 

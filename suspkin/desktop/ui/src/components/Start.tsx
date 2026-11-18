@@ -172,6 +172,12 @@ export function StartScreen() {
         <Card icon="file-import" title="Import from STEP" testid="card-step"
           text="Your assembly's hardpoints are found in its geometry; you confirm them, and the CAD parts move with their bodies."
           note={avail === false ? 'Not available in this installation' : undefined} onClick={() => { if (avail === false) setSub('step'); else openStepImport(); }} />
+        <Card icon="table-plus" title="New hardpoint workbook" testid="card-wb-new"
+          text="An Excel workbook for your car's layout: a picture of every hardpoint, where to measure it, and live checks."
+          onClick={() => void import('../workbook').then((m) => m.wb.set({ newOpen: true }))} />
+        <Card icon="table-import" title="Import hardpoint workbook" testid="card-wb-import"
+          text="A filled hardpoint workbook (or the team's old sheet): checked point by point, then saved as a project."
+          onClick={() => void import('../workbook').then((m) => m.wbApi.open())} />
       </div>
       {err && <div class="err" role="alert" data-testid="start-error">{err}</div>}
       {busy && busy !== 'open' && <div class="muted" role="status">{busy === 'tour' ? 'Opening the example for the tour…' : 'Opening and solving the design pose…'}</div>}
