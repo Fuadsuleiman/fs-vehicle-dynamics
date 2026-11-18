@@ -57,7 +57,7 @@ ROD_OUTER = {"lower_wishbone": [-5, 525, 135], "upper_wishbone": [-8, 505, 318],
 ROCKER_HIGH = {"PI": [-5, 285, 470], "RA1": [-30, 255, 430], "RA2": [25, 257, 437], "RD": [0, 235, 500],
                "DC": [0, 60, 470]}
 ROCKER_LOW = {"PI": [-5, 268, 78], "RA1": [-30, 238, 108], "RA2": [25, 240, 114], "RD": [0, 218, 52],
-              "DC": [0, 60, 82]}
+              "DC": [0, 60, 84]}
 #: a direct-acting damper: its moving end on the body and its chassis end
 DIRECT = {"lower_wishbone": ([0, 430, 116], [0, 330, 440]), "upper_wishbone": ([0, 430, 300], [0, 300, 470]),
           "upright": ([-3, 553, 290], [-3, 380, 480])}
