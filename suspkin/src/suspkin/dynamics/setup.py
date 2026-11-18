@@ -65,6 +65,14 @@ class Setup:
     base_dir: Path
     source: str = "<dict>"
     raw: dict[str, Any] = field(default_factory=dict)
+    #: the car's own hardpoint files (a project's ``corners``) when ``front_file`` / ``rear_file`` are a snapshot of
+    #: its active alignment setup; the identity of the car (the app compares these)
+    cad_files: tuple[Path, Path] | None = None
+
+    @property
+    def car_key_files(self) -> tuple[Path, Path]:
+        """The car's own files: ``cad_files``, else ``front_file`` and ``rear_file``."""
+        return self.cad_files or (self.front_file, self.rear_file)
 
     @property
     def assumed(self) -> list[str]:
@@ -172,6 +180,12 @@ def _car_files(doc: Mapping[str, Any], base: Path, source: str) -> tuple[Path, P
         pp = Path(str(car["project"]))
         pp = pp if pp.is_absolute() else (base / pp).resolve()
         proj = load_project(pp)
+        from suspkin.alignment.apply import project_aligned, snapshot_files
+        if project_aligned(proj):          # the project's active alignment setup: its geometry, as a file snapshot
+            f, r = snapshot_files(proj)
+            pv = dict(proj.vehicle)
+            pv["_cad_files"] = (Path(proj.corners["front"]), Path(proj.corners["rear"]))
+            return f, r, pv
         return Path(proj.corners["front"]), Path(proj.corners["rear"]), dict(proj.vehicle)
     if car.get("front") and car.get("rear"):
         f, r = (Path(str(car[k])) for k in ("front", "rear"))
@@ -209,11 +223,18 @@ def _car_values(front: Path, rear: Path, project_vehicle: Mapping[str, Any]) -> 
     for ax, h in (("front", hf), ("rear", hr)):
         k = project_vehicle.get(f"spring_rate_{ax}", h.vehicle_value("spring_rate_N_per_mm"))
         put(f"springs.{ax}.rate_N_per_mm", None if k is None else float(k))
-        dt = h.vehicle.get("damper_travel_mm")
-        dt = dt.get("value") if isinstance(dt, Mapping) else dt
-        if isinstance(dt, list) and len(dt) == 2:
-            put(f"stops.{ax}.bump_gap_mm", float(dt[0]) * 0.7)
-            put(f"stops.{ax}.droop_gap_mm", float(dt[1]))
+        # the stops from the same source as the kinematic travel (suspkin.travel): the damper's travel from ride
+        # height (the file's damper_travel_mm, or the project's stroke and position) and the bump stop gap
+        from suspkin.travel import axle_value, axle_vehicle, damper_available
+        av_veh = axle_vehicle(h.vehicle or {}, project_vehicle, ax)
+        av = damper_available(av_veh, ax)
+        gap = axle_value(av_veh, "bump_stop_gap_mm", ax)
+        if isinstance(gap, (int, float)) and not isinstance(gap, bool):
+            put(f"stops.{ax}.bump_gap_mm", float(gap))
+        elif av is not None:
+            put(f"stops.{ax}.bump_gap_mm", float(av[0]) * 0.7)
+        if av is not None:
+            put(f"stops.{ax}.droop_gap_mm", float(av[1]))
     put("steering.max_rack_mm", hf.vehicle_value("max_rack_travel_mm"))
     if project_vehicle.get("cla_m2") is not None:
         put("aero.ClA_m2", float(project_vehicle["cla_m2"]))
@@ -295,6 +316,7 @@ def setup_from_dict(doc: Mapping[str, Any], base_dir: str | Path = ".", source: 
         raise SetupError(f"{source}: unknown sections {sorted(unknown)} (known: {', '.join(SECTIONS)}, car, name)")
     base = Path(base_dir).resolve()
     front, rear, pv = _car_files(doc, base, source)
+    cad_files = pv.pop("_cad_files", None)
     defaults = load_defaults()
     car = _car_values(front, rear, pv)
     user = {k: v for k, v in doc.items() if k in SECTIONS}
@@ -336,7 +358,7 @@ def setup_from_dict(doc: Mapping[str, Any], base_dir: str | Path = ".", source: 
                 k not in (doc.get("not_assumed") or []):
             sources[k] = "assumed"
     s = Setup(str(doc.get("name", Path(source).stem if source != "<dict>" else "setup")), values, sources, front,
-              rear, base, source, copy.deepcopy(dict(doc)))
+              rear, base, source, copy.deepcopy(dict(doc)), cad_files)
     validate(s)
     return s
 

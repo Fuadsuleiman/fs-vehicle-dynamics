@@ -1,4 +1,5 @@
 import { useState } from 'preact/hooks';
+import { MissingData } from './CarData';
 import { Glyph, Icon } from '../icons';
 import { kin } from '../kin';
 import { AXLE_OF, CORNER_NAME, SIDE_OF, store, useStore, fmt, type Corner, type Vec3 } from '../store';
@@ -216,6 +217,9 @@ export function Properties() {
   if (partSel !== null && store.get().cad?.parts[partSel]) return <aside class="panel props" aria-label="Properties" data-testid="properties">
     <div class="phead">Properties</div><PartProps k={partSel} /></aside>;
   const corner: Corner = sel ? sel.corner : active;
+  // a right corner set apart from its left one: never its left corner's values under its own name
+  const al = (model as any).alignment;
+  const asym: '' | 'approx' | 'refused' = al?.unlinked_right?.includes(corner) ? (al.symmetric ? 'approx' : 'refused') : '';
   const ax = model.axles[AXLE_OF[corner]];
   const ro = readouts[corner] ?? {};
   const mirror = SIDE_OF[corner] === 'right' ? -1 : 1;
@@ -223,20 +227,26 @@ export function Properties() {
   let pos: any = null;
   if (sel?.type === 'point') {
     const p = ax.points[sel.key];
-    const xyz = p.xyz;
+    // a point the alignment setup moved: the fields edit its CAD position (the setup applies on top)
+    const xyz = ((p as any).cad_xyz ?? p.xyz) as Vec3;
     const commit = (i: number, v: number) => {
       const n: Vec3 = [...xyz] as Vec3;
       n[i] = i === 1 ? v * mirror : v;
       void kin.edit(AXLE_OF[corner], sel.key, n);
     };
     who = <div class="who"><b>{sel.key}, {p.label}</b><span class="muted">{CORNER_NAME[corner]} corner, {p.kind === 'inboard' ? 'on the chassis' : 'moves with the wheel'}</span></div>;
+    const moved = (p as any).cad_xyz as Vec3 | undefined;
     pos = <div class="grid2">
-      <div class="gh">Design position (mm)</div>
+      <div class="gh" data-testid="pos-head">{moved ? 'CAD position (mm), moved by the alignment setup' : 'Design position (mm)'}</div>
       {(['x, forward', 'y, left', 'z, up'] as const).map((l, i) => <>
         <label class="gc l">{l}</label>
         <PosInput value={i === 1 ? xyz[1] * mirror : xyz[i]} edited={!!ax.edits[sel.key]} disabled={!p.editable} label={`${sel.key} ${l}`}
           onCommit={(v) => commit(i, v)} testid={`pos-${'xyz'[i]}`} />
       </>)}
+      {moved && <>
+        <div class="gh">With the setup (mm)</div>
+        <span class="gc l">x, y, z</span><span class="gc num" data-testid="pos-aligned">{fmt(p.xyz[0], 3)}, {fmt(p.xyz[1] * mirror, 3)}, {fmt(p.xyz[2], 3)}</span>
+      </>}
       <div class="gh">Source</div>
       <span class="gc l">Sheet</span><span class="gc wrap">{p.sheet_id || '-'}{(p as any).sheet_label ? `, ${(p as any).sheet_label}` : ''}{p.source ? ` (${p.source})` : ''}</span>
       <span class="gc l">Frame</span><span class="gc wrap" data-testid="pos-frame">ISO 8855, {SIDE_OF[corner] === 'right' ? 'mirrored from the left' : 'left template'}{ax.offset[0] || ax.offset[2] ? `, axle offset x ${fmt(ax.offset[0], 1)} mm, z ${fmt(ax.offset[2], 1)} mm (added in the body frame)` : ''}</span>
@@ -244,7 +254,9 @@ export function Properties() {
       {SIDE_OF[corner] === 'right' && <span class="gc wrap muted" style={{ gridColumn: '1 / -1' }}>An edit moves both corners of the axle (the car is symmetric).</span>}
     </div>;
   } else {
-    who = <div class="who"><b>{CORNER_NAME[corner]} corner</b><span class="muted">{ax.name}</span></div>;
+    who = <div class="who"><b>{CORNER_NAME[corner]} corner{asym === 'approx' ? ', left setting' : ''}</b><span class="muted">{ax.name}</span>
+      {asym && <span class="muted" data-testid="prop-asym">{asym === 'approx' ? 'Symmetric approximation: the values are the left corner\'s setting mirrored'
+        : 'Set on its own and the model is symmetric: its values are in the Alignment panel'}</span>}</div>;
   }
   const flagged = new Set((report?.findings ?? []).filter((f) => f.where.corner === corner).map((f) => f.id));
   const flagKey: Record<string, string> = { bump_steer_deg_per_m: 'steering.bump_steer', kpi_deg: 'geometry.kpi', scrub_radius_mm: 'geometry.scrub_radius' };
@@ -253,9 +265,10 @@ export function Properties() {
   const warns = (report?.findings ?? []).filter((f) => f.where.corner === corner && f.severity === 'warning').length;
   return <aside class="panel props" aria-label="Properties" data-testid="properties">
     <div class="phead">Properties</div>
+    <MissingData />
     {who}
     {pos}
-    <div class="grid3">
+    {asym !== 'refused' && <div class="grid3">
       <div class="gh">Corner at {poseText} <span class="muted" style={{ fontWeight: 400 }}>({src[corner] ?? 'solving'})</span></div>
       {RESULTS.map(([k, key, u, d]) => {
         const v = ro[key];
@@ -264,7 +277,7 @@ export function Properties() {
         const stale = assumed && ax.assumed!.state === 'stale';
         return <>
           <span class="gc" title={assumed ? ax.assumed!.note : undefined}>{k}{assumed ? <span class={stale ? 'vwarn' : 'muted'} data-testid={`prop-assumed-${key}`}>{stale ? ' (assumed, moved)' : ' (assumed)'}</span> : null}</span>
-          <span class={'gc v num' + (flag ? ' flag' : '')} data-testid={`prop-${key}`}>{key === 'wheel_rate_N_per_mm' && v == null ? 'no spring' : fmt(v as number, d)}</span>
+          <span class={'gc v num' + (flag ? ' flag' : '')} data-testid={`prop-${key}`}>{key === 'wheel_rate_N_per_mm' && v == null ? 'not set' : fmt(v as number, d)}</span>
           <span class="gc u">{u}</span>
         </>;
       })}
@@ -272,7 +285,7 @@ export function Properties() {
       {icRows(cornerIC(model, corner, ro)).map(([l, k, v, u]) => <>
         <span class="gc">{l}</span><span class="gc v num" data-testid={`prop-${k}`}>{v}</span><span class="gc u">{u}</span>
       </>)}
-    </div>
+    </div>}
     <div class="foot">
       {report ? <>
         <div><Icon name="circle-x" class="sev-critical" />{errs} errors in this corner<a href="#" style={{ marginLeft: 'auto' }} onClick={(e) => { e.preventDefault(); store.set({ tab: 'checks' }); }}>Open checks</a></div>

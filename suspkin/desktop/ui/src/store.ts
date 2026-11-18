@@ -51,7 +51,9 @@ export type Report = { subject: string; worst: string; counts: { critical: numbe
   findings: Finding[]; evaluated: string[]; skipped: Record<string, string>; meta: any; preset: string;
   preset_label: string; areas_passed: string[]; passed: number };
 export type Selection = { type: 'point'; corner: Corner; key: string } | { type: 'corner'; corner: Corner } | null;
-export type Edit = { axle: 'front' | 'rear'; key: string; before: Vec3 | null; after: Vec3 | null };
+/** One undoable change: a hardpoint move, or an alignment change (the whole alignment block before and after). */
+export type Edit = { kind?: 'point'; axle: 'front' | 'rear'; key: string; before: Vec3 | null; after: Vec3 | null }
+  | { kind: 'alignment'; axle?: undefined; key?: undefined; before: any; after: any };
 
 export type State = {
   model: Model | null;
@@ -61,7 +63,7 @@ export type State = {
   ortho: boolean;
   tab: 'kinematics' | 'checks' | 'simulation' | 'view';
   motion: 'bump' | 'roll' | 'steer';
-  bottom: 'curves' | 'checks' | 'clearance' | 'forces' | 'measure' | 'compare';
+  bottom: 'curves' | 'checks' | 'clearance' | 'forces' | 'measure' | 'compare' | 'alignment';
   selection: Selection;
   active: Corner;
   bump: Record<Corner, number>;
@@ -105,13 +107,18 @@ export type State = {
   clearance: { corner: Corner; rows: ClearanceRow[]; threshold: number; items: { name: string; label: string; kind: string; body: string }[];
     pairs: string[][]; sweep: boolean; busy: boolean; error: string | null; rim: string;
     /** the pose the sweep minima were measured for (model generation, rack, travel); null: no sweep shown */
-    sweepAt?: { generation: number; rack: number; travel: number } | null } | null;
+    sweepAt?: { generation: number; rack: number; travel: string; lo: number; hi: number } | null } | null;
   measureMode: Measurement['type'] | null;
   measurements: Measurement[];
   section: { on: boolean; axis: 'x' | 'y' | 'z'; offset: number };
   recording: string | null;
   compareDialog: boolean;
   reportDialog: boolean;
+  /** the Car data form (components/CarData.tsx); ``focus`` the field to start on */
+  carData: { focus?: string; fromImport?: boolean } | null;
+  setupSheetDialog: boolean;
+  /** after a STEP import saved a car without its car data: the offer to fill the Car data form */
+  carDataOffer: boolean;
   // start screen and guided tour (components/Start.tsx, components/Tour.tsx)
   start: boolean;
   examplesError: string | null;
@@ -139,7 +146,7 @@ export const initial: State = {
   tablesReady: {}, engineDown: false,
   views2d: load('views2d', false), cad: null, cadLoading: false, cadHidden: {}, cadOpacity: {}, partSel: null, showCad: true,
   colourBy: 'family', forceCases: [], forceCase: null, forceVehicle: {}, forces: null, clearance: null,
-  measureMode: null, measurements: [], section: { on: false, axis: 'x', offset: 0 }, recording: null, compareDialog: false, reportDialog: false,
+  measureMode: null, measurements: [], section: { on: false, axis: 'x', offset: 0 }, recording: null, compareDialog: false, reportDialog: false, carData: null, setupSheetDialog: false, carDataOffer: false,
   start: false, examplesError: null, cadAvailable: null, tour: null, tourOffer: false, notice: null,
   systemDark: typeof matchMedia !== 'undefined' && matchMedia('(prefers-color-scheme: dark)').matches,
 };

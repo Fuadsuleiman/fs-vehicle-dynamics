@@ -590,6 +590,9 @@ function StepSave() {
       rememberProject({ path: out.path }, store.get().model!);
       store.set({ start: false, openDialog: false, tab: 'kinematics', message: `Imported ${out.path.split(/[\\/]/).pop()}: ${out.written.length} files written` });
       stepApi.close();
+      // the import finds the hardpoints, not the springs, dampers, mass or brakes: offer the Car data form (a toast that
+      // does not block the car)
+      if (((store.get().model as any)?.car_data?.missing ?? []).length) store.set({ carDataOffer: true });
     } catch (e: any) { wiz.set({ error: e.message || String(e) }); }
   };
   const savePicks = async () => {

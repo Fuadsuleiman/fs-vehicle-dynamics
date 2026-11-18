@@ -23,14 +23,14 @@ export function ClearancePanel() {
   const label = (n: string) => c.items.find((i) => i.name === n)?.label ?? n;
   // sweep minima only for the geometry, rack and travel they were measured at (an edit or a rack change drops them)
   const sa = c.sweepAt;
-  const swept = !!(c.sweep && sa && model && sa.generation === model.generation && sa.rack === rack && sa.travel === kin.travel());
+  const swept = !!(c.sweep && sa && model && sa.generation === model.generation && sa.rack === rack && sa.travel === kin.travelKey(c.corner));
   return <div class="apanel" data-testid="clearance-panel">
     <div class="atools">
       <span>{CORNER_NAME[c.corner]}</span>
       <label>Threshold <input class="field num" style={{ width: '56px' }} aria-label="Clearance threshold in mm" data-testid="clr-threshold" value={String(c.threshold)}
         onChange={(e) => { const v = parseFloat((e.target as HTMLInputElement).value); if (isFinite(v) && v >= 0) visuals.setThreshold(v); }} /> mm</label>
       <button class="btn" disabled={c.busy} data-testid="clr-sweep" onClick={() => visuals.measureClearance(true)}>Over the sweep</button>
-      <span class="muted" data-testid="clr-sweep-label">{c.busy ? 'Measuring…' : swept && sa ? `Sweep: bump -${sa.travel} to ${sa.travel} mm at rack ${fmt(sa.rack, 1)} mm` : 'Current pose'}</span>
+      <span class="muted" data-testid="clr-sweep-label">{c.busy ? 'Measuring…' : swept && sa ? `Sweep: bump ${fmt(sa.lo, 1)} to ${fmt(sa.hi, 1)} mm at rack ${fmt(sa.rack, 1)} mm (design travel)` : 'Current pose'}</span>
       <span class="muted" style={{ marginLeft: 'auto' }}>Rim: {c.rim}</span>
     </div>
     {c.error && <div class="err" style={{ padding: '0 8px' }}>{c.error}</div>}

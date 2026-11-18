@@ -112,6 +112,13 @@ TRACKS = [{"kind": "accel", "label": "FS acceleration (75 m)"}, {"kind": "skidpa
           {"kind": "straight", "label": "Straight (road features)"}, {"kind": "rig4", "label": "4-post rig"}]
 
 
+#: alignment values a sweep can step: readout targets (each solved to its adjuster) and adjuster settings
+ALIGN_SWEEP = {"camber_deg": ("camber", "deg"), "toe_deg": ("toe", "deg"), "ride_height_mm": ("ride height", "mm"),
+               "caster_deg": ("caster", "deg"), "camber_shim_mm": ("camber shims", "mm"),
+               "toe_turns": ("toe link", "turns"), "rod_turns": ("rod length", "turns"),
+               "caster_mm": ("caster spacers", "mm")}
+
+
 def example_setups() -> dict[str, str]:
     out = {}
     for p in sorted((data_dir() / "examples").glob("*/dynamics/*.yaml")):
@@ -209,8 +216,11 @@ class SimSession:
 
     def __init__(self, publish: Callable[[dict[str, Any]], None] | None = None,
                  opened_car: Callable[[], dict[str, Any] | None] | None = None,
-                 kin_geometry: Callable[[], dict[str, Any] | None] | None = None) -> None:
+                 kin_geometry: Callable[[], dict[str, Any] | None] | None = None,
+                 kin_alignment: Callable[[str, str, float], dict[str, Any]] | None = None) -> None:
         self._lock = threading.RLock()
+        # (axle, setting or target, value) -> the Kinematics geometry with that alignment value (alignment sweeps)
+        self.kin_alignment = kin_alignment
         # the Kinematics car's files and unsaved edits ({files: (front, rear), edits: {axle: {key: xyz}}} or None):
         # a run of that car simulates the edited geometry
         self.kin_geometry = kin_geometry or (lambda: None)
@@ -283,7 +293,7 @@ class SimSession:
                 except Exception:  # noqa: BLE001 - a broken saved setup: fall through to the usual choice
                     continue
                 self.load_setup(path=o, _keep_status=True)
-                if self._key(s.front_file, s.rear_file) == key:
+                if self._key(*s.car_key_files) == key:
                     self.car_status = {"mode": "car", "name": name, "opened": name, "bundled": False,
                                        "message": f"{name}: its dynamics setup '{s.name}' ({Path(o).name})"}
                 else:
@@ -298,7 +308,7 @@ class SimSession:
                     s = load_setup(ex_path)
                 except Exception:  # noqa: BLE001
                     continue
-                if self._key(s.front_file, s.rear_file) == key:
+                if self._key(*s.car_key_files) == key:
                     self.load_setup(path=ex_path, _keep_status=True)
                     self.car_status = {"mode": "car", "name": name, "opened": name, "bundled": True,
                                        "message": f"{name}: its dynamics setup '{s.name}'"}
@@ -438,9 +448,29 @@ class SimSession:
                        "car": {"front": str(s.front_file), "rear": str(s.rear_file), "name": self._car_name(s),
                                **self.car_status}, "tyre": tyre,
                        "examples": example_setups(), "tracks": TRACKS, "powertrain": self._powertrain(s),
-                       "geometry": self.geometry(s),
+                       "geometry": self.geometry(s), "sweep_fields": self._alignment_fields(s),
                        "grip_note": "Rig (belt) grip is usually higher than a track surface's: LMUX and LMUY scale "
                                     "the tyre's peak friction to the track (1.0 = as measured)."})
+
+    def _alignment_fields(self, s: Any) -> list[dict[str, Any]]:
+        """Alignment values a sweep can step (``alignment.<axle>.<key>``), when this setup is for the Kinematics car:
+        the readout targets (each step solved to its adjuster) and the adjuster settings themselves."""
+        kg = self._kin()
+        if not kg or self.kin_alignment is None:
+            return []
+        files = [str(Path(str(f)).resolve()) for f in s.car_key_files]
+        if list(self._key(*kg["files"])) != files:
+            return []
+        cur = ((kg.get("alignment") or {}).get("current") or {})
+        out = []
+        for ax in ("front", "rear"):
+            for key, (label, unit) in ALIGN_SWEEP.items():
+                if key.startswith("caster") and "caster_mm" not in (cur.get(ax) or {}):
+                    continue                               # caster spacers only when the axle declares them
+                out.append({"group": "Alignment", "key": f"alignment.{ax}.{key}", "label": f"{ax.capitalize()} {label}",
+                            "unit": unit, "kind": "number", "options": None,
+                            "value": (cur.get(ax) or {}).get(key), "source": "alignment"})
+        return out
 
     def _powertrain(self, s: Any) -> dict[str, Any]:
         """The powertrain at a glance (envelope, pack) for the setup panel (sim_powertrain)."""
@@ -557,17 +587,43 @@ class SimSession:
         hardpoint files the setup names, as saved."""
         s = s or self.setup()
         kg = self._kin() if kg is None else kg
-        files = [str(Path(str(s.front_file)).resolve()), str(Path(str(s.rear_file)).resolve())]
+        files = [str(Path(str(f)).resolve()) for f in s.car_key_files]
         names = f"{Path(files[0]).name}, {Path(files[1]).name}"
         edits = {ax: dict(e) for ax, e in ((kg or {}).get("edits") or {}).items() if e}
         same = bool(kg) and list(self._key(*kg["files"])) == files
-        if same and edits:
-            moved = "; ".join(f"{ax} {', '.join(sorted(e))}" for ax, e in edits.items())
-            return {"edited": True, "car_files": files, "edits": edits,
-                    "label": f"the Kinematics geometry with its unsaved edits ({moved}), not the saved files {names}"}
+        al = (kg or {}).get("alignment") or {}
+        pe = {ax: list(v) for ax, v in ((kg or {}).get("point_edits") or {}).items() if v} if kg and \
+            "point_edits" in kg else {ax: sorted(e) for ax, e in edits.items()}
+        unsaved = bool((kg or {}).get("unsaved_car_data"))
+        if same and (edits or unsaved):
+            if not edits:
+                lab = f"the saved hardpoint files ({names}) with the Kinematics car's unsaved project data"
+                if al.get("unlinked_right"):
+                    lab += (f"; symmetric approximation: {', '.join(al['unlinked_right'])} set on its own, the "
+                            "simulation uses each axle's left corner setting for both sides")
+                return {"edited": True, "car_files": files, "edits": {}, "alignment": None, "label": lab}
+            parts = []
+            if al.get("aligned"):
+                parts.append(f"the alignment setup '{al.get('setup')}' ({al.get('label')})")
+            if pe:
+                moved = "; ".join(f"{ax} {', '.join(sorted(e))}" for ax, e in pe.items())
+                parts.append(f"the unsaved edits ({moved})")
+            if not al.get("aligned"):
+                label = f"the Kinematics geometry with its unsaved edits ({moved}), not the saved files {names}"
+            else:
+                label = "the Kinematics geometry with " + " and ".join(parts) + f", not the CAD files {names}"
+            if al.get("unlinked_right"):
+                label += (f"; symmetric approximation: {', '.join(al['unlinked_right'])} set on its own, the "
+                          "simulation uses each axle's left corner setting for both sides")
+            return {"edited": True, "car_files": files, "edits": edits, "label": label,
+                    "alignment": {k: al.get(k) for k in ("setup", "label", "unlinked_right")} if al.get("aligned")
+                    else None}
         label = f"the saved hardpoint files ({names})"
+        if al.get("setup") and same:
+            label += f", alignment setup '{al['setup']}' (every adjuster as CAD)"
         if edits and not same:
-            label += "; the unsaved Kinematics edits are not simulated, because this setup is for another car"
+            label += "; the unsaved Kinematics edits and the alignment setup are not simulated, because this setup is " \
+                     "for another car"
         return {"edited": False, "car_files": files, "edits": {}, "label": label}
 
     def _geometry_raw(self, raw: dict[str, Any], kg: dict[str, Any] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -585,6 +641,10 @@ class SimSession:
         st = setup_from_dict(raw, self.base_dir, self.source)
         kg = self._kin() if kg is None else kg
         g = self.geometry(st, kg)
+        al = (kg or {}).get("alignment") or {}
+        same = bool(kg) and list(self._key(*kg["files"])) == list(g["car_files"])
+        if same and al.get("unlinked_right") and not al.get("symmetric"):
+            raise SessionError(al.get("asymmetry") or "an unlinked right corner differs from the left one")
         if not g["edited"] or kg is None:
             return raw, g
         src = {"front": Path(g["car_files"][0]), "rear": Path(g["car_files"][1])}
@@ -605,6 +665,8 @@ class SimSession:
             h.update(str(src[ax]).encode() + b"\0" + texts[ax].encode() + b"\0")
         if proj is not None and proj.path is not None:
             h.update(str(proj.path).encode() + b"\0" + Path(proj.path).read_bytes())
+        import json as _json
+        h.update(_json.dumps(kg.get("project_vehicle") or {}, sort_keys=True, default=str).encode())
         d = store_dir() / "geometry" / h.hexdigest()[:16]
         out = {ax: d / f"{ax}.yaml" for ax in ("front", "rear")}
         for ax in ("front", "rear"):
@@ -612,8 +674,12 @@ class SimSession:
         raw = copy.deepcopy(raw)
         if proj is not None:
             pp = d / "project.yaml"
-            write_atomic(pp, project_text(project_document(proj, pp, out), pp,
-                                          header("Project snapshot for a simulation run", str(proj.path or ""))))
+            pdoc = project_document(proj, pp, out)
+            pdoc.pop("alignment", None)        # the snapshot files carry the alignment already: never applied twice
+            if (kg or {}).get("project_vehicle") is not None:
+                pdoc["vehicle"] = dict(kg["project_vehicle"])      # the Kinematics car's car data, saved or not
+            write_atomic(pp, project_text(pdoc, pp, header("Project snapshot for a simulation run",
+                                                            str(proj.path or ""))))
             raw["car"] = {"project": str(pp)}
         else:
             raw["car"] = {"front": str(out["front"]), "rear": str(out["rear"])}
@@ -710,16 +776,38 @@ class SimSession:
         assert self.raw is not None
         raws, labels, geos = [], [], []
         kg = self._kin()
+        align = key.startswith("alignment.")
+        if align:
+            parts = key.split(".")
+            if len(parts) != 3 or parts[1] not in ("front", "rear") or parts[2] not in ALIGN_SWEEP:
+                raise SessionError(f"an alignment sweep key is alignment.<front|rear>.<{'|'.join(ALIGN_SWEEP)}>")
+            if self.kin_alignment is None or not kg:
+                raise SessionError("an alignment sweep needs the car open in the Kinematics tab")
+            alabel, aunit = ALIGN_SWEEP[parts[2]]
         for v in values:
             r = copy.deepcopy(self.raw)
-            set_value(r, key, v)
-            setup_from_dict(r, self.base_dir, self.source)        # validate every value before starting
-            labels.append(run_label(r, self.raw0 or {}, spec))
-            r, g = self._geometry_raw(r, kg)
+            if align:
+                if isinstance(v, bool) or not isinstance(v, (int, float)):
+                    raise SessionError("alignment sweep values are numbers")
+                kv = self.kin_alignment(parts[1], parts[2], float(v))
+                setup_from_dict(r, self.base_dir, self.source)
+                labels.append(f"{run_label(r, self.raw0 or {}, spec)}, {parts[1]} {alabel} {float(v):g} {aunit}".strip())
+                r, g = self._geometry_raw(r, kv)
+                if not g.get("edited"):
+                    raise SessionError("an alignment sweep needs this setup to be for the car open in Kinematics")
+            else:
+                set_value(r, key, v)
+                setup_from_dict(r, self.base_dir, self.source)        # validate every value before starting
+                labels.append(run_label(r, self.raw0 or {}, spec))
+                r, g = self._geometry_raw(r, kg)
             raws.append(r)
             geos.append(g)
         base = str(self.base_dir)
-        job = Job("sweep", f"{field_label(key)}: " + ", ".join(value_text(key, v) for v in values))
+        if align:
+            name = f"{parts[1].capitalize()} {alabel}: " + ", ".join(f"{float(v):g}" for v in values) + f" {aunit}"
+        else:
+            name = f"{field_label(key)}: " + ", ".join(value_text(key, v) for v in values)
+        job = Job("sweep", name)
         self.jobs[job.id] = job
         n = max(1, min(len(values), workers or (os.cpu_count() or 2)))
         done = [0]
@@ -739,7 +827,11 @@ class SimSession:
             try:
                 with ThreadPoolExecutor(max_workers=n) as ex:
                     res = list(ex.map(one, range(len(values))))
-                job.result = {"runs": [r for r in res if r is not None]}
+                job.result = {"runs": [r for r in res if r is not None],
+                              "sweep": {"key": key, "label": (f"{parts[1].capitalize()} {alabel}" if align
+                                                              else field_label(key)),
+                                        "unit": aunit if align else "",
+                                        "values": [v if r is not None else None for v, r in zip(values, res)]}}
                 job.state = "cancelled" if job.cancel.is_set() else "done"
                 if job.state == "cancelled":
                     full = [r for r in res if r is not None and r.get("status") != "cancelled"]

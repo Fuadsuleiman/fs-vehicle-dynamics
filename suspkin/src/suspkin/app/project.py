@@ -19,7 +19,17 @@ arb_studies: {ulm019: ../studies/ulm019_arb.yaml}                  # suspkin.arb
 compliance_studies: {ulm019: ../studies/ulm019_compliance.yaml}    # suspkin.compliance/1 (optional)
 results_dir: runs
 cad: {step: car.step, frame: Z_FORWARD_Y_UP, origin_offset_mm: [0, 0, 0]}   # optional CAD parts for the desktop app
+alignment:                     # optional: adjusters and named setups (suspkin.alignment.schema, docs/alignment.md)
+  active: wet
+  setups: {baseline: {}, wet: {front: {camber_shim_mm: 1.0, toe_turns: -0.5}}}
 ```
+
+Car data in ``vehicle`` (all optional; the desktop app's Car data form): ``spring_rate_front`` / ``spring_rate_rear``
+(N/mm at the spring), ``damper_stroke_mm`` and ``damper_compressed_at_design_mm`` (or ``damper_travel_mm: [bump,
+rebound]``), ``bump_stop_gap_mm`` (damper mm from the design position to the stop), ``design_travel_mm`` ({front:
+[bump, rebound], rear: ...} wheel mm: overrides the travel taken from the car, ``suspkin.travel``), the mass, CG
+height, weight split, brake bias and the brake / drive layout. A per-axle value is ``{front: a, rear: b}`` or one
+number for both axles.
 
 Schema versions: ``SCHEMA_VERSION`` is the current one; ``MIGRATIONS[v]`` upgrades a version-v document to
 v + 1, and ``load_project`` applies them in order and records them in ``Project.migrations``. Version 0 (the
@@ -45,10 +55,33 @@ VEHICLE_KEYS = {"mass_kg", "cg_height_mm", "front_weight_fraction", "wheelbase_m
                 # setup-checker keys (suspkin.diagnostics): numbers, a [bump, rebound] pair or text
                 "max_rack_travel_mm", "damper_travel_mm", "damper_stroke_mm", "ackermann_intent", "drive", "category",
                 # brake / drive torque-reaction layout (the load cases' vocabulary): {front, rear} outboard | inboard
-                "brake_reaction", "drive_reaction"}
+                "brake_reaction", "drive_reaction",
+                # the travel source (suspkin.travel): damper position, bump stop, a design travel per axle
+                "damper_compressed_at_design_mm", "bump_stop_gap_mm", "design_travel_mm"}
+
+
+def _num_ok(x: Any) -> bool:
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and x == x and abs(x) != float("inf")
+
+
+def _pair_ok(v: Any) -> bool:
+    return isinstance(v, list) and len(v) == 2 and all(_num_ok(x) and x >= 0 for x in v)
+
+
+def _per_axle(check: Callable[[Any], bool]) -> Callable[[Any], bool]:
+    """A value for both axles, or {front?, rear?} with one per axle."""
+    def ok(v: Any) -> bool:
+        if isinstance(v, Mapping):
+            return bool(v) and all(k in ("front", "rear") and check(x) for k, x in v.items())
+        return check(v)
+    return ok
 #: vehicle keys that are not plain numbers: allowed values (a callable check) for the checker keys
-_SPECIAL = {"damper_travel_mm": lambda v: isinstance(v, list) and len(v) == 2 and all(
-                isinstance(x, (int, float)) and not isinstance(x, bool) for x in v),
+_SPECIAL = {"damper_travel_mm": _per_axle(lambda v: isinstance(v, list) and len(v) == 2 and all(
+                isinstance(x, (int, float)) and not isinstance(x, bool) for x in v)),
+            "damper_stroke_mm": _per_axle(lambda v: _num_ok(v) and v > 0),
+            "damper_compressed_at_design_mm": _per_axle(lambda v: _num_ok(v) and v >= 0),
+            "bump_stop_gap_mm": _per_axle(lambda v: _num_ok(v) and v >= 0),
+            "design_travel_mm": _per_axle(_pair_ok),
             "ackermann_intent": lambda v: v in ("pro", "parallel", "anti") or (
                 isinstance(v, (int, float)) and not isinstance(v, bool)),
             "drive": lambda v: v in ("front", "rear", "awd", "4wd", "none"),
@@ -62,6 +95,37 @@ def _reaction_ok(v: Any) -> bool:
         return v in ("outboard", "inboard")
     return isinstance(v, Mapping) and bool(v) and all(k in ("front", "rear") and x in ("outboard", "inboard")
                                                        for k, x in v.items())
+
+
+#: car data that is a share of something: 0 to 1
+FRACTIONS = ("front_weight_fraction", "brake_front_fraction", "drive_front_fraction", "aero_balance_front")
+#: car data that must be positive
+POSITIVE = ("mass_kg", "cg_height_mm", "wheelbase_mm", "spring_rate_front", "spring_rate_rear",
+            "unsprung_mass_front_kg", "unsprung_mass_rear_kg", "tyre_vertical_stiffness_N_per_mm",
+            "air_density_kg_m3", "c_factor_mm_per_rev")
+
+
+def _range_issue(k: str, v: float) -> str:
+    """The plausibility problem of one numeric vehicle value ('' when fine)."""
+    if k in FRACTIONS and not 0.0 <= v <= 1.0:
+        hint = f" (did you mean {v / 100:g}?)" if 1.0 < v <= 100.0 else ""
+        return f"vehicle.{k} is a share from 0 to 1, got {v:g}{hint}"
+    if k in POSITIVE and not v > 0:
+        return f"vehicle.{k} must be positive, got {v:g}"
+    return ""
+
+
+def _damper_position_issues(veh: Mapping[str, Any]) -> list[str]:
+    """The damper compressed at ride height cannot exceed its stroke (per axle)."""
+    out = []
+    for ax in ("front", "rear"):
+        def get(key: str) -> Any:
+            v = veh.get(key)
+            return v.get(ax) if isinstance(v, Mapping) else v
+        st, c = get("damper_stroke_mm"), get("damper_compressed_at_design_mm")
+        if _num_ok(st) and _num_ok(c) and c > st:
+            out.append(f"vehicle.damper_compressed_at_design_mm ({ax}) is {c:g} mm, more than the {st:g} mm stroke")
+    return out
 
 
 class ProjectError(ValueError):
@@ -117,6 +181,8 @@ class Project:
     compliance_studies: dict[str, Path] = field(default_factory=dict)
     #: axle-topology files (suspkin.axle/1: solid axle, twist beam) by name, for run_axle and the checker
     axles: dict[str, Path] = field(default_factory=dict)
+    #: adjusters and named alignment setups (suspkin.alignment.schema); empty: the defaults, only 'baseline'
+    alignment: dict[str, Any] = field(default_factory=dict)
     results_dir: Path = Path("runs")
     schema_version: int = SCHEMA_VERSION
     migrations: list[str] = field(default_factory=list)
@@ -129,7 +195,8 @@ class Project:
     def fingerprint(self) -> dict[str, Any]:
         """Project identity for the inputs hash: name, schema version, vehicle overrides (paths are hashed by
         content where a run uses them, so moving the folder does not change a hash)."""
-        return {"name": self.name, "schema_version": self.schema_version, "vehicle": self.vehicle}
+        return {"name": self.name, "schema_version": self.schema_version, "vehicle": self.vehicle,
+                **({"alignment": self.alignment} if self.alignment else {})}
 
     def to_document(self) -> dict[str, Any]:
         """The document with paths relative to the project file."""
@@ -145,6 +212,7 @@ class Project:
                 **({"compliance_studies": {k: rel(v) for k, v in self.compliance_studies.items()}}
                    if self.compliance_studies else {}),
                 **({"axles": {k: rel(v) for k, v in self.axles.items()}} if self.axles else {}),
+                **({"alignment": self.alignment} if self.alignment else {}),
                 "results_dir": rel(self.results_dir)}
 
     def save(self, path: str | Path | None = None) -> Path:
@@ -171,7 +239,7 @@ def validate_project(doc: Any, base_dir: Path, source: str = "<project>", check_
     if not isinstance(doc.get("name"), str) or not doc.get("name"):
         issues.append("name (text) is missing")
     known = {"schema", "schema_version", "name", "corners", "vehicle", "results_dir", "notes",
-             "check_thresholds", "cad"} | set(SECTIONS)
+             "check_thresholds", "cad", "alignment"} | set(SECTIONS)
     for k in doc:
         if k not in known:
             issues.append(f"unknown key '{k}'")
@@ -203,11 +271,19 @@ def validate_project(doc: Any, base_dir: Path, source: str = "<project>", check_
             elif k in _SPECIAL:
                 if not _SPECIAL[k](v):
                     issues.append(f"vehicle.{k} has an invalid value {v!r} (damper_travel_mm: [bump, rebound] mm; "
+                                  "damper_stroke_mm, damper_compressed_at_design_mm, bump_stop_gap_mm: mm, one number "
+                                  "or {front, rear}; design_travel_mm: [bump, rebound] mm or {front, rear} of them; "
                                   "ackermann_intent: pro | parallel | anti | a percentage; drive: front | rear | awd | "
                                   "none; category: fs | club_race | road; brake_reaction, drive_reaction: {front, "
                                   "rear}: outboard | inboard)")
             elif not isinstance(v, (int, float)) or isinstance(v, bool) or v != v:
                 issues.append(f"vehicle.{k} must be a finite number")
+            else:
+                msg = _range_issue(k, float(v))
+                if msg:
+                    issues.append(msg)
+    if isinstance(veh, Mapping):
+        issues += _damper_position_issues(veh)
     for sec in SECTIONS:
         block = doc.get(sec, {}) or {}
         if not isinstance(block, Mapping):
@@ -249,6 +325,9 @@ def validate_project(doc: Any, base_dir: Path, source: str = "<project>", check_
                 issues.append("cad.deflection_mm must be a positive number")
             if cad.get("assign") is not None and not isinstance(cad.get("assign"), Mapping):
                 issues.append("cad.assign must map a part name pattern to a body (FL:upright, chassis ...)")
+    if doc.get("alignment") is not None:
+        from suspkin.alignment.schema import validate_alignment
+        issues += validate_alignment(doc.get("alignment"))
     rd = doc.get("results_dir", "runs")
     if not isinstance(rd, str) or not rd:
         issues.append("results_dir must be a folder name")
@@ -292,6 +371,7 @@ def project_from_dict(doc: Any, base_dir: str | Path = ".", source: str = "<proj
         arb_studies={k: ab(v) for k, v in (doc.get("arb_studies") or {}).items()},
         compliance_studies={k: ab(v) for k, v in (doc.get("compliance_studies") or {}).items()},
         axles={k: ab(v) for k, v in (doc.get("axles") or {}).items()},
+        alignment=dict(doc.get("alignment") or {}),
         results_dir=ab(doc.get("results_dir", "runs")), schema_version=int(doc["schema_version"]), migrations=done,
         raw=dict(doc))
 

@@ -23,6 +23,8 @@ export function CompareDialog() {
   const busy = useCmp((s) => s.busy);
   const err = useCmp((s) => s.error);
   const [path, setPath] = useState('');
+  const setups = useStore((s) => (s.model as any)?.alignment?.setups as string[] | undefined) ?? [];
+  const active = useStore((s) => (s.model as any)?.alignment?.active as string | undefined) ?? '';
   if (!open) return null;
   const close = () => store.set({ compareDialog: false });
   return <div class="backdrop" onClick={(e) => { if (e.target === e.currentTarget) close(); }}>
@@ -30,6 +32,10 @@ export function CompareDialog() {
       <div class="phead">Compare with…<button class="iconbtn" aria-label="Close" onClick={close}><Icon name="x" size={14} /></button></div>
       <div class="body">
         <div class="muted small">The open car is A (with its unsaved edits); the design you pick is B, the reference. Every difference is A − B.</div>
+        {setups.length > 1 && <div class="cmprecent" data-testid="cmp-setups">
+          <div class="muted small">Another alignment setup of this car (A is the active setup, {active})</div>
+          <div class="ex">{setups.filter((n) => n !== active).map((n) => <button class="btn" disabled={busy} data-testid={`cmp-setup-${n}`} onClick={() => void cmpApi.open({ setup: n })}>{n}</button>)}</div>
+        </div>}
         <div class="ex">{Object.entries(ex).map(([k, v]) => <button class="btn" disabled={busy} data-testid={`cmp-example-${k}`} onClick={() => void cmpApi.open({ example: k })}>{v.name}</button>)}</div>
         {recent.filter((r) => r.kind === 'project').length > 0 && <div class="cmprecent">
           <div class="muted small">Saved versions and recent files</div>
@@ -84,7 +90,7 @@ function Results(p: { d: CmpDiff }) {
       <tbody>{r.design.map((x) => <tr class={x.d !== null && Math.abs(x.d) > 0.5 * 10 ** -x.decimals ? 'chg' : ''}>
         <td>{AXLE[x.axle]}</td><td>{x.label}{(x as any).assumed?.length ? <span class="muted" title="Steering assumed in the STEP import (not designed yet): not measured" data-testid="cmp-assumed"> (assumed in {(x as any).assumed.map((n: string) => n.toUpperCase()).join(' and ')})</span> : null}</td><td class="num">{num(x.a, x.decimals)}{unit(x.unit)}</td><td class="num">{num(x.b, x.decimals)}{unit(x.unit)}</td>
         <td class="num">{signed(x.d, x.decimals)}</td></tr>)}</tbody></table>
-    <div class="cmph">Over the travel, bump {fmt(r.travel_mm[0], 0)} to {fmt(r.travel_mm[1], 0)} mm</div>
+    <div class="cmph">Over the design travel of A, {(r as any).travel_by_axle ? `front bump ${fmt((r as any).travel_by_axle.front[0], 1)} to ${fmt((r as any).travel_by_axle.front[1], 1)} mm, rear ${fmt((r as any).travel_by_axle.rear[0], 1)} to ${fmt((r as any).travel_by_axle.rear[1], 1)} mm` : `bump ${fmt(r.travel_mm[0], 0)} to ${fmt(r.travel_mm[1], 0)} mm`}</div>
     <table class="cmptab" data-testid="cmp-results-travel"><thead><tr><th>Axle</th><th>Result</th><th>Change, A</th><th>Change, B</th><th>A − B</th><th>Largest A − B</th></tr></thead>
       <tbody>{r.travel.map((x) => <tr class={x.d_max !== null && Math.abs(x.d_max) > 0.5 * 10 ** -x.decimals ? 'chg' : ''}>
         <td>{AXLE[x.axle]}</td><td>{x.label}{(x as any).assumed?.length ? <span class="muted"> (assumed in {(x as any).assumed.map((n: string) => n.toUpperCase()).join(' and ')})</span> : null}</td><td class="num">{signed(x.a_change, x.decimals)}{unit(x.unit)}</td><td class="num">{signed(x.b_change, x.decimals)}{unit(x.unit)}</td>
@@ -122,6 +128,9 @@ export function ComparePanel() {
       <button class="btn" data-testid="cmp-close" onClick={() => void cmpApi.close()}>Close comparison</button>
     </div>
     {err && <div class="err">{err}</div>}
+    {d && ((d as any).asymmetry?.a || (d as any).asymmetry?.b || (d as any).checks_refused) && <div class="small asymnote" data-testid="cmp-asym">
+      {(d as any).asymmetry?.a && <div>A: {(d as any).asymmetry.a}.</div>}{(d as any).asymmetry?.b && <div>B: {(d as any).asymmetry.b}.</div>}
+      {(d as any).checks_refused && <div>Checks not compared: {(d as any).checks_refused}</div>}</div>}
     {!d ? <div class="empty">{busy ? 'Comparing the designs…' : ''}</div>
       : tab === 'hardpoints' ? <Hardpoints d={d} /> : tab === 'results' ? <Results d={d} /> : <Checks d={d} />}
   </div>;

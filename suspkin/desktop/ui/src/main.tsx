@@ -21,6 +21,8 @@ import { useCmp } from './compare';
 import { StartScreen, useStartShown } from './components/Start';
 import { runTour, Tour, TourOffer } from './components/Tour';
 import { StepImport } from './components/StepImport';
+import { AlignmentPanel, NameDialog, SetupSheetDialog } from './components/Alignment';
+import { CarDataDialog, CarDataOffer } from './components/CarData';
 import { offerTourOnce, refreshCadAvailable } from './welcome';
 
 function applyTheme() {
@@ -37,6 +39,7 @@ function Results() {
   return <section class="panel results" aria-label="Results">
     <div class="ptabs" role="tablist" aria-label="Result panels">
       <button role="tab" aria-selected={(bottom === 'curves')} onClick={() => store.set({ bottom: 'curves' })}>Curves</button>
+      <button role="tab" aria-selected={(bottom === 'alignment')} onClick={() => store.set({ bottom: 'alignment' })} data-testid="bottom-alignment">Alignment</button>
       <button role="tab" aria-selected={(bottom === 'checks')} onClick={() => store.set({ bottom: 'checks' })} data-testid="bottom-checks">Checks{n !== null ? ` (${n})` : ''}</button>
       <button role="tab" aria-selected={(bottom === 'clearance')} onClick={() => store.set({ bottom: 'clearance' })} data-testid="bottom-clearance">Clearance</button>
       <button role="tab" aria-selected={(bottom === 'forces')} onClick={() => store.set({ bottom: 'forces' })} data-testid="bottom-forces">Forces</button>
@@ -44,6 +47,7 @@ function Results() {
       {comparing && <button role="tab" aria-selected={(bottom === 'compare')} onClick={() => store.set({ bottom: 'compare' })} data-testid="bottom-compare">Compare</button>}
     </div>
     <div style={{ flex: 1, minHeight: 0, display: bottom === 'curves' ? 'grid' : 'none' }}><Plots /></div>
+    {bottom === 'alignment' && <AlignmentPanel />}
     {bottom === 'checks' && <ChecksBottom />}
     {bottom === 'clearance' && <ClearancePanel />}
     {bottom === 'forces' && <ForcesPanel />}
@@ -64,6 +68,18 @@ function EngineBanner() {
         <div class="muted">{msg}</div></div>
       <div class="row"><button class="btn" data-testid="restart-engine" onClick={() => kin.restart()}>Restart</button></div>
     </div>
+  </div>;
+}
+
+/** An unlinked right corner that differs from the left one: the 3D view, curves, checks, Compare and the simulation
+ *  are symmetric. Shown on every tab while it holds: as the accepted approximation, or as the reason they refuse. */
+function AsymBanner() {
+  const al = useStore((s) => (s.model as any)?.alignment as { unlinked_right: string[]; symmetric: boolean; notes: string[]; active: string } | undefined);
+  if (!al || !al.unlinked_right?.length) return null;
+  const text = al.notes.find((n) => /set on its own|Symmetric approximation/.test(n)) ?? '';
+  return <div class={'asymbanner' + (al.symmetric ? '' : ' refused')} role="status" data-testid="asym-banner">
+    <Icon name="alert-triangle" size={14} class={al.symmetric ? 'sev-warning' : 'sev-critical'} /><span>Setup '{al.active}': {text}.</span>
+    <button class="btn link" onClick={() => store.set({ tab: 'kinematics', bottom: 'alignment' })}>Alignment</button>
   </div>;
 }
 
@@ -105,6 +121,7 @@ function App() {
     <TitleBar />
     <Ribbon covered={covered} />
     <div class="covered" inert={covered} aria-hidden={covered || undefined}>
+    <AsymBanner />
     <div class="work" style={{ display: tab === 'checks' || tab === 'simulation' ? 'none' : 'flex' }}>
       <ModelTree />
       <div class="center">
@@ -123,6 +140,10 @@ function App() {
     <FileMenu />
     <CompareDialog />
     <ReportDialog />
+    <CarDataDialog />
+    <CarDataOffer />
+    <SetupSheetDialog />
+    <NameDialog />
     <PathDialog />
     <TourOffer />
     <Tour />

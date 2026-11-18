@@ -24,6 +24,10 @@ export type Table = {
 type RollPose = { roll: number; ok: boolean; status: string; corners: Record<string, { ok: boolean; status: string; points?: Points; readouts?: Readouts; transforms?: Transforms }>;
   axles: Record<'front' | 'rear', { krc_y_mm: number | null; krc_z_mm: number | null }>; transform: (number | null)[]; placards: string[] };
 type RollTable = { x: number[]; poses: RollPose[]; limits: Limits; compute_s: number; generation: number; rack: number };
+type Side = { value_mm: number; source: string; text: string };
+/** suspkin/travel.py AxleTravel.to_dict */
+export type CarTravel = { bump: Side; rebound: Side; design_bump: Side; design_rebound: Side; known: boolean; range: [number, number];
+  design_range: [number, number]; margin_mm: number; summary: string; notes: string[]; known_sides?: string[]; bump_stop_mm?: number | null };
 
 export const STEP_MM = 0.25;
 export const STEP_DEG = 0.1;
@@ -104,8 +108,34 @@ class Kin {
   }
 
   model(): Model { return store.get().model!; }
-  range(): number { const m = this.model() as any; const t = m.presets?.[store.get().preset]?.travel; return Math.max(30, (t?.bump_mm ?? 25) + 5); }
-  travel(): number { const m = this.model() as any; return m.presets?.[store.get().preset]?.travel?.bump_mm ?? 25; }
+  /** The wheel travel of an axle from the car (suspkin/travel.py: damper stroke, bump stop, linkage limit, or the
+   * project's design travel), for the checker preset; null when the engine could not measure it. */
+  carTravel(axle: 'front' | 'rear'): CarTravel | null {
+    const t = (this.model().axles[axle] as any).travel;
+    const v = t && !t.error ? t[store.get().preset] : null;
+    return v ?? null;
+  }
+  /** The slider span of a corner (mm): the car's real range, or the preset's design travel when nothing is known;
+   * ``margin`` beyond each end is drawn shaded (beyond the limit). */
+  span(c: Corner): { lo: number; hi: number; dlo: number; dhi: number; margin: number; known: boolean; t: CarTravel | null } {
+    const t = this.carTravel(AXLE_OF[c]);
+    if (t) return { lo: t.range[0], hi: t.range[1], dlo: t.design_range[0], dhi: t.design_range[1], margin: t.margin_mm, known: t.known, t };
+    const p = (this.model() as any).presets?.[store.get().preset]?.travel ?? {};
+    const b = p.bump_mm ?? 25, r = p.rebound_mm ?? 25;
+    return { lo: -r, hi: b, dlo: -r, dhi: b, margin: 5, known: false, t: null };
+  }
+  /** Half-width of the precomputed bump tables (mm): both axles' spans with their margins, in 5 mm steps. */
+  range(): number {
+    let R = 30;
+    for (const c of ['FL', 'RL'] as Corner[]) { const s = this.span(c); R = Math.max(R, Math.ceil((Math.max(-s.lo, s.hi) + s.margin) / 5) * 5); }
+    return R;
+  }
+  /** The design travel of a corner (lo, hi in mm): what the checks, the clearance sweep and the bump video use. */
+  designRange(c: Corner = store.get().active): [number, number] { const s = this.span(c); return [s.dlo, s.dhi]; }
+  /** The design bump travel of the active corner (mm). */
+  travel(): number { return this.designRange()[1]; }
+  /** A key of the design travel of a corner: a clearance sweep belongs to one travel. */
+  travelKey(c: Corner = store.get().active): string { const [a, b] = this.designRange(c); return `${a.toFixed(2)}:${b.toFixed(2)}`; }
   rollRange(): number { const m = this.model() as any; return Math.max(3, (m.presets?.[store.get().preset]?.travel?.roll_deg ?? 2) + 1); }
   rackRange(): number { return this.model().axles.front.max_rack_travel_mm ?? 30; }
   hasRack(c: Corner) { return this.model().axles[AXLE_OF[c]].has_rack; }
@@ -381,6 +411,12 @@ class Kin {
     } else {
       const R = this.range();
       if (Math.abs(b) > R) { b = Math.sign(b) * R; limit = `Stopped at bump ${b.toFixed(2)} mm: end of the swept range.`; }
+    }
+    if (!limit) {
+      // inside the solved range but beyond the car's travel (damper, bump stop): say which limit it is past
+      const sp = this.span(c);
+      if (sp.t && sp.t.known && b > sp.hi + 1e-9) limit = `Beyond the bump travel (${sp.hi.toFixed(1)} mm: ${sp.t.bump.text}).`;
+      else if (sp.t && sp.t.known && b < sp.lo - 1e-9) limit = `Beyond the rebound travel (${(-sp.lo).toFixed(1)} mm: ${sp.t.rebound.text}).`;
     }
     store.set((st) => ({ bump: { ...st.bump, [c]: b }, limit, active: c }));
     if (live && t) {
@@ -671,12 +707,15 @@ class Kin {
     const motion = s.motion;
     const c = s.active;
     const R = motion === 'bump' ? this.range() : motion === 'roll' ? this.rollRange() : this.rackRange();
+    // bump plays over the car's real travel (the design travel's ends), not into the beyond-limit margin
+    const sp = this.span(c);
+    const lo = motion === 'bump' ? sp.lo : -R, hi = motion === 'bump' ? sp.hi : R;
     let x = motion === 'bump' ? s.bump[c] : motion === 'roll' ? s.roll : s.rack;
     let dir = 1;
     const step = motion === 'roll' ? 0.04 : 0.5;
     const tick = () => {
       x += dir * step;
-      if (x > R || x < -R) { dir = -dir; x = Math.max(-R, Math.min(R, x)); }
+      if (x > hi || x < lo) { dir = -dir; x = Math.max(lo, Math.min(hi, x)); }
       const got = motion === 'bump' ? this.setBump(c, x, true) : motion === 'roll' ? this.setRoll(x, true) : this.setRack(x, true);
       if (Math.abs(got - x) > 1e-6) { dir = -dir; x = got; }
       this.playTimer = requestAnimationFrame(tick);
@@ -715,6 +754,7 @@ class Kin {
       if (keep.roll !== 0) await this.exactRoll(); else await this.exactAll();
       store.set({ message: `Moved ${key} on the ${axle} axle and re-solved` });
       this.precompute();
+      void import('./align').then((m) => m.alignApi.load());   // the alignment readouts are of the new geometry
       return true;
     } catch (e: any) {
       if (!(e instanceof EngineDown)) store.set({ error: e.message, message: e.message });
@@ -722,21 +762,26 @@ class Kin {
     }
   }
 
-  async undo() {
-    const s = store.get(); const e = s.undo[s.undo.length - 1];
-    if (!e) return;
-    if (await this.edit(e.axle, e.key, e.before, false)) {
-      const t = store.get();
-      store.set({ undo: t.undo.slice(0, -1), redo: [...t.redo, e] });
-    }
-  }
+  /** Undo and redo run one after another: a second Ctrl+Z while the first is still re-solving takes the next
+   * entry, never the same one again. */
+  private history: Promise<unknown> = Promise.resolve();
 
-  async redo() {
-    const s = store.get(); const e = s.redo[s.redo.length - 1];
+  undo() { return (this.history = this.history.then(() => this.step('undo')).catch(() => null)); }
+
+  redo() { return (this.history = this.history.then(() => this.step('redo')).catch(() => null)); }
+
+  private async step(dir: 'undo' | 'redo') {
+    const s = store.get();
+    const from = dir === 'undo' ? s.undo : s.redo;
+    const e = from[from.length - 1];
     if (!e) return;
-    if (await this.edit(e.axle, e.key, e.after, false)) {
+    const target = dir === 'undo' ? e.before : e.after;
+    const ok = e.kind === 'alignment' ? await (await import('./align')).alignApi.restore(target)
+      : await this.edit(e.axle, e.key, target, false);
+    if (ok) {
       const t = store.get();
-      store.set({ redo: t.redo.slice(0, -1), undo: [...t.undo, e] });
+      if (dir === 'undo') store.set({ undo: t.undo.slice(0, -1), redo: [...t.redo, e] });
+      else store.set({ redo: t.redo.slice(0, -1), undo: [...t.undo, e] });
     }
   }
 

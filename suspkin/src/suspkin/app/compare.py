@@ -23,8 +23,11 @@ QUANTITIES: tuple[tuple[str, str, str, int], ...] = (
     ("anti_braking_full_share_pct", "Anti-dive / anti-lift in braking (full share)", "%", 1),
     ("anti_driving_full_share_pct", "Anti-squat / anti-lift in driving (full share)", "%", 1),
 )
-#: the bump sweep of the comparison (mm): the app's default travel
+#: the bump sweep of the comparison (mm) when the car's travel is not known (the fs preset's design travel)
 BUMP = (-25.0, 25.0, 2.5)
+
+
+from suspkin.travel import design_travel  # noqa: E402  (the shared travel source, re-exported here)
 
 
 def _f(x: Any) -> float | None:
@@ -79,17 +82,18 @@ def layout_diff(a: Any, b: Any) -> list[dict[str, Any]]:
     return rows
 
 
-def _sweeps(s: Any, ax: str) -> Any:
+def _sweeps(s: Any, ax: str, bump: tuple[float, float, float] = BUMP) -> Any:
     from suspkin.sweeps import sweep
     hf = s.edited(ax)
-    return sweep(hf, bump=BUMP, corner_id=_left(hf).corner_id, anti=s.anti_config(ax) or False)
+    return sweep(hf, bump=bump, corner_id=_left(hf).corner_id, anti=s.anti_config(ax) or False)
 
 
-def curves(s: Any) -> dict[str, dict[str, list[float | None]]]:
-    """Bump-sweep columns of both axles (the comparison's curves): {axle: {bump_mm: [...], column: [...]}}."""
+def curves(s: Any, travel: dict[str, tuple[float, float, float]] | None = None) -> dict[str, dict[str, list[float | None]]]:
+    """Bump-sweep columns of both axles (the comparison's curves): {axle: {bump_mm: [...], column: [...]}}, over
+    ``travel`` per axle (default: the preset's)."""
     out: dict[str, dict[str, list[float | None]]] = {}
     for ax in ("front", "rear"):
-        t = _sweeps(s, ax)
+        t = _sweeps(s, ax, (travel or {}).get(ax, BUMP))
         out[ax] = {"bump_mm": [_f(x) for x in t["bump_mm"]]}
         for q, *_ in QUANTITIES:
             if q in t.columns:
@@ -104,12 +108,14 @@ def _at(xs: list[float | None], ys: list[float | None], x: float) -> float | Non
     return None
 
 
-def results_diff(ca: dict[str, Any], cb: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+def results_diff(ca: dict[str, Any], cb: dict[str, Any],
+                 travel_by_axle: dict[str, tuple[float, float, float]] | None = None) -> dict[str, Any]:
     """Results at design (bump 0) and over the travel (both ends, the change across it, and the largest A − B
     anywhere on it), from the curves of A and B."""
     design, travel = [], []
-    lo, hi = BUMP[0], BUMP[1]
+    tb = {ax: (travel_by_axle or {}).get(ax, BUMP) for ax in ("front", "rear")}
     for ax in ("front", "rear"):
+        lo, hi = tb[ax][0], tb[ax][1]
         A, B = ca[ax], cb[ax]
         for q, label, unit, nd in QUANTITIES:
             if q not in A and q not in B:
@@ -130,7 +136,8 @@ def results_diff(ca: dict[str, Any], cb: dict[str, Any]) -> dict[str, list[dict[
                            "b_bump": ends["b"][1], "a_change": ch["a"], "b_change": ch["b"],
                            "d_change": None if ch["a"] is None or ch["b"] is None else ch["a"] - ch["b"],
                            "d_max": dmax})
-    return {"design": design, "travel": travel, "travel_mm": [lo, hi]}
+    return {"design": design, "travel": travel, "travel_mm": [tb["front"][0], tb["front"][1]],
+            "travel_by_axle": {ax: [v[0], v[1]] for ax, v in tb.items()}}
 
 
 def checker_diff(fa: list[dict[str, Any]], fb: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
@@ -181,11 +188,14 @@ def _assumptions(sess: Any) -> dict[str, list[str]]:
 
 def compare(a: Any, b: Any, preset: str = "fs", with_checks: bool = True) -> dict[str, Any]:
     """The whole comparison of sessions ``a`` (open car) and ``b`` (the compared one)."""
-    ca, cb = curves(a), curves(b)
+    # both cars over the open car's design travel (the same source as its checks, sweeps and reports)
+    tr = {ax: design_travel(a, ax, preset) for ax in ("front", "rear")}
+    ca, cb = curves(a, tr), curves(b, tr)
     out: dict[str, Any] = {"a": {"name": a.project.name, "edited": any(a.edits.values())},
-                           "b": {"name": b.project.name, "path": str(b.project.path or b.project.corners["front"])},
+                           "b": {"name": getattr(b, "compare_label", "") or b.project.name,
+                                 "path": str(b.project.path or b.project.corners["front"])},
                            "hardpoints": hardpoint_diff(a, b), "layout": layout_diff(a, b),
-                           "results": results_diff(ca, cb),
+                           "results": results_diff(ca, cb, tr),
                            "curves": {"a": ca, "b": cb}, "quantities": [list(q) for q in QUANTITIES]}
     # a steering assumed by the STEP import (or a damper left out): the steering results of that car are not
     # measured, and the comparison says so per car and per row
@@ -195,8 +205,31 @@ def compare(a: Any, b: Any, preset: str = "fs", with_checks: bool = True) -> dic
         for r in out["results"][part]:
             if r["key"] in ("toe_deg", "bump_steer_deg_per_m"):
                 r["assumed"] = [nm for nm in ("a", "b") if any("steering" in t for t in asm[nm].get(r["axle"], []))]
+    # an alignment setup with an unlinked right corner: its symmetric approximation (or its refusal) is said
+    from suspkin.alignment.apply import active_setup, asymmetry
+    out["asymmetry"] = {nm: asymmetry(active_setup(getattr(x, "alignment", None) or {})[1])["text"]
+                        for nm, x in (("a", a), ("b", b))}
     if with_checks:
-        ra, rb = a.check(preset), b.check(preset)
+        from suspkin.server.session import SessionError
+        try:
+            ra, rb = a.check(preset), b.check(preset)
+        except SessionError as exc:            # an unaccepted asymmetric setup: the checks are not compared
+            out["checks_refused"] = str(exc)
+            return out
         out["checks"] = {**checker_diff(ra.get("findings", []), rb.get("findings", [])),
                          "counts": {"a": ra.get("counts"), "b": rb.get("counts")}, "preset": preset}
     return out
+
+
+class _CallableModule(__import__("types").ModuleType):
+    """``suspkin.app.compare`` is also the name of the results-store function ``suspkin.app.compare`` (exported by
+    the package from ``app.store``). Importing this module rebinds the package attribute to the module, so the module
+    itself answers a call as that function: ``from suspkin.app import compare; compare(a, b)`` works whichever was
+    imported first."""
+
+    def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        from suspkin.app.store import compare as store_compare
+        return store_compare(*args, **kwargs)
+
+
+__import__("sys").modules[__name__].__class__ = _CallableModule

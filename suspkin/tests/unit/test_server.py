@@ -203,7 +203,15 @@ def test_checker_matches_the_cli(server):
     # 48 run (steering.assumed and topology.skipped on each axle's left corner: clean here), 4 errors, 5 warnings
     assert rep["passed"] == len(cli.evaluated) - c["critical"] - c["warning"] == 39
     damper = next(f for f in rep["findings"] if f["id"] == "damper.stroke" and f["where"]["corner"] == "FL")
-    assert damper["pose"]["bump"] == -25.0 and damper["area"] == "Damper and motion ratio"
+    # the travel follows the car (suspkin.travel): the finding is at the wheel travel where the damper tops out,
+    # short of the preset's 25 mm rebound
+    from suspkin.app.project import load_project
+    from suspkin.model.hardpoints import load_hardpoints
+    from suspkin.travel import vehicle_axle_travel
+    tr = vehicle_axle_travel(load_hardpoints(load_project(ULM_PROJECT).corners["front"]), {}, "front")
+    assert tr.rebound.source == "damper" and tr.rebound.value_mm < 25.0
+    assert damper["pose"]["bump"] == pytest.approx(-tr.rebound.value_mm, abs=1e-3)
+    assert damper["area"] == "Damper and motion ratio" and "rebound" in damper["title"]
     assert damper["why"] and damper["remedies"]
     assert call(base, "/api/check", {"preset": "nope"})[0] == 400
 

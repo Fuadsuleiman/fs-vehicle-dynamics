@@ -140,37 +140,86 @@ export function RigParams(p: { track: any }) {
 
 // ------------------------------------------------------------------ setup sweep
 
+/** Sweep values: "a, b, c" or "a to b in n steps" (both ends included). */
+export function sweepValues(text: string): number[] | null {
+  const m = /^\s*(-?[\d.]+)\s*(?:to|\.\.)\s*(-?[\d.]+)\s*(?:in\s*(\d+)\s*steps?)?\s*$/i.exec(text);
+  if (m) {
+    const a = Number(m[1]), b = Number(m[2]), n = Number(m[3] ?? 5);
+    if (!isFinite(a) || !isFinite(b) || !(n >= 2)) return null;
+    return Array.from({ length: n }, (_, i) => Math.round((a + (b - a) * i / (n - 1)) * 1e6) / 1e6);
+  }
+  const xs = text.split(/[,;]+/).map((x) => x.trim()).filter(Boolean).map(Number);
+  return xs.length && xs.every(isFinite) ? xs : null;
+}
+
+const SWEEP_KPIS: [string, string, string][] = [['time_s', 'Time', 's'], ['understeer_gradient_deg_per_g', 'Understeer gradient', 'deg/g'],
+  ['ay_peak_g', 'Peak lateral acceleration', 'g'], ['roll_gradient_deg_per_g', 'Roll gradient', 'deg/g'], ['lltd_front', 'Front lateral load transfer share', '-'],
+  ['v_max_kmh', 'Top speed', 'km/h'], ['ax_peak_g', 'Peak longitudinal acceleration', 'g']];
+
 export function SweepPanel() {
   const setup = useSim((s) => s.setup);
   const job = useSim((s) => s.job);
+  const res = useSim((s) => s.sweepResult);
   const [key, setKey] = useState('compliance.enabled');
   const [vals, setVals] = useState('off, on');
   if (!setup) return null;
-  const fields = setup.fields.filter((f) => f.kind === 'number' || f.kind === 'bool' || f.kind === 'select');
+  const alignFields = ((setup as any).sweep_fields ?? []) as SetupDesc['fields'];
+  const fields = [...alignFields, ...setup.fields.filter((f) => f.kind === 'number' || f.kind === 'bool' || f.kind === 'select')];
   const f = fields.find((x) => x.key === key);
   const parse = (): any[] | null => {
     const parts = vals.split(/[,;]+/).map((x) => x.trim()).filter(Boolean);
     if (!parts.length) return null;
     if (f?.kind === 'bool') return parts.map((x) => /^(on|true|yes|1|compliant)$/i.test(x));
     if (f?.kind === 'select') return parts;
-    const xs = parts.map(Number);
-    return xs.every(isFinite) ? xs : null;
+    return sweepValues(vals);
   };
+  const groups = [...new Set(fields.map((x) => x.group))];
   return <div class="grid-sim" data-testid="sim-sweep">
     <div class="gh">Sweep</div>
     <div class="gc l">Setup value</div>
     <div class="gc v span2"><select class="gin" value={key} aria-label="Sweep setup value" data-testid="sim-sweep-key"
       onChange={(e) => { const k = (e.target as HTMLSelectElement).value; setKey(k); const g = fields.find((x) => x.key === k);
-        setVals(g?.kind === 'bool' ? 'off, on' : g?.kind === 'select' ? (g.options ?? []).join(', ') : String(g?.value ?? '')); }}>
-      {fields.map((x) => <option value={x.key}>{x.group}: {x.label}</option>)}</select></div>
+        setVals(g?.kind === 'bool' ? 'off, on' : g?.kind === 'select' ? (g.options ?? []).join(', ') : g?.group === 'Alignment' && typeof g.value === 'number'
+          ? `${fmt(g.value - 1, 2)} to ${fmt(g.value + 1, 2)} in 5 steps` : String(g?.value ?? '')); }}>
+      {groups.map((gr) => <optgroup label={gr}>{fields.filter((x) => x.group === gr).map((x) => <option value={x.key}>{x.label}{x.unit ? ` (${x.unit})` : ''}</option>)}</optgroup>)}</select></div>
     <div class="gc l">Values</div>
     <div class="gc v span2"><input class="gin" value={vals} aria-label="Sweep values" data-testid="sim-sweep-values"
       onInput={(e) => setVals((e.target as HTMLInputElement).value)} /></div>
     <div class="gc span3 row2">
-      <button class="btn" data-testid="sim-sweep-run" disabled={!!job} onClick={() => { const v = parse(); if (!v) { sim.set({ error: 'Sweep: give the values separated by commas' }); return; } void simApi.sweep(key, v); }}>Run sweep</button>
-      <span class="small muted">{f?.kind === 'bool' ? 'off, on: rigid against compliant for the compliance switch' : 'one run per value, then compared'}</span>
+      <button class="btn" data-testid="sim-sweep-run" disabled={!!job} onClick={() => { const v = parse(); if (!v) { sim.set({ error: 'Sweep: give the values separated by commas, or "a to b in n steps"' }); return; } void simApi.sweep(key, v); }}>Run sweep</button>
+      <span class="small muted">{f?.kind === 'bool' ? 'off, on: rigid against compliant for the compliance switch' : f?.group === 'Alignment'
+        ? (f.key.endsWith('_deg') || f.key.endsWith('_height_mm') ? 'each value is solved to its adjuster on both corners of the axle' : 'the adjuster on both corners of the axle')
+        : 'values, or "a to b in n steps"; one run per value, then compared'}</span>
     </div>
+    {res && res.runs.length >= 2 && <SweepPlot />}
   </div>;
+}
+
+/** A KPI of the last sweep against the swept value. */
+function SweepPlot() {
+  const res = useSim((s) => s.sweepResult)!;
+  const [kpi, setKpi] = useState('time_s');
+  const host = useRef<HTMLDivElement>(null);
+  const have = SWEEP_KPIS.filter(([k]) => res.runs.some((r) => typeof r.summary?.[k] === 'number'));
+  const k = have.find((x) => x[0] === kpi) ?? have[0];
+  const xs = res.values.slice(0, res.runs.length).map(Number);
+  const ys = res.runs.map((r) => (k && typeof r.summary?.[k[0]] === 'number' ? r.summary[k[0]] : null));
+  usePlot(host, () => {
+    if (!host.current || !k || xs.length < 2) return null;
+    const order = xs.map((_, i) => i).sort((a, b) => xs[a] - xs[b]);
+    const c = css('--accent');
+    return new uPlot({ width: Math.max(160, host.current.clientWidth), height: 150, ...axes(false, false), legend: { show: false },
+      cursor: { points: { size: 6 } }, series: [{ label: res.label }, { label: k[1], stroke: c, width: 1.5, points: { show: true, size: 6, fill: c } }] },
+    [order.map((i) => xs[i]), order.map((i) => ys[i])] as any, host.current);
+  }, [res, k?.[0]]);
+  if (!k) return null;
+  return <>
+    <div class="gc l">Result</div>
+    <div class="gc v span2"><select class="gin" value={k[0]} aria-label="Sweep result to plot" data-testid="sim-sweep-kpi" onChange={(e) => setKpi((e.target as HTMLSelectElement).value)}>
+      {have.map(([kk, l, u]) => <option value={kk}>{l}{u !== '-' ? ` (${u})` : ''}</option>)}</select></div>
+    <div class="gc span3"><div class="small muted">{k[1]} against {res.label}{res.unit ? ` (${res.unit})` : ''}</div>
+      <div ref={host} data-testid="sim-sweep-plot" style={{ height: '150px' }} /></div>
+  </>;
 }
 
 // ------------------------------------------------------------------ rig results: frequency responses and histories

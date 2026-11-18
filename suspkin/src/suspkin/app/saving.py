@@ -406,6 +406,8 @@ def save_kinematics(s: Any, path: str | Path | None = None, overwrite: bool = Fa
         proj = s.project
         edits = {ax: {k: list(map(float, v)) for k, v in s.edits[ax].items()} for ax in ("front", "rear")}
         cad_dirty = bool(getattr(s, "cad_dirty", False)) and s.cad is not None
+        # the alignment setups and the car data live in the project file (never in the hardpoint files)
+        proj_dirty = bool(getattr(s, "project_dirty", False))
         same = Path(proj.corners["front"]).resolve() == Path(proj.corners["rear"]).resolve()
         one, differ = _axle_edits(edits, same)
         notes: list[str] = []
@@ -417,10 +419,11 @@ def save_kinematics(s: Any, path: str | Path | None = None, overwrite: bool = Fa
                                 f"({', '.join(differ)}): one file cannot hold both. Use Save as, "
                                 "which writes a file per axle")
             targets = [Path(proj.corners[ax]) for ax in ("front", "rear") if edits[ax]]
-            if cad_dirty:
+            if cad_dirty or proj_dirty:
                 if proj.path is None:
-                    raise SaveError("this car was opened from its hardpoint files, without a project file: use Save "
-                                    "as to keep the CAD part assignment")
+                    what = "the CAD part assignment" if cad_dirty else "the alignment setups and the car data"
+                    raise SaveError(f"this car was opened from its hardpoint files, without a project file: use Save "
+                                    f"as to keep {what}")
                 targets.append(Path(proj.path))
             _refuse_bundled(targets)
             axes = ["front"] if same else ["front", "rear"]
@@ -435,9 +438,9 @@ def save_kinematics(s: Any, path: str | Path | None = None, overwrite: bool = Fa
                 if not kept:
                     notes.append(f"{f.name}: its corner block is not laid out as the saver expects, so the file was "
                                  "rewritten from its parsed content and its comments (except the header) were removed")
-            if cad_dirty:
+            if cad_dirty or proj_dirty:
                 old = _read_text(Path(proj.path))
-                doc = project_document(proj, Path(proj.path), proj.corners, s.cad)
+                doc = project_document(proj, Path(proj.path), proj.corners, s.cad if cad_dirty else None)
                 head = "".join(ln for ln in old.splitlines(keepends=True) if ln.startswith("#")).replace("\r\n", "\n") \
                     or header("Project")
                 write_atomic(proj.path, project_text(doc, Path(proj.path), head, old))
@@ -445,6 +448,7 @@ def save_kinematics(s: Any, path: str | Path | None = None, overwrite: bool = Fa
             s.files = {ax: load_hardpoints(proj.corners[ax]) for ax in ("front", "rear")}
             _clear_saved(s, edits)
             s.cad_dirty = False
+            s.project_dirty = False
             s._rebuild()
             return {"saved": written, "notes": notes, "path": str(proj.path or proj.corners["front"])}
         # Save as
@@ -491,6 +495,7 @@ def save_kinematics(s: Any, path: str | Path | None = None, overwrite: bool = Fa
         if cad is not None:
             s.cad = cad                                   # the parts stay loaded; their assignment is now saved
         s.cad_dirty = False
+        s.project_dirty = False
         return {"saved": written, "notes": notes, "path": str(p)}
 
 

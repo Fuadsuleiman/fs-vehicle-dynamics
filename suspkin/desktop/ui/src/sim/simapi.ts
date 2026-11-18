@@ -43,11 +43,14 @@ export type SimState = {
   camera: 'track' | 'follow' | 'chase';
   drawing: number[][];
   plotX: 'time' | 'distance';
+  /** the last finished sweep: the swept value per run and each run's KPIs (SweepPanel plots a KPI against it) */
+  sweepResult: { key: string; label: string; unit: string; values: (number | null)[]; runs: { id: string; name: string; summary: any }[] } | null;
 };
 
 export const simInitial: SimState = {
   setup: null, error: '', track: { kind: 'skidpad' }, trackGeo: null, pct: 0.85, job: null, runs: [], selected: null, data: null,
   replay: null, compareIds: [], compare: null, compareData: {}, t: 0, playing: false, speed: 1, camera: 'track', drawing: [], plotX: 'time',
+  sweepResult: null,
 };
 
 type L = () => void;
@@ -165,7 +168,12 @@ export function onSimEvent(e: any): boolean {
       void (async () => {
         await simApi.runs();
         const jobs = (await api<any>('/api/sim/jobs').catch(() => ({ jobs: [] }))).jobs as any[];
-        const ids = ((jobs.find((x) => x.job === e.job)?.result?.runs ?? []) as any[]).map((r) => r.id).filter(Boolean);
+        const res = jobs.find((x) => x.job === e.job)?.result;
+        const ids = ((res?.runs ?? []) as any[]).map((r) => r.id).filter(Boolean);
+        if (res?.sweep) {
+          const vals = (res.sweep.values as any[]).filter((v) => v !== null && v !== undefined);
+          sim.set({ sweepResult: { ...res.sweep, values: vals, runs: res.runs } });
+        }
         if (ids.length) { await simApi.select(ids[0]); if (ids.length >= 2) await simApi.compare(ids); }
       })();
       return true;

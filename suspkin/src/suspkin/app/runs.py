@@ -207,9 +207,11 @@ def run_sweep(project: Project, request: SweepRequest, progress: Any = None, can
             raise KeyError(f"axle must be one of {sorted(project.corners)}")
         from suspkin.model.hardpoints import load_hardpoints
         from suspkin.outputs.instant import anti_config_from_vehicle
+        from suspkin.alignment.apply import project_aligned, project_files
         hf = load_hardpoints(project.corners[request.axle])
         anti = anti_config_from_vehicle({**(hf.vehicle or {}), **(project.vehicle or {})})   # project on top
-        t = sweep(project.corners[request.axle], bump=request.bump, steer=request.steer,
+        src = project_files(project)[request.axle] if project_aligned(project) else project.corners[request.axle]
+        t = sweep(src, bump=request.bump, steer=request.steer,
                   progress=rep.sub(0.0, 0.95).hook, anti=anti or False)
         tm.lap("solve_s")
         res.outputs = {k: np.asarray(v, float) for k, v in t.columns.items()}
@@ -225,11 +227,17 @@ def run_sweep(project: Project, request: SweepRequest, progress: Any = None, can
 # ------------------------------------------------------------------------------------------------ vehicle
 
 def project_vehicle(project: Project):  # noqa: ANN201
-    """The project's ``VehicleModel`` (c-factor and reference point from the project vehicle block)."""
+    """The project's ``VehicleModel`` (c-factor and reference point from the project vehicle block), with its active
+    alignment setup applied (``suspkin.alignment.apply``)."""
+    from suspkin.alignment.apply import project_aligned, project_files
     from suspkin.vehicle import build_vehicle
     v = project.vehicle
-    return build_vehicle(project.corners["front"], project.corners["rear"], c_factor=v.get("c_factor_mm_per_rev"),
-                         ref_point=v.get("ref_point_mm"), name=project.name)
+    f, r = project.corners["front"], project.corners["rear"]
+    if project_aligned(project):
+        a = project_files(project)
+        f, r = a["front"], a["rear"]
+    return build_vehicle(f, r, c_factor=v.get("c_factor_mm_per_rev"), ref_point=v.get("ref_point_mm"),
+                         name=project.name)
 
 
 def run_vehicle_motion(project: Project, request: VehicleMotionRequest, progress: Any = None,
@@ -320,7 +328,10 @@ def run_loads(project: Project, request: LoadsRequest, progress: Any = None, can
         cf = load_cases(path)
         from suspkin.forces.axle_loads import axle_from_axle_file
         from suspkin.vehicle.model import is_axle_file
-        axles = {ax: (axle_from_axle_file(p, name=ax) if is_axle_file(p) else axle_from_file(load_hardpoints(p)))
+        from suspkin.alignment.apply import project_files
+        files = project_files(project)            # the active alignment setup; the project's spring rates per axle
+        axles = {ax: (axle_from_axle_file(p, name=ax) if is_axle_file(p) else
+                      axle_from_file(files[ax], project.vehicle.get(f"spring_rate_{ax}")))
                  for ax, p in project.corners.items()}         # an axle file is an axle-level end (parity 2)
         over = {k: v for k, v in project.vehicle.items() if k not in ("c_factor_mm_per_rev", "ref_point_mm",
                                                                       "spring_rate_front", "spring_rate_rear",
@@ -450,7 +461,8 @@ def run_tolerance(project: Project, request: ToleranceRequest, progress: Any = N
             raise KeyError(f"tolerance_specs: '{request.spec}' is not in the project "
                            f"(known: {sorted(project.tolerance_specs)})")
         spec_e = project.tolerance_specs[request.spec]
-        hf = load_hardpoints(project.corners[spec_e["axle"]])
+        from suspkin.alignment.apply import project_files
+        hf = project_files(project)[spec_e["axle"]]               # the active alignment setup
         hp = next((c for c in hf.corners.values() if c.side == "left" and not c.mirrored),
                   next(iter(hf.corners.values())))
         model = build_corner(hp)
@@ -513,8 +525,9 @@ def run_clearance(project: Project, request: ClearanceRequest, progress: Any = N
             from suspkin.clearance.axle import axle_clearance_sweep
             r = axle_clearance_sweep(project.corners[request.axle], env, request.bump, request.steer)
         else:
-            r = clearance_sweep(project.corners[request.axle], env, request.bump, request.steer,
-                                progress=rep.sub(0.0, 0.95).hook)
+            from suspkin.alignment.apply import project_files
+            r = clearance_sweep(project_files(project)[request.axle], env, request.bump, request.steer,
+                                progress=rep.sub(0.0, 0.95).hook)          # the active alignment setup
         tm.lap("solve_s")
         res.outputs = {f"clearance.{p.name}": r.table[p.name] for p in r.pairs}
         res.outputs["clearance.min_mm"] = r.min_map()
@@ -655,7 +668,9 @@ def run_diagnostics(project: Project, request: DiagnosticsRequest, progress: Any
         if th is None and project.raw.get("check_thresholds"):
             th = project.raw["check_thresholds"]
         thp = None if th is None else (project.base_dir / th)
-        r = diagnose_vehicle(project.corners["front"], project.corners["rear"], request.preset, thp,
+        from suspkin.alignment.apply import project_aligned, project_files
+        cf = project_files(project) if project_aligned(project) else project.corners
+        r = diagnose_vehicle(cf["front"], cf["rear"], request.preset, thp,
                              dict(project.vehicle), request.only, request.corners)
         rep.report(0.8, "vehicle and corners checked")
         if request.axles:

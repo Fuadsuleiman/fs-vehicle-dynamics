@@ -2,6 +2,79 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
+## Unreleased: alignment setups, travel from the car, car data (docs/alignment.md)
+
+- **Review fixes.**
+  - Camber shims and caster spacers no longer drag a pushrod or damper pickup on the upper wishbone: the point stays
+    on the arm. On the bundled team car's front, +2 mm of shims now raises the car 0.45 mm; it lowered it 0.73 mm
+    before.
+  - Each corner's checks use its own axle file's vehicle block plus the project's per axle, never the front file's for
+    the rear.
+  - The project's damper stroke and design position replace a file's `damper_travel_mm` as a group, and the notes say
+    which source was used.
+  - The project's spring rates reach the roll stiffness check, the compliance check and the load cases.
+- **Car data is validated and rolled back.** Shares must be 0 to 1 ("did you mean 0.65?"), masses, CG height and
+  rates positive, and the compressed length at most the stroke. A CG in metres is warned. Any failure leaves the car
+  and its project unchanged, so a saved project always opens.
+- **Travel.**
+  - A side the damper does not end takes the preset's travel, capped by the linkage, with a note. It is never the
+    linkage limit or the 100 mm search horizon by itself.
+  - The bump stop no longer ends the checked travel. Where it engages is shown as a slider mark and tooltip and a
+    `damper.stroke` info finding.
+  - The sweep placards and the simulation's stops use the same source.
+- **The active setup reaches everything.**
+  - Project loads, clearance and tolerance runs.
+  - A simulation setup of a project that is not open, through a snapshot of its files.
+  - The simulation snapshot also carries unsaved car data.
+  - The CLI check report names the active setup.
+- **Asymmetric setups.** A right corner set apart from its left one refuses the checks (app and CLI) and the
+  simulation until the user chooses "use the left setting for both sides (symmetric approximation)". Once chosen,
+  every output says so, and the viewport never shows the left values labelled as the right corner.
+- **Setups and adjusters.**
+  - `baseline` is the CAD geometry and read-only; the first change makes "setup 1".
+  - Settings outside their range, or a negative shim stack, are refused.
+  - Target solves find a reachable target when a range end does not assemble.
+  - The Adjusters form merges into the declaration and keeps declared ranges.
+  - New `thread: single | turnbuckle` (a turnbuckle is twice the pitch per turn).
+  - Garage text says "lengthen" or "shorten".
+  - Compare with another setup follows the open car.
+  - Properties show a moved point's CAD position and its position with the setup.
+
+- **Alignment panel with real adjusters** (Kinematics tab, ribbon Setup group). Per corner: camber, toe, caster, KPI,
+  ride-height change and the adjusters that set them. The adjusters are camber shims at the upper ball joint, tie-rod or
+  toe-link turns, push or pullrod turns, and caster spacers when declared. Each adjuster is an exact hardpoint change:
+  a shim moves the ball joint on the wishbone by its thickness along the shim axis, and a turn changes the link length
+  by the thread pitch. The corner is then re-assembled by the solver with the damper at its CAD length
+  (`suspkin.alignment`). Typing an adjuster applies it. Typing a readout solves the adjuster that reaches it (1-D Brent,
+  several targets in turn) and shows it in garage units ("add 2 shims of 1.0 mm plus 0.40 mm", "0.80 turns out").
+  Both sides of an axle move together unless a corner is unlinked. Undo and redo cover every change. Reset to baseline
+  goes back to the CAD, and the panel shows each value against CAD.
+- **Named setups in the project** (`alignment:` block: adjusters, setups, active). The CAD hardpoint files are never
+  rewritten. The active setup is the geometry of the app, the checker (also `python -m suspkin check` and project runs),
+  the simulation runs, the design report and Compare, which offers the car's other setups. A Simulation sweep can step
+  `alignment.<axle>.<camber_deg | toe_deg | ride_height_mm | caster_deg | camber_shim_mm | toe_turns | rod_turns |
+  caster_mm>`, for example "front camber -1.0 to -3.0 in 5 steps". It plots a result (lap time, understeer gradient,
+  ...) against the swept value.
+- **Garage setup sheet** (PDF and xlsx) per named setup: per corner camber, toe, caster, ride height, shim stack, rod-end
+  turns, spring and anti-roll bar (`suspkin.app.setup_sheet`).
+- **The wheel travel comes from the car** (`suspkin.travel`). The bump and rebound travel per axle is the smallest of
+  the damper stroke converted through the solved damper length (the integral of the motion ratio), the bump stop gap
+  and the linkage limit (TRAVEL_LIMIT). The source of each end is stated ("bump 27.1 mm: damper fully compressed").
+  `design_travel_mm` per axle overrides it. The preset's travel applies only when nothing is known, and the app says
+  so. The bump slider spans the real range with a hatched beyond-limit margin. The checker, the clearance sweep, the
+  bump video, Compare and the design report use the same travel. **The checker's results change:** the generic car is
+  now checked over -28.6 to 27.1 mm (front) instead of ±25 mm. `damper.stroke` now judges a car-derived travel against
+  the preset's: on the bundled team car the front damper tops out at 20.6 mm of rebound, short of the preset's 25 mm,
+  and the finding is posed there. Two bad cars of the checker tests now set `design_travel_mm: [25, 25]` to keep
+  their ±25 mm.
+- **Car data form** (Kinematics tab, Alignment panel, and offered when the STEP import saves a car). It covers spring
+  rates, damper stroke and design position, bump stop gap, mass, CG height, weight split, brake bias and the brake and
+  drive layout. Every field is optional, with its unit and why it matters. A missing value is one line with a Set button
+  ("Front spring rate not set: wheel rate, roll stiffness and the simulation need it"), and the wheel rate says "not
+  set" instead of "no spring". The project's `spring_rate_front` / `spring_rate_rear` now reach the app's wheel rate.
+  New project vehicle keys: `damper_compressed_at_design_mm`, `bump_stop_gap_mm`, `design_travel_mm`.
+  `damper_stroke_mm` and `damper_travel_mm` also take `{front, rear}`.
+
 ## Unreleased: test-strength audit and engine caches
 
 - **Import STEP: a long session keeps what the detection found.** A state fuzzer (`tests/unit/step_fuzz.py`) drives
