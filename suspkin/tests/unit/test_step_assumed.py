@@ -408,3 +408,47 @@ def test_skips_survive_a_relabel_and_an_undo_snapshot_and_a_topology_change_ends
     si.skip("RL", "DC")
     st = si.set_topology({"axle": "rear", "rod": "pushrod"})
     assert st["topology"]["rear"]["damper"] == {"attach": "rocker"} and "rear" not in (st.get("skipped") or {})
+
+
+def test_zero_bump_steer_places_tro_for_a_kept_tri():
+    """0.3.2 fix: only TRO assumed, TRI kept (CAD or mirrored). TRO used to go on the arm at the wheel centre's height
+    with the kept TRI unchanged: about -130 deg/m of bump steer. Now TRO is placed for that TRI: the tie rod keeps
+    its length over the three poses, and a sweep of the corner gives no bump steer."""
+    from suspkin.cad.pick.assume import zero_bump_steer
+    doc = yaml.safe_load(open(FRONT, encoding="utf-8"))
+    blk = next(b for b in doc["corners"] if "points" in b)
+    P = {k: np.asarray(v, float) for k, v in blk["points"].items()}
+    res = zero_bump_steer({k: v for k, v in P.items() if k != "TRO"})
+    assert res["tri_given"] and not res["tro_given"]
+    assert np.allclose(res["TRI"], P["TRI"]) and res["check_mm"] < 1e-6
+    doc2 = yaml.safe_load(open(FRONT, encoding="utf-8"))
+    b2 = next(b for b in doc2["corners"] if "points" in b)
+    b2["points"]["TRO"] = [float(x) for x in res["TRO"]]
+    from suspkin.model.hardpoints import load_hardpoints_dict
+    from suspkin.sweeps import sweep
+    t = sweep(load_hardpoints_dict(doc2), bump=(-25.0, 25.0, 5.0))
+    i0 = list(t["bump_mm"]).index(0.0)
+    assert abs(float(t["bump_steer_deg_per_m"][i0])) < 0.05
+
+
+def test_skip_the_outer_tie_rod_point_on_one_side_only_gives_zero_bump_steer(env):
+    """The STEP wizard: the FR tie rod missing from the CAD (mirrored from FL by the express step), then FR TRO
+    skipped alone. Before 0.3.2 the FR corner had -131 deg/m of bump steer; both corners are now zero."""
+    app, tmp = env
+    si = app.step
+    tr = realistic_car(FRONT, REAR, tmp / "oneside.step", layout="creo", naming="unnamed",
+                       origin=(5.0, -20.0, 320.0), omit=("FR:tie_rod",))
+    si.load(str(tr["path"]))
+    si.express(LR)
+    si.express(LR, frame_ok=True)
+    tri0 = _v(si, "FR", "TRI")
+    st = si.skip("FR", "TRO")
+    assert _row(st, "FR", "TRO")["how"] == "assumed" and _row(st, "FR", "TRI")["how"] != "assumed"
+    assert np.allclose(_v(si, "FR", "TRI"), tri0)               # the kept inner point is not moved
+    for c in ("FL", "FR"):
+        doc, why = si._corner_doc(c)
+        assert doc is not None, why
+        p = tmp / f"oneside_{c}.yaml"
+        p.write_text(yaml.safe_dump(doc), encoding="utf-8")
+        bs, rng = _bump(p)
+        assert abs(bs) < 0.05, (c, bs)

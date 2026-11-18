@@ -332,6 +332,14 @@ contiguous with the design (`maps.solved_range`): beyond it the kinematics are t
 continued past the grid, not the solved corner; `track_warning` (t = 0) for a track note, such as a racing line
 held on the middle of a track narrower than the car plus its margins.
 
+Ground clearance (from 0.3.2, docs/clearance.md): a car with clearance points (the open car's, saved or not, or those
+of the project the setup names) also logs each point's height above the road (`ground_clearance_<id>`, static height
+plus the run's change), the lowest (`ground_clearance_min`) and the absolute ride heights at the floor points
+(`ride_height_abs_front`, `ride_height_abs_rear`), has the events `ground_contact` (a point reached the ground: an
+error for an aero device, FS Rules 2026 T2.2.2) and `ground_margin` (below the margin), and the summary's
+`ground_clearance_line` ("Minimum ground clearance 8.2 mm: Front wing lowest point, left at t = 3.42 s (52 m)"). The
+4-post rig has none (its posts are the ground).
+
 ## 4. Assumptions and limits (be honest when comparing with Adams)
 
 What the model does not do, all of which MSC Adams Car can:

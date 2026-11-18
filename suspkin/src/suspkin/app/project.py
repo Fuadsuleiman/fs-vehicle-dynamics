@@ -22,6 +22,9 @@ cad: {step: car.step, frame: Z_FORWARD_Y_UP, origin_offset_mm: [0, 0, 0]}   # op
 alignment:                     # optional: adjusters and named setups (suspkin.alignment.schema, docs/alignment.md)
   active: wet
   setups: {baseline: {}, wet: {front: {camber_shim_mm: 1.0, toe_turns: -0.5}}}
+ground_clearance:              # optional: clearance points of the sprung mass (suspkin.ground.spec, docs/clearance.md)
+  margin_mm: 5
+  points: [{id: front_wing_left, name: "Front wing lowest point, left", kind: front_wing, xyz: [820, 380, 48]}]
 ```
 
 Car data in ``vehicle`` (all optional; the desktop app's Car data form): ``spring_rate_front`` / ``spring_rate_rear``
@@ -57,7 +60,9 @@ VEHICLE_KEYS = {"mass_kg", "cg_height_mm", "front_weight_fraction", "wheelbase_m
                 # brake / drive torque-reaction layout (the load cases' vocabulary): {front, rear} outboard | inboard
                 "brake_reaction", "drive_reaction",
                 # the travel source (suspkin.travel): damper position, bump stop, a design travel per axle
-                "damper_compressed_at_design_mm", "bump_stop_gap_mm", "design_travel_mm"}
+                "damper_compressed_at_design_mm", "bump_stop_gap_mm", "design_travel_mm",
+                # the ground clearance's load cases (suspkin.ground.loaded)
+                "max_braking_g", "max_lateral_g", "bump_stop_rate_N_per_mm", "driver_mass_kg"}
 
 
 def _num_ok(x: Any) -> bool:
@@ -81,6 +86,7 @@ _SPECIAL = {"damper_travel_mm": _per_axle(lambda v: isinstance(v, list) and len(
             "damper_stroke_mm": _per_axle(lambda v: _num_ok(v) and v > 0),
             "damper_compressed_at_design_mm": _per_axle(lambda v: _num_ok(v) and v >= 0),
             "bump_stop_gap_mm": _per_axle(lambda v: _num_ok(v) and v >= 0),
+            "bump_stop_rate_N_per_mm": _per_axle(lambda v: _num_ok(v) and v > 0),
             "design_travel_mm": _per_axle(_pair_ok),
             "ackermann_intent": lambda v: v in ("pro", "parallel", "anti") or (
                 isinstance(v, (int, float)) and not isinstance(v, bool)),
@@ -102,7 +108,8 @@ FRACTIONS = ("front_weight_fraction", "brake_front_fraction", "drive_front_fract
 #: car data that must be positive
 POSITIVE = ("mass_kg", "cg_height_mm", "wheelbase_mm", "spring_rate_front", "spring_rate_rear",
             "unsprung_mass_front_kg", "unsprung_mass_rear_kg", "tyre_vertical_stiffness_N_per_mm",
-            "air_density_kg_m3", "c_factor_mm_per_rev")
+            "air_density_kg_m3", "c_factor_mm_per_rev", "max_braking_g", "max_lateral_g",
+            "driver_mass_kg")
 
 
 def _range_issue(k: str, v: float) -> str:
@@ -183,6 +190,8 @@ class Project:
     axles: dict[str, Path] = field(default_factory=dict)
     #: adjusters and named alignment setups (suspkin.alignment.schema); empty: the defaults, only 'baseline'
     alignment: dict[str, Any] = field(default_factory=dict)
+    #: clearance points of the sprung mass and the margin (suspkin.ground.spec); empty: only the defaults, not set
+    ground_clearance: dict[str, Any] = field(default_factory=dict)
     results_dir: Path = Path("runs")
     schema_version: int = SCHEMA_VERSION
     migrations: list[str] = field(default_factory=list)
@@ -196,7 +205,8 @@ class Project:
         """Project identity for the inputs hash: name, schema version, vehicle overrides (paths are hashed by
         content where a run uses them, so moving the folder does not change a hash)."""
         return {"name": self.name, "schema_version": self.schema_version, "vehicle": self.vehicle,
-                **({"alignment": self.alignment} if self.alignment else {})}
+                **({"alignment": self.alignment} if self.alignment else {}),
+                **({"ground_clearance": self.ground_clearance} if self.ground_clearance else {})}
 
     def to_document(self) -> dict[str, Any]:
         """The document with paths relative to the project file."""
@@ -213,6 +223,7 @@ class Project:
                    if self.compliance_studies else {}),
                 **({"axles": {k: rel(v) for k, v in self.axles.items()}} if self.axles else {}),
                 **({"alignment": self.alignment} if self.alignment else {}),
+                **({"ground_clearance": self.ground_clearance} if self.ground_clearance else {}),
                 "results_dir": rel(self.results_dir)}
 
     def save(self, path: str | Path | None = None) -> Path:
@@ -239,7 +250,7 @@ def validate_project(doc: Any, base_dir: Path, source: str = "<project>", check_
     if not isinstance(doc.get("name"), str) or not doc.get("name"):
         issues.append("name (text) is missing")
     known = {"schema", "schema_version", "name", "corners", "vehicle", "results_dir", "notes",
-             "check_thresholds", "cad", "alignment"} | set(SECTIONS)
+             "check_thresholds", "cad", "alignment", "ground_clearance"} | set(SECTIONS)
     for k in doc:
         if k not in known:
             issues.append(f"unknown key '{k}'")
@@ -328,6 +339,9 @@ def validate_project(doc: Any, base_dir: Path, source: str = "<project>", check_
     if doc.get("alignment") is not None:
         from suspkin.alignment.schema import validate_alignment
         issues += validate_alignment(doc.get("alignment"))
+    if doc.get("ground_clearance") is not None:
+        from suspkin.ground.spec import validate_block
+        issues += validate_block(doc.get("ground_clearance"))
     rd = doc.get("results_dir", "runs")
     if not isinstance(rd, str) or not rd:
         issues.append("results_dir must be a folder name")
@@ -372,6 +386,7 @@ def project_from_dict(doc: Any, base_dir: str | Path = ".", source: str = "<proj
         compliance_studies={k: ab(v) for k, v in (doc.get("compliance_studies") or {}).items()},
         axles={k: ab(v) for k, v in (doc.get("axles") or {}).items()},
         alignment=dict(doc.get("alignment") or {}),
+        ground_clearance=dict(doc.get("ground_clearance") or {}),
         results_dir=ab(doc.get("results_dir", "runs")), schema_version=int(doc["schema_version"]), migrations=done,
         raw=dict(doc))
 

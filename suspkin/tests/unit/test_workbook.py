@@ -128,7 +128,8 @@ def test_template_rows_names_and_pictures(tmp_path):
     keys = [st.cell(r, 5).value for r in range(5, st.max_row + 1) if st.cell(r, 5).value]
     assert {"car_name", "units", "forward", "up", "origin_x", "mirror", "front.rod", "rear.damper",
             "car.spring_rate_front", "car.damper_compressed_at_design_mm.rear", "car.brake_front_fraction"} <= set(keys)
-    assert len(st._images) == 1                                      # the picture of the axes
+    # the picture of the axes, and one per default ground clearance point (0.3.2)
+    assert len(st._images) == 1 + len(pictures.GROUND_IDS)
     # the other topologies: names and where to measure, no pictures
     q = write_workbook(tmp_path / "m.xlsx", S.options_from_layout("", "rack", "macpherson"),
                        S.options_from_layout("", "fixed_toe_link", "multilink", "five_link"))
@@ -186,7 +187,10 @@ def test_pictures_exist_for_every_point_of_every_double_wishbone_variant():
     assert n == 12 * len(S.DW_KEYS) + 6 * (len(S.DW_KEYS) - 4)
     assert pictures.axes_path().is_file()
     shipped = {p.name for p in pictures.IMG_DIR.glob("*.png")}
-    assert len(shipped) == n + 1                                       # nothing stale
+    # the axes picture and the ground clearance points' pictures (0.3.2) besides: nothing stale
+    assert len(shipped) == n + 1 + len(pictures.GROUND_IDS)
+    for pid in pictures.GROUND_IDS:
+        assert pictures.ground_picture_path(pid).is_file()
 
 
 def test_pictures_are_reproducible(tmp_path):
@@ -199,7 +203,8 @@ def test_pictures_are_reproducible(tmp_path):
     from PIL import Image
     rec = json.loads((pictures.IMG_DIR / pictures.DRAWING_FILE).read_text(encoding="utf-8"))
     names = {pictures.picture_path(st, lay, k).name for st, lay in pictures.variants() for k in pictures.keys_of(lay)}
-    assert set(rec) == {p.name for p in pictures.IMG_DIR.glob("*.png")} == names | {"axes.png"}
+    ground = {pictures.ground_picture_path(pid).name for pid in pictures.GROUND_IDS}
+    assert set(rec) == {p.name for p in pictures.IMG_DIR.glob("*.png")} == names | {"axes.png"} | ground
     assert pictures.drawing_hash("rack", "pushrod:lower_wishbone", "LF") != pictures.drawing_hash(
         "rack", "pushrod:lower_wishbone", "LR")
     if not sys.platform.startswith("linux"):
@@ -786,3 +791,32 @@ def test_app_routes_template_import_skip_check_save(tmp_path, generic):
         st = app.route("POST", "/api/workbook/load", {"path": str(TEAM)})
         assert st["kind"] == "team" and st["summary"]["missing"] == 0
         assert app.route("POST", "/api/workbook/validate", {})["ok"]
+
+
+def test_skip_with_the_inner_tie_rod_typed_and_the_outer_blank_gives_zero_bump_steer(tmp_path):
+    """Review 0.3.2: TRI typed, TRO blank, the front steering skipped. The importer dropped the typed TRI, placed TRO
+    on the assumed arm and wrote back only TRO, so the corner had its typed TRI with that TRO: about -130 deg/m. TRO is
+    now placed for the typed TRI: about 0 deg/m at design on both sides, the typed TRI kept."""
+    from suspkin.model.hardpoints import load_hardpoints_dict
+    from suspkin.sweeps import sweep
+    p = template_from_project(tmp_path / "lr.xlsx", GEN / "project.yaml", mirror=False)
+    fill_workbook(p, p, {"FL": {"TRO": None}, "FR": {"TRO": None}})
+    rep = workbook_to_documents(read_workbook(p), {"steering": {"front"}})
+    assert rep.ok, [x.line() for x in rep.errors]
+    tri0 = np.asarray(next(c for c in load_hardpoints(GEN / "front.yaml").corners.values()
+                           if c.side == "left").points["TRI"], float)
+    seen = 0
+    for blk in rep.documents["front"]["corners"]:
+        M = np.array([1.0, -1.0, 1.0]) if blk["side"] == "right" else np.ones(3)
+        assert blk["provenance"]["assumed"]["steering"] == ["TRO"]
+        assert np.allclose(np.asarray(blk["points"]["TRI"], float) * M, tri0, atol=1e-6)   # the typed TRI is kept
+        doc = copy.deepcopy(rep.documents["front"])
+        b = copy.deepcopy(blk)
+        b["points"] = {k: [float(x) for x in np.asarray(v, float) * M] for k, v in b["points"].items()}
+        b["side"], b["id"] = "left", "FL"                               # the corner on the left template
+        doc["corners"] = [b]
+        t = sweep(load_hardpoints_dict(doc), bump=(-25.0, 25.0, 5.0))
+        i0 = list(t["bump_mm"]).index(0.0)
+        assert abs(float(t["bump_steer_deg_per_m"][i0])) < 0.05, (blk["id"], float(t["bump_steer_deg_per_m"][i0]))
+        seen += 1
+    assert seen == 2

@@ -7,6 +7,11 @@ as assumed everywhere, at low confidence, and built so that it causes no bump st
 * the outer point TRO, when it is missing too, goes on a steering arm of ``ARM_MM`` on the upright at the wheel
   centre's height, perpendicular to the kingpin (LBJ to UBJ), behind it (a rear-steer arm) unless the push or
   pullrod's outer end is there, then in front;
+* when only TRO is assumed and the inner point TRI is kept (from the CAD, or mirrored from the other side), TRO is
+  placed for that TRI: on the steering arm's fore-aft station, at the point of the upright whose distance to TRI is
+  the same in the three positions (two equations, solved for TRO's height and lateral place). Placing TRO on the arm
+  and keeping a TRI that was not synthesised with it gave that corner a large bump steer (about -130 deg/m on the
+  generic car: 0.3.2 fix);
 * the inner point TRI is found by three-position synthesis: with the toe held, the upright is moved by the wishbones
   to -``DELTA_MM``, 0 and +``DELTA_MM`` of wheel travel; the three positions of TRO lie on one circle, and every
   point of that circle's axis is at the same distance from all three. TRI on that axis keeps the tie rod's length
@@ -95,7 +100,8 @@ def steering_arm(P: Mapping[str, np.ndarray], arm_mm: float = ARM_MM) -> np.ndar
 def zero_bump_steer(P: Mapping[str, Any], arm_mm: float = ARM_MM, delta_mm: float = DELTA_MM) -> dict[str, Any]:
     """The assumed steering of a double wishbone corner (left template, ISO 8855, mm): {TRO, TRI, tro_given, lengths,
     check_mm (the tie-rod length spread over the three poses, ~0)}. ``P`` needs LF, LR, UF, UR, LBJ, UBJ, WC, SP; a
-    TRO in ``P`` is kept (only TRI is placed). Raises ``ValueError`` when the wishbones do not move the upright."""
+    TRO in ``P`` is kept (only TRI is placed); a TRI in ``P`` without a TRO is kept and TRO is placed for it (module
+    docstring). Raises ``ValueError`` when the wishbones do not move the upright."""
     from scipy.optimize import brentq
 
     Q = {k: np.asarray(v, float).reshape(3) for k, v in P.items() if v is not None}
@@ -103,6 +109,7 @@ def zero_bump_steer(P: Mapping[str, Any], arm_mm: float = ARM_MM, delta_mm: floa
         if k not in Q:
             raise ValueError(f"{k} is needed to place the assumed steering")
     given = "TRO" in Q
+    tri_given = "TRI" in Q and not given
     tro0 = Q["TRO"] if given else steering_arm(Q, arm_mm)
     lbj0, ubj0, wc0, sp0 = Q["LBJ"], Q["UBJ"], Q["WC"], Q["SP"]
     e_l = _unit(Q["LR"] - Q["LF"])
@@ -162,6 +169,15 @@ def zero_bump_steer(P: Mapping[str, Any], arm_mm: float = ARM_MM, delta_mm: floa
         if g(lo) * g(hi) >= 0:
             raise ValueError("the wishbones do not move the wheel centre by the travel needed")
         ths.append(brentq(g, lo, hi, xtol=1e-12))
+    if tri_given:
+        tro0 = _tro_for_tri(Q["TRI"], tro0, Q, place, ths)
+        L = [float(np.linalg.norm(place(tro0, th) - Q["TRI"])) for th in (ths[0], 0.0, ths[1])]
+        if not TIE_ROD_MM[0] <= L[1] <= TIE_ROD_MM[1]:
+            raise ValueError(f"the tie rod to the kept inner point would be {L[1]:.0f} mm long (outside "
+                             f"{TIE_ROD_MM[0]:.0f} to {TIE_ROD_MM[1]:.0f} mm): this geometry needs a steering designed "
+                             "by hand")
+        return {"TRO": tro0, "TRI": Q["TRI"], "tro_given": False, "tri_given": True, "length_mm": L[1],
+                "check_mm": max(L) - min(L), "arm_mm": arm_mm}
     T = [place(tro0, ths[0]), tro0, place(tro0, ths[1])]
     a, b = T[0] - T[1], T[2] - T[1]
     n = np.cross(a, b)
@@ -181,6 +197,37 @@ def zero_bump_steer(P: Mapping[str, Any], arm_mm: float = ARM_MM, delta_mm: floa
         raise ValueError("the outer tie-rod point moves on a nearly straight line: no inner point gives zero bump steer")
     return {"TRO": tro0, "TRI": tri, "tro_given": given, "length_mm": L[1], "check_mm": max(L) - min(L),
             "arm_mm": None if given else arm_mm}
+
+
+def _tro_for_tri(tri: np.ndarray, arm: np.ndarray, Q: Mapping[str, np.ndarray], place: Any, ths: list[float]
+                 ) -> np.ndarray:
+    """The outer point on the upright, at the steering arm's fore-aft station, whose distance to the kept ``tri`` is
+    the same at -delta, 0 and +delta of travel (zero bump steer at design with that TRI). Starts at the arm point
+    moved to TRI's height; raises ``ValueError`` when no such point lies within reach of the upright."""
+    from scipy.optimize import fsolve
+    k = _unit(Q["UBJ"] - Q["LBJ"])
+    e = _unit(arm - (Q["LBJ"] + k * float((arm - Q["LBJ"]) @ k)))          # the arm's direction from the kingpin
+    w = _unit(np.cross(k, e))
+
+    def at(uv: np.ndarray) -> np.ndarray:
+        return arm + uv[0] * k + uv[1] * w
+
+    def f(uv: np.ndarray) -> np.ndarray:
+        p = at(uv)
+        d0 = float(np.linalg.norm(p - tri))
+        return np.array([float(np.linalg.norm(place(p, ths[0]) - tri)) - d0,
+                         float(np.linalg.norm(place(p, ths[1]) - tri)) - d0])
+    best = None
+    for dz in (float(tri[2] - arm[2]), 0.0):
+        u0 = dz / k[2] if abs(k[2]) > 1e-6 else 0.0
+        uv, info, ier, _msg = fsolve(f, np.array([u0, 0.0]), full_output=True, xtol=1e-12)
+        if ier == 1 and float(np.abs(f(uv)).max()) < 1e-7 and float(np.linalg.norm(at(uv) - Q["WC"])) < 350.0:
+            if best is None or float(np.linalg.norm(uv)) < float(np.linalg.norm(best)):
+                best = uv
+    if best is None:
+        raise ValueError("no point of the upright keeps the tie rod to the kept inner point at one length over the "
+                         "travel: skip the inner point too, or design the steering")
+    return at(best)
 
 
 # ------------------------------------------------------------------------------------------------ does it still hold?

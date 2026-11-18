@@ -94,6 +94,8 @@ class WorkbookData:
     setup_duplicates: dict[str, list[str]] = field(default_factory=dict)
     #: Setup keys whose value cell is a formula (a blank value then means: no saved value)
     setup_formulas: set[str] = field(default_factory=set)
+    #: the ground clearance rows of Setup: {id, name, kind, xyz (as typed), note, row}
+    ground: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass
@@ -176,8 +178,14 @@ def read_workbook(path: str | Path) -> WorkbookData:
         if "Setup" not in vals.sheetnames:
             raise WorkbookError(f"{p.name}: the Setup sheet is missing")
         sform = list(forms["Setup"].iter_rows(min_col=1, max_col=5, values_only=True))
-        for r, row in enumerate(vals["Setup"].iter_rows(min_col=1, max_col=5, values_only=True), 1):
+        ground: list[dict[str, Any]] = []
+        for r, row in enumerate(vals["Setup"].iter_rows(min_col=1, max_col=11, values_only=True), 1):
+            row = tuple(row) + (None,) * 11
             key = row[4] if len(row) > 4 else None
+            if isinstance(key, str) and key.strip().startswith("ground:"):
+                ground.append({"id": key.strip()[7:], "name": row[0], "kind": row[1], "xyz": (row[5], row[6], row[7]),
+                               "note": row[8], "ride_height": row[10], "row": r})
+                continue
             if isinstance(key, str) and key.strip() and not key.startswith("key ("):
                 key = key.strip()
                 setup_dups.setdefault(key, []).append(f"B{r}")
@@ -216,7 +224,7 @@ def read_workbook(path: str | Path) -> WorkbookData:
         vals.close()
         forms.close()
     return WorkbookData(str(p), hashlib.sha256(raw).hexdigest(), setup, sheets, gen, version, dups,
-                        {k: v for k, v in setup_dups.items() if len(v) > 1}, setup_f)
+                        {k: v for k, v in setup_dups.items() if len(v) > 1}, setup_f, ground)
 
 
 # ------------------------------------------------------------------------------------------------ helpers
@@ -401,9 +409,11 @@ def _corner_points(data: WorkbookData, sheet: str, o: S.AxleOptions, c: _Collect
 
 
 def _assume_steering(P_mm: Mapping[str, np.ndarray]) -> dict[str, Any]:
+    """The assumed steering of a corner from its typed points: a typed TRO or TRI is kept and the missing one placed for
+    it (``zero_bump_steer``). 0.3.2 fix: a typed TRI used to be dropped, TRO placed on the arm and only TRO written
+    back, so the corner kept its typed TRI with a TRO not synthesised for it (about -130 deg/m of bump steer)."""
     from suspkin.cad.pick.assume import zero_bump_steer
-    return zero_bump_steer({k: v for k, v in P_mm.items() if k not in ("TRO", "TRI")} | (
-        {"TRO": P_mm["TRO"]} if "TRO" in P_mm else {}))
+    return zero_bump_steer(dict(P_mm))
 
 
 def workbook_to_documents(data: WorkbookData, skip: Mapping[str, Any] | None = None) -> WorkbookReport:
@@ -525,8 +535,71 @@ def workbook_to_documents(data: WorkbookData, skip: Mapping[str, Any] | None = N
     rep.project = {"schema": "suspkin.project/1", "schema_version": 1, "name": car,
                    "corners": {"front": f"{stem}_front.yaml", "rear": f"{stem}_rear.yaml"},
                    "vehicle": car_data, "notes": f"Imported from {Path(data.path).name} ({S.SCHEMA})"}
+    gc = _ground(data, c, fr)
+    if gc:
+        rep.project["ground_clearance"] = gc
     _validate(rep, c, data)
     return rep
+
+
+def _ground(data: WorkbookData, c: _Collect, fr: Mapping[str, Any]) -> dict[str, Any]:
+    """The project's ground_clearance block from the Setup rows (``template.write_ground``): every row with X, Y and Z
+    in the car's frame (mm), its source the cells. A row with only some of them, or text, is an error naming the
+    cells; a row with nothing typed is skipped."""
+    from suspkin.ground.spec import DEFAULT_IDS, DEFAULTS, KINDS, slug
+    names = {d[0]: d[1] for d in DEFAULTS}
+    pts: list[dict[str, Any]] = []
+    used: set[str] = set()
+    for g in data.ground:
+        r = g["row"]
+        xs = [None if _blank(v) else v for v in g["xyz"]]
+        if all(v is None for v in xs):
+            continue
+        cells = f"F{r}:H{r}"
+        nums = [_num(v) for v in xs]
+        if any(n is None for n in nums):
+            c.error(f"ground clearance point on row {r}: X, Y and Z must all be numbers, got "
+                    f"{', '.join('blank' if v is None else repr(v) for v in xs)}", "Setup", cells,
+                    "Type the three coordinates, or clear the row")
+            continue
+        pid = g["id"]
+        name = names.get(pid) or ("" if _blank(g["name"]) else " ".join(str(g["name"]).split()))
+        if not name:
+            c.error(f"ground clearance point on row {r} has coordinates but no name", "Setup", f"A{r}",
+                    "Type its name (for example 'Diffuser trailing edge')")
+            continue
+        kind = str(g["kind"] or "").strip() or "aero"
+        if kind not in KINDS:
+            c.error(f"ground clearance point '{name}': kind '{kind}' is not one of {', '.join(KINDS)}", "Setup", f"B{r}",
+                    "Choose the kind from the list")
+            continue
+        if pid not in DEFAULT_IDS:
+            base, k = slug(name), 2
+            pid = base
+            while pid in used or pid in DEFAULT_IDS:
+                pid, k = f"{base[:37]}_{k}", k + 1
+        used.add(pid)
+        mm = _to_mm(fr, np.array(nums, float))
+        note = "" if _blank(g["note"]) else str(g["note"]).strip()
+        src = f"workbook Setup!{cells}" + (f": {note}" if note else "")
+        e: dict[str, Any] = {"id": pid, "name": name, "kind": kind, "xyz": [round(float(x), 6) for x in mm],
+                             "source": src}
+        rh = "" if _blank(g.get("ride_height")) else str(g["ride_height"]).strip().lower()
+        if rh in ("front", "rear"):
+            e["ride_height"] = rh
+        elif rh:
+            c.error(f"ground clearance point '{name}': 'gives the ride height' is '{g['ride_height']}'", "Setup",
+                    f"K{r}", "Choose front, rear or leave it blank")
+            continue
+        elif pid in DEFAULT_IDS and any(d[0] == pid and d[3] for d in DEFAULTS):
+            e["ride_height"] = None                  # a default floor point the user took the axle from
+        pts.append(e)
+    for ax in ("front", "rear"):
+        own = [e for e in pts if e.get("ride_height") == ax]
+        if len(own) > 1:
+            c.error(f"{len(own)} ground clearance points give the {ax} ride height: "
+                    + ", ".join(e["name"] for e in own), "Setup", "", "Keep 'front' or 'rear' on one row each")
+    return {"points": pts} if pts else {}
 
 
 def _corner_document(data: WorkbookData, c: _Collect, rep: WorkbookReport, o: S.AxleOptions, ax: str,

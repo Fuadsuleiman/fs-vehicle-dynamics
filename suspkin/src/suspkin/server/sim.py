@@ -30,7 +30,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Mapping, Callable
 
 import numpy as np
 
@@ -767,7 +767,8 @@ class SimSession:
         def work() -> None:
             try:
                 prog(0.0, "building the corner maps and the model")
-                job.result = self._spawn(job, raw, base, spec, driver, t_max, job.name, prog, {"geometry": geo},
+                job.result = self._spawn(job, raw, base, spec, driver, t_max, job.name, prog,
+                                         {"geometry": geo, **self._ground_meta(geo)},
                                          **({"force": True} if force else {}))
                 job.state = "cancelled" if (job.result is None or job.result.get("status") == "cancelled") else "done"
             except Exception as exc:  # noqa: BLE001 - report every failure to the app
@@ -777,6 +778,19 @@ class SimSession:
                           "state": job.state, "message": job.error, "run": (job.result or {}).get("id")})
         threading.Thread(target=work, daemon=True, name=f"sim-{job.id}").start()
         return {"job": job.id, "name": job.name}
+
+    def _ground_meta(self, geo: Mapping[str, Any] | None) -> dict[str, Any]:
+        """The open car's clearance points for a run of that car (``ground.simrun``): {ground_clearance} or {}."""
+        try:
+            kg = self._kin()
+            if not kg or not kg.get("ground_clearance"):
+                return {}
+            files = [str(Path(str(f)).resolve()) for f in (geo or {}).get("car_files") or []]
+            if files and list(self._key(*kg["files"])) != files:
+                return {}
+            return {"ground_clearance": kg["ground_clearance"]}
+        except Exception:  # noqa: BLE001 - a run without the clearance channels
+            return {}
 
     def start_sweep(self, key: str, values: list[Any], spec: dict[str, Any], driver: dict[str, Any] | None = None,
                     workers: int | None = None, force: bool = False) -> dict[str, Any]:

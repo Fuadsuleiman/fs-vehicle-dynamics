@@ -377,6 +377,7 @@ function RunSummary(p: { d: RunData }) {
     <ExtSummary s={s} />
     {d.meta?.track_kind !== 'rig' && <div class="gc span3 small" data-testid="sim-cones">{cones === 0 ? 'No cones hit' : `${cones} track-limit contact${cones > 1 ? 's' : ''} (cones)`}</div>}
     <EnergySummary d={d} />
+    {s.ground_clearance_line && <div class={'gc span3 small' + ((s.ground_clearance_min_mm ?? 1) <= 0 ? ' err' : '')} data-testid="sim-ground-line">{s.ground_clearance_line}.</div>}
     {t.laps_s && <div class="gc span3 small num">Laps: {t.laps_s.map((x: number) => fmt(x, 3)).join(', ')} s{t.kind === 'skidpad' ? ' (timed: 2nd right, 2nd left)' : ''}</div>}
     {d.events.length > 0 && <div class="gc span3 events" data-testid="sim-events">{d.events.slice(0, 8).map((e) =>
       <div class={'ev ' + e.severity}><Icon name={e.severity === 'error' ? 'circle-x' : e.severity === 'info' ? 'info-circle' : 'alert-triangle'} size={13} />
@@ -445,7 +446,7 @@ function ReplayPanel() {
 
 // ------------------------------------------------------------------ plots
 
-type PlotDef = { title: string; unit: string; ch: string[]; colors: string[]; d: number };
+type PlotDef = { title: string; unit: string; ch: string[]; colors: string[]; d: number; optional?: boolean };
 const PLOTS: PlotDef[] = [
   { title: 'Speed', unit: 'km/h', ch: ['speed', 'v_target'], colors: ['--accent', '--text-muted'], d: 1 },
   { title: 'Lateral and longitudinal acceleration', unit: 'g', ch: ['ay', 'ax'], colors: ['--accent', '--link-tierod'], d: 2 },
@@ -459,6 +460,8 @@ const PLOTS: PlotDef[] = [
   { title: 'Steering-wheel torque (left +)', unit: 'N m', ch: ['steering_torque'], colors: ['--link-tierod'], d: 2 },
   { title: 'Compliance steer (toe-in +)', unit: 'deg', ch: ['compliance_steer_FL', 'compliance_steer_FR', 'compliance_steer_RL', 'compliance_steer_RR'], colors: ['FL', 'FR', 'RL', 'RR'].map((c) => CORNER_COLORS[c]), d: 3 },
   { title: 'Ride height change at the axles, above the road', unit: 'mm', ch: ['ride_height_front', 'ride_height_rear'], colors: ['--accent', '--link-upper'], d: 1 },
+  // the ground clearance (suspkin/ground/simrun.py): only a car with clearance points has these channels
+  { title: 'Ride height at the floor points and the lowest clearance point, above the road', unit: 'mm', ch: ['ride_height_abs_front', 'ride_height_abs_rear', 'ground_clearance_min'], colors: ['--accent', '--link-upper', '--roll-centre'], d: 1, optional: true },
 ];
 
 function PlotStack() {
@@ -475,7 +478,7 @@ function PlotStack() {
   const comparing = cmpIds.length >= 2 && cmpIds.every((i) => cmp[i]);
   const xKey = comparing ? (cmpX === 'time' ? 'time' : 'distance') : plotX;
   const sources: RunData[] = comparing ? cmpIds.map((i) => cmp[i]) : data ? [data] : [];
-  const defs: PlotDef[] = [...PLOTS, ...evPlots(sources[0])];
+  const defs: PlotDef[] = [...PLOTS.filter((p) => !p.optional || sources.some((d) => p.ch.some((c) => d.channels[c]))), ...evPlots(sources[0])];
   const cursorX = () => {
     const d = data ?? sources[0];
     if (!d) return null;

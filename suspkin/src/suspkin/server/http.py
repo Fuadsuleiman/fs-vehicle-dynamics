@@ -225,7 +225,18 @@ class App:
                     "alignment": {"setup": name, "aligned": s.aligned, "label": settings_text(st),
                                   "unlinked_right": unlinked_right(st), "block": s.alignment,
                                   "symmetric": asym["accepted"], "asymmetry": asym["text"],
-                                  "current": self._align_current(st)}}
+                                  "current": self._align_current(st)},
+                    "ground_clearance": self._ground_run_spec()}
+
+    def _ground_run_spec(self) -> dict[str, Any] | None:
+        """The open car's clearance points for a run (``ground.simrun.run_spec``), saved or not; None without any."""
+        try:
+            from suspkin.ground.simrun import run_spec
+            from suspkin.server.ground import analysis
+            a = analysis(self.session, False, True)
+            return run_spec(a.spec, a.geom) if a.spec.set_points() else None
+        except Exception:  # noqa: BLE001 - a run without the clearance channels
+            return None
 
     def _align_current(self, st: Any) -> dict[str, Any]:
         """The left corners' alignment settings and static readouts (the sweep editor's current values)."""
@@ -355,6 +366,10 @@ class App:
             from suspkin.server.cardata import car_data_state
             s._need()
             return car_data_state(s)
+        if method == "GET" and path == "/api/ground":
+            from suspkin.server.ground import state as ground_state
+            s._need()
+            return ground_state(s)
         if method == "GET" and path == "/api/forces/cases":
             return {"cases": visuals.force_cases()}
         if method != "POST":
@@ -495,6 +510,9 @@ class App:
         if path == "/api/alignment":
             from suspkin.server.alignment import act
             return act(s, body)
+        if path == "/api/ground":
+            from suspkin.server.ground import route as ground_route
+            return ground_route(s, body, self._task)
         if path == "/api/car_data":
             from suspkin.server.cardata import set_car_data
             return set_car_data(s, body.get("values") or {})

@@ -46,6 +46,13 @@ ride height with the rod, caster with the spacers. Each is a 1-D Brent root solv
 settings that assemble, so a range end where the corner cannot be built never hides a reachable target. A target out
 of reach names the range the adjuster gives.
 
+### Ride height at a floor point
+
+The Alignment tab also shows the front and rear ride height: the static height above the ground of the clearance
+points marked as the floor at each axle (docs/clearance.md). Typing a ride height there solves that axle's push or
+pullrod turns: the target becomes the axle's ride-height change for the solve above, weighted by where the point is
+between the axles, and the exact static height is computed again until it is within 0.005 mm. One undo step.
+
 ### Garage units
 
 `garage_text` writes a setting the way a mechanic reads it: "add 2 shims of 1.0 mm plus 0.40 mm", "stack 4 shims of
@@ -197,6 +204,9 @@ matters:
 | brakes, front and rear | `brake_reaction: {front, rear}` | outboard or inboard |
 | driven axles | `drive` | rear, front, awd or none |
 | drive, front and rear | `drive_reaction: {front, rear}` | outboard or inboard |
+| tyre vertical stiffness | `tyre_vertical_stiffness_N_per_mm` | N/mm (ground clearance; 95 assumed without it) |
+| maximum braking deceleration | `max_braking_g` | g (ground clearance load case; 1.6 assumed) |
+| maximum lateral acceleration | `max_lateral_g` | g (ground clearance load case; 1.6 assumed) |
 
 A blank field takes the hardpoint file's value, shown in grey. Values are checked before they are kept: shares (weight
 split, brake bias) from 0 to 1 (65 is refused with "did you mean 0.65?"), masses, CG height and spring rates

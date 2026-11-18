@@ -7,6 +7,7 @@ import { kin } from '../kin';
 import { CORNER_NAME, persist, store, useStore, fmt } from '../store';
 import { Viewport, type ViewName } from '../viewport/scene';
 import { visuals } from '../visuals';
+import { groundApi, groundOverlay } from '../ground';
 import { Views2D } from './Views2D';
 import { ForceLegend } from './Analysis';
 import { activates } from '../a11y';
@@ -92,7 +93,8 @@ export function ViewportPanel() {
     const offGhost = onCompareModel(ghost);
     ghost(cmp.get().model);
     const basePick = vp.onPick;
-    vp.onPick = (h, e) => (visuals.measureClick(h) ? false : basePick ? basePick(h, e) : false);
+    vp.onPick = (h, e) => (groundApi.pickClick(h) || visuals.measureClick(h) ? false : basePick ? basePick(h, e) : false);
+    groundOverlay.attach(vp, host.current!);
     const place = () => {
       // view cube follows the camera; readout box and point label follow their 3D anchors
       const q = vp.camera.quaternion.clone().invert();
@@ -126,6 +128,7 @@ export function ViewportPanel() {
         else lbl.current.style.visibility = 'hidden';
       }
       visuals.onFrame();
+      groundOverlay.onFrame();
     };
     vp.onFrame = place;
     const onKey = (e: KeyboardEvent) => {

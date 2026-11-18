@@ -54,6 +54,19 @@ FIELDS: list[tuple[str, str | None, str, str, str, str]] = [
      "Hub motors (outboard) or a diff and shafts on the body (inboard): it sets the anti-squat geometry."),
     ("drive_reaction", "front", "Front drive", "", "choice:outboard,inboard",
      "Front hub motors (outboard) or front shafts (inboard), for a car that drives the front."),
+    ("bump_stop_rate_N_per_mm", "front", "Front bump stop rate", "N/mm", "number",
+     "At the damper, beyond the gap: the tyre's load at full bump in the ground clearance; without it the full-bump "
+     "clearance is marked approximate."),
+    ("bump_stop_rate_N_per_mm", "rear", "Rear bump stop rate", "N/mm", "number",
+     "At the damper, beyond the gap: the rear tyre's load at full bump in the ground clearance."),
+    ("driver_mass_kg", None, "Driver mass", "kg", "number",
+     "The car without its driver for the aero height limits (FS Rules 2026 T8.2.4); without it 75 kg is assumed."),
+    ("tyre_vertical_stiffness_N_per_mm", None, "Tyre vertical stiffness", "N/mm", "number",
+     "The tyre's deflection in the ground clearance and the roll gradient with tyres; without it 95 N/mm is assumed."),
+    ("max_braking_g", None, "Maximum braking deceleration", "g", "number",
+     "The ground clearance under braking (the nose dive); without it 1.6 g is assumed."),
+    ("max_lateral_g", None, "Maximum lateral acceleration", "g", "number",
+     "The ground clearance in a corner (the roll); without it 1.6 g is assumed."),
 ]
 #: hardpoint-file keys of the same quantity (a file's vehicle block is its own axle's)
 FILE_KEY = {"spring_rate_front": "spring_rate_N_per_mm", "spring_rate_rear": "spring_rate_N_per_mm",
@@ -221,6 +234,10 @@ def _warnings(veh: Mapping[str, Any]) -> list[str]:
         said.add("mass_kg")
     # one line per field: the FS-range line, unless the lines below say it in their own words
     out += [t[0].upper() + t[1:] for _sev, f, t in car_data_guards(veh) if f not in said]
+    for k, what in (("max_braking_g", "braking deceleration"), ("max_lateral_g", "lateral acceleration")):
+        g = veh.get(k)
+        if isinstance(g, (int, float)) and not isinstance(g, bool) and (g > 3.0 or 0 < g < 0.5):
+            out.append(f"maximum {what} {g:g} g is outside what an FS car reaches (about 1.2 to 2.5 g with downforce)")
     if "cg_height_mm" in said:
         out.append(f"CG height {cg:g} mm is very low: a value in metres? (0.28 m is 280 mm)")
     if "mass_kg" in said:

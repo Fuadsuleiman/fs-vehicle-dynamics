@@ -96,6 +96,26 @@ def driver_for(car: Any, spec: dict[str, Any]) -> Any:
     return None
 
 
+def _ground_sampler(meta: dict[str, Any] | None, raw: dict[str, Any], base_dir: str, car: Any, track: Any) -> Any:
+    """The ground clearance sampler of a run (``suspkin.ground.simrun``): the points the app sent with the run (the
+    open car's, saved or not), else those of the project the setup names; None without points. Never fails a run."""
+    from pathlib import Path as _P
+    try:
+        from suspkin.dynamics.simulate import _road_for
+        from suspkin.ground.simrun import GroundSampler, spec_for_project
+        spec = (meta or {}).get("ground_clearance")
+        if spec is None:
+            pj = (raw.get("car") or {}).get("project") if isinstance(raw.get("car"), dict) else None
+            if pj:
+                pp = _P(str(pj))
+                spec = spec_for_project(pp if pp.is_absolute() else _P(base_dir) / pp)
+        if not spec or not spec.get("points"):
+            return None
+        return GroundSampler(spec, car.params.r_cg, _road_for(track))
+    except Exception:  # noqa: BLE001 - the clearance channels are an extra: the run goes on without them
+        return None
+
+
 def run_one(raw: dict[str, Any], base_dir: str, track_spec: dict[str, Any], driver: dict[str, Any] | None = None,
             t_max: float = 120.0, store: str | None = None, name: str = "", progress: Callable | None = None,
             cancel: Callable | None = None, loads: bool = True, meta: dict[str, Any] | None = None,
@@ -156,8 +176,13 @@ def run_one(raw: dict[str, Any], base_dir: str, track_spec: dict[str, Any], driv
         t = float(track_spec.get("duration_s", 4.0 if track_spec.get("kind") != "ramp_steer" else 12.0))
     from suspkin.dynamics.linkloads import LoadRecorder, run_and_store_loads
     rec = LoadRecorder(car) if (store and loads) else None
+    gs = _ground_sampler(meta, raw, base_dir, car, tr)
+    samp = ([rec] if rec is not None else []) + ([gs] if gs is not None else [])
     run = simulate(car, tr, drv, t_max=t, driver_options=opts, name=name or f"{tr.name}, {s.name}", progress=progress,
-                   cancel=cancel, samplers=[rec] if rec is not None else [])
+                   cancel=cancel, samplers=samp)
+    if gs is not None:
+        from suspkin.ground.simrun import finish as _ground_finish
+        _ground_finish(run, gs)
     run.events[:0] = forced
     if tr.info.get("racing_line"):
         step = max(1, len(tr.x) // 1500)                # the line, for the replay
