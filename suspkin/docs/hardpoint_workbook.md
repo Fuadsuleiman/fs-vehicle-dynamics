@@ -92,16 +92,18 @@ gives no formula error in any state of the workbook (tested with LibreOffice). E
 | Every symbol, and every Setup item, on one row only | a copied row (the importer names both cells) | |
 | Coordinates in the unit chosen (a likely unit slip) | every coordinate under 20 mm, or one over 20 m | |
 | The numbers are in the unit chosen | the track and the wheelbase fit the FS ranges only in another unit ("these look like inches") | |
-| Points on the corner's own side | an exported corner with its wheel centre or most points over the centreline (typed with the other side's sign); an outboard point more than 100 mm over | a chassis point just over the centreline (y <= 0 on the left, y >= 0 on the right) |
+| Points on the corner's own side | an exported corner with its wheel centre or most points over the centreline (typed with the other side's sign); an outboard point more than 100 mm over; a chassis point across the centreline while most of the others are on the corner's side (a sign slip) | a chassis point on the centreline; most chassis points across (a geometry or frame like that on purpose) |
 | Track (2 x wheel centre y) and wheelbase | | outside the CAD import's FS ranges (900 to 1600 mm, 1525 to 2000 mm) |
 | Link lengths: wishbone legs, upright, tie rod or toe link, push or pullrod, damper eye to eye, spin axis | | outside the usual FS range (150 to 750, 120 to 400, 100 to 700, 150 to 700, 120 to 450, 10 to 300 mm), shown in the chosen unit |
 | Static alignment per corner, from WC and SP (the solver's conventions, `outputs/wheel.py`) | camber over 10°, toe over 5°, the message naming the points ("camber 32.0 deg from WC and SP: check WC and SP") | camber over 4°, toe over 1.5° |
-| Caster and KPI per corner, from LBJ and UBJ | caster outside −5 to 15°, KPI outside −5 to 20° | |
-| The wheel axis | WC and SP under 5 mm apart; SP not inboard of WC; the spin axis more than 15° from lateral; WC not outboard of LBJ, UBJ and the tie rod or toe link's outer joint | WC and SP 5 to 20 mm or over 150 mm apart |
-| The order of the points | a wishbone's front pivot less than 20 mm ahead of its rear pivot; UBJ not above LBJ; a ball joint not outboard of its pivots; the upper pivots not above the lower ones | |
+| Caster and KPI per corner, from LBJ and UBJ | steered axle: caster outside −5 to 15°, KPI outside −5 to 20°; unsteered (fixed toe link): beyond ±30° | unsteered axle outside those ranges |
+| The wheel axis | WC and SP under 5 mm apart; SP not inboard of WC; the spin axis more than 15° from lateral; WC not outboard of LBJ, UBJ and TRO (MacPherson: LBJ and TRO) | WC and SP 5 to 20 mm or over 150 mm apart |
+| The upright's envelope | LBJ, UBJ, TRO (and PO on the upright or a wishbone) more than 350 mm from WC: a unit or sign slip | |
+| The tie rod or toe link | TRO not outboard of TRI | |
+| The order of the points | a wishbone's front pivot less than 20 mm ahead of its rear pivot; UBJ not above LBJ; a ball joint not outboard of its pivots; the upper pivots more than 10 mm below the lower ones | the upper pivots within 10 mm of the lower ones' height |
 | Rocker axis RA1 to RA2 | under 5 mm | under 15 mm ("use the two bearing mid-planes, as far apart as the rocker allows") |
 | The ground under each corner (WC height minus the loaded radius) | left and right of an axle more than 20 mm apart | left and right 5 to 20 mm apart; front and rear more than 50 mm apart |
-| Left and right, per point, when both are given | more than 10 mm apart ("one of them was probably measured on a face, not the joint centre") | more than the CAD import's symmetry tolerance (0.5 mm) apart |
+| Left and right, per point, when both are given | | more than the CAD import's symmetry tolerance (0.5 mm) apart; over 10 mm: "one of them was probably measured on a face, not the joint centre (or the car is asymmetric by design)" |
 
 These checks come from `suspkin/model/guards.py`, which the importer, the STEP import's step 4, the hardpoint loader
 (as warnings) and the simulation's geometry check before a run (`docs/dynamics.md`) share, with the same thresholds.
@@ -136,7 +138,8 @@ The importer runs the same checks with the same thresholds. It also refuses a fo
 and save the workbook in Excel first), takes a dropdown typed as its internal value (`pullrod`) as the Checks sheet
 does, and warns when the Setup layout is not the one the pictures were drawn for. Errors name the sheet and the cell, for example `FL!F12: UBJ (Upper ball joint): partial row, Y is blank. Fill X, Y
 and Z, or clear the row`. The static alignment, wheel axis and order checks are errors at import and have a Go to in
-the check step. Nothing is written while an error remains (exit 1). On the team's old sheet the command does
+the check step. The importer also solves each corner at design for its bump steer, which a spreadsheet cannot: over
+40°/m is an error (the simulation refuses it too), over 20°/m a warning, at the TRO cell. Nothing is written while an error remains (exit 1). On the team's old sheet the command does
 exactly what `import-xlsx` does.
 
 ![Hardpoints step](../desktop/docs/screenshots/workbook-import-points.png)

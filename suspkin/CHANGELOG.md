@@ -17,8 +17,12 @@ Dated, newest first. Changes to an output definition are flagged **[output defin
     15 mm).
   - The ground under each corner (WC height minus the loaded radius): left and right of an axle (amber over 5 mm,
     red over 20 mm) and the rake (amber over 50 mm).
-  - Left against right: red above 10 mm ("one of them was probably measured on a face, not the joint centre"). The
-    0.5 mm amber stays.
+  - Left against right: above 10 mm the amber says "one of them was probably measured on a face, not the joint
+    centre (or the car is asymmetric by design)".
+  - The upright's envelope (LBJ, UBJ, TRO, PO within 350 mm of WC), TRO outboard of TRI, a chassis point across the
+    centreline (a sign slip), and at import the bump steer at design (red over 40°/m, amber over 20°/m).
+  - An unsteered axle's caster and KPI outside the usual range are amber (red only beyond ±30°); the upper pivots
+    are red only more than 10 mm below the lower ones, amber when level.
   - README and every corner sheet: "Measure the joint centre (ball centre, bolt axis at mid-gap, bearing mid-plane),
     never a face or edge".
 - **Car data in FS ranges** (Setup checks, the Car data form, the importer). These are spring rate, damper stroke,
@@ -26,9 +30,10 @@ Dated, newest first. Changes to an output definition are flagged **[output defin
   range is amber; one that is not a car's at all (a unit slip) is red. A spring rate in N/m or lbf/in is refused with
   the value it probably meant. A wheel rate over 1000 N/mm shows a warning icon and a tooltip.
 - **Simulation: the geometry check before a run** (`dynamics/precheck.py`). It covers static alignment, the wheel
-  axis, a bump steer over 40°/m and corner-map points that do not solve near design. The run is refused with the
+  axis, the upright's envelope, a bump steer over 40°/m, corner-map points that do not solve near design and a spring
+  rate in N/m or lbf/in. The run is refused with the
   corner and points named ("RL camber is 32.0° (from WC and SP): fix the hardpoints first"). The app has **Run
-  anyway**, and `dynamics run` has `--run-anyway`.
+  anyway** (for a run or a sweep), and `dynamics run` and `dynamics sweep` have `--run-anyway`.
 - **Simulation: a model that failed is not a spin.** A run whose state is not a car's (over 5 g, a force over
   100 kN, body rates beyond a spinning car's) stops as `model_failed`. It names the corner that went first and the
   inputs to check. A link over 100 kN in the run's link loads names the link ("RL toe link force 600 kN at 0.40 s:

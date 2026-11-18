@@ -98,7 +98,7 @@ UNIT_WORDS = {"mm": "millimetres", "m": "metres", "in": "inches"}
 
 
 def inboard_keys(opts: "AxleOptions") -> set[str]:
-    """The chassis points of an axle's corner (a single one on the wrong side is a check, not an error)."""
+    """The chassis points of an axle's corner (one across the centreline is an error, one on it a check)."""
     if opts.is_axle:
         return set()
     if opts.topology == "double_wishbone":

@@ -38,8 +38,20 @@ ROCKER_AXIS_MM = (5.0, 15.0)
 #: rear (warning above)
 GROUND_LR_MM = (5.0, 20.0)
 RAKE_MM = 50.0
-#: left and right of a point (mm): above this an error (measured on a face, not the joint centre)
+#: left and right of a point (mm): above this a check (measured on a face, not the joint centre, unless the car is
+#: asymmetric by design)
 ASYMMETRY_MM = 10.0
+#: the upper wishbone's pivots below the lower ones by more than this (mm): an error; less than this above: a check
+PIVOT_HEIGHT_MM = 10.0
+#: caster or KPI beyond this (deg) is not a car's even on an unsteered axle (where the usual range is a check only)
+ALIGN_ABSURD_DEG = 30.0
+#: the points carried by the upright (and PO on the upright or a wishbone) lie within this of WC (mm): an FS
+#: upright is far smaller, a road car's MacPherson steering arm reaches about 320 mm
+UPRIGHT_ENVELOPE_MM = 350.0
+#: bump steer at design (deg/m, from the solved corner): error above, warning above (a real FS rear with a fixed
+#: toe link can have 15 deg/m)
+BUMP_STEER_DEG_PER_M = 40.0
+BUMP_STEER_WARN_DEG_PER_M = 20.0
 MEASURE_CENTRES = ("Measure the joint centre (ball centre, bolt axis at mid-gap, bearing mid-plane), never a face or "
                    "edge: a face is typically 5 to 15 mm off")
 
@@ -82,9 +94,30 @@ def alignment(P: Mapping[str, Sequence[float]]) -> dict[str, float]:
     return out
 
 
+def topology_args(top: Any) -> dict[str, Any]:
+    """``corner_guards``' topology arguments of a ``model.hardpoints.Topology``."""
+    return {"topology": top.suspension, "rocker": top.rod is not None, "steering": top.steering,
+            "rod_attach": top.rod.attach if top.rod is not None else None}
+
+
+def distinct_corners(corners: Mapping[str, Any]) -> list[tuple[str, Any]]:
+    """The corners of a hardpoint file worth checking: a corner generated as another's symmetric partner (the same
+    left-template points) is that corner and is left out; a right corner given on its own, or the only corner of a
+    right-only file, is kept."""
+    out: list[tuple[str, Any]] = []
+    for cid, c in corners.items():
+        if any(c.points.keys() == o.points.keys() and all(np.array_equal(c.points[k], o.points[k]) for k in c.points)
+               for _i, o in out):
+            continue
+        out.append((cid, c))
+    return out
+
+
 def corner_guards(P: Mapping[str, Sequence[float]], topology: str = "double_wishbone",
-                  rocker: bool = True) -> list[Guard]:
-    """The guards of one corner (left template, ISO 8855 mm). ``rocker``: the corner has a rocker (RA1, RA2)."""
+                  rocker: bool = True, steering: str = "rack", rod_attach: str | None = None) -> list[Guard]:
+    """The guards of one corner (left template, ISO 8855 mm). ``rocker``: the corner has a rocker (RA1, RA2);
+    ``steering``: 'rack' or 'fixed_toe_link' (an unsteered axle's caster and KPI outside the usual range are a check
+    only); ``rod_attach``: the body carrying PO (checked within the upright's envelope)."""
     Q = {k: np.asarray(v, float) for k, v in P.items()}
     out: list[Guard] = []
     al = alignment(Q)
@@ -100,10 +133,13 @@ def corner_guards(P: Mapping[str, Sequence[float]], topology: str = "double_wish
                                           f"{warn:g} deg): check WC and SP", ("WC", "SP"), v))
     steer = ("LBJ", "UBJ") if topology == "double_wishbone" else None
     if steer and "caster_deg" in al:
+        fixed = steering == "fixed_toe_link"
         for name, v, (lo, hi) in (("caster", al["caster_deg"], CASTER_DEG), ("KPI", al["kpi_deg"], KPI_DEG)):
             if not lo <= v <= hi:
-                out.append(Guard(E, name.lower(), f"{name} {v:.1f} deg from LBJ and UBJ (expected {lo:g} to {hi:g} "
-                                                  "deg): check LBJ and UBJ", steer, v))
+                sev = W if fixed and abs(v) <= ALIGN_ABSURD_DEG else E
+                out.append(Guard(sev, name.lower(), f"{name} {v:.1f} deg from LBJ and UBJ (expected {lo:g} to {hi:g} "
+                                                    "deg" + (", an unsteered axle" if fixed and sev == W else "")
+                                 + "): check LBJ and UBJ", steer, v))
     if "WC" in Q and "SP" in Q:
         d = float(np.linalg.norm(Q["WC"] - Q["SP"]))
         lo_e, lo_w, hi_w = SPIN_MM
@@ -127,6 +163,20 @@ def corner_guards(P: Mapping[str, Sequence[float]], topology: str = "double_wish
         if outb and topology in ("double_wishbone", "macpherson"):
             out.append(Guard(E, "wc_outboard", f"WC is not outboard of {', '.join(outb)} (WC y {Q['WC'][1]:.1f} mm): "
                                                f"check WC and {', '.join(outb)}", ("WC",) + tuple(outb)))
+        if topology in ("double_wishbone", "macpherson"):
+            env = [k for k in ("LBJ", "UBJ", "TRO") if k in Q]
+            if rod_attach is not None and "PO" in Q:
+                env.append("PO")
+            for k in env:
+                d = float(np.linalg.norm(Q[k] - Q["WC"]))
+                if d > UPRIGHT_ENVELOPE_MM:
+                    out.append(Guard(E, "envelope", f"{k} is {d:.0f} mm from WC (over {UPRIGHT_ENVELOPE_MM:g} mm: "
+                                                    f"outside any upright): a unit or sign slip? Check {k}", (k, "WC"),
+                                     d))
+    if topology in ("double_wishbone", "macpherson") and "TRO" in Q and "TRI" in Q and Q["TRO"][1] <= Q["TRI"][1]:
+        out.append(Guard(E, "tro_outboard", f"TRO is not outboard of TRI (y {Q['TRO'][1]:.1f} and {Q['TRI'][1]:.1f} "
+                                            "mm): swapped, or a slip? Check TRO and TRI", ("TRO", "TRI")))
+
     if topology == "double_wishbone":
         for f, r, arm in (("LF", "LR", "lower"), ("UF", "UR", "upper")):
             if f in Q and r in Q and Q[f][0] - Q[r][0] < PIVOT_ORDER_MM:
@@ -141,10 +191,17 @@ def corner_guards(P: Mapping[str, Sequence[float]], topology: str = "double_wish
             if bj in Q and all(p in Q for p in piv) and Q[bj][1] <= max(Q[p][1] for p in piv):
                 out.append(Guard(E, "bj_outboard", f"{bj} is not outboard of its pivots {piv[0]}, {piv[1]}: check "
                                                    f"{bj}, {piv[0]} and {piv[1]}", (bj,) + piv))
-        if all(k in Q for k in ("LF", "LR", "UF", "UR")) and \
-                (Q["UF"][2] + Q["UR"][2]) / 2 <= (Q["LF"][2] + Q["LR"][2]) / 2:
-            out.append(Guard(E, "pivot_height", "the upper wishbone's pivots UF, UR are not above the lower ones LF, "
-                                                "LR: check them (given to the wrong wishbone?)", ("UF", "UR", "LF", "LR")))
+        if all(k in Q for k in ("LF", "LR", "UF", "UR")):
+            dz = (Q["UF"][2] + Q["UR"][2]) / 2 - (Q["LF"][2] + Q["LR"][2]) / 2
+            if dz < -PIVOT_HEIGHT_MM:
+                out.append(Guard(E, "pivot_height", f"the upper wishbone's pivots UF, UR are {-dz:.0f} mm below the "
+                                                    "lower ones LF, LR: check them (given to the wrong wishbone?)",
+                                 ("UF", "UR", "LF", "LR"), dz))
+            elif dz < PIVOT_HEIGHT_MM:
+                out.append(Guard(W, "pivot_height", f"the upper wishbone's pivots UF, UR are within "
+                                                    f"{PIVOT_HEIGHT_MM:g} mm of the height of the lower ones LF, LR "
+                                                    f"({dz:+.0f} mm): unusual; check them", ("UF", "UR", "LF", "LR"),
+                                 dz))
         if rocker and "RA1" in Q and "RA2" in Q:
             d = float(np.linalg.norm(Q["RA1"] - Q["RA2"]))
             lo_e, lo_w = ROCKER_AXIS_MM
@@ -162,9 +219,37 @@ def axle_guards(left: Mapping[str, Sequence[float]], right: Mapping[str, Sequenc
         if k in right:
             d = float(np.linalg.norm(np.asarray(left[k], float) - np.asarray(right[k], float)))
             if d > ASYMMETRY_MM:
-                out.append(Guard("error", "asymmetry", f"{k}: left and right differ by {d:.0f} mm: one of them was "
-                                                       "probably measured on a face, not the joint centre", (k,), d))
+                out.append(Guard("warning", "asymmetry", f"{k}: left and right differ by {d:.0f} mm: one of them was "
+                                                         "probably measured on a face, not the joint centre (or the "
+                                                         "car is asymmetric by design)", (k,), d))
     return out
+
+
+def bump_steer_guard(v: float | None) -> Guard | None:
+    """The bump steer at design (deg/m, the solved corner's ``bump_steer_deg_per_m``): an error above
+    ``BUMP_STEER_DEG_PER_M`` (a tie rod or toe link point off: the simulation refuses it too), a warning above
+    ``BUMP_STEER_WARN_DEG_PER_M``."""
+    if v is None or not math.isfinite(v) or abs(v) <= BUMP_STEER_WARN_DEG_PER_M:
+        return None
+    err = abs(v) > BUMP_STEER_DEG_PER_M
+    return Guard("error" if err else "warning", "bump_steer",
+                 f"bump steer {v:.0f} deg/m at design (over "
+                 f"{BUMP_STEER_DEG_PER_M if err else BUMP_STEER_WARN_DEG_PER_M:g}"
+                 " deg/m): a tie rod or toe link point off? Check TRO and TRI", ("TRO", "TRI"), v)
+
+
+def design_bump_steer(hf: Any, corner_id: str) -> float | None:
+    """The bump steer at design of a corner of a loaded hardpoint file (deg/m), None when it does not solve or has
+    no toe."""
+    try:
+        from suspkin.sweeps import sweep
+        t = sweep(hf, bump=(0.0, 0.0, 1.0), corner_id=corner_id)
+        if "bump_steer_deg_per_m" not in t.columns:
+            return None
+        v = float(np.asarray(t["bump_steer_deg_per_m"], float)[0])
+        return v if math.isfinite(v) else None
+    except Exception:  # noqa: BLE001 - a corner that does not solve is reported by the kinematic checks
+        return None
 
 
 def ground_guards(ground: Mapping[str, float]) -> list[Guard]:
@@ -274,5 +359,6 @@ def car_data_guards(veh: Mapping[str, Any]) -> list[tuple[str, str, str]]:
     return out
 
 
-__all__ = ["Guard", "alignment", "corner_guards", "axle_guards", "ground_guards", "left_template", "MEASURE_CENTRES",
-           "car_data_guards", "spring_hint", "WHEEL_RATE_MAX"]
+__all__ = ["Guard", "alignment", "bump_steer_guard", "corner_guards", "design_bump_steer", "distinct_corners",
+           "topology_args", "axle_guards", "ground_guards", "left_template", "MEASURE_CENTRES", "car_data_guards",
+           "spring_hint", "WHEEL_RATE_MAX"]

@@ -796,7 +796,9 @@ def _guards(data: WorkbookData, c: _Collect, opts: Mapping[str, S.AxleOptions], 
             P = left_template({k: _to_mm(fr, v) for k, v in pts.items()}, side == "R")
             tpl[side] = P
             exported = side == "L" or not cc["mirrored"]
-            for g in corner_guards(P, o.topology, o.rod != "none") if exported else []:
+            gs = corner_guards(P, o.topology, o.rod != "none", o.steering,
+                               o.rod_attach if o.rod != "none" else None) if exported else []
+            for g in gs:
                 k = next((x for x in g.keys if x in rows), None)
                 (c.error if g.severity == "error" else c.warn)(
                     g.text, cid, rows[k].cell(0, cid) if k else "", "Measure the joint centre the row's 'Where to "
@@ -807,9 +809,10 @@ def _guards(data: WorkbookData, c: _Collect, opts: Mapping[str, S.AxleOptions], 
             rows = cc["R"][1]
             for g in axle_guards(tpl["L"], tpl["R"]):
                 k = g.keys[0]
-                c.error(g.text, S.RIGHT_OF[ax], rows[k].cell(0, S.RIGHT_OF[ax]) if k in rows else "",
-                        f"Measure the joint centre on both sides ({S.LEFT_OF[ax]} and {S.RIGHT_OF[ax]})",
-                        S.RIGHT_OF[ax], k)
+                R = S.RIGHT_OF[ax]
+                (c.error if g.severity == "error" else c.warn)(
+                    g.text, R, rows[k].cell(0, R) if k in rows else "", f"Measure the joint centre on both sides "
+                    f"({S.LEFT_OF[ax]} and {R}), unless the car is asymmetric by design", R, k)
     for g in ground_guards(ground):
         cid = "FR" if "FL and FR" in g.text else "RR" if "RL and RR" in g.text else "RL"
         rows = data.sheets.get(cid, {})
@@ -821,8 +824,8 @@ def _guards(data: WorkbookData, c: _Collect, opts: Mapping[str, S.AxleOptions], 
 def _wrong_side(c: _Collect, cid: str, o: S.AxleOptions, mm: Mapping[str, np.ndarray], rows: Mapping[str, Any],
                 sg: float, fr: Mapping[str, Any], exported: bool) -> None:
     """Points on the other side of the centreline. An error on an exported corner when its wheel centre or most of
-    its points are there (a corner typed with the other side's sign), or an outboard point far over (a sign slip);
-    a check otherwise (a chassis point near the centreline)."""
+    its points are there (a corner typed with the other side's sign), an outboard point far over or a chassis point
+    across the centreline (a sign slip); a check otherwise (a point on the centreline, or a mirrored corner)."""
     wrong = [k for k, q in mm.items() if q[1] * sg <= 0]
     if not wrong:
         return
@@ -836,12 +839,18 @@ def _wrong_side(c: _Collect, cid: str, o: S.AxleOptions, mm: Mapping[str, np.nda
                 f"{'left' if sg > 0 else 'right'} side has y {'above' if sg > 0 else 'below'} 0 in suspkin's frame), or "
                 "check the CAD axes and origin on Setup", cid, k0)
         return
+    n_inb = sum(1 for k in mm if k in inb)
+    across = [k for k in wrong if k in inb and mm[k][1] * sg < 0]
     for k in wrong:
-        far = k not in inb and abs(mm[k][1]) > S.WRONG_SIDE_MM
+        # an error: an outboard point far over (a sign slip), or a chassis point across the centreline (not on it)
+        # while most chassis points are on the corner's side (most of them across: a geometry or frame like that on
+        # purpose, a check)
+        far = abs(mm[k][1]) > S.WRONG_SIDE_MM if k not in inb else (mm[k][1] * sg < 0 and 2 * len(across) < n_inb)
         msg = f"{k} is on the other side of the centreline (y {mm[k][1] / sc:.1f} {u})"
         if exported and far:
-            c.error(msg, cid, rows[k].cell(1, cid), "A sign slip? An outboard point belongs on the corner's own side",
-                    cid, k)
+            c.error(msg, cid, rows[k].cell(1, cid), "A sign slip? " + ("Chassis points belong" if k in inb else
+                                                                        "An outboard point belongs") +
+                    " on the corner's own side", cid, k)
         else:
             c.warn(msg, cid, rows[k].cell(0, cid), "Check the point, or the CAD axes and origin on Setup", cid, k)
 
@@ -896,7 +905,16 @@ def _validate(rep: WorkbookReport, c: _Collect, data: WorkbookData) -> None:
             if hp.mirrored and any(b.get("symmetric_partner") == cid for b in doc["corners"]):
                 continue
             for w in hp.warnings:
-                c.warn(f"{cid}: {w}", cid)
+                if not w.startswith("plausibility ("):         # _guards said it, with its cell
+                    c.warn(f"{cid}: {w}", cid)
+            from suspkin.model.guards import bump_steer_guard, design_bump_steer
+            bs = bump_steer_guard(design_bump_steer(hf, cid))
+            if bs is not None:
+                rows = data.sheets.get(cid, {})
+                k = next((x for x in bs.keys if x in rows), None)
+                (c.error if bs.severity == "error" else c.warn)(
+                    f"{cid}: {bs.text}", cid, rows[k].cell(0, cid) if k else "", "Measure the tie rod or toe link's "
+                    "joint centres (TRO on the upright, TRI on the chassis or rack)", cid, k)
             try:
                 iss = build_corner(hp).input_checks()
             except Exception as exc:  # noqa: BLE001 - the corner does not build: one error naming it

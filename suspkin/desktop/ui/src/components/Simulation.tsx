@@ -266,6 +266,7 @@ function RunPanel() {
   const cmpIds = useSim((s) => s.compareIds);
   const data = useSim((s) => s.data);
   const err = useSim((s) => s.error);
+  const refused = useSim((s) => s.refused);
   const kinds = setup?.tracks ?? [];
   const params = PARAMS[track.kind] ?? [];
   const setKind = (k: string) => {
@@ -321,7 +322,7 @@ function RunPanel() {
       {err && <div class="err small" data-testid="sim-error">{err}</div>}
       {err.startsWith(REFUSED) && !job && <div class="runrow" data-testid="sim-refused">
         <button class="btn" data-testid="sim-run-anyway" title="Run with this geometry regardless: only if you know the points are right (the issues are recorded with the run)"
-          onClick={() => void simApi.run(undefined, true)}><Icon name="alert-triangle" size={14} />Run anyway</button>
+          onClick={() => void simApi.runAnyway()}><Icon name="alert-triangle" size={14} />{refused?.kind === 'sweep' ? 'Run the sweep anyway' : 'Run anyway'}</button>
         <span class="small muted">Fix the points in the Kinematics tab or the hardpoint files; run anyway only if you know the geometry is right.</span>
       </div>}
       <SweepPanel />

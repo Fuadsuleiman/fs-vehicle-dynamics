@@ -179,3 +179,31 @@ test('ULM019 skidpad: the opened car is simulated, the car drives the circles in
   expect(Math.abs(chk.fl - -chk.toeFL)).toBeLessThan(0.1);
   expect(Math.abs(chk.fr - chk.toeFR)).toBeLessThan(0.1);
 });
+
+test('a refused run or sweep: the engine says why, Run anyway repeats the refused action', async ({ page }) => {
+  await openSim(page);
+  // the rear springs typed in N/m: refused before any process starts, with the value it probably meant
+  const spring = page.getByTestId('sim-field-springs.rear.rate_N_per_mm');
+  await spring.fill('45000');
+  await spring.press('Enter');
+  await page.waitForFunction(() => (window as any).__sim.get().setup.fields.find((f: any) => f.key === 'springs.rear.rate_N_per_mm').value === 45000);
+  try {
+    await page.getByTestId('sim-run').click();
+    await expect(page.getByTestId('sim-error')).toContainText('Run refused: the rear spring rate 45000 N/mm');
+    await expect(page.getByTestId('sim-error')).toContainText('did you mean 45 N/mm (the value looks like N/m)?');
+    await expect(page.getByTestId('sim-run-anyway')).toHaveText('Run anyway');
+    // a sweep is refused the same way, and Run anyway then repeats the sweep, not a single run
+    await page.getByTestId('sim-sweep-run').click();
+    await expect(page.getByTestId('sim-error')).toContainText('Run refused');
+    await expect(page.getByTestId('sim-run-anyway')).toHaveText('Run the sweep anyway');
+    await page.getByTestId('sim-run-anyway').click();
+    await page.waitForFunction(() => (window as any).__sim.get().job?.kind === 'sweep', null, { timeout: 30_000 });
+    await expect(page.getByTestId('sim-refused')).toBeHidden();
+    await page.getByTestId('sim-cancel').click();
+    await page.waitForFunction(() => !(window as any).__sim.get().job, null, { timeout: 240_000 });
+  } finally {
+    await spring.fill('45');
+    await spring.press('Enter');
+    await page.waitForFunction(() => (window as any).__sim.get().setup.fields.find((f: any) => f.key === 'springs.rear.rate_N_per_mm').value === 45);
+  }
+});

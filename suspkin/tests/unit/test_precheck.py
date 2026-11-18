@@ -95,20 +95,24 @@ def test_an_extreme_toe_link_is_refused_or_fails_never_spins(tmp_path):
     with pytest.raises(PC.GeometryRefused, match=r"RL bump steer is \d+°/m at design \(over 40°/m\): check the toe "
                                                  r"link \(TRI, TRO\)"):
         run_one(raw, str(DYN), {"kind": "skidpad"}, {"pct_of_limit": 0.85}, store=str(tmp_path / "runs"))
+    # run anyway: 90 deg/m of bump steer is a poor car, not a broken model: the skidpad completes, never "spun"
     out = run_one(raw, str(DYN), {"kind": "skidpad"}, {"pct_of_limit": 0.85}, store=str(tmp_path / "runs"),
                   force=True)
-    assert out["status"] in ("completed", PC.MODEL_FAILED), out["status"]
+    assert out["status"] == "completed", out["status"]
     assert out["events"][0]["kind"] == "geometry_check" and "run anyway: RL bump steer" in out["events"][0]["message"]
-    if out["status"] == PC.MODEL_FAILED:
-        assert any("RL" in e["message"] for e in out["events"] if e["kind"].startswith("model_failed"))
+    assert not any(e["kind"] in ("spin", "model_failed", "model_failed_link") for e in out["events"])
 
 
 def test_a_spring_rate_in_n_per_m_blows_up_as_a_model_failure_not_a_spin(tmp_path):
-    """The rear springs typed in N/m (45000 'N/mm'): the integration blows up within seconds; the run stops as
-    model_failed naming a rear corner and the spring, not as spun."""
+    """The rear springs typed in N/m (45000 'N/mm'): refused before the run with the value it probably meant; run
+    anyway, the integration blows up within seconds and the run stops as model_failed naming a rear corner and the
+    spring, not as spun."""
     raw = _car(tmp_path / "car", {}, {"springs.rear.rate_N_per_mm": 45000.0})
+    with pytest.raises(PC.GeometryRefused, match=r"the rear spring rate 45000 N/mm .*did you mean 45 N/mm \(the "
+                                                 r"value looks like N/m\)\?: fix the car data first"):
+        run_one(raw, str(DYN), {"kind": "skidpad"}, {"pct_of_limit": 0.85}, store=str(tmp_path / "runs"))
     out = run_one(raw, str(DYN), {"kind": "skidpad"}, {"pct_of_limit": 0.85}, store=str(tmp_path / "runs"),
-                  t_max=20.0)
+                  t_max=20.0, force=True)
     assert out["status"] == PC.MODEL_FAILED
     ev = [e for e in out["events"] if e["kind"] == "model_failed"]
     assert ev and ev[0]["severity"] == "error"
@@ -163,13 +167,62 @@ def test_a_link_over_100_kn_names_the_link_that_went_first(tmp_path):
     assert plain.status == "completed"
 
 
-def test_the_app_refuses_before_a_process_starts():
-    """The server's run and sweep check the hardpoints first and say "Run refused" (the app's Run anyway sends
-    run_anyway: true)."""
-    src = (ROOT / "src" / "suspkin" / "server" / "sim.py").read_text(encoding="utf-8")
-    assert src.count("_check(None, st.front_file, st.rear_file)") == 2
-    assert 'body.get("run_anyway") is True' in src
-    ui = (ROOT / "desktop" / "ui" / "src" / "components" / "Simulation.tsx").read_text(encoding="utf-8")
-    assert "const REFUSED = 'Run refused:'" in ui and 'data-testid="sim-run-anyway"' in ui
-    assert PC.refusal_text([{"text": "RL camber is 32.0° (from WC and SP): fix the hardpoints first"}]).startswith(
-        "Run refused:")
+def test_a_right_only_axle_file_is_checked(tmp_path):
+    """A file with only the right corner (no left to mirror from) is checked, not skipped as a mirror image."""
+    d = yaml.safe_load((GEN / "rear.yaml").read_text(encoding="utf-8"))
+    c = d["corners"][0]
+    c.pop("symmetric_partner", None)
+    c["id"], c["side"] = "RR", "right"
+    c["points"] = {k: [v[0], -v[1], v[2]] for k, v in c["points"].items()}
+    c["points"]["WC"] = [-1550.0, -552.402, 228.5]
+    p = tmp_path / "rr.yaml"
+    p.write_text(yaml.safe_dump(d, sort_keys=False), encoding="utf-8")
+    iss = PC.geometry_issues(GEN / "front.yaml", p)
+    assert iss and {i["corner"] for i in iss} == {"RR"} and iss[0]["text"].startswith("RR camber is 32.0°")
+    # a mirrored partner is its left: checked once
+    assert PC.geometry_issues(GEN / "front.yaml", GEN / "rear.yaml") == []
+
+
+def test_a_sweep_is_refused_before_any_run_and_runs_anyway(tmp_path, capsys):
+    from suspkin.__main__ import main
+    from suspkin.dynamics.setup import load_setup
+    from suspkin.dynamics.sweep import sweep
+    p = _setup_file(tmp_path, WC_TYPO)
+    with pytest.raises(PC.GeometryRefused, match="RL camber is 32.0°"):
+        sweep(load_setup(p), "arb.front.at_bar_Nm_per_deg", [0.0, 100.0], {"kind": "skidpad"}, tmp_path / "runs",
+              workers=1)
+    assert not (tmp_path / "runs").exists()
+    assert main(["dynamics", "sweep", str(p), "--key", "arb.front.at_bar_Nm_per_deg", "--values", "0", "100",
+                 "--store", str(tmp_path / "runs")]) == 2
+    out = capsys.readouterr().out
+    assert "geometry check failed" in out and "RL camber is 32.0°" in out and "--run-anyway" in out
+    # run anyway: the model cannot stand on this car, and says why (from the run's own process)
+    with pytest.raises(RuntimeError, match="the model failed before the run"):
+        sweep(load_setup(p), "arb.front.at_bar_Nm_per_deg", [0.0], {"kind": "skidpad"}, tmp_path / "runs", workers=1,
+              force=True)
+
+
+def test_the_hot_corner_is_not_sticky(monkeypatch):
+    """The corner named as the one that went first is the one that left a car's forces within the last 0.5 s: a
+    corner that passed once and settled is forgotten."""
+    from types import SimpleNamespace
+
+    from suspkin.dynamics import simulate as SIM
+    hot: dict = {}
+
+    def ev(fz, sp=(0.0, 0.0, 0.0, 0.0)):
+        z = np.zeros(4)
+        return {"Fx": z, "Fy": z, "Fz": np.asarray(fz, float), "F_sp": np.asarray(sp, float), "F_dm": z, "F_bs": z}
+
+    def st(t, r=0.0):
+        return SimpleNamespace(t=t, w=np.array([0.0, 0.0, np.radians(r)]))
+    calm = np.zeros(3)
+    assert SIM._blow_up(st(0.0), calm, ev([700, 700, 700, 700]), hot) == ""
+    assert SIM._blow_up(st(0.1), calm, ev([700, 700, 700, 700], (9000, 0, 0, 0)), hot) == ""
+    assert hot["corner"] == "FL"
+    assert SIM._blow_up(st(0.3), calm, ev([700, 700, 700, 700]), hot) == "" and hot["corner"] == "FL"
+    assert SIM._blow_up(st(0.9), calm, ev([700, 700, 700, 700]), hot) == "" and "corner" not in hot
+    msg = SIM._blow_up(st(1.0), np.array([0.0, 6.0 * 9.81, 0.0]), ev([700, 700, 700, 700], (0, 0, 0, 9000)), hot)
+    assert msg.startswith("the model failed at 1.00 s: |a_y| 6.0 g") and "RR went first" in msg
+    # a body rate alone (a real rollover or spin) is not a failed model
+    assert SIM._blow_up(st(2.0, r=400.0), calm, ev([700, 700, 700, 700]), {}) == ""

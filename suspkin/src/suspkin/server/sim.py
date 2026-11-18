@@ -753,7 +753,7 @@ class SimSession:
             from suspkin.dynamics.setup import setup_from_dict
             st = setup_from_dict(raw, base, self.source)
             try:
-                _check(None, st.front_file, st.rear_file)
+                _check(setup=st)
             except _GR as exc:
                 raise SessionError(str(exc)) from None
         job = Job("run", name or label)
@@ -822,7 +822,7 @@ class SimSession:
             for r in raws:
                 st = setup_from_dict(r, self.base_dir, self.source)
                 try:
-                    _check(None, st.front_file, st.rear_file)
+                    _check(setup=st)
                 except _GR as exc:
                     raise SessionError(str(exc)) from None
         base = str(self.base_dir)

@@ -18,12 +18,13 @@ import numpy as np
 
 from suspkin.model import guards as G
 
-#: |bump steer| at design above this (deg/m) refuses the run (an FS car has a few deg/m)
-BUMP_STEER_DEG_PER_M = 40.0
+#: |bump steer| at design above this (deg/m) refuses the run (an FS car has a few deg/m; model.guards' limit)
+BUMP_STEER_DEG_PER_M = G.BUMP_STEER_DEG_PER_M
 #: map grid points that did not solve within this bump (mm) of design, on the straight-ahead rack line, refuse it
 MAP_FAILED_WORKING_MM = 20.0
 #: the guards that make a run meaningless (static alignment and the wheel axis)
-REFUSING = ("camber", "toe", "spin_length", "spin_lateral", "sp_inboard", "wc_outboard")
+REFUSING = ("camber", "toe", "spin_length", "spin_lateral", "sp_inboard", "wc_outboard", "envelope",
+            "tro_outboard")
 FIX = "fix the hardpoints first"
 
 
@@ -33,6 +34,9 @@ class GeometryRefused(ValueError):
     def __init__(self, issues: list[dict[str, Any]]) -> None:
         self.issues = issues
         super().__init__(refusal_text(issues))
+
+    def __reduce__(self) -> Any:                # crosses a process pool (sweeps) with its issues
+        return (GeometryRefused, (self.issues,))
 
 
 def _issue(corner: str, code: str, keys: Iterable[str], text: str, severity: str = "error") -> dict[str, Any]:
@@ -53,13 +57,12 @@ def _words(corner: str, g: G.Guard) -> str:
 
 
 def corner_issues(corners: dict[str, Any]) -> list[dict[str, Any]]:
-    """The refusing guards of hardpoint corners (corner id -> ``Hardpoints``, points on the left template); a
-    mirrored corner is its left one and is not checked twice."""
+    """The refusing guards of hardpoint corners (corner id -> ``Hardpoints``, points on the left template). A corner
+    generated as its partner's mirror image is checked once, as its partner (``guards.distinct_corners``); a right
+    corner given on its own, or a right-only file, is checked."""
     out = []
-    for cid, c in corners.items():
-        if getattr(c, "mirrored", False):
-            continue
-        for g in G.corner_guards(c.points, c.topology.suspension, c.topology.rod is not None):
+    for cid, c in G.distinct_corners(corners):
+        for g in G.corner_guards(c.points, **G.topology_args(c.topology)):
             if g.severity == "error" and g.code in REFUSING:
                 out.append(_issue(cid, g.code, g.keys, _words(cid, g)))
     return out
@@ -71,6 +74,23 @@ def geometry_issues(front_file: str | Path, rear_file: str | Path) -> list[dict[
     out = []
     for f in (front_file, rear_file):
         out += corner_issues(load_hardpoints(f).corners)
+    return out
+
+
+def setup_issues(setup: Any) -> list[dict[str, Any]]:
+    """A spring rate of the dynamics setup that looks like another unit (N/m, lbf/in): the run would blow up."""
+    out = []
+    for ax in ("front", "rear"):
+        try:
+            v = setup.get(f"springs.{ax}.rate_N_per_mm")
+        except Exception:  # noqa: BLE001 - a setup without the key: nothing to check
+            continue
+        if v is None:
+            continue
+        for sev, _fid, text in G.car_data_guards({f"spring_rate_{ax}": v}):
+            if sev == "error" and "did you mean" in text:
+                cid = "FL" if ax == "front" else "RL"
+                out.append(_issue(cid, "spring_rate", (), f"the {text}: fix the car data first"))
     return out
 
 
@@ -90,7 +110,8 @@ def map_issues(car: Any) -> list[dict[str, Any]]:
         bs = bump_steer_deg_per_m(am)
         if abs(bs) > BUMP_STEER_DEG_PER_M:
             out.append(_issue(cid, "bump_steer", ("TRI", "TRO"),
-                              f"{cid} bump steer is {bs:.0f}°/m at design (over {BUMP_STEER_DEG_PER_M:g}°/m): check the "
+                              f"{cid} bump steer is {bs:.0f}°/m at design (over {BUMP_STEER_DEG_PER_M:g}°/m): check "
+                              "the "
                               f"{link} and the wheel points; {FIX}"))
         bad = sorted({z for r, z in am.failed if abs(r) < 1e-9 and abs(z) <= MAP_FAILED_WORKING_MM})
         if bad:
@@ -106,12 +127,16 @@ def refusal_text(issues: list[dict[str, Any]]) -> str:
 
 
 def check(car: Any = None, front_file: str | Path | None = None, rear_file: str | Path | None = None,
-          force: bool = False) -> list[dict[str, Any]]:
-    """Every issue of the car (its setup's hardpoint files, its corner maps); raises ``GeometryRefused`` unless
-    ``force``."""
+          force: bool = False, setup: Any = None) -> list[dict[str, Any]]:
+    """Every issue of the car (its setup's hardpoint files and spring rates, its corner maps); raises
+    ``GeometryRefused`` unless ``force``. Without a car: ``setup`` (its files and springs), or the two files."""
     if car is not None:
-        front_file, rear_file = car.setup.front_file, car.setup.rear_file
+        setup = car.setup
+    if setup is not None:
+        front_file, rear_file = setup.front_file, setup.rear_file
     issues = geometry_issues(front_file, rear_file) if front_file is not None and rear_file is not None else []
+    if setup is not None:
+        issues += setup_issues(setup)
     if car is not None:
         issues += map_issues(car)
     if issues and not force:
@@ -150,6 +175,6 @@ def failure_hint(corner: str | None, what: str) -> str:
     return f"check the {corner} wheel points (WC, SP) and the corner's hardpoints"
 
 
-__all__ = ["ACCEL_MAX_G", "BUMP_STEER_DEG_PER_M", "GeometryRefused", "LINK_MAX_N", "MODEL_FAILED", "ROLL_RATE_MAX_DEG_S",
-           "UPRIGHT_MAX_N", "YAW_RATE_MAX_DEG_S", "BODY_RATE_ABSURD_DEG_S", "bump_steer_deg_per_m", "check", "corner_issues", "failure_hint",
-           "geometry_issues", "map_issues", "refusal_text"]
+__all__ = ["ACCEL_MAX_G", "BODY_RATE_ABSURD_DEG_S", "BUMP_STEER_DEG_PER_M", "GeometryRefused", "LINK_MAX_N",
+           "MODEL_FAILED", "ROLL_RATE_MAX_DEG_S", "UPRIGHT_MAX_N", "YAW_RATE_MAX_DEG_S", "bump_steer_deg_per_m",
+           "check", "corner_issues", "failure_hint", "geometry_issues", "map_issues", "refusal_text", "setup_issues"]

@@ -116,15 +116,16 @@ def run_one(raw: dict[str, Any], base_dir: str, track_spec: dict[str, Any], driv
     from suspkin.dynamics.simulate import Event, simulate
     s = setup_from_dict(raw, base_dir, raw.get("name", "setup"))
     if not force:
-        precheck.check(None, s.front_file, s.rear_file)       # the hardpoints alone: before the maps are built
+        precheck.check(setup=s)                               # the hardpoints and springs: before the maps
     try:
         car = build_car(s)
     except (RuntimeError, ValueError) as exc:
-        hp = precheck.check(None, s.front_file, s.rear_file, force=True) if force else []
+        hp = precheck.check(setup=s, force=True) if force else []
         if not hp:
             raise
         # run anyway on a car the check refused: the model cannot even stand still on it
-        raise RuntimeError(f"the model failed before the run ({' '.join(str(exc).split())}): the geometry check's issues are the likely "
+        why = " ".join(str(exc).split())
+        raise RuntimeError(f"the model failed before the run ({why}): the geometry check's issues are the likely "
                            f"cause: {'; '.join(i['text'] for i in hp[:3])}") from exc
     issues = precheck.check(car, force=force)
     forced = [Event(0.0, "geometry_check", f"run anyway: {i['text']}", "warning") for i in issues]
@@ -199,9 +200,9 @@ def _link_failure(run: Any, ld: dict[str, Any] | None, store: str | None, rid: s
 
 def sweep(setup: Setup, key: str, values: Sequence[Any], track_spec: dict[str, Any], store: str | Path,
           driver: dict[str, Any] | None = None, workers: int | None = None,
-          progress: Callable[[float, str], None] | None = None) -> list[dict[str, Any]]:
+          progress: Callable[[float, str], None] | None = None, force: bool = False) -> list[dict[str, Any]]:
     """Run ``setup`` with the dotted ``key`` set to each value, in parallel, storing every run; results in the order
-    of ``values``."""
+    of ``values``. The geometry check (``dynamics.precheck``) refuses the sweep unless ``force``."""
     import copy
 
     from suspkin.dynamics.setup import set_value
@@ -211,16 +212,20 @@ def sweep(setup: Setup, key: str, values: Sequence[Any], track_spec: dict[str, A
         set_value(raw, key, v)
         raw["name"] = f"{setup.name} {key}={v}"
         jobs.append(raw)
+    if not force:                                      # every value's hardpoints and springs before any run
+        from suspkin.dynamics import precheck
+        for raw in jobs:
+            precheck.check(setup=setup_from_dict(raw, str(setup.base_dir), raw["name"]))
     n = workers or max(1, min(len(jobs), (os.cpu_count() or 2)))
     out: list[dict[str, Any] | None] = [None] * len(jobs)
     if n == 1:
         for i, raw in enumerate(jobs):
-            out[i] = run_one(raw, str(setup.base_dir), track_spec, driver, store=str(store))
+            out[i] = run_one(raw, str(setup.base_dir), track_spec, driver, store=str(store), force=force)
             if progress:
                 progress((i + 1) / len(jobs), f"{i + 1} of {len(jobs)} runs")
         return [o for o in out if o is not None]
     with ProcessPoolExecutor(max_workers=n) as ex:
-        futs = {ex.submit(run_one, raw, str(setup.base_dir), track_spec, driver, 120.0, str(store)): i
+        futs = {ex.submit(run_one, raw, str(setup.base_dir), track_spec, driver, 120.0, str(store), force=force): i
                 for i, raw in enumerate(jobs)}
         done = 0
         for f in as_completed(futs):

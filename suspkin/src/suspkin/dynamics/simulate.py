@@ -136,12 +136,15 @@ def _corner_forces(ev: dict[str, Any]) -> tuple[Arr, Arr]:
 #: a corner whose tyre or suspension force passes this multiple of its static tyre load has left a car's range: the
 #: first one to do so is named when the model fails
 HOT_FACTOR = 10.0
+#: ... and it counts for this long (s): a corner that passed once and settled is not what failed later
+HOT_WINDOW_S = 0.5
 
 
 def _blow_up(st: State, acc: Arr, ev: dict[str, Any], hot: dict[str, Any]) -> str:
     """'' or, when the state is not a car's any more (``dynamics.precheck`` limits: |a_x| or |a_y| over 5 g, a tyre or
     suspension force over 100 kN, body rates beyond a spinning car's), the words: what went, the corner that went
-    first (``hot``: the first corner past ``HOT_FACTOR`` times its static load, else the largest force now) and the
+    first (``hot``: the first corner past ``HOT_FACTOR`` times its static load, within the last ``HOT_WINDOW_S``,
+    else the largest force now) and the
     inputs to check. A numerical blow-up, almost always of an input (a typed hardpoint, a spring rate in the wrong
     unit), never a spin."""
     from suspkin.dynamics import precheck as PC
@@ -149,11 +152,15 @@ def _blow_up(st: State, acc: Arr, ev: dict[str, Any], hot: dict[str, Any]) -> st
     score = np.maximum(tyre, susp)
     if "fz0" not in hot:
         hot["fz0"] = np.maximum(np.asarray(ev["Fz"], float), 100.0)
-    if "corner" not in hot:
-        over = np.nonzero(score > HOT_FACTOR * hot["fz0"])[0]
-        if len(over):
+    over = np.nonzero(score > HOT_FACTOR * hot["fz0"])[0]
+    if "corner" in hot and float(st.t) - hot["last"] > HOT_WINDOW_S:
+        for k in ("corner", "t", "part", "last"):          # it settled: not sticky for the whole run
+            hot.pop(k, None)
+    if len(over):
+        if "corner" not in hot:
             i = int(over[np.argmax(score[over] / hot["fz0"][over])])
             hot.update(corner=CORNER_NAMES[i], t=float(st.t), part="suspension" if susp[i] >= tyre[i] else "tyre")
+        hot["last"] = float(st.t)
     ax, ay = float(acc[0]) / G, float(acc[1]) / G
     r, p_ = math.degrees(float(st.w[2])), math.degrees(float(st.w[0]))
     what = ""
