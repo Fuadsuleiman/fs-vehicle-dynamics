@@ -2,6 +2,50 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
+## Unreleased (0.3.2): ride height and ground clearance (docs/clearance.md)
+
+- **Clearance points** (`suspkin.ground`): named points of the sprung mass in the car's frame, stored in the project's
+  new `ground_clearance` block and never mixed into the hardpoints. Five defaults ("Front wing lowest point, left" and
+  right, "Floor at the front axle", "Floor at the rear axle", "Lowest point of the chassis or skid") and any point of
+  the user's own (a diffuser, a jacking point, endplate corners), each with a kind (front wing, aero, floor,
+  chassis). Entered in the app's new Ground clearance tab, on the hardpoint workbook's Setup sheet (a section with a
+  picture of where each default point is, generic side and front views; imported into the project, converted from the
+  CAD frame), or picked from a CAD vertex of a STEP car (snap to the nearest vertex, or the lowest vertex of the
+  clicked part; a part on a moving body is said).
+- **Static ride height and ground clearance** with the driver (the design plane through the static contact points,
+  the loaded radius), in the Ground clearance tab, in the 3D view (each point labelled with its height) and in the
+  Alignment tab: the front and rear ride height from the floor points. Typing a ride height there solves the axle's
+  push or pullrod turns (the existing ride-height solve, iterated on the exact static height, one undo step).
+- **Worst case over the travel limits**: full dive, dive with rear rebound, squat, full roll both ways, roll plus
+  dive both ways, full heave, full rebound and the lowest of the 16 combinations of the corners' limits, from the
+  travel source (damper stroke, linkage, design travel; the preset's said). The body is placed exactly on the ground
+  under its four tyres from the four solved corners (on three, said, when the axles reach their limits at different
+  roll angles); the tyre's vertical deflection is an option (Car data's stiffness, else 95 N/mm assumed and said).
+  A table of point x condition with each row's minimum and the condition that sets it, and every pose shown in 3D with
+  the ground.
+- **Checks with the FS Rules 2026 numbers**: a point at or below the ground red (T2.2.2 for aero devices), within the
+  margin amber (default 5 mm), a static clearance under 30 mm red (T2.2.1), the aero height limits at static and full
+  rebound (T8.2.1: 250 mm in front of the front axle and outboard of the front tyre's inboard point, 500 mm / 1.1 m
+  either side of the head restraint), the wheel travel and jounce per axle (T2.5.1). The app and the docs tell users to
+  check their competition's current rules (FSUK adds its supplementary rules).
+- **Braking and cornering**: the pose at the car data's maximum braking deceleration and lateral acceleration (new Car
+  data fields, 1.6 g assumed when not set), solved on the vehicle solve with the springs, anti-roll bars, the anti
+  geometry from the linkage and the tyre deflection: "at 1.6 g braking the front wing lowest point, left is 12 mm above
+  the ground", every assumed value named. No downforce, no bump stop (said).
+- **Simulation**: a car with clearance points logs each point's height above the road (`ground_clearance_<id>`), the
+  lowest (`ground_clearance_min`) and the absolute ride heights at the floor points (`ride_height_abs_front`,
+  `ride_height_abs_rear`); a run event when a point touches the ground (an error for an aero device) or comes below
+  the margin; the result line "Minimum ground clearance 8.2 mm: Front wing lowest point, left at t = 3.42 s (52 m)".
+- **Car data**: tyre vertical stiffness, maximum braking deceleration and maximum lateral acceleration in the form
+  (`tyre_vertical_stiffness_N_per_mm`, `max_braking_g`, `max_lateral_g`).
+- **Fix: the STEP wizard's assumed steering on one side only.** Skipping only the outer tie-rod point of a corner whose
+  inner point was kept (from the CAD, or mirrored from the other side) put TRO on the assumed steering arm at the wheel
+  centre's height and kept the TRI that was not synthesised with it: that corner had about -131 deg/m of bump steer.
+  TRO is now placed for the kept TRI (zero bump steer at design, tested).
+- **Fix: undo back to the baseline setup.** The Kinematics car's vehicle model was built from the project's alignment
+  block, which still held the setup undone, until the next change: roll poses and the vehicle readouts showed the
+  undone setup. The car is now built from the session's geometry whenever the project's block moves points.
+
 ## 0.3.1 (2026-11-18): guards against typed hardpoints and car data; a model that failed is not a spin
 
 - **Plausibility guards** (`suspkin/model/guards.py`), one set of thresholds shared by the workbook's Checks sheet

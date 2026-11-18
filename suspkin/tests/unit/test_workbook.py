@@ -128,7 +128,8 @@ def test_template_rows_names_and_pictures(tmp_path):
     keys = [st.cell(r, 5).value for r in range(5, st.max_row + 1) if st.cell(r, 5).value]
     assert {"car_name", "units", "forward", "up", "origin_x", "mirror", "front.rod", "rear.damper",
             "car.spring_rate_front", "car.damper_compressed_at_design_mm.rear", "car.brake_front_fraction"} <= set(keys)
-    assert len(st._images) == 1                                      # the picture of the axes
+    # the picture of the axes, and one per default ground clearance point (0.3.2)
+    assert len(st._images) == 1 + len(pictures.GROUND_IDS)
     # the other topologies: names and where to measure, no pictures
     q = write_workbook(tmp_path / "m.xlsx", S.options_from_layout("", "rack", "macpherson"),
                        S.options_from_layout("", "fixed_toe_link", "multilink", "five_link"))
@@ -186,7 +187,10 @@ def test_pictures_exist_for_every_point_of_every_double_wishbone_variant():
     assert n == 12 * len(S.DW_KEYS) + 6 * (len(S.DW_KEYS) - 4)
     assert pictures.axes_path().is_file()
     shipped = {p.name for p in pictures.IMG_DIR.glob("*.png")}
-    assert len(shipped) == n + 1                                       # nothing stale
+    # the axes picture and the ground clearance points' pictures (0.3.2) besides: nothing stale
+    assert len(shipped) == n + 1 + len(pictures.GROUND_IDS)
+    for pid in pictures.GROUND_IDS:
+        assert pictures.ground_picture_path(pid).is_file()
 
 
 def test_pictures_are_reproducible(tmp_path):
@@ -199,7 +203,8 @@ def test_pictures_are_reproducible(tmp_path):
     from PIL import Image
     rec = json.loads((pictures.IMG_DIR / pictures.DRAWING_FILE).read_text(encoding="utf-8"))
     names = {pictures.picture_path(st, lay, k).name for st, lay in pictures.variants() for k in pictures.keys_of(lay)}
-    assert set(rec) == {p.name for p in pictures.IMG_DIR.glob("*.png")} == names | {"axes.png"}
+    ground = {pictures.ground_picture_path(pid).name for pid in pictures.GROUND_IDS}
+    assert set(rec) == {p.name for p in pictures.IMG_DIR.glob("*.png")} == names | {"axes.png"} | ground
     assert pictures.drawing_hash("rack", "pushrod:lower_wishbone", "LF") != pictures.drawing_hash(
         "rack", "pushrod:lower_wishbone", "LR")
     if not sys.platform.startswith("linux"):

@@ -277,7 +277,11 @@ class Session:
         from suspkin.vehicle import build_vehicle
         assert self.project is not None
         self._align()
-        if any(self.edits.values()) or any(self.align_points.values()):
+        from suspkin.alignment.apply import project_aligned
+        # the session's geometry whenever it is not the project file's as saved: point edits, a setup that moves
+        # points, or a project block that does (0.3.2 fix: an undo back to the baseline built the vehicle from the
+        # project's block, which still held the setup undone)
+        if any(self.edits.values()) or any(self.align_points.values()) or project_aligned(self.project):
             v = self.project.vehicle
             self._vm = build_vehicle(self.edited("front"), self.edited("rear"), c_factor=v.get("c_factor_mm_per_rev"),
                                      ref_point=v.get("ref_point_mm"), name=self.project.name)

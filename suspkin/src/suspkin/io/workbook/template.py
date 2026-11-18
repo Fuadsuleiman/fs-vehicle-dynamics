@@ -135,6 +135,8 @@ class _Book:
         for it in self.items:
             if it.kind == "choice" and it.key != "units":
                 lists[it.key] = S.choices_for(it)
+        from suspkin.ground.spec import KINDS
+        lists["ground_kind"] = tuple((k, k) for k in KINDS)     # the ground clearance points' kinds (Setup)
         for key, pairs in lists.items():
             a, b = L(col), L(col + 1)
             ws[f"{a}8"], ws[f"{b}8"] = key, "value"
@@ -368,7 +370,7 @@ class _Book:
                 self.cell(ws, f"{'ABCDEFGHIJ'[j]}{row + 2}", h, st.bold, st.head, border=True)
         num_dv = DataValidation(type="decimal", operator="between", formula1="-1E+12", formula2="1E+12",
                                 allow_blank=True, errorStyle="warning", error="Type a number.", errorTitle="A number")
-        kind_dv = DataValidation(type="list", formula1='"' + ",".join(KINDS) + '"', allow_blank=True,
+        kind_dv = DataValidation(type="list", formula1="=" + _lname("ground_kind"), allow_blank=True,
                                  error="Choose one of the list.", errorTitle="Choose from the list")
         ws.add_data_validation(num_dv)
         ws.add_data_validation(kind_dv)

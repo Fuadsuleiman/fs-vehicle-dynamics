@@ -436,3 +436,13 @@ In a vehicle run a corner channel is emitted as `FL.<name>` (FR, RL, RR) and an 
 | `axle.steer_axis_track_mm` | mm | body | length | steered solid axle: distance between the kingpin ground intercepts | suspkin.topology.axle |
 
 406 channels.
+
+## Ground clearance (`suspkin.ground`, docs/clearance.md)
+
+| Name | Unit | Frame | Positive means | Description | Ref |
+|---|---|---|---|---|---|
+| static height of a clearance point | mm | ground | + above the ground | n0·r − d0 over the design plane, with the driver, loaded radius | docs/clearance.md |
+| envelope height (point x condition) | mm | ground | + above the ground | the point's distance to the support plane under the four tyres at the condition's travel limits | docs/clearance.md |
+| `ground_clearance_<id>` (simulation) | mm | road | + above the road | the point's height above the road under it, static plus the run's change | docs/clearance.md |
+| `ground_clearance_min` (simulation) | mm | road | + above the road | the lowest clearance point at each sample | docs/clearance.md |
+| `ride_height_abs_front`, `ride_height_abs_rear` (simulation) | mm | road | + above the road | the floor points that give the ride heights, absolute | docs/clearance.md |
