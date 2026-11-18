@@ -114,3 +114,16 @@ export function CarDataDialog() {
     </div>
   </div>;
 }
+
+/** The STEP import's offer at save time: the car's data beyond its hardpoints, in a toast that does not block. */
+export function CarDataOffer() {
+  const offer = useStore((s) => s.carDataOffer);
+  const n = useStore((s) => ((s.model as any)?.car_data?.missing ?? []).length as number);
+  if (!offer || !n) return null;
+  return <div class="toast offer" role="status" data-testid="cardata-offer">
+    <Icon name="info-circle" size={16} />
+    <span class="msg">The import found the hardpoints. The spring rates, damper stroke, mass and brakes are not set yet ({n} missing).</span>
+    <button class="btn" data-testid="cardata-offer-open" onClick={() => store.set({ carDataOffer: false, carData: { fromImport: true } })}>Car data</button>
+    <button class="iconbtn" aria-label="Close the message" onClick={() => store.set({ carDataOffer: false })}><Icon name="x" size={14} /></button>
+  </div>;
+}

@@ -22,7 +22,7 @@ import { StartScreen, useStartShown } from './components/Start';
 import { runTour, Tour, TourOffer } from './components/Tour';
 import { StepImport } from './components/StepImport';
 import { AlignmentPanel, NameDialog, SetupSheetDialog } from './components/Alignment';
-import { CarDataDialog } from './components/CarData';
+import { CarDataDialog, CarDataOffer } from './components/CarData';
 import { offerTourOnce, refreshCadAvailable } from './welcome';
 
 function applyTheme() {
@@ -128,6 +128,7 @@ function App() {
     <CompareDialog />
     <ReportDialog />
     <CarDataDialog />
+    <CarDataOffer />
     <SetupSheetDialog />
     <NameDialog />
     <PathDialog />
