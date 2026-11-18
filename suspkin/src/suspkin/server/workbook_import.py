@@ -46,7 +46,8 @@ def options() -> dict[str, Any]:
             "layouts": [{"value": k, "label": v} for k, v in S.LAYOUT_LABEL.items()],
             "steering": [{"value": v, "label": lab} for lab, v in S.STEERING_CHOICES],
             "variants": list(S.MULTILINK_LAYOUTS), "units": list(S.UNIT_CHOICES), "axes": list(S.AXIS_CODES),
-            "defaults": {"front": {"topology": "double_wishbone", "layout": "pushrod:lower_wishbone", "steering": "rack"},
+            "defaults": {"front": {"topology": "double_wishbone", "layout": "pushrod:lower_wishbone",
+                                   "steering": "rack"},
                          "rear": {"topology": "double_wishbone", "layout": "pushrod:lower_wishbone",
                                   "steering": "fixed_toe_link"},
                          "units": "mm", "forward": "+X", "up": "+Z", "mirror": True}}
@@ -242,7 +243,8 @@ class WorkbookImport:
             out[S.LEFT_OF[ax]] = {"axle": ax, "side": "left", "exported": True, "mirrored": False, "rows": rows}
         return out
 
-    def skip_kind(self, corner: str, key: str, o: S.AxleOptions | None = None, mirror: bool | None = None) -> str | None:
+    def skip_kind(self, corner: str, key: str, o: S.AxleOptions | None = None,
+                  mirror: bool | None = None) -> str | None:
         """What "Skip: not designed yet" does for a row (the STEP import's ``skip_kind``): 'steering', 'damper',
         'symmetry' or None."""
         if self.kind != "suspkin":

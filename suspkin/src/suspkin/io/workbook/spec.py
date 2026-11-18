@@ -60,7 +60,8 @@ LAYOUTS: dict[str, tuple[str, str | None, str]] = {
     "none:upright": ("none", None, "upright"),
 }
 LAYOUT_LABEL = {
-    "pushrod:lower_wishbone": "Pushrod on the lower wishbone", "pushrod:upper_wishbone": "Pushrod on the upper wishbone",
+    "pushrod:lower_wishbone": "Pushrod on the lower wishbone",
+    "pushrod:upper_wishbone": "Pushrod on the upper wishbone",
     "pushrod:upright": "Pushrod on the upright", "pullrod:upper_wishbone": "Pullrod on the upper wishbone",
     "pullrod:lower_wishbone": "Pullrod on the lower wishbone", "pullrod:upright": "Pullrod on the upright",
     "none:lower_wishbone": "Direct-acting damper on the lower wishbone",
@@ -138,7 +139,8 @@ class AxleOptions:
             return self.layout
         if self.rod != "none":
             return f"{self.rod}:{self.rod_attach or 'lower_wishbone'}"
-        return f"none:{self.damper if self.damper in ('lower_wishbone', 'upper_wishbone', 'upright') else 'lower_wishbone'}"
+        body = self.damper if self.damper in ("lower_wishbone", "upper_wishbone", "upright") else "lower_wishbone"
+        return f"none:{body}"
 
     def block(self) -> dict[str, Any]:
         """The ``topology:`` block of a hardpoint file (vectors in vehicle axes), or the axle file's for an axle."""
@@ -300,8 +302,10 @@ _WHERE_DW: dict[str, str] = {
     "SP": "Any second point on the spin axis, 30 to 100 mm inboard of the wheel centre (for example the inner bearing "
           "centre of the hub).",
     "CP": "Optional: where the tyre touches the ground at ride height. Leave blank to use the loaded radius on Setup.",
-    "PO": "The rod's outer joint: the centre of its rod-end ball, on the bolt axis at the mid-gap of its bracket's lugs.",
-    "PI": "The rod's inner joint: the centre of its rod-end ball, on the bolt axis at the mid-gap of the rocker's lugs.",
+    "PO": "The rod's outer joint: the centre of its rod-end ball, on the bolt axis at the mid-gap of its bracket's "
+          "lugs.",
+    "PI": "The rod's inner joint: the centre of its rod-end ball, on the bolt axis at the mid-gap of the rocker's "
+          "lugs.",
     "RA1": "On the rocker's pivot axis: the mid-plane of one bearing (the rear one in the picture).",
     "RA2": "On the rocker's pivot axis: the mid-plane of the other bearing, at least 20 mm from the first.",
     "RD": "Centre of the damper's eye on the rocker: on the eye bolt's axis, midway across the eye.",
@@ -316,17 +320,18 @@ def where_to_measure(key: str, opts: AxleOptions) -> str:
         return ("The toe link's inner joint: on the bolt axis of its chassis bracket, at the mid-gap between the lugs "
                 "(the rod-end ball centre), wherever the car has it (often near a wishbone's rear pivot).")
     if key == "TRO" and opts.steering == "fixed_toe_link":
-        return ("The toe link's outer joint: the centre of its rod-end ball (or spherical bearing) where it bolts to the "
-                "upright, wherever the arm puts it.")
+        return ("The toe link's outer joint: the centre of its rod-end ball (or spherical bearing) where it bolts to "
+                "the upright, wherever the arm puts it.")
     if key == "RD" and (opts.rod == "none" or opts.damper not in ("rocker", "none")):
         body = {"strut": "strut", "arm": "arm"}.get(opts.damper, opts.damper.replace("_", " "))
         return f"Centre of the damper's moving eye on the {body}: on the eye bolt's axis, midway across the eye."
+    rod = "pull rod" if opts.rod == "pullrod" else "pushrod"
     if key == "PO" and opts.rod != "none":
-        return (f"The {'pull rod' if opts.rod == 'pullrod' else 'pushrod'}'s outer joint: the centre of its rod-end ball, "
+        return (f"The {rod}'s outer joint: the centre of its rod-end ball, "
                 "on the bolt axis at the mid-gap of its bracket's lugs (on the body chosen on Setup), wherever the "
                 "bracket sits.")
     if key == "PI" and opts.rod != "none":
-        return (f"The {'pull rod' if opts.rod == 'pullrod' else 'pushrod'}'s inner joint: the centre of its rod-end ball, "
+        return (f"The {rod}'s inner joint: the centre of its rod-end ball, "
                 "on the bolt axis at the mid-gap of the rocker's lugs.")
     if (t == "double_wishbone" or key in ("WC", "SP", "CP", "TRO", "TRI", "DC")) and key in _WHERE_DW:
         return _WHERE_DW[key]
@@ -509,7 +514,8 @@ def setup_items(front: AxleOptions, rear: AxleOptions, units: str = "mm", forwar
                   "Units and frame"),
         SetupItem("up", "CAD axis pointing up", "choice", "", "The axis of your CAD model that points up.", up,
                   AXIS_CODES, True, "Units and frame"),
-        SetupItem("axes_x", "Your CAD X axis points", "display", "", "From the two axes above.", section="Units and frame"),
+        SetupItem("axes_x", "Your CAD X axis points", "display", "", "From the two axes above.",
+                  section="Units and frame"),
         SetupItem("axes_y", "Your CAD Y axis points", "display", "", "", section="Units and frame"),
         SetupItem("axes_z", "Your CAD Z axis points", "display", "", "", section="Units and frame"),
         SetupItem("origin_text", "Where your CAD origin is", "text", "",

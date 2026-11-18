@@ -195,8 +195,8 @@ class _Book:
                             f"{S.SCHEMA}.", st.sub)
         lines: list[tuple[str, str, Any]] = [
             ("How to fill it in", "", "head"),
-            ("1", "Setup: give the car a name, the units your CAD uses, which CAD axis points forward and which up, and "
-                  "where suspkin's origin is in your CAD. Check each axle's layout (rod, damper, steering).", None),
+            ("1", "Setup: give the car a name, the units your CAD uses, which CAD axis points forward and which up, "
+                  "and where suspkin's origin is in your CAD. Check each axle's layout (rod, damper, steering).", None),
             ("2", "FL and RL: type X, Y, Z of every point in yellow, in your CAD's own frame and units, exactly as "
                   "the CAD gives them. The picture beside each symbol shows the point in red, in a front and a side "
                   "view; 'Where to measure' says which centre to take.", None),
@@ -214,7 +214,8 @@ class _Book:
             ("ok", "Green: given and plausible.", 0),
             ("check", "Amber: imported, but look at it (outside the usual range, wrong side, not symmetric).", 1),
             ("error", "Red: missing, a partial row, text in a number cell, a likely unit slip. The import stops "
-                      "until it is fixed (a missing tie rod or toe link can be skipped in the app: assumed).", 2),
+                      "until it is fixed (a tie rod or toe link not designed yet can be skipped and assumed: in the app, or "
+                      "with --skip-steering).", 2),
             ("not needed", "Grey: not needed by this layout, mirrored from the left, or optional and blank.", 3),
             ("Good to know", "", "head"),
             ("Frame", "suspkin works in ISO 8855: x forward, y left, z up, in mm, origin on the ground, on the "
@@ -636,7 +637,7 @@ class _Book:
                 ws[f"H{r}"] = f"=IFERROR({unused},FALSE)"
                 ws[f"I{r}"], ws[f"J{r}"] = lo, hi
                 add(f"{what} ({i} to {j})", name, f'=IFERROR(IF({both},SQRT({d}),""),"")', "=sk_units",
-                    f"=ROUND($I§/sk_scale,4)&\" to \"&ROUND($J§/sk_scale,4)",
+                    "=ROUND($I§/sk_scale,4)&\" to \"&ROUND($J§/sk_scale,4)",
                     '=IF($C§="",IF($H§,"not used",IF(' + self._at(name, i, "J") + '="mirrored","mirrored",'
                     '"not given")),IF(AND($C§*sk_scale>=$I§,$C§*sk_scale<=$J§),"ok","check: outside the usual '
                     'range: a point on the wrong part, or another unit?"))',
@@ -679,7 +680,8 @@ class _Book:
         last = self.row - 1
         self.status_format(ws, f"F{CHECK_FIRST}:F{last}", "G", CHECK_FIRST)
         sev = f"$G${CHECK_FIRST}:$G${last}"
-        ws["A3"] = (f'=IF(COUNTIF({sev},2)>0,"Not ready: "&COUNTIF({sev},2)&" check(s) in red to fix before importing, "'
+        ws["A3"] = (f'=IF(COUNTIF({sev},2)>0,"Not ready: "&COUNTIF({sev},2)&'
+                    f'" check(s) in red to fix before importing, "'
                     f'&COUNTIF({sev},1)&" in amber to look at",IF(COUNTIF({sev},1)>0,"Ready to import, with "&'
                     f'COUNTIF({sev},1)&" check(s) in amber to look at","All checks pass: ready to import"))')
         ws["G3"] = f"=IF(COUNTIF({sev},2)>0,2,IF(COUNTIF({sev},1)>0,1,0))"

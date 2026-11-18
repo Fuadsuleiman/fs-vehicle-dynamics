@@ -174,7 +174,8 @@ class _Canvas:
         for x, y in (A, B):
             self.d.ellipse([x - r, y - r, x + r, y + r], fill=col)
 
-    def poly(self, pts: Sequence[Sequence[float]], fill: tuple[int, int, int], outline: Any = None, w: float = 1.0) -> None:
+    def poly(self, pts: Sequence[Sequence[float]], fill: tuple[int, int, int], outline: Any = None,
+             w: float = 1.0) -> None:
         self.d.polygon([(x * SS, y * SS) for x, y in pts], fill=fill, outline=outline,
                        width=max(1, int(round(w * SS))))
 

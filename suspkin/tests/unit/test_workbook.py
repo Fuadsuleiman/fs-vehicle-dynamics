@@ -6,8 +6,6 @@ the CLI (and the team's old sheet, which still imports), and the app's routes.""
 from __future__ import annotations
 
 import copy
-import json
-import os
 import re
 import shutil
 from pathlib import Path
@@ -508,6 +506,18 @@ def test_detect_format_and_team_sheet_still_imports(tmp_path, generic, capsys):
     for f in sorted((tmp_path / "a").glob("*.yaml")):
         assert f.read_text(encoding="utf-8") == (tmp_path / "b" / f.name).read_text(encoding="utf-8")
     assert len(list((tmp_path / "a").glob("*.yaml"))) == 2
+
+
+def test_step_import_fill_reads_the_workbook(generic):
+    """The STEP import's "Fill missing from a hardpoint file" reads the workbook (in suspkin's frame, mm)."""
+    from suspkin.cad.pick.fill import read_source
+    src = read_source(generic[0])
+    assert src["kind"] == "workbook"
+    by = {(c["axle"], c["side"]): c["points"] for c in src["corners"]}
+    for ax, hf in generic[1].items():
+        c = hf.corners[S.LEFT_OF[ax]]
+        for k, v in c.points.items():
+            assert np.allclose(by[(ax, "left")][k], v, atol=1e-9)
 
 
 def test_cli_template_and_import(tmp_path, capsys):

@@ -193,6 +193,8 @@ print(sweep.status, out.camber_deg, out.toe_deg, out.rates["camber_per_mm"])
 ## Command line
 
 ```bash
+python -m suspkin workbook-template --out hardpoint_workbook.xlsx   # the hardpoint input workbook (docs/hardpoint_workbook.md)
+python -m suspkin import-workbook hardpoint_workbook.xlsx --out-dir my_car
 python -m suspkin import-xlsx ../Team/Hardpoints/FS_Car_Suspension_Input.xlsx --out-dir data
 python -m suspkin sweep data/ulm019_front.yaml --bump -30 30 --step 1 --out results.csv --plot
 python -m suspkin sweep data/ulm019_front.yaml --bump -20 20 --step 10 --steer -25 25 --steer-step 5
@@ -289,6 +291,8 @@ code departs from the reference, or where the reference needed a correction, are
 Exported logger channels carry this warning, and it applies to any use of them: logged wheel travel computed with
 this MR is not independent evidence for validating this model (circularity; see the s11 validation section).
 
+- Hardpoint input workbook (Excel, with a picture of every point; the recommended way to type a car's hardpoints):
+  `docs/hardpoint_workbook.md`
 - Hardpoint file format: `docs/hardpoint_format.md`; design and tolerance files: `docs/design_format.md`;
   clearance envelope: `docs/clearance_format.md`; CAD link: `docs/cad_link.md`; CAD picking: `docs/cad_pick.md`; load cases: `docs/loads_format.md`
 - API and status: `docs/build_notes_phase1a.md`, `docs/build_notes_phase1b.md`, `docs/build_notes_phase2.md`,
