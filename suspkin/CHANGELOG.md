@@ -22,8 +22,9 @@ Dated, newest first. Changes to an output definition are flagged **[output defin
   - README and every corner sheet: "Measure the joint centre (ball centre, bolt axis at mid-gap, bearing mid-plane),
     never a face or edge".
 - **Car data in FS ranges** (Setup checks, the Car data form, the importer). These are spring rate, damper stroke,
-  compressed at ride height, bump-stop gap, mass, CG height, weight split and brake bias. A spring rate in N/m or
-  lbf/in is refused with the value it probably meant. A wheel rate over 1000 N/mm shows a warning icon and a tooltip.
+  compressed at ride height, bump-stop gap, mass, CG height, weight split and brake bias. A value outside the FS
+  range is amber; one that is not a car's at all (a unit slip) is red. A spring rate in N/m or lbf/in is refused with
+  the value it probably meant. A wheel rate over 1000 N/mm shows a warning icon and a tooltip.
 - **Simulation: the geometry check before a run** (`dynamics/precheck.py`). It covers static alignment, the wheel
   axis, a bump steer over 40°/m and corner-map points that do not solve near design. The run is refused with the
   corner and points named ("RL camber is 32.0° (from WC and SP): fix the hardpoints first"). The app has **Run

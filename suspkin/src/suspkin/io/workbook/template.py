@@ -582,7 +582,10 @@ class _Book:
                 lo, hi, unit = G.CAR_RANGES[key]
                 u = f" {unit}" if unit else ""
                 tip = (' (65 % is 0.65)' if unit == "" else ' (a value in metres?)' if unit == "mm" else "")
-                tests = [(f"OR({n}<{lo:g},{n}>{hi:g})", 2, f'"error: outside the FS range {lo:g} to {hi:g}{u}{tip}"')]
+                h_lo, h_hi = G.CAR_HARD[key]
+                tests = [(f"OR({n}<{h_lo:g},{n}>{h_hi:g})", 2, f'"error: not a car\'s value (FS range {lo:g} to '
+                                                            f'{hi:g}{u}){tip}"'),
+                         (f"OR({n}<{lo:g},{n}>{hi:g})", 1, f'"check: outside the FS range {lo:g} to {hi:g}{u}"')]
             if key == "damper_compressed_at_design_mm":
                 stroke = _name(f"car.damper_stroke_mm.{fid.split('.')[1]}")
                 tests.append((f"OR({n}<0,AND(ISNUMBER({stroke}),{n}>{stroke}))", 2,

@@ -110,16 +110,20 @@ def test_each_guard_fires_on_its_slip():
 
 def test_car_data_guards():
     g = {f: (s, t) for s, f, t in G.car_data_guards({
-        "spring_rate_rear": 45000.0, "spring_rate_front": 700.0, "mass_kg": 80.0, "cg_height_mm": 0.28,
+        "spring_rate_rear": 45000.0, "spring_rate_front": 700.0, "mass_kg": 30.0, "cg_height_mm": 0.28,
         "front_weight_fraction": 47.0, "brake_front_fraction": 0.9, "damper_stroke_mm": {"front": 55.0, "rear": 300.0},
         "damper_compressed_at_design_mm": {"front": 70.0}, "bump_stop_gap_mm": {"rear": 150.0}})}
     assert g["spring_rate_rear"] == ("error", "rear spring rate 45000 N/mm is not an FS spring (5 to 500 N/mm): did "
                                               "you mean 45 N/mm (the value looks like N/m)?")
     assert g["spring_rate_front"][0] == "warning" and "lbf/in" in g["spring_rate_front"][1]
     assert g["mass_kg"][0] == "error" and g["front_weight_fraction"][1].endswith("(did you mean 0.47?)")
-    assert "metres" in g["cg_height_mm"][1] and g["brake_front_fraction"][0] == "error"
+    assert "metres" in g["cg_height_mm"][1] and g["cg_height_mm"][0] == "error" and g["brake_front_fraction"][0] == "warning"
     assert "damper_stroke_mm.rear" in g and "damper_stroke_mm.front" not in g
     assert g["damper_compressed_at_design_mm.front"][0] == "error" and "bump_stop_gap_mm.rear" in g
+    # outside the FS range but a car's: a warning (a road car's CG, a heavy car); a unit slip stays an error
+    w = {f: s for s, f, _t in G.car_data_guards({"cg_height_mm": 500.0, "mass_kg": 600.0, "damper_stroke_mm": 300.0})}
+    assert w == {"cg_height_mm": "warning", "mass_kg": "warning", "damper_stroke_mm": "warning"}
+    assert G.car_data_guards({"damper_stroke_mm": {"rear": 0.06}})[0][0] == "error"
     assert G.car_data_guards({"spring_rate_front": 45.0, "mass_kg": 280.0, "cg_height_mm": 280.0,
                               "front_weight_fraction": 0.47}) == []
 
@@ -153,8 +157,8 @@ INJECTED = [
     ("toe", {"FL": {"SP": [-6.139, 550.0, 230.0]}}, {}, ("Static toe, in positive (from WC and SP)", "FL"), 2,
      "FL!E15", "toe 7.0 deg"),
     ("caster", {"FL": {"UBJ": [-130.0, 545.0, 330.0]}}, {}, ("Caster (from LBJ and UBJ)", "FL"), 2, "FL!E11",
-     "caster -29.7 deg"),
-    ("KPI", {"FL": {"UBJ": [-10.0, 640.0, 330.0]}}, {}, ("KPI (from LBJ and UBJ)", "FL"), 2, "FL!E11", "KPI -16.6 deg"),
+     "caster 32.7 deg"),
+    ("KPI", {"FL": {"UBJ": [-10.0, 640.0, 330.0]}}, {}, ("KPI (from LBJ and UBJ)", "FL"), 2, "FL!E11", "KPI -18.4 deg"),
     ("SP outboard", {"RL": {"SP": [-1550.0, 650.0, 230.0]}}, {}, ("Spin axis point inboard of the wheel centre", "RL"),
      2, "RL!E15", "SP is not inboard of WC"),
     ("pivots swapped", {"FL": {"LF": [-150.0, 250.0, 118.0], "LR": [150.0, 250.0, 112.0]}}, {},
@@ -165,7 +169,7 @@ INJECTED = [
      "RL!E12", "UBJ is not outboard of its pivots"),
     ("arms swapped", {"FL": {"UF": [150.0, 250.0, 112.0], "UR": [-150.0, 250.0, 118.0], "LF": [120.0, 300.0, 285.0],
                              "LR": [-120.0, 300.0, 280.0]}}, {},
-     ("Upper wishbone pivots above the lower", "FL"), 2, "FL!E7", "upper wishbone's pivots UF, UR are not above"),
+     ("Upper wishbone pivots above the lower", "FL"), 2, "FL!E9", "upper wishbone's pivots UF, UR are not above"),
     ("rocker bearings on one face", {"FL": {"RA2": [-27.0, 255.0, 431.0]}}, {},
      ("Rocker axis points apart (RA1 to RA2)", "FL"), 2, "FL!E21", "RA1 and RA2 are 3.2 mm apart"),
 ]

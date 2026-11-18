@@ -199,11 +199,16 @@ def left_template(P: Mapping[str, Any], right: bool) -> dict[str, np.ndarray]:
 # ------------------------------------------------------------------------------------------------ car data
 #: spring rate at the spring (N/mm): error below, warning below, warning above, error above
 SPRING_N_PER_MM = (2.0, 5.0, 500.0, 1000.0)
-#: plausible ranges of the other car data (error outside), by the project's vehicle key
+#: the FS ranges of the other car data (a warning outside; an error beyond ``CAR_HARD``), by the project's vehicle key
 CAR_RANGES: dict[str, tuple[float, float, str]] = {
     "damper_stroke_mm": (20.0, 150.0, "mm"), "bump_stop_gap_mm": (0.0, 100.0, "mm"),
     "mass_kg": (150.0, 450.0, "kg"), "cg_height_mm": (150.0, 450.0, "mm"),
     "front_weight_fraction": (0.3, 0.8, ""), "brake_front_fraction": (0.3, 0.8, "")}
+#: beyond these the value is not a car's at all (a unit slip: metres for mm, a percentage for a share): an error;
+#: between them and the FS range a warning
+CAR_HARD: dict[str, tuple[float, float]] = {
+    "damper_stroke_mm": (5.0, 400.0), "bump_stop_gap_mm": (0.0, 300.0), "mass_kg": (50.0, 3000.0),
+    "cg_height_mm": (50.0, 1500.0), "front_weight_fraction": (0.0, 1.0), "brake_front_fraction": (0.0, 1.0)}
 CAR_NAMES = {"damper_stroke_mm": "damper stroke", "bump_stop_gap_mm": "bump stop gap", "mass_kg": "total mass",
              "cg_height_mm": "CG height", "front_weight_fraction": "front weight fraction",
              "brake_front_fraction": "brake bias (front share)"}
@@ -255,8 +260,10 @@ def car_data_guards(veh: Mapping[str, Any]) -> list[tuple[str, str, str]]:
             what = CAR_NAMES[key] if "." not in fid else f"{fid.split('.')[1]} {CAR_NAMES[key]}"
             hint = (f" (did you mean {x / 100:g}?)" if unit == "" and 1 < x <= 100 else
                     f" (a value in metres? {x * 1000:g} mm)" if unit == "mm" and 0 < x < 1 else "")
-            out.append(("error", fid, f"{what} {x:g}{' ' + unit if unit else ''} is outside the FS range {lo:g} to "
-                                      f"{hi:g}{' ' + unit if unit else ''}{hint}"))
+            h_lo, h_hi = CAR_HARD[key]
+            sev = "error" if (hint or not h_lo <= x <= h_hi) else "warning"
+            out.append((sev, fid, f"{what} {x:g}{' ' + unit if unit else ''} is outside the FS range {lo:g} to "
+                                  f"{hi:g}{' ' + unit if unit else ''}{hint}"))
     s, d = veh.get("damper_stroke_mm"), veh.get("damper_compressed_at_design_mm")
     if isinstance(s, Mapping) and isinstance(d, Mapping):
         for ax in ("front", "rear"):
