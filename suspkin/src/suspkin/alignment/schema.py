@@ -39,8 +39,8 @@ CORNER_AXLE = {"FL": "front", "FR": "front", "RL": "rear", "RR": "rear"}
 
 DEFAULTS: dict[str, dict[str, Any]] = {
     "camber_shim": {"shim_mm": 1.0, "stack_mm": None, "axis": None, "range_mm": [-10.0, 10.0]},
-    "toe_link": {"pitch_mm": 1.25, "range_turns": [-8.0, 8.0]},
-    "rod": {"pitch_mm": 1.25, "range_turns": [-10.0, 10.0]},
+    "toe_link": {"pitch_mm": 1.25, "thread": "single", "range_turns": [-8.0, 8.0]},
+    "rod": {"pitch_mm": 1.25, "thread": "single", "range_turns": [-10.0, 10.0]},
 }
 CASTER_DEFAULT = {"spacer_mm": 2.0, "range_mm": [-10.0, 10.0]}
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.\-]{0,39}$")
@@ -98,7 +98,7 @@ def validate_alignment(block: Any) -> list[str]:
         issues.append("alignment.adjusters must map front / rear to their adjusters")
         adj = {}
     known = {"camber_shim": {"shim_mm", "stack_mm", "axis", "range_mm", "at"},
-             "toe_link": {"pitch_mm", "range_turns"}, "rod": {"pitch_mm", "range_turns"},
+             "toe_link": {"pitch_mm", "range_turns", "thread"}, "rod": {"pitch_mm", "range_turns", "thread"},
              "caster": {"spacer_mm", "range_mm"}}
     for ax, a in adj.items():
         if ax not in ("front", "rear"):
@@ -120,6 +120,10 @@ def validate_alignment(block: Any) -> list[str]:
             for k, v in spec.items():
                 if k not in known[name]:
                     issues.append(f"{where}.{k}: unknown key (known: {sorted(known[name])})")
+                elif k == "thread":
+                    if v not in ("single", "turnbuckle"):
+                        issues.append(f"{where}.thread must be single (one rod end turns) or turnbuckle (left and "
+                                      "right hand threads: twice the pitch per turn)")
                 elif k == "at":
                     if v != "upper_ball_joint":
                         issues.append(f"{where}.at: the shims are modelled at the upper ball joint (upper_ball_joint)")

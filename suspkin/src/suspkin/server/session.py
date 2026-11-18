@@ -338,8 +338,17 @@ class Session:
         return any(self.align_points.values())
 
     def edited(self, axle: str) -> HardpointFile:
-        """The axle's hardpoint file with the session's edits and the active alignment setup applied."""
-        return _with_edits(self.files[axle], self.geometry_edits(axle))
+        """The axle's hardpoint file with the session's edits and the active alignment setup applied, its vehicle
+        block with the project's car data on top for this axle (``suspkin.travel.axle_vehicle``), so every sweep,
+        placard and check of the session reads one source."""
+        hf = _with_edits(self.files[axle], self.geometry_edits(axle))
+        return replace(hf, vehicle=self.axle_data(axle))
+
+    def axle_data(self, axle: str) -> dict[str, Any]:
+        """This axle's file block with the project's values on top per key and axle (spring_rate_<axle> is its
+        spring_rate_N_per_mm; the damper data as one group)."""
+        from suspkin.travel import axle_vehicle
+        return axle_vehicle(self.files[axle].vehicle or {}, (self.project.vehicle if self.project else {}) or {}, axle)
 
     def cad_file(self, axle: str) -> HardpointFile:
         """The axle's hardpoint file with the point edits only (the CAD geometry the alignment starts from)."""
@@ -506,13 +515,19 @@ class Session:
         return body_transforms(self.bodies[axle], self._design[axle], self._points_raw(axle, q))
 
     def vehicle_data(self, axle: str | None = None) -> dict[str, Any]:
-        """The vehicle data the checks see: the axle's hardpoint file block (or both, front on top), then the
-        project's ``vehicle`` block (the Car data form) on top."""
+        """The vehicle data the checks see. For an axle: its own file's block, the other file's car-level values as a
+        fallback and the project's values per axle on top (``suspkin.travel.axle_vehicle``, as the checker); without
+        an axle the car-level view (both files, front on top, then the project)."""
         from suspkin.diagnostics.context import _value
+        from suspkin.travel import axle_vehicle
+        proj = (self.project.vehicle if self.project else {}) or {}
+        if axle is not None:
+            other = "rear" if axle == "front" else "front"
+            return axle_vehicle(self.files[axle].vehicle or {}, proj, axle, self.files[other].vehicle or {})
         out: dict[str, Any] = {}
-        for ax in (("rear", "front") if axle is None else (axle,)):
+        for ax in ("rear", "front"):
             out.update({k: _value(v) for k, v in (self.files[ax].vehicle or {}).items()})
-        out.update({k: _value(v) for k, v in ((self.project.vehicle if self.project else {}) or {}).items()})
+        out.update({k: _value(v) for k, v in proj.items()})
         return out
 
     def spring_rate(self, axle: str) -> float | None:

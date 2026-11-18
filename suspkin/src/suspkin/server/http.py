@@ -146,7 +146,7 @@ class App:
             st = self.sim.setup()
         except Exception:  # noqa: BLE001
             return False
-        return self.sim._key(st.front_file, st.rear_file) == self.sim._key(s.project.corners["front"],
+        return self.sim._key(*st.car_key_files) == self.sim._key(s.project.corners["front"],
                                                                          s.project.corners["rear"])
 
     def save(self, path: str | None = None, overwrite: bool = False) -> dict[str, Any]:
@@ -214,6 +214,8 @@ class App:
                     "edits": {ax: {k: [float(x) for x in v] for k, v in s.geometry_edits(ax).items()}
                               for ax in ("front", "rear")},
                     "point_edits": {ax: sorted(s.edits[ax]) for ax in ("front", "rear")},
+                    "project_vehicle": dict(s.project.vehicle or {}),
+                    "unsaved_car_data": bool(s.project_dirty),
                     "alignment": {"setup": name, "aligned": s.aligned, "label": settings_text(st),
                                   "unlinked_right": unlinked_right(st), "block": s.alignment,
                                   "current": self._align_current(st)}}

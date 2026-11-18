@@ -1030,8 +1030,11 @@ def _roll_stiffness(ctx: VehicleContext):  # noqa: ANN202
         if "mass_kg" not in cases and "total_mass_kg" in ctx.vehicle:
             cases["mass_kg"] = ctx.vehicle["total_mass_kg"]
         kt = ctx.vnum("tyre_vertical_stiffness_N_per_mm")
+        # the project's spring rates (Car data) over the files' spring_rate_N_per_mm, per axle
+        springs = {ax: float(ctx.vehicle[f"spring_rate_{ax}"]) for ax in ("front", "rear")
+                   if isinstance(ctx.vehicle.get(f"spring_rate_{ax}"), (int, float))}
         try:
-            return roll_stiffness(vm, cases, tyre_rate=kt if math.isfinite(kt) else None)
+            return roll_stiffness(vm, cases, spring_rates=springs or None, tyre_rate=kt if math.isfinite(kt) else None)
         except Exception as exc:  # noqa: BLE001 - missing vehicle data is a not-applicable, never a crash
             ctx._cache["rs_error"] = f"{exc}"
             return None

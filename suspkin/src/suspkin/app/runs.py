@@ -328,7 +328,10 @@ def run_loads(project: Project, request: LoadsRequest, progress: Any = None, can
         cf = load_cases(path)
         from suspkin.forces.axle_loads import axle_from_axle_file
         from suspkin.vehicle.model import is_axle_file
-        axles = {ax: (axle_from_axle_file(p, name=ax) if is_axle_file(p) else axle_from_file(load_hardpoints(p)))
+        from suspkin.alignment.apply import project_files
+        files = project_files(project)            # the active alignment setup; the project's spring rates per axle
+        axles = {ax: (axle_from_axle_file(p, name=ax) if is_axle_file(p) else
+                      axle_from_file(files[ax], project.vehicle.get(f"spring_rate_{ax}")))
                  for ax, p in project.corners.items()}         # an axle file is an axle-level end (parity 2)
         over = {k: v for k, v in project.vehicle.items() if k not in ("c_factor_mm_per_rev", "ref_point_mm",
                                                                       "spring_rate_front", "spring_rate_rear",
@@ -458,7 +461,8 @@ def run_tolerance(project: Project, request: ToleranceRequest, progress: Any = N
             raise KeyError(f"tolerance_specs: '{request.spec}' is not in the project "
                            f"(known: {sorted(project.tolerance_specs)})")
         spec_e = project.tolerance_specs[request.spec]
-        hf = load_hardpoints(project.corners[spec_e["axle"]])
+        from suspkin.alignment.apply import project_files
+        hf = project_files(project)[spec_e["axle"]]               # the active alignment setup
         hp = next((c for c in hf.corners.values() if c.side == "left" and not c.mirrored),
                   next(iter(hf.corners.values())))
         model = build_corner(hp)
@@ -521,8 +525,9 @@ def run_clearance(project: Project, request: ClearanceRequest, progress: Any = N
             from suspkin.clearance.axle import axle_clearance_sweep
             r = axle_clearance_sweep(project.corners[request.axle], env, request.bump, request.steer)
         else:
-            r = clearance_sweep(project.corners[request.axle], env, request.bump, request.steer,
-                                progress=rep.sub(0.0, 0.95).hook)
+            from suspkin.alignment.apply import project_files
+            r = clearance_sweep(project_files(project)[request.axle], env, request.bump, request.steer,
+                                progress=rep.sub(0.0, 0.95).hook)          # the active alignment setup
         tm.lap("solve_s")
         res.outputs = {f"clearance.{p.name}": r.table[p.name] for p in r.pairs}
         res.outputs["clearance.min_mm"] = r.min_map()

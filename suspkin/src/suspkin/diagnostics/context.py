@@ -35,16 +35,20 @@ class CornerContext:
     axle: str | None = None
     vehicle: dict[str, Any] = field(default_factory=dict)
     label: str = ""
+    #: the other axle's file block: its car-level values (CG, wheelbase) when this file lacks them, never its
+    #: per-corner ones (springs, dampers, stops)
+    other_vehicle: dict[str, Any] = field(default_factory=dict)
     _cache: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        from suspkin.travel import axle_vehicle
         if not self.label:
             self.label = self.hp.corner_id
         if self.axle is None and self.hf is not None and self.hf.axle in ("front", "rear"):
             self.axle = self.hf.axle
-        merged = {k: _value(v) for k, v in ((self.hf.vehicle if self.hf else {}) or {}).items()}
-        merged.update({k: _value(v) for k, v in self.vehicle.items()})
-        self.vehicle = merged
+        # this corner's own file, then the project's values per key and axle (suspkin.travel.axle_vehicle)
+        self.vehicle = axle_vehicle((self.hf.vehicle if self.hf else {}) or {}, self.vehicle, self.axle,
+                                    self.other_vehicle)
 
     def cached(self, key: str, fn: Callable[[], Any]) -> Any:
         if key not in self._cache:
@@ -93,7 +97,7 @@ class CornerContext:
             if m is None or "wheel_centre_z" not in m.drivers:
                 return None
             try:
-                return axle_travel(m, self.vehicle, self.axle, self.th.travel())
+                return axle_travel(m, self.vehicle, self.axle, self.th.travel())   # already per axle
             except (ValueError, KeyError, ArithmeticError, np.linalg.LinAlgError) as exc:
                 self._cache["travel_error"] = str(exc)
                 return None

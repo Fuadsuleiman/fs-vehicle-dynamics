@@ -9,14 +9,19 @@ height instead. The new design pose is the solved one, so every link keeps its l
   joint: a stack change of d moves the ball joint, as carried by the wishbone, by exactly d along the shim axis (the
   ``axis`` given, else the wishbone's own outboard direction: from its pivot axis UF-UR to UBJ, square to the axis).
   More shims push the top of the upright outboard (camber toward positive).
-* **Toe link or tie-rod length.** n rod-end turns change the link length TRO-TRI by n × thread pitch; the upright turns
-  about the steering axis until the link fits.
-* **Push or pullrod length.** n turns change PO-PI by n × pitch. With the damper held, the wheel moves relative to the
-  body: the static ride height changes by the change of the contact point's height (body up positive).
+* **Toe link or tie-rod length.** n turns change the link length TRO-TRI by n × the length per turn: the thread pitch
+  for a single rod end (``thread: single``, default), twice it for a turnbuckle (``thread: turnbuckle``, left and right
+  hand threads); the upright turns about the steering axis until the link fits.
+* **Push or pullrod length.** n turns change PO-PI by n × the length per turn (as the toe link). With the damper held,
+  the wheel moves relative to the body: the static ride height changes by the change of the contact point's height
+  (body up positive).
 * **Caster spacers** (only when declared). Moving spacers from behind to in front of the upper wishbone's pivots moves
   the wishbone along its pivot bolts by c (forward positive): UF, UR and the ball joint move by c along the axis.
 
-Points on other bodies (``extra_points`` such as an anti-roll bar drop link on the rocker) do not follow.
+Every other point of the upper wishbone (a pushrod or damper pickup on it, PO or RD) stays where it is on the arm:
+its rigid-body coefficients are taken against the ball joint's new place on the arm, so a shim moves the ball joint
+and nothing else on the wishbone. Points on other bodies (``extra_points`` such as an anti-roll bar drop link on the
+rocker) do not follow. Settings outside their adjuster's range, or a shim stack below zero, are refused.
 """
 from __future__ import annotations
 
@@ -98,6 +103,37 @@ def upper_joint_on_arm(hp: CornerHardpoints, adj: Mapping[str, Any], settings: M
     return np.asarray(P["UBJ"], float) + d * shim_axis(hp, adj) + c * _forward(e)
 
 
+def per_turn(spec: Mapping[str, Any]) -> float:
+    """Length change per turn (mm) of a threaded link: the pitch, twice it for a turnbuckle."""
+    return float(spec["pitch_mm"]) * (2.0 if spec.get("thread", "single") == "turnbuckle" else 1.0)
+
+
+def adjuster_range(adj: Mapping[str, Any], key: str) -> tuple[float, float]:
+    """The allowed (low, high) of a setting: the declared range, the shims also no lower than minus the CAD stack."""
+    lo, hi = _range(adj, key)
+    if key == "camber_shim_mm" and adj["camber_shim"].get("stack_mm") is not None:
+        lo = max(lo, -float(adj["camber_shim"]["stack_mm"]))
+    return lo, hi
+
+
+def check_settings(adj: Mapping[str, Any], settings: Mapping[str, float]) -> None:
+    """Refuse a setting outside its adjuster's range or a negative shim stack (AlignmentError, with the range)."""
+    for key, unit in SETTING_KEYS.items():
+        v = float(settings.get(key, 0.0) or 0.0)
+        if key == "caster_mm" and not adj.get("caster"):
+            if v:
+                raise AlignmentError("this axle declares no caster spacers (alignment.adjusters.<axle>.caster)")
+            continue
+        lo, hi = adjuster_range(adj, key)
+        if v < lo - 1e-9 or v > hi + 1e-9:
+            st = adj["camber_shim"].get("stack_mm") if key == "camber_shim_mm" else None
+            if st is not None and v < -float(st) - 1e-9:
+                raise AlignmentError(f"camber shims {v:+g} mm would leave a negative stack: the CAD stack is "
+                                     f"{float(st):g} mm, so at most {float(st):g} mm can come out")
+            raise AlignmentError(f"{_adj_label(key)} {v:+g} {unit} is outside the adjuster's range "
+                                 f"{lo:g} to {hi:g} {unit}")
+
+
 def _drivers(hp: CornerHardpoints) -> tuple[str, ...]:
     hold = "damper_length" if hp.topology.damper_on is not None else "wheel_centre_z"
     return (hold, "rack_travel") if hp.topology.steering == "rack" else (hold,)
@@ -118,18 +154,41 @@ def _overrides(hp: CornerHardpoints, model: CornerModel, adj: Mapping[str, Any],
         ov["R:upper_wishbone"] = float(np.linalg.norm(b))
     t = float(settings.get("toe_turns", 0.0))
     if t:
-        dl = t * float(adj["toe_link"]["pitch_mm"])
+        dl = t * per_turn(adj["toe_link"])
         ov["L:TRO-TRI"] = p0["L:TRO-TRI"] + dl
         links["TRO-TRI"] = dl
     r = float(settings.get("rod_turns", 0.0))
     if r:
         if "L:PO-PI" not in p0:
             raise AlignmentError("this corner has no push or pullrod: a rod length cannot be set")
-        dl = r * float(adj["rod"]["pitch_mm"])
+        dl = r * per_turn(adj["rod"])
         ov["L:PO-PI"] = p0["L:PO-PI"] + dl
         links["PO-PI"] = dl
     del P
     return ov, links
+
+
+def _arm_points(hp: CornerHardpoints, model: CornerModel, adj: Mapping[str, Any], settings: Mapping[str, float]
+                ) -> list[tuple[Any, np.ndarray, np.ndarray, np.ndarray, np.ndarray]]:
+    """The Form L rows of points on the upper wishbone (a rod or damper pickup), written against the ball joint UBJ:
+    (constraint, O at CAD, α at CAD, O after, α after). After the shims and spacers the ball joint sits elsewhere on
+    the arm (``upper_joint_on_arm``) and the spacers move the whole arm along its pivots, so each point's
+    coefficients are taken again against the new ball joint place, with the point itself unmoved on the arm."""
+    from suspkin.solver.constraints import FormL
+    d, c = float(settings.get("camber_shim_mm", 0.0)), float(settings.get("caster_mm", 0.0))
+    if not (d or c):
+        return []
+    _, e, _ = _upper_frame(hp)
+    shift = c * _forward(e)
+    bj = upper_joint_on_arm(hp, adj, settings)
+    out = []
+    for con in model.system.constraints:
+        if isinstance(con, FormL) and con.M == "UBJ":
+            O0, a0 = np.asarray(con.O, float).copy(), np.asarray(con.alpha, float).copy()
+            O1 = O0 + shift
+            a1, _ = FormL.coefficients(np.asarray(hp.points[con.point], float) + shift, O1, con.e, bj)
+            out.append((con, O0, a0, O1, a1))
+    return out
 
 
 def adjust_corner(hp: CornerHardpoints, adj: Mapping[str, Any], settings: Mapping[str, float],
@@ -140,15 +199,17 @@ def adjust_corner(hp: CornerHardpoints, adj: Mapping[str, Any], settings: Mappin
         raise AlignmentError(f"the alignment adjusters are modelled for the double wishbone, not "
                              f"{hp.topology.suspension.replace('_', ' ')}")
     s = {k: float(settings.get(k, 0.0) or 0.0) for k in SETTING_KEYS}
-    if s["caster_mm"] and not adj.get("caster"):
-        raise AlignmentError("this axle declares no caster spacers (alignment.adjusters.<axle>.caster)")
+    check_settings(adj, s)
     model = build_corner(hp, _drivers(hp))
     ov, links = _overrides(hp, model, adj, s)
+    arm = _arm_points(hp, model, adj, s)
     P = {k: np.asarray(v, float).copy() for k, v in hp.points.items()}
     if ov:
         q = model.q0
         for i in range(1, steps + 1):
             part = {k: model.p0[k] + (v - model.p0[k]) * i / steps for k, v in ov.items()}
+            for con, O0, a0, O1, a1 in arm:                # points on the upper wishbone stay on the arm
+                con.O, con.alpha = O0 + (O1 - O0) * i / steps, a0 + (a1 - a0) * i / steps
             r = model.solve(q, overrides=part)
             if r.status is not Status.OK:
                 raise AlignmentError(f"the corner does not assemble with these settings ({r.status.value}): a link "
@@ -235,7 +296,7 @@ def solve_targets(hp: CornerHardpoints, adj: Mapping[str, Any], settings: Mappin
             if out not in targets:
                 continue
             want = float(targets[out])
-            lo, hi = _range(adj, key)
+            lo, hi = adjuster_range(adj, key)
 
             def f(v: float) -> float:
                 try:
@@ -245,6 +306,7 @@ def solve_targets(hp: CornerHardpoints, adj: Mapping[str, Any], settings: Mappin
             f0 = f(s[key])
             if math.isfinite(f0) and abs(f0) <= tol[out]:
                 continue
+            lo, hi = _assembling(f, lo, hi, s[key] if math.isfinite(f0) else 0.5 * (lo + hi))
             fl, fh = f(lo), f(hi)
             if not (math.isfinite(fl) and math.isfinite(fh)) or fl * fh > 0:
                 reach = [v + want for v in (fl, fh) if math.isfinite(v)]
@@ -260,6 +322,25 @@ def solve_targets(hp: CornerHardpoints, adj: Mapping[str, Any], settings: Mappin
         bad = [o for o, v in targets.items() if abs(r[o] - float(v)) > tol[o]]
         raise AlignmentError(f"the targets {', '.join(bad)} could not all be met together")
     return {"settings": s, "readouts": ro(s), "iterations": it}
+
+
+def _assembling(f: Any, lo: float, hi: float, mid: float, iters: int = 40) -> tuple[float, float]:
+    """The bracket [lo, hi] shrunk toward ``mid`` (a setting that assembles) until both ends assemble: a range end
+    where the corner cannot be built is replaced by the farthest setting that still assembles (bisection)."""
+    def end(x: float) -> float:
+        if math.isfinite(f(x)):
+            return x
+        good, bad = mid, x
+        for _ in range(iters):
+            m = 0.5 * (good + bad)
+            if math.isfinite(f(m)):
+                good = m
+            else:
+                bad = m
+            if abs(bad - good) < 1e-6:
+                break
+        return good
+    return end(lo), end(hi)
 
 
 def _label(out: str) -> str:
@@ -292,12 +373,14 @@ def garage_text(key: str, value: float, adj: Mapping[str, Any]) -> str:
             return "as CAD"
         return ("add " if v > 0 else "remove ") + _stack(abs(v), shim)
     if key in ("toe_turns", "rod_turns"):
-        pitch = float((adj["toe_link"] if key == "toe_turns" else adj["rod"])["pitch_mm"])
+        spec = adj["toe_link"] if key == "toe_turns" else adj["rod"]
         if abs(v) < 1e-9:
             return "as CAD"
         flats = round(abs(v) * FLATS_PER_TURN)
         fl = "less than a flat" if flats == 0 else f"about {_plural(flats, 'flat', 'flats')}"
-        return f"{abs(v):.2f} turns {'out' if v > 0 else 'in'} ({'+' if v > 0 else '-'}{abs(v) * pitch:.2f} mm, {fl})"
+        tb = ", turnbuckle" if spec.get("thread") == "turnbuckle" else ""
+        return (f"{'lengthen' if v > 0 else 'shorten'} {abs(v):.2f} turns ({'+' if v > 0 else '-'}"
+                f"{abs(v) * per_turn(spec):.2f} mm, {fl}{tb})")
     if key == "caster_mm":
         sp = float((adj.get("caster") or {}).get("spacer_mm", 2.0))
         if abs(v) < 1e-9:
@@ -325,5 +408,6 @@ def _stack(total: float, shim: float) -> str:
     return head or "no shims"
 
 
-__all__ = ["AlignmentError", "CornerAlignment", "MOVING", "adjust_corner", "corner_readouts", "garage_text",
+__all__ = ["AlignmentError", "CornerAlignment", "MOVING", "adjust_corner", "adjuster_range", "check_settings",
+           "per_turn", "corner_readouts", "garage_text",
            "shim_axis", "solve_targets", "upper_joint_on_arm"]

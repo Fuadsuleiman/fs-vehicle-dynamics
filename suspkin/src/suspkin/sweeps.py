@@ -249,14 +249,14 @@ def _motion_columns(pose: Pose, c: dict[str, float]) -> None:
 
 
 def _damper_limits(hf: HardpointFile | None) -> tuple[float, float] | None:
-    """(bump, rebound) damper travel from static, mm, from the file's vehicle block (``damper_travel_mm``)."""
+    """(bump, rebound) damper travel from static, mm, from the file's vehicle block (``damper_travel_mm``, or
+    ``damper_stroke_mm`` with ``damper_compressed_at_design_mm``; per axle)."""
     if hf is None:
         return None
-    v = hf.vehicle.get("damper_travel_mm")
-    v = v.get("value") if isinstance(v, dict) else v
-    if isinstance(v, (list, tuple)) and len(v) == 2:
-        return float(v[0]), float(v[1])
-    return None
+    # the same source as the travel (suspkin.travel): damper_travel_mm, or the stroke and its design position
+    from suspkin.travel import damper_available
+    av = damper_available(hf.vehicle or {}, hf.axle)
+    return None if av is None else (av[0], av[1])
 
 
 def _travel_placard(c: dict[str, float], model: CornerModel, limits: tuple[float, float] | None) -> list[str]:

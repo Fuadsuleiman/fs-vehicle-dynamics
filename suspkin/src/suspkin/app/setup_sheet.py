@@ -38,7 +38,7 @@ def _arb(sim: Any, s: Any, axle: str) -> tuple[str, str]:
     try:
         if sim is not None and sim.raw is not None:
             st = sim.setup()
-            same = sim._key(st.front_file, st.rear_file) == sim._key(s.project.corners["front"], s.project.corners["rear"])
+            same = sim._key(*st.car_key_files) == sim._key(s.project.corners["front"], s.project.corners["rear"])
             if same:
                 v = st.get(f"arb.{axle}.at_bar_Nm_per_deg")
                 if v is not None:

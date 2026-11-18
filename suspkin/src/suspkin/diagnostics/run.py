@@ -66,13 +66,13 @@ def _run(ctx: Any, scope: str, report: Report, only: Iterable[str] | None, skip:
 
 def diagnose_corner(corner: CornerHardpoints, hf: HardpointFile | None = None, preset: str | None = None,
                     thresholds: Any = None, vehicle: Mapping[str, Any] | None = None, only: Iterable[str] | None = None,
-                    axle: str | None = None) -> Report:
+                    axle: str | None = None, other_vehicle: Mapping[str, Any] | None = None) -> Report:
     """Every corner check on one corner (any corner topology). ``preset`` fs | club_race | road; ``thresholds`` a
     YAML path or mapping of overrides; ``vehicle`` extra vehicle-block values (wheelbase_mm, cg_height_mm,
     ackermann_intent, damper_travel_mm, …); ``only`` a subset of check ids."""
     cat = (vehicle or {}).get("category") or (hf.vehicle.get("category") if hf else None)
     th = _with_source(_thresholds(preset, thresholds, cat), _preset_source(preset, thresholds, cat))
-    ctx = CornerContext(corner, th, hf, axle, dict(vehicle or {}))
+    ctx = CornerContext(corner, th, hf, axle, dict(vehicle or {}), other_vehicle=dict(other_vehicle or {}))
     rep = Report(f"{(hf.name + ' ') if hf and hf.name else ''}{corner.corner_id}".strip(),
                  meta={"preset": th.preset, "travel": th.travel(), "topology": corner.topology.suspension,
                        "preset_source": getattr(th, "preset_source", "")})
@@ -83,7 +83,8 @@ def diagnose_corner(corner: CornerHardpoints, hf: HardpointFile | None = None, p
 
 
 def diagnose_file(hf: HardpointFile, preset: str | None = None, thresholds: Any = None,
-                  vehicle: Mapping[str, Any] | None = None, only: Iterable[str] | None = None) -> Report:
+                  vehicle: Mapping[str, Any] | None = None, only: Iterable[str] | None = None,
+                  other_vehicle: Mapping[str, Any] | None = None) -> Report:
     """Corner checks on the left corner of a hardpoint file (both corners when they are typed separately)."""
     cat = (vehicle or {}).get("category") or hf.vehicle.get("category")
     th = _with_source(_thresholds(preset, thresholds, cat), _preset_source(preset, thresholds, cat))
@@ -95,7 +96,7 @@ def diagnose_file(hf: HardpointFile, preset: str | None = None, thresholds: Any 
         if any(c.points is s.points for s in seen):
             continue                                   # a symmetric partner: same geometry, checked once
         seen.append(c)
-        rep.merge(diagnose_corner(c, hf, thresholds=th, vehicle=vehicle, only=only))
+        rep.merge(diagnose_corner(c, hf, thresholds=th, vehicle=vehicle, only=only, other_vehicle=other_vehicle))
     rep.meta["time_s"] = time.perf_counter() - t0
     return rep
 
@@ -113,9 +114,11 @@ def diagnose_vehicle(front: HardpointFile | str | Path, rear: HardpointFile | st
         "preset": th.preset, "travel": th.travel(), "preset_source": getattr(th, "preset_source", "")})
     ctx = VehicleContext(f, r, th, dict(vehicle or {}))
     if corners:
-        for hf in (f, r):
-            veh = {**ctx.vehicle}
-            rep.merge(diagnose_file(hf, thresholds=th, vehicle=veh, only=only))
+        # each corner: its own file's block, the project's values per axle on top, the other file's car-level
+        # values (CG, wheelbase) as a fallback; never the other axle's springs, dampers or stops
+        for hf, other in ((f, r), (r, f)):
+            rep.merge(diagnose_file(hf, thresholds=th, vehicle=dict(vehicle or {}), only=only,
+                                    other_vehicle=dict(other.vehicle or {})))
     _run(ctx, "vehicle", rep, only)
     return rep
 

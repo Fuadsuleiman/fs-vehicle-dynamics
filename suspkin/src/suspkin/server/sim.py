@@ -293,7 +293,7 @@ class SimSession:
                 except Exception:  # noqa: BLE001 - a broken saved setup: fall through to the usual choice
                     continue
                 self.load_setup(path=o, _keep_status=True)
-                if self._key(s.front_file, s.rear_file) == key:
+                if self._key(*s.car_key_files) == key:
                     self.car_status = {"mode": "car", "name": name, "opened": name, "bundled": False,
                                        "message": f"{name}: its dynamics setup '{s.name}' ({Path(o).name})"}
                 else:
@@ -308,7 +308,7 @@ class SimSession:
                     s = load_setup(ex_path)
                 except Exception:  # noqa: BLE001
                     continue
-                if self._key(s.front_file, s.rear_file) == key:
+                if self._key(*s.car_key_files) == key:
                     self.load_setup(path=ex_path, _keep_status=True)
                     self.car_status = {"mode": "car", "name": name, "opened": name, "bundled": True,
                                        "message": f"{name}: its dynamics setup '{s.name}'"}
@@ -458,7 +458,7 @@ class SimSession:
         kg = self._kin()
         if not kg or self.kin_alignment is None:
             return []
-        files = [str(Path(str(s.front_file)).resolve()), str(Path(str(s.rear_file)).resolve())]
+        files = [str(Path(str(f)).resolve()) for f in s.car_key_files]
         if list(self._key(*kg["files"])) != files:
             return []
         cur = ((kg.get("alignment") or {}).get("current") or {})
@@ -587,14 +587,18 @@ class SimSession:
         hardpoint files the setup names, as saved."""
         s = s or self.setup()
         kg = self._kin() if kg is None else kg
-        files = [str(Path(str(s.front_file)).resolve()), str(Path(str(s.rear_file)).resolve())]
+        files = [str(Path(str(f)).resolve()) for f in s.car_key_files]
         names = f"{Path(files[0]).name}, {Path(files[1]).name}"
         edits = {ax: dict(e) for ax, e in ((kg or {}).get("edits") or {}).items() if e}
         same = bool(kg) and list(self._key(*kg["files"])) == files
         al = (kg or {}).get("alignment") or {}
         pe = {ax: list(v) for ax, v in ((kg or {}).get("point_edits") or {}).items() if v} if kg and \
             "point_edits" in kg else {ax: sorted(e) for ax, e in edits.items()}
-        if same and edits:
+        unsaved = bool((kg or {}).get("unsaved_car_data"))
+        if same and (edits or unsaved):
+            if not edits:
+                return {"edited": True, "car_files": files, "edits": {}, "alignment": None,
+                        "label": f"the saved hardpoint files ({names}) with the Kinematics car's unsaved car data"}
             parts = []
             if al.get("aligned"):
                 parts.append(f"the alignment setup '{al.get('setup')}' ({al.get('label')})")
@@ -654,6 +658,8 @@ class SimSession:
             h.update(str(src[ax]).encode() + b"\0" + texts[ax].encode() + b"\0")
         if proj is not None and proj.path is not None:
             h.update(str(proj.path).encode() + b"\0" + Path(proj.path).read_bytes())
+        import json as _json
+        h.update(_json.dumps(kg.get("project_vehicle") or {}, sort_keys=True, default=str).encode())
         d = store_dir() / "geometry" / h.hexdigest()[:16]
         out = {ax: d / f"{ax}.yaml" for ax in ("front", "rear")}
         for ax in ("front", "rear"):
@@ -663,6 +669,8 @@ class SimSession:
             pp = d / "project.yaml"
             pdoc = project_document(proj, pp, out)
             pdoc.pop("alignment", None)        # the snapshot files carry the alignment already: never applied twice
+            if (kg or {}).get("project_vehicle") is not None:
+                pdoc["vehicle"] = dict(kg["project_vehicle"])      # the Kinematics car's car data, saved or not
             write_atomic(pp, project_text(pdoc, pp, header("Project snapshot for a simulation run",
                                                             str(proj.path or ""))))
             raw["car"] = {"project": str(pp)}

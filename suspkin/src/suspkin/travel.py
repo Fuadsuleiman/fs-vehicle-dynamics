@@ -9,14 +9,19 @@ Per side (bump, rebound) the real travel is the smallest of
     design position, from full extension; mid-stroke is assumed, and said, when it is not given). The damper
     displacement is the exact damper length of the solved corner along the travel, which is the integral of the
     motion ratio dL/dz_W over the travel, never a constant ratio;
-(b) the bump stop (bump side): ``bump_stop_gap_mm``, damper mm from the design position to the stop's contact;
-(c) the linkage: where the continuation along the wheel-centre travel stops (TRAVEL_LIMIT: a toggle, lock-up or
+(b) the linkage: where the continuation along the wheel-centre travel stops (TRAVEL_LIMIT: a toggle, lock-up or
     over-centre; any other solver failure), searched to ``SEARCH_MM`` each side.
 
+A side the damper does not end (no damper data, or no crossing within the search) takes the preset's design travel,
+capped by the linkage limit, and says so. The bump stop (``bump_stop_gap_mm``, damper mm from the design position to
+the stop's contact) does not end the travel: the travel is checked through to full damper compression or the linkage,
+and where the stop engages is reported (``bump_stop_mm``, a note, a checker info).
+
 Values may be given per axle (``{front: 57, rear: 50}``) or once for both; a hardpoint file's vehicle block is that
-axle's own. ``design_travel_mm: {front: [bump, rebound], rear: [...]}`` overrides the design travel the checker judges
-over (the real range is still reported). When neither the damper nor a bump stop is known, the preset's design travel
-applies (capped by the linkage limit) and the result says so (``known`` False).
+axle's own. The project's values go on top of the file's per key and axle (``axle_vehicle``); the damper data is one
+group: a damper stroke in the project replaces the file's ``damper_travel_mm`` and the reverse, and the notes name the
+source. ``design_travel_mm: {front: [bump, rebound], rear: [...]}`` overrides the design travel the checker judges over
+(the real range is still reported).
 """
 from __future__ import annotations
 
@@ -52,6 +57,56 @@ def axle_value(vehicle: Mapping[str, Any], key: str, axle: str | None) -> Any:
     return v
 
 
+#: the damper data: one group (the project's replaces the file's as a whole)
+DAMPER_GROUP = ("damper_travel_mm", "damper_stroke_mm", "damper_compressed_at_design_mm")
+#: values that are per axle: given {front, rear} in a project, a hardpoint file's own for its axle
+PER_AXLE = DAMPER_GROUP + ("bump_stop_gap_mm", "design_travel_mm")
+#: a corner's own quantities: never taken from the other axle's file
+OWN_ONLY = PER_AXLE + ("spring_rate_N_per_mm", "unsprung_mass_kg", "anti_roll_bar", "arb")
+#: layout keys that are {front, rear} mappings by meaning (merged key by key, never flattened)
+LAYOUT = ("brake_reaction", "drive_reaction")
+
+
+def axle_vehicle(own: Mapping[str, Any] | None, project: Mapping[str, Any] | None = None, axle: str | None = None,
+                 other: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """The vehicle data of one axle: the other axle's file for car-level values (CG, wheelbase, ...), this axle's
+    file on top, then the project's block on top, key by key and per axle. A project per-axle value names one axle
+    and never hides the other axle's file value. ``spring_rate_<axle>`` of the project is this axle's
+    ``spring_rate_N_per_mm``. The damper data is one group: when the project gives any of it for this axle, the
+    file's is dropped. ``_damper_source`` says which ('project car data' | 'hardpoint file')."""
+    out: dict[str, Any] = {k: _val(v) for k, v in (other or {}).items() if k not in OWN_ONLY}
+    out.update({k: _val(v) for k, v in (own or {}).items()})
+    for k in PER_AXLE:                                  # a file written {front, rear}: this axle's entry
+        if isinstance(out.get(k), Mapping):
+            out[k] = _val(out[k].get(axle)) if axle in ("front", "rear") else None
+            if out[k] is None:
+                out.pop(k)
+    file_damper = any(out.get(k) is not None for k in DAMPER_GROUP)
+    proj = {k: _val(v) for k, v in (project or {}).items()}
+    pdamp = {k: axle_value(proj, k, axle) for k in DAMPER_GROUP}
+    if any(v is not None for v in pdamp.values()):
+        for k in DAMPER_GROUP:
+            out.pop(k, None)
+        out.update({k: v for k, v in pdamp.items() if v is not None})
+        out["_damper_source"] = "project car data"
+    elif file_damper:
+        out["_damper_source"] = "hardpoint file"
+    for k, v in proj.items():
+        if k in DAMPER_GROUP:
+            continue
+        if k in PER_AXLE:
+            x = axle_value(proj, k, axle)
+            if x is not None:
+                out[k] = x
+        elif k in LAYOUT and isinstance(v, Mapping) and isinstance(out.get(k), Mapping):
+            out[k] = {**out[k], **v}
+        else:
+            out[k] = v
+    if axle in ("front", "rear") and proj.get(f"spring_rate_{axle}") is not None:
+        out["spring_rate_N_per_mm"] = proj[f"spring_rate_{axle}"]
+    return out
+
+
 def _num(x: Any) -> float | None:
     if isinstance(x, bool) or not isinstance(x, (int, float)):
         return None
@@ -64,7 +119,7 @@ class SideLimit:
     """One end of the travel: wheel-centre travel (mm, positive both sides), what sets it and a sentence."""
 
     value_mm: float
-    source: str                      # damper | bump_stop | linkage | preset | design | search
+    source: str                      # damper | linkage | preset | design | search
     text: str
 
     def to_dict(self) -> dict[str, Any]:
@@ -85,6 +140,10 @@ class AxleTravel:
     candidates: dict[str, dict[str, SideLimit]] = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)
     damper_mm: dict[str, float] = field(default_factory=dict)
+    #: the sides the car's data ends (the damper or a project design travel); the others take the preset's
+    known_sides: tuple[str, ...] = ()
+    #: wheel travel (mm, bump) where the bump stop engages; None without a stop
+    bump_stop_mm: float | None = None
 
     def range(self) -> tuple[float, float]:
         """The real (lo, hi) wheel travel, mm (lo negative = rebound)."""
@@ -105,14 +164,18 @@ class AxleTravel:
                 "known": self.known, "range": list(self.range()), "design_range": list(self.design_range()),
                 "margin_mm": MARGIN_MM, "summary": self.summary(), "notes": list(self.notes),
                 "candidates": {side: {k: v.to_dict() for k, v in c.items()} for side, c in self.candidates.items()},
-                "damper_mm": dict(self.damper_mm)}
+                "damper_mm": dict(self.damper_mm), "known_sides": list(self.known_sides),
+                "bump_stop_mm": None if self.bump_stop_mm is None else round(self.bump_stop_mm, 4)}
 
 
 def damper_available(vehicle: Mapping[str, Any], axle: str | None) -> tuple[float, float, list[str]] | None:
     """(bump, rebound) damper travel from the design position (mm at the damper) and notes, or None when unknown."""
-    notes: list[str] = []
+    src = vehicle.get("_damper_source")
+    notes: list[str] = [f"damper from the {src}"] if src else []
     dt = axle_value(vehicle, "damper_travel_mm", axle)
     if isinstance(dt, (list, tuple)) and len(dt) == 2 and all(_num(x) is not None for x in dt):
+        if notes:
+            notes[0] += f" (damper_travel_mm [{float(dt[0]):g}, {float(dt[1]):g}] mm from ride height)"
         return float(dt[0]), float(dt[1]), notes
     stroke = _num(axle_value(vehicle, "damper_stroke_mm", axle))
     if stroke is None or stroke <= 0:
@@ -122,6 +185,8 @@ def damper_available(vehicle: Mapping[str, Any], axle: str | None) -> tuple[floa
         c = stroke / 2.0
         notes.append(f"damper design position not given: mid-stroke assumed ({c:g} of {stroke:g} mm compressed)")
     c = min(max(c, 0.0), stroke)
+    if notes and src:
+        notes[0] += f" (stroke {stroke:g} mm, {c:g} mm compressed at ride height)"
     return stroke - c, c, notes
 
 
@@ -284,7 +349,8 @@ def _candidates(model: CornerModel, vehicle: Mapping[str, Any], axle: str | None
             v = _crossing(z, comp, gap, +1)
             if v is not None:
                 v = _refine(model, z, qs, d0, gap, 1.0, v, +1)
-                cand["bump"]["bump_stop"] = SideLimit(v, "bump_stop", f"bump stop contact ({gap:g} mm gap at the damper)")
+                cand["bump"]["bump_stop"] = SideLimit(v, "bump_stop", f"the bump stop engages ({gap:g} mm gap at the "
+                                                                    "damper)")
     elif damper_available(vehicle, axle) is not None:
         notes.append("the corner has no damper in its hardpoints: the damper stroke cannot be converted to wheel travel")
     return cand, notes, damper_mm
@@ -307,36 +373,44 @@ def axle_travel(hp: CornerHardpoints | CornerModel, vehicle: Mapping[str, Any] |
     horizon = search_mm if line is not None else min(search_mm, FIRST_MM)
     ln = line if line is not None else solved_line(model, horizon, step_mm)
     cand, notes, damper_mm = _candidates(model, vehicle, axle, ln, horizon)
+    gap = _num(axle_value(vehicle, "bump_stop_gap_mm", axle))
     if line is None and horizon < search_mm:
-        known0 = any(k in ("damper", "bump_stop") for c in cand.values() for k in c)
         need = False
         for name in ("bump", "rebound"):
             c = cand[name]
             if "search" not in c:
                 continue                              # the linkage ends inside the horizon: nothing lies beyond
-            if known0 and "damper" not in c and "bump_stop" not in c:
+            if damper_mm and "damper" not in c:
                 need = True                           # this side's damper limit lies beyond the horizon
-            if not known0 and preset[name] > horizon - 1e-9:
+            if not damper_mm and preset[name] > horizon - 1e-9:
                 need = True                           # the preset's travel reaches past the horizon
+            if name == "bump" and gap is not None and "bump_stop" not in c:
+                need = True                           # the bump stop engages beyond the horizon
         if need:
             ln = solved_line(model, search_mm, step_mm)
             cand, notes, damper_mm = _candidates(model, vehicle, axle, ln, search_mm)
-    known = any(k in ("damper", "bump_stop") for c in cand.values() for k in c)
     real: dict[str, SideLimit] = {}
+    known_sides: list[str] = []
     for name in ("bump", "rebound"):
         c = cand[name]
-        phys = [v for k, v in c.items() if k in ("damper", "bump_stop", "linkage")]
-        if known and any(k in ("damper", "bump_stop") for k in c):
-            real[name] = min(phys, key=lambda s: s.value_mm)
-        elif known:
-            # the other side is known: this side has neither a damper nor a stop limit within the solved range
-            real[name] = min(phys + [c["search"]] if "search" in c else phys, key=lambda s: s.value_mm)
-        else:
-            pre = SideLimit(preset[name], "preset", "preset design travel (no damper stroke or bump stop given)")
-            real[name] = min(phys + [pre], key=lambda s: s.value_mm)
-    if not known:
-        notes.append("no damper stroke or bump stop is given: the preset's design travel applies"
-                     + (" (capped by the linkage limit)" if any(r.source == "linkage" for r in real.values()) else ""))
+        link = c.get("linkage")
+        if "damper" in c:
+            real[name] = min([c["damper"]] + ([link] if link else []), key=lambda s_: s_.value_mm)
+            known_sides.append(name)
+            continue
+        why = (f"the damper does not end the {name} travel within the {search_mm:g} mm searched" if damper_mm
+               else "no damper stroke given")
+        pre = SideLimit(preset[name], "preset", f"preset design travel ({why})")
+        real[name] = min([pre] + ([link] if link else []), key=lambda s_: s_.value_mm)
+        notes.append(f"{name}: {why}: the preset's {preset[name]:g} mm applies"
+                     + (" (capped by the linkage limit)" if real[name].source == "linkage" else ""))
+    known = len(known_sides) == 2
+    stop = cand["bump"].get("bump_stop")
+    if stop is not None:
+        notes.append(f"the bump stop engages at {stop.value_mm:.1f} mm of bump ({gap:g} mm gap at the damper)"
+                     + ("" if stop.value_mm < real["bump"].value_mm else ", at or beyond the end of the travel"))
+    elif gap is not None:
+        notes.append(f"the bump stop ({gap:g} mm gap at the damper) does not engage within the bump travel")
     design = dict(real)
     dt = axle_value(vehicle, "design_travel_mm", axle)
     if isinstance(dt, (list, tuple)) and len(dt) == 2 and all(_num(x) is not None and float(x) >= 0 for x in dt):
@@ -346,19 +420,18 @@ def axle_travel(hp: CornerHardpoints | CornerModel, vehicle: Mapping[str, Any] |
             if design[name].value_mm > real[name].value_mm + 1e-9:
                 notes.append(f"the design {name} travel {design[name].value_mm:g} mm is beyond the car's "
                              f"{real[name].value_mm:.1f} mm ({real[name].text})")
-        known = True
+        known, known_sides = True, ["bump", "rebound"]
     return AxleTravel(axle, real["bump"], real["rebound"], design["bump"], design["rebound"], known, cand, notes,
-                      damper_mm)
+                      damper_mm, tuple(known_sides), None if stop is None else stop.value_mm)
 
 
 def vehicle_axle_travel(hf: Any, vehicle: Mapping[str, Any] | None, axle: str | None,
                         preset_travel: Mapping[str, float] | None = None) -> AxleTravel:
-    """``axle_travel`` of a hardpoint file's left corner with its vehicle block under ``vehicle`` (project values on
-    top)."""
-    merged = {k: _val(v) for k, v in (getattr(hf, "vehicle", None) or {}).items()}
-    merged.update({k: _val(v) for k, v in (vehicle or {}).items()})
-    hp = next((c for c in hf.corners.values() if c.side == "left"), next(iter(hf.corners.values())))
+    """``axle_travel`` of a hardpoint file's left corner with its vehicle block under ``vehicle`` (the project's
+    values on top, ``axle_vehicle``)."""
     ax = axle or getattr(hf, "axle", None)
+    merged = axle_vehicle(getattr(hf, "vehicle", None) or {}, vehicle, ax)
+    hp = next((c for c in hf.corners.values() if c.side == "left"), next(iter(hf.corners.values())))
     return axle_travel(hp, merged, ax, preset_travel)
 
 
@@ -376,5 +449,6 @@ def integrate_mr(z: Sequence[float], mr: Sequence[float]) -> np.ndarray:
     return out
 
 
-__all__ = ["AxleTravel", "MARGIN_MM", "SEARCH_MM", "SideLimit", "axle_travel", "axle_value", "damper_available",
+__all__ = ["AxleTravel", "DAMPER_GROUP", "MARGIN_MM", "PER_AXLE", "SEARCH_MM", "SideLimit", "axle_travel",
+           "axle_value", "axle_vehicle", "damper_available",
            "integrate_mr", "solved_line", "vehicle_axle_travel"]

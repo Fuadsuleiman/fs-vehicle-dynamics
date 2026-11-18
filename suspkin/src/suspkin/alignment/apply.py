@@ -9,6 +9,7 @@ are reported per corner (readouts, setup sheet) and named where they are not sim
 from __future__ import annotations
 
 from dataclasses import replace
+from pathlib import Path
 from typing import Any, Mapping
 
 import numpy as np
@@ -92,6 +93,33 @@ def project_files(project: Any, name: str | None = None) -> dict[str, Any]:
     return aligned_files(files, getattr(project, "alignment", None) or {}, name)
 
 
+def snapshot_files(project: Any, name: str | None = None) -> tuple[Path, Path]:
+    """The project's hardpoint files with its active (or named) setup applied, written as files (the dynamics builds
+    its corner maps from files): ``SUSPKIN_CACHE`` (or ``~/.cache/suspkin``) / ``alignment/<hash>/{front,rear}.yaml``,
+    keyed on the source files' bytes and the setup, written once. The CAD files are never touched."""
+    import hashlib
+    import json
+    import os
+
+    from suspkin.app.saving import hardpoints_with_edits, rebase_hardpoint_text, write_atomic
+    from suspkin.model.hardpoints import load_hardpoints
+    block = getattr(project, "alignment", None) or {}
+    _, st = active_setup(block, name)
+    src = {ax: Path(project.corners[ax]) for ax in ("front", "rear")}
+    h = hashlib.sha256(json.dumps({"adjusters": block.get("adjusters") or {}, "setup": st}, sort_keys=True,
+                                  default=str).encode())
+    for ax in ("front", "rear"):
+        h.update(str(src[ax].resolve()).encode() + b"\0" + src[ax].read_bytes() + b"\0")
+    d = Path(os.environ.get("SUSPKIN_CACHE", Path.home() / ".cache" / "suspkin")) / "alignment" / h.hexdigest()[:16]
+    out = {ax: d / f"{ax}.yaml" for ax in ("front", "rear")}
+    if not all(p.is_file() for p in out.values()):
+        for ax in ("front", "rear"):
+            moved, _ = align_axle(load_hardpoints(src[ax]), block, ax, st)
+            text = hardpoints_with_edits(src[ax], moved)[0]
+            write_atomic(out[ax], rebase_hardpoint_text(text, src[ax].parent, d))
+    return out["front"], out["rear"]
+
+
 def project_aligned(project: Any, name: str | None = None) -> bool:
     """True when the project's active (or named) setup changes the CAD geometry."""
     _, st = active_setup(getattr(project, "alignment", None) or {}, name)
@@ -125,4 +153,4 @@ def unlinked_right(setup: Mapping[str, Any]) -> list[str]:
 
 
 __all__ = ["AlignmentError", "active_setup", "align_axle", "aligned_files", "is_baseline", "left_corner",
-           "project_aligned", "project_files", "settings_text", "unlinked_right", "with_points"]
+           "project_aligned", "project_files", "settings_text", "snapshot_files", "unlinked_right", "with_points"]
