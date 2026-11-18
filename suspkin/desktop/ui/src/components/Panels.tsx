@@ -217,6 +217,9 @@ export function Properties() {
   if (partSel !== null && store.get().cad?.parts[partSel]) return <aside class="panel props" aria-label="Properties" data-testid="properties">
     <div class="phead">Properties</div><PartProps k={partSel} /></aside>;
   const corner: Corner = sel ? sel.corner : active;
+  // a right corner set apart from its left one: never its left corner's values under its own name
+  const al = (model as any).alignment;
+  const asym: '' | 'approx' | 'refused' = al?.unlinked_right?.includes(corner) ? (al.symmetric ? 'approx' : 'refused') : '';
   const ax = model.axles[AXLE_OF[corner]];
   const ro = readouts[corner] ?? {};
   const mirror = SIDE_OF[corner] === 'right' ? -1 : 1;
@@ -251,7 +254,9 @@ export function Properties() {
       {SIDE_OF[corner] === 'right' && <span class="gc wrap muted" style={{ gridColumn: '1 / -1' }}>An edit moves both corners of the axle (the car is symmetric).</span>}
     </div>;
   } else {
-    who = <div class="who"><b>{CORNER_NAME[corner]} corner</b><span class="muted">{ax.name}</span></div>;
+    who = <div class="who"><b>{CORNER_NAME[corner]} corner{asym === 'approx' ? ', left setting' : ''}</b><span class="muted">{ax.name}</span>
+      {asym && <span class="muted" data-testid="prop-asym">{asym === 'approx' ? 'Symmetric approximation: the values are the left corner\'s setting mirrored'
+        : 'Set on its own and the model is symmetric: its values are in the Alignment panel'}</span>}</div>;
   }
   const flagged = new Set((report?.findings ?? []).filter((f) => f.where.corner === corner).map((f) => f.id));
   const flagKey: Record<string, string> = { bump_steer_deg_per_m: 'steering.bump_steer', kpi_deg: 'geometry.kpi', scrub_radius_mm: 'geometry.scrub_radius' };
@@ -263,7 +268,7 @@ export function Properties() {
     <MissingData />
     {who}
     {pos}
-    <div class="grid3">
+    {asym !== 'refused' && <div class="grid3">
       <div class="gh">Corner at {poseText} <span class="muted" style={{ fontWeight: 400 }}>({src[corner] ?? 'solving'})</span></div>
       {RESULTS.map(([k, key, u, d]) => {
         const v = ro[key];
@@ -280,7 +285,7 @@ export function Properties() {
       {icRows(cornerIC(model, corner, ro)).map(([l, k, v, u]) => <>
         <span class="gc">{l}</span><span class="gc v num" data-testid={`prop-${k}`}>{v}</span><span class="gc u">{u}</span>
       </>)}
-    </div>
+    </div>}
     <div class="foot">
       {report ? <>
         <div><Icon name="circle-x" class="sev-critical" />{errs} errors in this corner<a href="#" style={{ marginLeft: 'auto' }} onClick={(e) => { e.preventDefault(); store.set({ tab: 'checks' }); }}>Open checks</a></div>

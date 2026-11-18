@@ -78,7 +78,7 @@ function AsymBanner() {
   if (!al || !al.unlinked_right?.length) return null;
   const text = al.notes.find((n) => /set on its own|Symmetric approximation/.test(n)) ?? '';
   return <div class={'asymbanner' + (al.symmetric ? '' : ' refused')} role="status" data-testid="asym-banner">
-    <Icon name="alert-triangle" size={14} class={al.symmetric ? 'sev-warning' : 'sev-critical'} /><span>Setup {al.active}: {text}.</span>
+    <Icon name="alert-triangle" size={14} class={al.symmetric ? 'sev-warning' : 'sev-critical'} /><span>Setup '{al.active}': {text}.</span>
     <button class="btn link" onClick={() => store.set({ tab: 'kinematics', bottom: 'alignment' })}>Alignment</button>
   </div>;
 }

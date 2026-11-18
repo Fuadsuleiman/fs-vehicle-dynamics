@@ -82,10 +82,14 @@ test('alignment panel: a shim changes the camber on both sides, a typed target s
   await expect(page.getByTestId('asym-banner')).toBeVisible();
   await page.evaluate(() => (window as any).__store.set({ active: 'FR' }));
   await expect(page.getByTestId('ro-asym')).toContainText("Alignment panel");
+  await expect(page.getByTestId('prop-asym')).toContainText('Alignment panel');
+  await expect(page.getByTestId('prop-camber_deg')).toHaveCount(0);
   await page.getByTestId('align-symmetric').click();
   await expect(page.getByTestId('align-asym')).toContainText('Symmetric approximation');
   await expect(page.getByTestId('ro-asym')).toContainText("left corner's setting");
+  await expect(page.getByTestId('prop-asym')).toContainText('Symmetric approximation');
   await expect(page.getByTestId('asym-banner')).toContainText('Symmetric approximation');
+  await page.screenshot({ path: path.join(SHOTS, 'alignment-symmetric.png') });
   await page.evaluate(() => (window as any).__store.set({ active: 'FL' }));
   // a named setup, then reset to baseline
   await page.getByTestId('align-new').click();
