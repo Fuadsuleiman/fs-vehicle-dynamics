@@ -91,7 +91,7 @@ def test_template_for_every_option_recalculates_without_formula_errors(tmp_path,
                     assert ws.cell(r, 9).value == ("optional" if S.needed(k, o) == "optional" else
                                                    "missing" if S.needed(k, o) == "yes" else "not needed")
     # an empty workbook: the summary counts its errors; every font is Arial
-    assert "error(s) to fix before importing" in wb["Checks"]["A3"].value
+    assert wb["Checks"]["A3"].value.startswith("Not ready: ") and "in red to fix before importing" in wb["Checks"]["A3"].value
     fonts = {c.font.name for ws in openpyxl.load_workbook(p).worksheets for row in ws.iter_rows() for c in row
              if c.value is not None}
     assert fonts == {"Arial"}
@@ -112,6 +112,12 @@ def test_template_rows_names_and_pictures(tmp_path):
     rr = {rl.cell(r, 2).value: r for r in range(7, rl.max_row + 1) if rl.cell(r, 2).value}
     assert rl.cell(rr["TRO"], 3).value == "Toe link outer (fixed, no steering)"
     assert rl.cell(rr["RD"], 3).value == "Damper on the upright"
+    # where a member's place varies by car, the text names the joint, and the picture says its place is indicative
+    assert "at the mid-gap between the lugs" in rl.cell(rr["TRI"], 4).value
+    assert "rod-end ball" in rl.cell(rr["TRO"], 4).value and "where it bolts to the upright" in rl.cell(rr["TRO"], 4).value
+    assert "mid-gap of its bracket's lugs" in fl.cell(rows["PO"], 4).value
+    assert pictures.placement_note("TRI", "toe link") == "Toe link: height and position indicative, they vary by car"
+    assert "vary by car" in pictures.placement_note("PO") and pictures.placement_note("LF") == ""
     # a direct-acting corner has no rod or rocker: those rows say so instead of a picture
     assert len(rl._images) == len(S.DW_KEYS) - 4
     assert rl.cell(rr["PO"], 1).value.startswith("Not used by this layout")
@@ -332,7 +338,8 @@ def test_partial_and_wrong_rows_status_checks_and_importer(tmp_path, generic):
                                 "LBJ": ["5.0 mm", lbj[1], lbj[2]],       # text in a number cell
                                 "TRO": [tro[0], -tro[1], tro[2]],        # on the other side of the centreline
                                 "RA2": ra1,                              # the rocker axis points coincide
-                                "PI": [-5.0, 285.0, 1200.0]}},           # a pushrod far too long
+                                "PI": [-5.0, 285.0, 1200.0]},            # a pushrod far too long
+                        "RL": {"TRI": None, "UBJ": [-1560.0, None, 330.0]}},  # a blank and a partial row
                   {"front.loaded_radius": None})
     out = xlsx_recalc.recalc(p)
     assert out["total_errors"] == 0, out
@@ -347,7 +354,7 @@ def test_partial_and_wrong_rows_status_checks_and_importer(tmp_path, generic):
     # (read from the workbook as written: LibreOffice's own copy stores the formats its way)
     rules = [(r.formula[0], r.dxf.fill.fgColor.rgb) for cf in openpyxl.load_workbook(generic[0])["FL"].conditional_formatting
              for r in cf.rules]
-    assert [(f, c[-6:]) for f, c in rules] == [(f"$O7={k}", v[0]) for k, v in sorted(
+    assert [(f, c[-6:]) for f, c in rules] == [(f'AND($O7<>"",$O7={k})', v[0]) for k, v in sorted(
         __import__("suspkin.io.workbook.template", fromlist=["SEV"]).SEV.items())]
     ch = _checks(p)
 
@@ -359,9 +366,10 @@ def test_partial_and_wrong_rows_status_checks_and_importer(tmp_path, generic):
     assert find("Pushrod (PO to PI)", "FL")[3].startswith("check: outside the usual range")
     assert find("Front loaded tyre radius", "Setup")[3].startswith("error: give it")
     assert find("TRO left and right", "FL, FR")[3] == "not compared"
-    assert find("Every needed point", "RL")[3:] == ("ok", 0)
+    assert find("Every needed point", "RL")[3:] == ("error: 1 partial row(s), 1 missing: see the red rows of RL", 2)
+    assert find("Every needed point", "FR")[3:] == ("not needed: mirrored from the left", 3)
     summary = wb["Checks"]["A3"].value
-    assert re.match(r"\d+ error\(s\) to fix before importing, \d+ warning\(s\)", summary)
+    assert re.match(r"Not ready: \d+ check\(s\) in red to fix before importing, \d+ in amber to look at", summary)
     # the importer: every problem with its sheet and cell
     rep = import_workbook(p)
     assert not rep.ok
@@ -372,6 +380,7 @@ def test_partial_and_wrong_rows_status_checks_and_importer(tmp_path, generic):
     assert lines["FL!E21"].severity == "error" and "RA1 and RA2 coincide" in lines["FL!E21"].text
     assert any(x.where == "FL!E19" and "outside the usual" in x.text for x in rep.warnings)
     assert any(x.sheet == "Setup" and "loaded tyre radius" in x.text for x in rep.errors)
+    assert lines["RL!F12"].severity == "error" and lines["RL!E14"].text == "TRI (Toe link inner (fixed, no steering)) is missing"
     assert not rep.written
 
 

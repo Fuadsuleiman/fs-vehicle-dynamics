@@ -106,7 +106,7 @@ class _Book:
         from openpyxl.formatting.rule import FormulaRule
         for code, (fill, text) in SEV.items():
             ws.conditional_formatting.add(rng, FormulaRule(
-                formula=[f"${sev_col}{first}={code}"], stopIfTrue=True,
+                formula=[f'AND(${sev_col}{first}<>"",${sev_col}{first}={code})'], stopIfTrue=True,
                 fill=self.st.PatternFill("solid", start_color=fill, end_color=fill),
                 font=self.st.Font(name=FONT, size=10, bold=code in (1, 2), color=text)))
 
@@ -347,7 +347,7 @@ class _Book:
         pictures = o.topology == "double_wishbone"
         ws = self.wb.create_sheet(name)
         ws.sheet_view.showGridLines = False
-        widths = {"A": 43 if pictures else 16, "B": 8, "C": 24, "D": 40, "E": 11, "F": 11, "G": 11, "H": 26,
+        widths = {"A": 55 if pictures else 16, "B": 8, "C": 24, "D": 40, "E": 11, "F": 11, "G": 11, "H": 26,
                   "I": 30}
         for c, w in widths.items():
             ws.column_dimensions[c].width = w
@@ -376,11 +376,11 @@ class _Book:
                 p = picture_path(o.steering, lay, pr.key)
                 if p.exists():
                     img = Image(str(p))
-                    img.width, img.height = 300, 131
+                    img.width, img.height = 380, 166
                     ws.add_image(img, f"A{r}")
                 else:
                     self.cell(ws, f"A{r}", "Not used by this layout (no picture).", st.sub, align=st.wrap)
-                ws.row_dimensions[r].height = 100
+                ws.row_dimensions[r].height = 127
             else:
                 self.cell(ws, f"A{r}", "No picture for this topology.", st.sub, align=st.wrap)
                 ws.row_dimensions[r].height = 42
@@ -447,7 +447,7 @@ class _Book:
         st = self.st
         ws = self.wb.create_sheet("Checks")
         ws.sheet_view.showGridLines = False
-        for c, w in (("A", 44), ("B", 10), ("C", 16), ("D", 8), ("E", 22), ("F", 60), ("G", 8), ("H", 8),
+        for c, w in (("A", 44), ("B", 10), ("C", 16), ("D", 8), ("E", 34), ("F", 60), ("G", 8), ("H", 8),
                      ("I", 10), ("J", 10)):
             ws.column_dimensions[c].width = w
         for c in "GHIJ":
@@ -571,12 +571,14 @@ class _Book:
             partial = f'(COUNTIF({rng("N")},1)+COUNTIF({rng("N")},2))'
             text = f'COUNTIF({rng("P")},">0")'
             mirrored = f'COUNTIF({rng("J")},"mirrored")'
+            blank = f'COUNTIFS({rng("J")},"yes",{rng("N")},0)'
             add("Every needed point given (X, Y and Z)", name,
                 f'=IF({mirrored}>0,"mirrored",{given}&" of "&{needed})', None, None,
-                f'=IF({text}>0,"error: "&{text}&" row(s) with text in a number cell",IF({partial}>0,"error: "&'
-                f'{partial}&" partial row(s): fill X, Y and Z",IF({mirrored}>0,"not needed: mirrored from the left",'
-                f'IF({given}<{needed},"error: "&({needed}-{given})&" missing: see the red rows of {name}","ok"))))',
-                f'=IF({text}>0,2,IF({partial}>0,2,IF({mirrored}>0,3,IF({given}<{needed},2,0))))')
+                f'=IF({text}>0,"error: "&{text}&" row(s) with text in a number cell",IF(OR({partial}>0,{blank}>0),'
+                f'"error: "&IF({partial}>0,{partial}&" partial row(s)","")&IF(AND({partial}>0,{blank}>0),", ","")&'
+                f'IF({blank}>0,{blank}&" missing","")&": see the red rows of {name}",'
+                f'IF({mirrored}>0,"not needed: mirrored from the left","ok")))',
+                f'=IF({text}>0,2,IF(OR({partial}>0,{blank}>0),2,IF({mirrored}>0,3,0)))')
         # --- units and placement
         head("Units and placement")
         lo_u, hi_u = S.UNIT_SLIP_MM
@@ -677,9 +679,9 @@ class _Book:
         last = self.row - 1
         self.status_format(ws, f"F{CHECK_FIRST}:F{last}", "G", CHECK_FIRST)
         sev = f"$G${CHECK_FIRST}:$G${last}"
-        ws["A3"] = (f'=IF(COUNTIF({sev},2)>0,COUNTIF({sev},2)&" error(s) to fix before importing, "&COUNTIF({sev},1)&'
-                    f'" warning(s) to look at",IF(COUNTIF({sev},1)>0,"Ready to import, with "&COUNTIF({sev},1)&'
-                    f'" warning(s) to look at","All checks pass: ready to import"))')
+        ws["A3"] = (f'=IF(COUNTIF({sev},2)>0,"Not ready: "&COUNTIF({sev},2)&" check(s) in red to fix before importing, "'
+                    f'&COUNTIF({sev},1)&" in amber to look at",IF(COUNTIF({sev},1)>0,"Ready to import, with "&'
+                    f'COUNTIF({sev},1)&" check(s) in amber to look at","All checks pass: ready to import"))')
         ws["G3"] = f"=IF(COUNTIF({sev},2)>0,2,IF(COUNTIF({sev},1)>0,1,0))"
         self.cell(ws, "A3", None, st.Font(name=FONT, size=12, bold=True, color=C_TITLE), border=True)
         ws["G3"].font = st.sub
@@ -738,6 +740,10 @@ class _Book:
         self.wb.active = 0
         for ws in self.wb.worksheets:
             ws.sheet_properties.tabColor = {"Setup": C_ACCENT, "Checks": "2E7D32"}.get(ws.title)
+            # printed landscape, one page wide
+            ws.page_setup.orientation = "landscape"
+            ws.sheet_properties.pageSetUpPr.fitToPage = True
+            ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0
         path.parent.mkdir(parents=True, exist_ok=True)
         self.wb.save(path)
         return path

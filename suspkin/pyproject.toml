@@ -28,7 +28,7 @@ check = ["python-fcl>=0.7", "trimesh>=4"]   # optional extra cross-checks of the
 where = ["src"]
 
 [tool.setuptools.package-data]
-suspkin = ["py.typed", "library/*.yaml", "library/fonts/*.ttf", "library/fonts/*.txt"]
+suspkin = ["py.typed", "library/*.yaml", "library/fonts/*.ttf", "library/fonts/*.txt", "io/workbook/img/*.png"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
