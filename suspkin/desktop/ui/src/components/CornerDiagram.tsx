@@ -58,13 +58,13 @@ function layout(top: any, front: boolean): Layout {
 }
 
 /** What the diagram says about a point: where it came from, in words a user can act on. */
-export function pointState(r: Row, top?: any): { cls: string; word: string; text: string } {
+export function pointState(r: Row, top?: any, from?: string): { cls: string; word: string; text: string } {
   const toe = (typeof top?.steering === 'string' ? top.steering : top?.steering?.type) === 'fixed_toe_link';
-  if (r.status === 'missing') return { cls: 'missing', word: 'missing', text: 'Not found in the CAD.' };
+  if (r.status === 'missing') return { cls: 'missing', word: 'missing', text: from ? `Not in ${from}.` : 'Not found in the CAD.' };
   if (r.status === 'skipped') return { cls: 'skipped', word: 'skipped', text: 'Skipped.' };
   if (r.how === 'assumed') return { cls: 'assumed', word: 'assumed', text: toe ? 'Assumed: the toe link (fixed, no steering) is not designed yet.' : 'Assumed: the steering is not designed yet.' };
   if (r.how === 'mirror') return { cls: 'typed', word: 'mirrored', text: `Mirrored from the other side${r.mirror ? ` (${r.mirror})` : ''}.` };
-  if (r.how === 'file') return { cls: 'typed', word: 'filled', text: 'Filled from a file.' };
+  if (r.how === 'file') return { cls: 'typed', word: from ? 'given' : 'filled', text: from ? `Read from ${from}.` : 'Filled from a file.' };
   if (r.how === 'hand' || r.source === 'typed' || r.pick_status === 'typed') return { cls: 'typed', word: 'typed', text: 'Typed by you.' };
   if (r.source === 'picked' && r.how === 'surface') return { cls: 'unsure', word: 'picked on a surface', text: 'Picked by you on a surface, not a joint centre: check it.' };
   if (r.source === 'picked') return { cls: 'found', word: 'picked', text: `Picked by you in 3D${r.note ? ` (${r.note})` : ''}.` };
@@ -88,7 +88,7 @@ const LABEL_PULL: Record<string, [number, number, 'start' | 'middle' | 'end']> =
 };
 
 export function CornerDiagram(p: { rows: Row[]; selected: string | null; corner: string; top: any; onPick: (key: string) => void;
-  onShow3d: () => void }) {
+  onShow3d?: () => void; /** where the points come from when not the CAD ('the workbook') */ from?: string }) {
   const front = p.corner.startsWith('F');
   const L = layout(p.top, front);
   const byKey = Object.fromEntries(p.rows.map((r) => [r.key, r]));
@@ -112,7 +112,7 @@ export function CornerDiagram(p: { rows: Row[]; selected: string | null; corner:
       {keys.map((k) => {
         const r = byKey[k];
         const [x, y] = L.pts[k];
-        const st = pointState(r, p.top);
+        const st = pointState(r, p.top, p.from);
         const [dx, dy, anchor] = (p.top?.rod?.type === 'pullrod' && LABEL_PULL[k]) || LABEL_AT[k] || [0, 20, 'middle'];
         const isSel = k === p.selected;
         return <g class={`hp ${st.cls}${isSel ? ' sel' : ''}`} data-testid={`sw-dp-${k}`} data-state={st.word} role="button" tabIndex={0}
@@ -126,10 +126,10 @@ export function CornerDiagram(p: { rows: Row[]; selected: string | null; corner:
     <div class="sw-dsel small" data-testid="sw-diagram-sel">
       {sel ? <>
         <b>{plainName(sel.key, p.top)} ({sel.key})</b><span>: {plainWhat(sel.key, p.top)}.</span>
-        <span class="muted" data-testid="sw-diagram-state"> {pointState(sel, p.top).text}</span>
-        {' '}<button class="btn tbtn" data-testid="sw-diagram-3d" onClick={p.onShow3d}>Show in 3D</button>
-      </> : <span class="muted" data-testid="sw-diagram-key">Click a point to select it. Red: not in the CAD. Orange ring: proposed below high confidence, check it.
-        Hollow: typed, mirrored or filled. Dashed: assumed or skipped.</span>}
+        <span class="muted" data-testid="sw-diagram-state"> {pointState(sel, p.top, p.from).text}</span>
+        {p.onShow3d && <>{' '}<button class="btn tbtn" data-testid="sw-diagram-3d" onClick={p.onShow3d}>Show in 3D</button></>}
+      </> : <span class="muted" data-testid="sw-diagram-key">{p.from ? `Click a point to select it. Red: not in ${p.from} (or a problem in its row). Hollow: given. Dashed: assumed or skipped.`
+        : 'Click a point to select it. Red: not in the CAD. Orange ring: proposed below high confidence, check it. Hollow: typed, mirrored or filled. Dashed: assumed or skipped.'}</span>}
     </div>
   </div>;
 }

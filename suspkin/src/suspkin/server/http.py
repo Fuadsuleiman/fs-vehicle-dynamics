@@ -39,6 +39,8 @@ GET  /api/status      residual and condition number of the last exact solve
                       runs, channels, replay, compare, sweep)
 /api/step/*           the STEP import wizard (``server.step_import``: load, detect, frame, checklist, snap,
                       validate, part bodies, export and open, picks file)
+/api/workbook/*       the hardpoint workbook (``server.workbook_import``: the template, read a filled one or the
+                      team sheet, skip, check, save and open)
 POST /api/cad/load    ``{step?, frame?, origin_offset_mm?, deflection_mm?}`` -> CAD parts with body proposals
 GET  /api/cad/parts   the loaded CAD parts (no vertex data)
 GET  /api/cad/mesh    binary mesh of every part (``visuals.CadParts.mesh_bytes``)
@@ -123,6 +125,8 @@ class App:
         self.compare_setup: str | None = None     # set when B is another alignment setup of the open car
         from suspkin.server.step_import import StepImport
         self.step = StepImport()                   # the STEP import wizard (server.step_import)
+        from suspkin.server.workbook_import import WorkbookImport
+        self.workbook = WorkbookImport()           # the hardpoint workbook (server.workbook_import)
         self.ui_dir = ui_dir
 
     def dirty(self) -> dict[str, Any]:
@@ -311,6 +315,9 @@ class App:
         if path.startswith("/api/step/"):
             from suspkin.server.step_import import route as step_route
             return step_route(self, method, path, body)
+        if path.startswith("/api/workbook/"):
+            from suspkin.server.workbook_import import route as workbook_route
+            return workbook_route(self, method, path, body)
         if method == "GET" and path == "/api/health":
             from suspkin.app.saving import bundled_root
             from suspkin.server.welcome import cad_available
