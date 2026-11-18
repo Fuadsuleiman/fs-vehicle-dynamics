@@ -107,7 +107,7 @@ test('ride height target at the floor point solves the rod turns; undo; braking 
   await page.getByTestId('bottom-alignment').click();
   await expect(page.getByTestId('ride-heights')).toBeVisible();
   await expect(page.getByTestId('ride-height-front')).toHaveValue('40.00');
-  await expect(page.getByTestId('ride-height-rear')).toHaveAttribute('placeholder', 'no floor point');
+  await expect(page.getByTestId('ride-height-rear')).toHaveAttribute('placeholder', 'not set');
   await typeIn(page, 'ride-height-front', '45');
   await expect.poll(async () => parseFloat(await page.getByTestId('ride-height-front').inputValue())).toBeCloseTo(45, 2);
   await expect(page.getByTestId('align-setup')).toHaveValue('setup 1');

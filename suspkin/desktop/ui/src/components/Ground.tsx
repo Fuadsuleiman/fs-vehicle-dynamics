@@ -246,7 +246,7 @@ export function RideHeights() {
       return <label title={r.point ? `${r.name}: its height above the ground with the driver. Type a target and press Enter: the rod turns are solved` : `Set 'Floor at the ${ax} axle' in the Ground clearance tab`}>
         {ax === 'front' ? 'Front' : 'Rear'}
         <Num value={r.mm} nd={2} label={`${ax} ride height at the floor point in mm`} testid={`ride-height-${ax}`} disabled={busy || !r.point}
-          placeholder="no floor point" width="70px" onCommit={(v) => { if (v !== null) void groundApi.target(ax, v); }} /> mm
+          placeholder="not set" width="70px" onCommit={(v) => { if (v !== null) void groundApi.target(ax, v); }} /> mm
         <span class="muted">{r.point ? `at ${r.name?.toLowerCase()}` : ''}</span></label>;
     })}
     <button class="btn link" data-testid="ride-heights-points" onClick={() => store.set({ bottom: 'ground' as any })}>Clearance points</button>
