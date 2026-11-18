@@ -92,13 +92,14 @@ def test_morse_starkey_lateral_split_and_axle_equilibrium(split):
     loads. A left turn (a_y > 0) loads the right (outer) wheel and rolls the body right side down."""
     from conftest import PUSHROD_YAML
 
+    from suspkin.constants import G_STANDARD
     from suspkin.forces.rollcentre import HalfVehicle, morse_starkey
     m = build_corner(load_hardpoints(PUSHROD_YAML).corners["FL"])
     hv = HalfVehicle(sprung_mass_kg=120.0, cg_height_mm=280.0, spring_rate=45.0, unsprung_mass_kg=12.0, split=split)
     a = 1.2
     s = morse_starkey(m, hv, a)
     assert s.status is Status.OK, s.message
-    W = (120.0 + 2 * 12.0) * 9.81
+    W = (120.0 + 2 * 12.0) * G_STANDARD            # the module's g since the physics audit (9.80665)
     assert s.fz_left + s.fz_right == pytest.approx(W, rel=1e-9)
     assert s.fy_left + s.fy_right == pytest.approx(W * a, rel=1e-9)
     want_right = {"equal": 0.5, 0.7: 0.7}.get(split, s.fz_right / (s.fz_left + s.fz_right))
@@ -109,7 +110,7 @@ def test_morse_starkey_lateral_split_and_axle_equilibrium(split):
     phi = np.radians(s.roll_deg)
     c_, s_ = np.cos(phi), np.sin(phi)
     Rg = np.array([[1, 0, 0], [0, c_, -s_], [0, s_, c_]])
-    Ws = 120.0 * 9.81
+    Ws = 120.0 * G_STANDARD
     on_chassis = sum((np.asarray(p.force_N) for r in (s.loads_left, s.loads_right) for p in r.pickups["truss"]),
                      np.zeros(3))
     np.testing.assert_allclose(on_chassis, Rg.T @ np.array([0.0, Ws * a, Ws]), rtol=1e-6, atol=1e-6 * Ws)

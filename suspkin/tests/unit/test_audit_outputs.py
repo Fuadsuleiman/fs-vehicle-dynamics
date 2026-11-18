@@ -123,8 +123,10 @@ def test_roll_state_beyond_assembly_is_a_failure_with_nan_outputs(pushrod_pair):
     assert ok.status is Status.OK
     bad = roll_state(mz, 60.0)                 # far beyond the linkage's travel
     assert bad.status is not Status.OK
-    vals = [v for v in vars(bad).values() if isinstance(v, float)]
-    assert sum(math.isnan(v) for v in vals) >= 15
+    # every output is NaN; the requested roll and its arc length (phi_deg, z_mm) are inputs, kept since the
+    # invariant audit gave a failed roll state its status and fields
+    outs = {k: v for k, v in vars(bad).items() if isinstance(v, float) and k not in ("phi_deg", "z_mm")}
+    assert len(outs) >= 14 and all(math.isnan(v) for v in outs.values()), outs
 
 
 def test_instant_centre_classification_and_direction_at_infinity():
