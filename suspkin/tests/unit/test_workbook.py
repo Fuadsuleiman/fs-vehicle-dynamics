@@ -117,7 +117,7 @@ def test_template_rows_names_and_pictures(tmp_path):
     assert "rod-end ball" in rl.cell(rr["TRO"], 4).value and "where it bolts to the upright" in rl.cell(rr["TRO"], 4).value
     assert "mid-gap of its bracket's lugs" in fl.cell(rows["PO"], 4).value
     assert pictures.placement_note("TRI", "toe link") == "Toe link: height and position indicative, they vary by car"
-    assert "vary by car" in pictures.placement_note("PO") and pictures.placement_note("LF") == ""
+    assert "varies by car" in pictures.placement_note("PO") and pictures.placement_note("LF") == ""
     # a direct-acting corner has no rod or rocker: those rows say so instead of a picture
     assert len(rl._images) == len(S.DW_KEYS) - 4
     assert rl.cell(rr["PO"], 1).value.startswith("Not used by this layout")
