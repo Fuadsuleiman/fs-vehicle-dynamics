@@ -252,6 +252,9 @@ function DrawPad() {
   </div>;
 }
 
+/** The engine's words when the geometry check refuses a run (dynamics.precheck). */
+const REFUSED = 'Run refused:';
+
 function RunPanel() {
   const setup = useSim((s) => s.setup);
   const track = useSim((s) => s.track);
@@ -316,6 +319,11 @@ function RunPanel() {
         {job && <span class="small num" data-testid="sim-progress">{Math.round(job.fraction * 100)} % {job.message}</span>}
       </div>
       {err && <div class="err small" data-testid="sim-error">{err}</div>}
+      {err.startsWith(REFUSED) && !job && <div class="runrow" data-testid="sim-refused">
+        <button class="btn" data-testid="sim-run-anyway" title="Run with this geometry regardless: only if you know the points are right (the issues are recorded with the run)"
+          onClick={() => void simApi.run(undefined, true)}><Icon name="alert-triangle" size={14} />Run anyway</button>
+        <span class="small muted">Fix the points in the Kinematics tab or the hardpoint files; run anyway only if you know the geometry is right.</span>
+      </div>}
       <SweepPanel />
       {data && <RunSummary d={data} />}
       <div class="grid-runs">
@@ -324,13 +332,16 @@ function RunPanel() {
         {runs.map((r) => <div class={'runitem' + (r.id === selected ? ' sel' : '')} data-testid={`sim-runitem`}>
           <input type="checkbox" checked={cmpIds.includes(r.id)} aria-label={`Compare ${r.name}`} onChange={() => toggle(r.id)} data-testid="sim-compare-check" />
           <button class="linkbtn rn" onClick={() => void simApi.select(r.id)} title={r.id}>{r.name}</button>
-          <span class={'num small st-' + r.status}>{r.time_s !== null && r.time_s !== undefined ? `${fmt(r.time_s, 3)} s` : r.status}</span>
+          <span class={'num small st-' + r.status}>{r.time_s !== null && r.time_s !== undefined ? `${fmt(r.time_s, 3)} s` : statusText(r.status)}</span>
           <button class="iconbtn" aria-label="Delete run" title="Delete run" onClick={() => void simApi.remove(r.id)}><Icon name="x" size={12} /></button>
         </div>)}
       </div>
     </div>
   </aside>;
 }
+
+/** A run's status in words: a blown-up model ("model_failed") is not the car's result. */
+function statusText(s: string) { return s === 'model_failed' ? 'the model failed' : s.replace('_', ' '); }
 
 /** Which geometry the run simulated (stored with the run; a run of an earlier version says nothing). */
 function RunGeometry(p: { d: RunData }) {
@@ -351,13 +362,13 @@ function RunSummary(p: { d: RunData }) {
     ['Roll gradient', s.roll_gradient_deg_per_g, 'deg/g', 2], ['LLTD front', s.lltd_front, '', 3]];
   const cones = d.events.filter((e) => e.kind === 'track_limit').length;
   if (d.meta?.track_kind === 'rig4') return <div class="grid-sim" data-testid="sim-summary">
-    <div class="gh">Result: <span class={'st-' + d.status}>{d.status.replace('_', ' ')}</span></div>
+    <div class="gh">Result: <span class={'st-' + d.status}>{statusText(d.status)}</span></div>
     <RunGeometry d={d} />
     <RigSummary s={s} />
     <div class="gc l">Sim speed</div><div class="gc v num">{fmt(d.perf?.realtime_factor, 2)}</div><div class="gc u">× real time</div>
   </div>;
   return <div class="grid-sim" data-testid="sim-summary">
-    <div class="gh">Result: <span class={'st-' + d.status}>{d.status.replace('_', ' ')}</span></div>
+    <div class="gh">Result: <span class={'st-' + d.status}>{statusText(d.status)}</span></div>
     <RunGeometry d={d} />
     {rows.filter((r) => r[1] !== null && r[1] !== undefined).map((r) => <><div class="gc l">{r[0]}</div><div class="gc v num">{fmt(r[1], r[3])}</div><div class="gc u">{r[2]}</div></>)}
     {grads.map((r) => <><div class="gc l">{r[0]}</div><div class="gc v num" data-testid={`sim-kpi-${r[0].split(' ')[0].toLowerCase()}`}>{r[1] === null || r[1] === undefined ? 'not available' : fmt(r[1], r[3])}</div><div class="gc u">{r[1] === null || r[1] === undefined ? '' : r[2]}</div></>)}
@@ -588,7 +599,7 @@ function DeltaTable() {
             <td>{k.label}{k.unit && k.unit !== '-' ? ` (${k.unit})` : ''}</td>
             {k.values.map((x, i) => <td class="num">{v(x, dec(k.unit))}{k.deltas && i > 0 && k.deltas[i] !== null ? <span class={'dlt ' + ((k.deltas[i] ?? 0) > 0 ? 'up' : 'dn')}> {(k.deltas[i] ?? 0) > 0 ? '+' : ''}{fmt(k.deltas[i], dec(k.unit))}</span> : null}</td>)}
           </tr>)}
-          <tr><td>Status</td>{c.status.map((s) => <td class={'st-' + s}>{s.replace('_', ' ')}</td>)}</tr>
+          <tr><td>Status</td>{c.status.map((s) => <td class={'st-' + s}>{statusText(s)}</td>)}</tr>
         </tbody>
       </table>
     </div>

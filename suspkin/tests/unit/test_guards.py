@@ -92,7 +92,7 @@ def test_each_guard_fires_on_its_slip():
         assert want in _codes(Q), name
     # the error of the field: the wheel centre typed 45 mm off laterally, 2.8 mm from SP: the wheel tilts 32 deg
     Q = dict(P)
-    Q["WC"] = np.array([0.0, 552.402, 231.5]) - np.array([0.0, 0.0, 0.0])
+    Q["WC"] = np.array([0.0, 552.402, 228.5]) - np.array([0.0, 0.0, 0.0])
     Q["SP"] = np.array([0.0, 550.0, 230.0])
     g = {x.code: x for x in G.corner_guards(Q)}
     assert g["camber"].severity == "error" and g["camber"].text.startswith("camber 32.0 deg from WC and SP")
@@ -132,7 +132,7 @@ def test_car_data_form_refuses_a_spring_rate_in_n_per_m(tmp_path):
     with pytest.raises(SessionError, match=r"did you mean 45 N/mm \(the value looks like N/m\)"):
         set_car_data(s, {"spring_rate_rear": 45000.0})
     r = set_car_data(s, {"mass_kg": 600.0})
-    assert any("total mass 600 kg is outside the FS range" in w.lower() for w in r["warnings"])
+    assert any("total mass 600 kg is outside the fs range" in w.lower() for w in r["warnings"])
 
 
 # ------------------------------------------------------------------------------------------------ the workbook
@@ -148,7 +148,7 @@ def _checks(p):
 
 #: (name, sheet edits, setup edits, Checks row (label, where), Checks severity, importer cell, importer text)
 INJECTED = [
-    ("wheel centre typed 45 mm off (the field case)", {"RL": {"WC": [-1550.0, 552.402, 231.5]}}, {},
+    ("wheel centre typed 45 mm off (the field case)", {"RL": {"WC": [-1550.0, 552.402, 228.5]}}, {},
      ("Static camber (from WC and SP)", "RL"), 2, "RL!E15", "camber 32.0 deg from WC and SP"),
     ("toe", {"FL": {"SP": [-6.139, 550.0, 230.0]}}, {}, ("Static toe, in positive (from WC and SP)", "FL"), 2,
      "FL!E15", "toe 7.0 deg"),

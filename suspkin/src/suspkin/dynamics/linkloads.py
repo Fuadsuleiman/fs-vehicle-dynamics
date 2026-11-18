@@ -876,6 +876,28 @@ def export_text(store: str | Path, run_id: str, kind: str) -> str:
     return f.read_text(encoding="utf-8")
 
 
+def first_link_over(res: Mapping[str, Any], limit_N: float | None = None) -> dict[str, Any] | None:
+    """The first link (two-force member) whose axial force passes ``limit_N`` (default ``precheck.LINK_MAX_N``) in
+    a run's loads: {corner, link, t, force_N} (the largest at that instant), or None."""
+    from suspkin.dynamics.precheck import LINK_MAX_N
+    lim = LINK_MAX_N if limit_N is None else float(limit_N)
+    t = np.asarray(res["t"], float)
+    best: tuple[int, float, str, str] | None = None
+    for key, cn, item, kind in res["series"]:
+        if kind != "member":
+            continue
+        y = np.abs(np.asarray(res["channels"][key], float))
+        over = np.nonzero(y > lim)[0]
+        if len(over):
+            k = int(over[0])
+            if best is None or k < best[0] or (k == best[0] and y[k] > best[1]):
+                best = (k, float(y[k]), cn, item)
+    if best is None:
+        return None
+    k, f, cn, item = best
+    return {"corner": cn, "link": item, "t": float(t[k]), "force_N": f}
+
+
 def run_and_store_loads(car: Any, run: Any, rec: Any, store: str | Path, run_id: str, progress: Any = None
                         ) -> dict[str, Any]:
     """Compute and store the link loads of a stored run; never raises (the status says why loads are missing)."""
@@ -886,7 +908,8 @@ def run_and_store_loads(car: Any, run: Any, rec: Any, store: str | Path, run_id:
             progress(0.99, "link loads over the run")
         res = compute_run_loads(car, run, rec)
         save_loads(store, run_id, res, run.name)
-        return {"status": "ok", "wall_s": time.perf_counter() - t0, "checks": res["checks"]}
+        return {"status": "ok", "wall_s": time.perf_counter() - t0, "checks": res["checks"],
+                "link_over": first_link_over(res)}
     except LinkLoadsUnavailable as exc:
         return {"status": "unavailable", "message": str(exc)}
     except Exception as exc:  # noqa: BLE001 - a run is never lost because its loads failed
@@ -894,5 +917,5 @@ def run_and_store_loads(car: Any, run: Any, rec: Any, store: str | Path, run_id:
 
 
 __all__ = ["AxleInfluence", "LinkLoadsUnavailable", "LoadRecorder", "LoadsContext", "compute_run_loads",
-           "exact_corner", "export_text", "run_and_store_loads", "fea_csv", "has_loads", "interpolated_loads", "load_loads", "rainflow_csv",
+           "exact_corner", "export_text", "first_link_over", "run_and_store_loads", "fea_csv", "has_loads", "interpolated_loads", "load_loads", "rainflow_csv",
            "save_loads"]

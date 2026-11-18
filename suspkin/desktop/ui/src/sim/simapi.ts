@@ -100,10 +100,11 @@ export const simApi = {
     catch (e: any) { sim.set({ error: e.message, trackGeo: null }); }
   },
   async runs() { try { sim.set({ runs: (await api<any>('/api/sim/runs')).runs }); } catch { /* engine down handled elsewhere */ } },
-  async run(name?: string) {
+  /** Start a run; ``runAnyway`` runs a car the geometry check refused (the issues are recorded with the run). */
+  async run(name?: string, runAnyway = false) {
     const s = sim.get();
     try {
-      const j = await api<any>('/api/sim/run', { track: s.track, driver: { pct_of_limit: s.pct }, name: name ?? '' });
+      const j = await api<any>('/api/sim/run', { track: s.track, driver: { pct_of_limit: s.pct }, name: name ?? '', run_anyway: runAnyway });
       sim.set({ job: { id: j.job, name: j.name, fraction: 0, message: 'started' }, error: '' });
     } catch (e: any) { sim.set({ error: e.message }); }
   },

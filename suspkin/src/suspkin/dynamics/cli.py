@@ -39,6 +39,8 @@ def add_parser(sub: Any) -> None:
     r.add_argument("--pct", type=float, default=0.85, help="driver's share of the GG-V limit (default 0.85)")
     r.add_argument("--store", default="sim_runs", help="run store folder (default ./sim_runs)")
     r.add_argument("--set", nargs="*", default=[], metavar="KEY=VALUE", help="setup changes (YAML values)")
+    r.add_argument("--run-anyway", action="store_true",
+                   help="run even when the geometry check refuses the car (static alignment, wheel axis, bump steer)")
     _track_args(r)
     sw = ds.add_parser("sweep", help="run one setup parameter over values in parallel")
     sw.add_argument("setup")
@@ -189,9 +191,20 @@ def _run(a: Any) -> int:
     s = load_setup(a.setup)
     if a.set:
         s = s.with_values({k: yaml.safe_load(v) for k, v in (x.split("=", 1) for x in a.set)})
-    out = run_one(s.raw, str(s.base_dir), _spec(a.track, a), {"pct_of_limit": a.pct}, store=a.store)
+    from suspkin.dynamics.precheck import GeometryRefused
+    try:
+        out = run_one(s.raw, str(s.base_dir), _spec(a.track, a), {"pct_of_limit": a.pct}, store=a.store,
+                      force=a.run_anyway)
+    except GeometryRefused as exc:
+        print(f"{s.name}: geometry check failed")
+        for i in exc.issues:
+            print(f"  [error] {i['text']}")
+        print("  the run was not started; with --run-anyway it runs regardless (only if you know the geometry is "
+              "right)")
+        return 2
     t = out["timing"].get("time_s")
-    print(f"{out['name']}: {out['status']}" + (f", time {t:.3f} s" if t is not None else ""))
+    print(f"{out['name']}: {out['status'].replace('model_failed', 'the model failed')}"
+          + (f", time {t:.3f} s" if t is not None else ""))
     for k, v in out["summary"].items():
         if isinstance(v, float):
             print(f"  {k}: {v:.4g}")
