@@ -165,7 +165,7 @@ def _ctx() -> Any:
 
 
 def _child_run(raw: dict[str, Any], base: str, spec: dict[str, Any], driver: Any, t_max: float, store: str,
-               name: str, q: Any, cancel: Any, meta: dict[str, Any] | None = None) -> None:
+               name: str, q: Any, cancel: Any, meta: dict[str, Any] | None = None, force: bool = False) -> None:
     """Child-process body of one simulation: progress and the result go back through ``q``."""
     import time as _t
     last = [0.0]
@@ -184,10 +184,13 @@ def _child_run(raw: dict[str, Any], base: str, spec: dict[str, Any], driver: Any
         if now - last[0] > 0.15 or f >= 1.0:
             last[0] = now
             q.put(("p", f, m))
+    from suspkin.dynamics.precheck import GeometryRefused
     try:
         from suspkin.dynamics.sweep import run_one
-        res = run_one(raw, base, spec, driver, t_max, store, name, prog, cancel.is_set, meta=meta)
+        res = run_one(raw, base, spec, driver, t_max, store, name, prog, cancel.is_set, meta=meta, force=force)
         q.put(("done", res))
+    except GeometryRefused as exc:                     # the words are the message (the app offers "Run anyway")
+        q.put(("error", str(exc)))
     except Exception as exc:  # noqa: BLE001 - every failure goes back to the app as a message
         q.put(("error", f"{type(exc).__name__}: {exc}"))
 
@@ -689,7 +692,7 @@ class SimSession:
     # ------------------------------------------------------------------ runs (each in its own process)
     def _spawn(self, job: Job, raw: dict[str, Any], base: str, spec: dict[str, Any], driver: Any, t_max: float,
                name: str, on_progress: Callable[[float, str], None],
-               meta: dict[str, Any] | None = None) -> dict[str, Any] | None:
+               meta: dict[str, Any] | None = None, force: bool = False) -> dict[str, Any] | None:
         """Run one simulation in a child process (so runs and sweeps use every core, not one GIL), forwarding its
         progress; the job's cancel flag stops it within about 0.2 simulated seconds. Returns run_one's result, or None
         when cancelled before it started."""
@@ -699,7 +702,7 @@ class SimSession:
             return None
         q = self._ctx.Queue()
         p = self._ctx.Process(target=_child_run, args=(raw, base, spec, driver, t_max, str(store_dir()), name, q,
-                                                       job.mp_cancel, meta), daemon=True)
+                                                       job.mp_cancel, meta, force), daemon=True)
         p.start()
         job.procs.append(p)
         result: dict[str, Any] | None = None
@@ -731,7 +734,10 @@ class SimSession:
         return result
 
     def start_run(self, spec: dict[str, Any], driver: dict[str, Any] | None = None, name: str = "",
-                  t_max: float = 120.0) -> dict[str, Any]:
+                  t_max: float = 120.0, force: bool = False) -> dict[str, Any]:
+        """Start a run (a job). The car's hardpoints are checked first (``dynamics.precheck``): a static alignment or
+        wheel axis that is not a car's refuses the run here, the bump steer and the corner map in the run's
+        process; ``force`` (the app's "Run anyway") runs it, the issues recorded as its first events."""
         from suspkin.dynamics.simulate import T_MAX_LIMIT
         from suspkin.dynamics.sweep import track_from_spec
         self._ensure()
@@ -742,6 +748,14 @@ class SimSession:
         raw, base = copy.deepcopy(self.raw), str(self.base_dir)
         label = run_label(raw, self.raw0 or {}, spec)
         raw, geo = self._geometry_raw(raw)                 # the Kinematics edits of this car are simulated
+        if not force:
+            from suspkin.dynamics.precheck import GeometryRefused as _GR, check as _check
+            from suspkin.dynamics.setup import setup_from_dict
+            st = setup_from_dict(raw, base, self.source)
+            try:
+                _check(setup=st)
+            except _GR as exc:
+                raise SessionError(str(exc)) from None
         job = Job("run", name or label)
         self.jobs[job.id] = job
 
@@ -753,7 +767,8 @@ class SimSession:
         def work() -> None:
             try:
                 prog(0.0, "building the corner maps and the model")
-                job.result = self._spawn(job, raw, base, spec, driver, t_max, job.name, prog, {"geometry": geo})
+                job.result = self._spawn(job, raw, base, spec, driver, t_max, job.name, prog, {"geometry": geo},
+                                         **({"force": True} if force else {}))
                 job.state = "cancelled" if (job.result is None or job.result.get("status") == "cancelled") else "done"
             except Exception as exc:  # noqa: BLE001 - report every failure to the app
                 job.state, job.error = "failed", f"{type(exc).__name__}: {exc}" if not isinstance(exc, RuntimeError) \
@@ -764,7 +779,7 @@ class SimSession:
         return {"job": job.id, "name": job.name}
 
     def start_sweep(self, key: str, values: list[Any], spec: dict[str, Any], driver: dict[str, Any] | None = None,
-                    workers: int | None = None) -> dict[str, Any]:
+                    workers: int | None = None, force: bool = False) -> dict[str, Any]:
         from concurrent.futures import ThreadPoolExecutor
 
         from suspkin.dynamics.setup import set_value, setup_from_dict
@@ -802,6 +817,14 @@ class SimSession:
                 r, g = self._geometry_raw(r, kg)
             raws.append(r)
             geos.append(g)
+        if not force:                                     # the hardpoints of every run, as start_run
+            from suspkin.dynamics.precheck import GeometryRefused as _GR, check as _check
+            for r in raws:
+                st = setup_from_dict(r, self.base_dir, self.source)
+                try:
+                    _check(setup=st)
+                except _GR as exc:
+                    raise SessionError(str(exc)) from None
         base = str(self.base_dir)
         if align:
             name = f"{parts[1].capitalize()} {alabel}: " + ", ".join(f"{float(v):g}" for v in values) + f" {aunit}"
@@ -815,7 +838,7 @@ class SimSession:
 
         def one(i: int) -> dict[str, Any] | None:
             res = self._spawn(job, raws[i], base, spec, driver, 120.0, labels[i], lambda f, m: None,
-                              {"geometry": geos[i]})
+                              {"geometry": geos[i]}, **({"force": True} if force else {}))
             with lock:
                 done[0] += 1
                 job.fraction, job.message = done[0] / len(values), f"{done[0]} of {len(values)} runs"
@@ -1027,9 +1050,11 @@ def _route(sim: SimSession, method: str, path: str, body: dict[str, Any]) -> Any
     if path == "/api/sim/track":
         return sim.track(_spec(body))
     if path == "/api/sim/run":
-        return sim.start_run(_spec(body), body.get("driver"), str(body.get("name", "")), float(body.get("t_max", 120.0)))
+        return sim.start_run(_spec(body), body.get("driver"), str(body.get("name", "")), float(body.get("t_max", 120.0)),
+                             body.get("run_anyway") is True)
     if path == "/api/sim/sweep":
-        return sim.start_sweep(str(body.get("key", "")), body.get("values"), _spec(body), body.get("driver"))
+        return sim.start_sweep(str(body.get("key", "")), body.get("values"), _spec(body), body.get("driver"),
+                               force=body.get("run_anyway") is True)
     if path == "/api/sim/cancel":
         return sim.cancel(str(body.get("job", "")))
     if path == "/api/sim/channels":

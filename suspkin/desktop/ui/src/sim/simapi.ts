@@ -45,12 +45,14 @@ export type SimState = {
   plotX: 'time' | 'distance';
   /** the last finished sweep: the swept value per run and each run's KPIs (SweepPanel plots a KPI against it) */
   sweepResult: { key: string; label: string; unit: string; values: (number | null)[]; runs: { id: string; name: string; summary: any }[] } | null;
+  /** the action the engine's geometry check refused (Run anyway repeats it with run_anyway) */
+  refused: { kind: 'run'; name?: string } | { kind: 'sweep'; key: string; values: any[] } | null;
 };
 
 export const simInitial: SimState = {
   setup: null, error: '', track: { kind: 'skidpad' }, trackGeo: null, pct: 0.85, job: null, runs: [], selected: null, data: null,
   replay: null, compareIds: [], compare: null, compareData: {}, t: 0, playing: false, speed: 1, camera: 'track', drawing: [], plotX: 'time',
-  sweepResult: null,
+  sweepResult: null, refused: null,
 };
 
 type L = () => void;
@@ -100,20 +102,29 @@ export const simApi = {
     catch (e: any) { sim.set({ error: e.message, trackGeo: null }); }
   },
   async runs() { try { sim.set({ runs: (await api<any>('/api/sim/runs')).runs }); } catch { /* engine down handled elsewhere */ } },
-  async run(name?: string) {
+  /** Start a run; ``runAnyway`` runs a car the geometry check refused (the issues are recorded with the run). */
+  async run(name?: string, runAnyway = false) {
     const s = sim.get();
+    sim.set({ refused: { kind: 'run', name } });
     try {
-      const j = await api<any>('/api/sim/run', { track: s.track, driver: { pct_of_limit: s.pct }, name: name ?? '' });
+      const j = await api<any>('/api/sim/run', { track: s.track, driver: { pct_of_limit: s.pct }, name: name ?? '', run_anyway: runAnyway });
       sim.set({ job: { id: j.job, name: j.name, fraction: 0, message: 'started' }, error: '' });
     } catch (e: any) { sim.set({ error: e.message }); }
   },
   /** Run the setup with one value changed to each of ``values`` (in parallel processes), then compare the runs. */
-  async sweep(key: string, values: any[]) {
+  async sweep(key: string, values: any[], runAnyway = false) {
     const s = sim.get();
+    sim.set({ refused: { kind: 'sweep', key, values } });
     try {
-      const j = await api<any>('/api/sim/sweep', { key, values, track: s.track, driver: { pct_of_limit: s.pct } });
+      const j = await api<any>('/api/sim/sweep', { key, values, track: s.track, driver: { pct_of_limit: s.pct }, run_anyway: runAnyway });
       sim.set({ job: { id: j.job, name: j.name, fraction: 0, message: 'started', kind: 'sweep' }, error: '' });
     } catch (e: any) { sim.set({ error: e.message }); }
+  },
+  /** Repeat the action the geometry check refused, regardless (the issues are recorded with the runs). */
+  async runAnyway() {
+    const r = sim.get().refused;
+    if (r?.kind === 'sweep') await simApi.sweep(r.key, r.values, true);
+    else await simApi.run(r?.name, true);
   },
   async cancel() { const j = sim.get().job; if (j) await api('/api/sim/cancel', { job: j.id }).catch(() => null); },
   async select(id: string) {

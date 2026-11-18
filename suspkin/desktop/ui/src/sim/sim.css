@@ -41,7 +41,7 @@
 .runitem.sel { background: var(--accent-selected); }
 .runitem .rn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
 .st-completed { color: var(--ok); }
-.st-off_track, .st-spun, .st-numerical_failure { color: var(--error-text); }
+.st-off_track, .st-spun, .st-numerical_failure, .st-model_failed { color: var(--error-text); }
 .st-cancelled, .st-time_limit, .st-end_of_track { color: var(--warning-text); }
 .events { display: flex; flex-direction: column; gap: 2px; padding-top: 4px; }
 .ev { display: flex; gap: 5px; align-items: flex-start; font-size: 11.5px; }

@@ -257,8 +257,27 @@ the design pose is static.
   and the second left lap); any centreline from a CSV (x, y, optional width and elevation) or drawn in the app.
 * **Events, never hidden**: a wheel over the track edge (a cone), all four wheels off (off track: the run stops), a
   spin (body slip > 25° or heading 70° off the path), a wheel lifting, a bump stop touched, a non-finite state.
-  Every run has a status: completed, off_track, spun, rollover, time_limit, cancelled or numerical_failure. The
-  app's result panel says "No cones hit" or the count. With the driver as above the generic car hits no cones on
+  Every run has a status: completed, off_track, spun, rollover, time_limit, cancelled, numerical_failure or
+  model_failed ("the model failed"). The app's result panel says "No cones hit" or the count.
+* **The geometry check before a run** (`dynamics.precheck`, from 0.3.1). A run is refused when the car's points are
+  not a car's: the static-alignment and wheel-axis guards of the hardpoint workbook's Checks (|camber| over 10°,
+  |toe| over 5°, the spin axis more than 15° from lateral, WC and SP under 5 mm apart, SP not inboard of WC, WC not
+  outboard of the ball joints and the tie rod, the upright's points within 350 mm of WC, TRO outboard of TRI), a bump
+  steer at design over 40°/m (from the corner map), corner-map points that do not solve within ±20 mm of design, or a
+  spring rate that looks like another unit (N/m, lbf/in). Every corner given is checked, a right corner given on its
+  own and a right-only file too; a mirrored partner once, as its left. The message names the corner and the points, for example "RL
+  camber is 32.0° (from WC and SP): fix the hardpoints first". The app shows **Run anyway** under it, which repeats
+  the refused action (a run or a sweep), and the CLI takes `dynamics run … --run-anyway` and `dynamics sweep …
+  --run-anyway`. A run made anyway carries the issues as its first events.
+* **A model that failed is not a spin.** The run stops as `model_failed` when the state is not a car's: |a_x| or
+  |a_y| over 5 g, a tyre or suspension force over 100 kN, or a yaw rate over 300°/s or a roll rate over 200°/s
+  while a corner's forces have left a car's range (a car rolling over with plausible forces is still a rollover). The
+  event names the corner that went first (the first whose tyre or suspension force passed 10 times its static
+  load within the last 0.5 s) and the inputs to check. After the run, a link force over 100 kN in the link loads also makes the run
+  `model_failed`, naming the link that passed first, for example "RL toe link force 600 kN at 0.40 s: check the RL
+  toe link and wheel points". This applies even when the driver checks had already called the run spun. A car that
+  genuinely loses grip with plausible forces still ends as spun. Typical causes are a hand-typed point (a wheel
+  centre typed 45 mm off tilts the wheel 32°) and a spring rate typed in N/m. With the driver as above the generic car hits no cones on
   the skidpad at 85 % and 95 % of the limit and on the example autocross (`data/examples/tracks/autocross_example.csv`,
   an invented 244 m course: straight, slalom, hairpin, sweeper) at 85 % (tests/validation).
 

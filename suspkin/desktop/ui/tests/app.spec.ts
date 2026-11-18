@@ -29,7 +29,16 @@ async function openCar(page: Page, example = 'ulm019') {
   await page.waitForFunction(() => { const s = (window as any).__store.get();
     return s.openDialog || s.start || (s.model && s.readoutSource[s.active] === 'exact' && s.message.startsWith('Opened')); }, null, { timeout: 120_000 });
   const fresh = await page.evaluate(() => { const s = (window as any).__store.get(); return s.openDialog || s.start; });
-  if (fresh) await ex.click();
+  // a clean state whatever ran before: another spec may have left another car open (alignment.spec's bare car)
+  const other = !fresh && await page.evaluate((n) => (window as any).__store.get().model?.name !== n, example === 'ulm019' ? 'ULM019' : example);
+  if (other) {
+    const discard = (d: any) => void d.accept();          // its unsaved changes are the other spec's: discarded
+    page.on('dialog', discard);
+    await page.evaluate(() => (window as any).__store.set({ openDialog: true }));
+    await ex.click();
+    await page.waitForFunction(() => { const s = (window as any).__store.get(); return s.model?.name === 'ULM019' && s.readoutSource[s.active] === 'exact'; }, null, { timeout: 120_000 });
+    page.off('dialog', discard);
+  } else if (fresh) await ex.click();
   else expect(await page.evaluate(() => (window as any).__store.get().model.name)).toBe('ULM019');
   await expect(page.getByTestId('prop-camber_deg')).not.toHaveText('-');
   await expect(page.getByTestId('readout-source')).toHaveText('exact');

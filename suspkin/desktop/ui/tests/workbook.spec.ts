@@ -49,6 +49,26 @@ async function pathDialog(page: Page, p: string) {
   await page.getByTestId('path-ok').click();
 }
 
+test('the start screen offers the workbook beside Import from STEP', async ({ page }) => {
+  await start(page);
+  await page.evaluate(() => (window as any).__store.set({ start: true, openDialog: false }));
+  await expect(page.getByTestId('start-screen')).toBeVisible();
+  const cards = page.getByTestId('start-screen').locator('.scards > *');
+  const ids = await cards.evaluateAll((els) => els.map((e) => e.getAttribute('data-testid')));
+  expect(ids.indexOf('card-wb-new')).toBe(ids.indexOf('card-step') + 1);
+  expect(ids.indexOf('card-wb-import')).toBe(ids.indexOf('card-step') + 2);
+  await page.getByTestId('card-wb-new').click();
+  await expect(page.getByTestId('wb-new-dialog')).toBeVisible();
+  await expect(page.getByTestId('wb-new-units')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('wb-new-dialog')).toBeHidden();
+  await page.evaluate(() => (window as any).__store.set({ start: true, openDialog: false }));
+  await page.getByTestId('card-wb-import').click();
+  await expect(page.getByTestId('workbook-wizard')).toBeVisible();
+  await page.getByTestId('wb-close').click();
+  await expect(page.getByTestId('workbook-wizard')).toBeHidden();
+});
+
 test('File, New hardpoint workbook… writes the template for the chosen layout', async ({ page }) => {
   await start(page);
   await page.getByTestId('file-menu').click();

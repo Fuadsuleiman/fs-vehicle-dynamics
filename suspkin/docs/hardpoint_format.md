@@ -110,7 +110,15 @@ left-template geometry with the side flipped.
 Warnings (kept in `CornerHardpoints.warnings`, no rejection):
 
 - the stated static camber or toe differs from the hardpoints by more than 0.05°;
-- the wheel centre is not at y > 0 on the left template.
+- the wheel centre is not at y > 0 on the left template;
+- `plausibility (error): …` and `plausibility (warning): …`: the guards of `suspkin/model/guards.py` (from 0.3.1),
+  which the hardpoint workbook's Checks sheet, its importer and the STEP import share. They cover static camber, toe,
+  caster and KPI (an unsteered axle's only beyond ±30°), the wheel axis (WC to SP 5 to 150 mm, SP inboard, within 15°
+  of lateral, WC outboard of the ball joints and TRO), the upright's envelope (LBJ, UBJ, TRO and PO within 350 mm of
+  WC), TRO outboard of TRI, the order of the points (front pivots ahead, UBJ above LBJ, ball joints outboard, upper
+  pivots not more than 10 mm below the lower ones) and the rocker axis (RA1 to RA2 at least 5 mm). The loader only warns, because a theory reference may be
+  deliberately extreme. The importers refuse the errors, and so does the simulation before a run
+  (`docs/dynamics.md`).
 
 After building the model, `CornerModel.input_checks()` runs the s06 model-level checks: the design residual,
 user-typed `lengths` against the points (check 4, INCONSISTENT_INPUT above 1e-6 mm), the rack centre

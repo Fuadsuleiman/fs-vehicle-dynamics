@@ -1,5 +1,6 @@
 """Run the model on a track or rig: the time loop, timing (gates, laps, the skidpad rule), events (off track, cone
-or track-limit contact, spin, wheel lift, numerical failure, all reported, never hidden), and the logged channels.
+or track-limit contact, spin, wheel lift, numerical failure, a model that failed: accelerations or forces that are
+not a car's, never reported as a spin; all reported, never hidden), and the logged channels.
 
 ``simulate(car, track, driver)`` returns a ``Run``: channels sampled at ``log_hz`` (``CHANNELS`` gives every name's
 unit and description), the timing, the events, the run status, the summary KPIs and the wall-clock performance.
@@ -60,6 +61,8 @@ PER_CORNER = ("Fz", "Fx", "Fy", "Mz", "slip_angle", "slip_ratio", "camber_ground
 ROLLOVER_RAD = math.radians(60.0)
 #: longest simulated time a run may ask for (s): logging costs about 5.6 kB per 100 Hz sample
 T_MAX_LIMIT = 600.0
+#: the status of a run stopped because the state is not a car's (``_blow_up``): the model failed, not the driver
+MODEL_FAILED = "model_failed"
 
 
 class Cancelled(Exception):
@@ -120,6 +123,71 @@ def _quat(R: Arr) -> Arr:
         return np.array([(R[0, 2] - R[2, 0]) / s, (R[0, 1] + R[1, 0]) / s, 0.25 * s, (R[1, 2] + R[2, 1]) / s])
     s = math.sqrt(1.0 + R[2, 2] - R[0, 0] - R[1, 1]) * 2
     return np.array([(R[1, 0] - R[0, 1]) / s, (R[0, 2] + R[2, 0]) / s, (R[1, 2] + R[2, 1]) / s, 0.25 * s])
+
+
+def _corner_forces(ev: dict[str, Any]) -> tuple[Arr, Arr]:
+    """Per corner: the tyre force's magnitude and the suspension force (spring, damper, bump stop), N."""
+    tyre = np.sqrt(np.asarray(ev["Fx"], float) ** 2 + np.asarray(ev["Fy"], float) ** 2
+                   + np.asarray(ev["Fz"], float) ** 2)
+    susp = np.abs(np.asarray(ev["F_sp"], float) + np.asarray(ev["F_dm"], float) + np.asarray(ev["F_bs"], float))
+    return tyre, susp
+
+
+#: a corner whose tyre or suspension force passes this multiple of its static tyre load has left a car's range: the
+#: first one to do so is named when the model fails
+HOT_FACTOR = 10.0
+#: ... and it counts for this long (s): a corner that passed once and settled is not what failed later
+HOT_WINDOW_S = 0.5
+
+
+def _blow_up(st: State, acc: Arr, ev: dict[str, Any], hot: dict[str, Any]) -> str:
+    """'' or, when the state is not a car's any more (``dynamics.precheck`` limits: |a_x| or |a_y| over 5 g, a tyre or
+    suspension force over 100 kN, body rates beyond a spinning car's), the words: what went, the corner that went
+    first (``hot``: the first corner past ``HOT_FACTOR`` times its static load, within the last ``HOT_WINDOW_S``,
+    else the largest force now) and the
+    inputs to check. A numerical blow-up, almost always of an input (a typed hardpoint, a spring rate in the wrong
+    unit), never a spin."""
+    from suspkin.dynamics import precheck as PC
+    tyre, susp = _corner_forces(ev)
+    score = np.maximum(tyre, susp)
+    if "fz0" not in hot:
+        hot["fz0"] = np.maximum(np.asarray(ev["Fz"], float), 100.0)
+    over = np.nonzero(score > HOT_FACTOR * hot["fz0"])[0]
+    if "corner" in hot and float(st.t) - hot["last"] > HOT_WINDOW_S:
+        for k in ("corner", "t", "part", "last"):          # it settled: not sticky for the whole run
+            hot.pop(k, None)
+    if len(over):
+        if "corner" not in hot:
+            i = int(over[np.argmax(score[over] / hot["fz0"][over])])
+            hot.update(corner=CORNER_NAMES[i], t=float(st.t), part="suspension" if susp[i] >= tyre[i] else "tyre")
+        hot["last"] = float(st.t)
+    ax, ay = float(acc[0]) / G, float(acc[1]) / G
+    r, p_ = math.degrees(float(st.w[2])), math.degrees(float(st.w[0]))
+    what = ""
+    if max(abs(ax), abs(ay)) > PC.ACCEL_MAX_G:
+        what = f"|a_{'y' if abs(ay) >= abs(ax) else 'x'}| {max(abs(ax), abs(ay)):.1f} g (over {PC.ACCEL_MAX_G:g} g)"
+    elif float(score.max()) > PC.UPRIGHT_MAX_N:
+        what = f"a force of {float(score.max()) / 1e3:.0f} kN at a wheel (over {PC.UPRIGHT_MAX_N / 1e3:g} kN)"
+    # body rates: a car tipping over or spinning reaches a few hundred deg/s with plausible forces (a rollover, a
+    # spin, reported as such); with a corner's forces already past a car's, or beyond any car, the model failed
+    elif abs(r) > PC.YAW_RATE_MAX_DEG_S and ("corner" in hot or abs(r) > PC.BODY_RATE_ABSURD_DEG_S):
+        what = f"yaw rate {r:.0f} deg/s (over {PC.YAW_RATE_MAX_DEG_S:g} deg/s)"
+    elif abs(p_) > PC.ROLL_RATE_MAX_DEG_S and ("corner" in hot or abs(p_) > PC.BODY_RATE_ABSURD_DEG_S):
+        what = f"roll rate {p_:.0f} deg/s (over {PC.ROLL_RATE_MAX_DEG_S:g} deg/s)"
+    if not what:
+        return ""
+    if "corner" in hot:
+        cn, part, t0 = hot["corner"], hot["part"], hot["t"]
+        i = CORNER_NAMES.index(cn)
+        first = f"{cn} went first: its {part} force passed {HOT_FACTOR:g} times its static load at {t0:.2f} s"
+    else:
+        i = int(np.argmax(score))
+        cn, part = CORNER_NAMES[i], ("suspension" if susp[i] >= tyre[i] else "tyre")
+        first = f"the largest force is at {cn}"
+    words = "spring, damper and bump stop" if part == "suspension" else "tyre"
+    return (f"the model failed at {st.t:.2f} s: {what}; {first} ({words} {score[i] / 1e3:.1f} kN now): "
+            f"{PC.failure_hint(cn, 'spring' if part == 'suspension' else 'wheel')}. Not a spin: the inputs are not a "
+            "car's")
 
 
 def place_car(model: Model, track: Any, speed: float | None = None) -> State:
@@ -313,6 +381,7 @@ def simulate(car: Any, track: Any, driver: Any = None, t_max: float = 120.0, dt:
     ev: dict[str, Any] | None = None
     t_finish: float | None = None
     flags = {"edge": False, "lift": [False] * 4, "stop": [False] * 4}
+    hot: dict[str, Any] = {}                            # the first corner whose forces left a car's (_blow_up)
     idx_proj: int | None = None
     L = float(p.x_axle[0] - p.x_axle[1])
     n_steps = int(math.ceil(t_max / dt))
@@ -355,6 +424,11 @@ def simulate(car: Any, track: Any, driver: Any = None, t_max: float = 120.0, dt:
         sp = float(np.hypot(st.V[0], st.V[1]))
         _, _, psi_t, kap_t = track.at(s_f)
         head_err = (psi - psi_t + math.pi) % (2 * math.pi) - math.pi
+        bad = _blow_up(st, acc, ev, hot)                # before the spin: a blown-up model is not a spin
+        if bad:
+            events.append(Event(st.t, MODEL_FAILED, bad, "error"))
+            status = MODEL_FAILED
+            break
         if abs(phi) > ROLLOVER_RAD or abs(th) > ROLLOVER_RAD:
             events.append(Event(st.t, "rollover", f"the car rolled over: roll {math.degrees(phi):.0f}°, pitch "
                                                   f"{math.degrees(th):.0f}° at {s_f:.1f} m", "error"))

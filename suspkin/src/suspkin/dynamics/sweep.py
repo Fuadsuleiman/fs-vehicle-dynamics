@@ -98,17 +98,37 @@ def driver_for(car: Any, spec: dict[str, Any]) -> Any:
 
 def run_one(raw: dict[str, Any], base_dir: str, track_spec: dict[str, Any], driver: dict[str, Any] | None = None,
             t_max: float = 120.0, store: str | None = None, name: str = "", progress: Callable | None = None,
-            cancel: Callable | None = None, loads: bool = True, meta: dict[str, Any] | None = None) -> dict[str, Any]:
+            cancel: Callable | None = None, loads: bool = True, meta: dict[str, Any] | None = None,
+            force: bool = False) -> dict[str, Any]:
     """Build the setup, run it on the track and (optionally) store it: {id, name, status, summary, timing}. With a
     store and ``loads``, the link loads over the run are computed after it and stored with it
     (``dynamics.linkloads``; ``loads`` in the result is their status). ``meta`` is stored with the run (the app's
-    statement of which geometry was simulated)."""
+    statement of which geometry was simulated).
+
+    Before the run the car's geometry is checked (``dynamics.precheck``: static alignment, wheel axis, bump steer,
+    corner-map failures): ``GeometryRefused`` unless ``force``, when the issues are recorded as the run's first
+    events. A run whose link loads show a link over 100 kN ends as ``model_failed`` naming the corner and the link
+    that went first (a blown-up model, not a car that spun)."""
+    from suspkin.dynamics import precheck
     from suspkin.dynamics.build import build_car
     from suspkin.dynamics.driver import DriverOptions
     from suspkin.dynamics.runs import save_run
-    from suspkin.dynamics.simulate import simulate
+    from suspkin.dynamics.simulate import Event, simulate
     s = setup_from_dict(raw, base_dir, raw.get("name", "setup"))
-    car = build_car(s)
+    if not force:
+        precheck.check(setup=s)                               # the hardpoints and springs: before the maps
+    try:
+        car = build_car(s)
+    except (RuntimeError, ValueError) as exc:
+        hp = precheck.check(setup=s, force=True) if force else []
+        if not hp:
+            raise
+        # run anyway on a car the check refused: the model cannot even stand still on it
+        why = " ".join(str(exc).split())
+        raise RuntimeError(f"the model failed before the run ({why}): the geometry check's issues are the likely "
+                           f"cause: {'; '.join(i['text'] for i in hp[:3])}") from exc
+    issues = precheck.check(car, force=force)
+    forced = [Event(0.0, "geometry_check", f"run anyway: {i['text']}", "warning") for i in issues]
     if track_spec.get("line") == "optimised" and "car_half_width_m" not in track_spec:
         # the same width the app's track preview uses, so the run drives the line the app drew
         from suspkin.dynamics.racing_line import setup_half_width
@@ -118,10 +138,12 @@ def run_one(raw: dict[str, Any], base_dir: str, track_spec: dict[str, Any], driv
         from suspkin.dynamics.rig import run_rig
         rec = LoadRecorder(car) if (store and loads) else None
         run = run_rig(car, track_spec, progress, cancel, name=name, samplers=[rec] if rec is not None else [])
+        run.events[:0] = forced
         run.meta["track_spec"] = dict(track_spec)
         run.meta.update(meta or {})
         rid = save_run(run, store, s) if store else None
         ld = run_and_store_loads(car, run, rec, store, rid, progress) if (rec is not None and rid) else None
+        _link_failure(run, ld, store, rid, s)
         return {"id": rid, "name": run.name, "status": run.status, "summary": run.summary, "timing": run.timing,
                 "perf": run.perf, "events": [e.to_dict() for e in run.events], "loads": ld}
     tr = track_from_spec(track_spec)
@@ -136,6 +158,7 @@ def run_one(raw: dict[str, Any], base_dir: str, track_spec: dict[str, Any], driv
     rec = LoadRecorder(car) if (store and loads) else None
     run = simulate(car, tr, drv, t_max=t, driver_options=opts, name=name or f"{tr.name}, {s.name}", progress=progress,
                    cancel=cancel, samplers=[rec] if rec is not None else [])
+    run.events[:0] = forced
     if tr.info.get("racing_line"):
         step = max(1, len(tr.x) // 1500)                # the line, for the replay
         run.meta["line_xy"] = [[round(float(x), 3), round(float(y), 3)] for x, y in zip(tr.x[::step], tr.y[::step])]
@@ -144,15 +167,42 @@ def run_one(raw: dict[str, Any], base_dir: str, track_spec: dict[str, Any], driv
     run.meta.update(meta or {})
     rid = save_run(run, store, s) if store else None
     ld = run_and_store_loads(car, run, rec, store, rid, progress) if (rec is not None and rid) else None
+    _link_failure(run, ld, store, rid, s)
     return {"id": rid, "name": run.name, "status": run.status, "summary": run.summary, "timing": run.timing,
             "perf": run.perf, "events": [e.to_dict() for e in run.events], "loads": ld}
 
 
+def _link_failure(run: Any, ld: dict[str, Any] | None, store: str | None, rid: str | None, s: Any) -> None:
+    """A link over ``precheck.LINK_MAX_N`` in the run's link loads: the run ends as ``model_failed`` (also a run
+    stopped as spun or off track: those forces are not a car's), naming the link that went first; the stored run
+    is rewritten."""
+    from suspkin.dynamics import precheck
+    from suspkin.dynamics.runs import save_run
+    from suspkin.dynamics.simulate import Event
+    first = (ld or {}).get("link_over")
+    if not first or run.status == "cancelled":
+        return
+    cn, link, t, f = first["corner"], first["link"], first["t"], first["force_N"]
+    words = link.replace("_", " ")
+    msg = (f"{cn} {words} force {f / 1e3:.0f} kN at {t:.2f} s (over {precheck.LINK_MAX_N / 1e3:g} kN): "
+           f"{precheck.failure_hint(cn, link)}. The model failed")
+    if run.status == precheck.MODEL_FAILED:
+        msg += " (the link went first)"
+    else:
+        msg += f": the run ended '{run.status.replace('_', ' ')}' with forces that are not a car's"
+    run.events.append(Event(t, "model_failed_link", msg, "error"))
+    run.status = precheck.MODEL_FAILED
+    run.summary["status"] = run.status
+    run.summary["model_failed"] = msg
+    if store and rid:
+        save_run(run, store, s, run_id=rid)
+
+
 def sweep(setup: Setup, key: str, values: Sequence[Any], track_spec: dict[str, Any], store: str | Path,
           driver: dict[str, Any] | None = None, workers: int | None = None,
-          progress: Callable[[float, str], None] | None = None) -> list[dict[str, Any]]:
+          progress: Callable[[float, str], None] | None = None, force: bool = False) -> list[dict[str, Any]]:
     """Run ``setup`` with the dotted ``key`` set to each value, in parallel, storing every run; results in the order
-    of ``values``."""
+    of ``values``. The geometry check (``dynamics.precheck``) refuses the sweep unless ``force``."""
     import copy
 
     from suspkin.dynamics.setup import set_value
@@ -162,16 +212,20 @@ def sweep(setup: Setup, key: str, values: Sequence[Any], track_spec: dict[str, A
         set_value(raw, key, v)
         raw["name"] = f"{setup.name} {key}={v}"
         jobs.append(raw)
+    if not force:                                      # every value's hardpoints and springs before any run
+        from suspkin.dynamics import precheck
+        for raw in jobs:
+            precheck.check(setup=setup_from_dict(raw, str(setup.base_dir), raw["name"]))
     n = workers or max(1, min(len(jobs), (os.cpu_count() or 2)))
     out: list[dict[str, Any] | None] = [None] * len(jobs)
     if n == 1:
         for i, raw in enumerate(jobs):
-            out[i] = run_one(raw, str(setup.base_dir), track_spec, driver, store=str(store))
+            out[i] = run_one(raw, str(setup.base_dir), track_spec, driver, store=str(store), force=force)
             if progress:
                 progress((i + 1) / len(jobs), f"{i + 1} of {len(jobs)} runs")
         return [o for o in out if o is not None]
     with ProcessPoolExecutor(max_workers=n) as ex:
-        futs = {ex.submit(run_one, raw, str(setup.base_dir), track_spec, driver, 120.0, str(store)): i
+        futs = {ex.submit(run_one, raw, str(setup.base_dir), track_spec, driver, 120.0, str(store), force=force): i
                 for i, raw in enumerate(jobs)}
         done = 0
         for f in as_completed(futs):

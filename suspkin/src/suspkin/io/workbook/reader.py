@@ -498,6 +498,7 @@ def workbook_to_documents(data: WorkbookData, skip: Mapping[str, Any] | None = N
             c.error(f"the {ax} loaded tyre radius is {lr!r}", "Setup", lcell, "A number above 0, in the workbook's "
                                                                               "unit")
     _sheet_checks(data, c, opts, corners, fr)
+    _guards(data, c, opts, corners, fr)
     for ax in S.AXLES:                  # the points given, in suspkin's frame, even with errors elsewhere (STEP fill)
         if not opts[ax].is_axle:
             for side, cid in (("L", S.LEFT_OF[ax]), ("R", S.RIGHT_OF[ax])):
@@ -679,20 +680,9 @@ def _car_data(data: WorkbookData, c: _Collect) -> dict[str, Any]:
                 c.error(f"{it.label} is {v!r}, not a number", "Setup", cell, f"Type a number in {it.unit or 'the unit'}"
                                                                               " shown, or leave it blank")
                 continue
-            if key in ("front_weight_fraction", "brake_front_fraction"):
-                if not 0.0 <= val <= 1.0:
-                    c.error(f"{it.label} is {val:g}", "Setup", cell,
-                            f"A share from 0 to 1{f' (did you mean {val / 100:g}?)' if 1 < val <= 100 else ''}")
-                    continue
-            elif key in ("bump_stop_gap_mm", "design_travel_mm", "damper_compressed_at_design_mm"):
-                if val < 0:
-                    c.error(f"{it.label} is {val:g}", "Setup", cell, "Must be 0 or more")
-                    continue
-            elif val <= 0:
-                c.error(f"{it.label} is {val:g}", "Setup", cell, "Must be above 0")
+            if key == "design_travel_mm" and val < 0:
+                c.error(f"{it.label} is {val:g}", "Setup", cell, "Must be 0 or more")
                 continue
-            if key == "cg_height_mm" and val < 50:
-                c.warn(f"{it.label} is {val:g} mm, very low", "Setup", cell, "A value in metres? 0.28 m is 280 mm")
         if it.extra.get("pair"):
             pairs.setdefault(fid, {})[it.extra["pair"]] = (val, cell)
             continue
@@ -708,13 +698,12 @@ def _car_data(data: WorkbookData, c: _Collect) -> dict[str, Any]:
                     "Give both bump and rebound, or neither")
             continue
         veh.setdefault(key, {})[axle] = [ends["bump"][0], ends["rebound"][0]]
-    for ax in S.AXLES:
-        s = (veh.get("damper_stroke_mm") or {}).get(ax)
-        d = (veh.get("damper_compressed_at_design_mm") or {}).get(ax)
-        if s is not None and d is not None and d > s:
-            cell = _setup(data, f"car.damper_compressed_at_design_mm.{ax}")[1]
-            c.error(f"the {ax} damper is compressed {d:g} mm at ride height, more than its stroke {s:g} mm", "Setup",
-                    cell, "From 0 to the damper stroke")
+    # the FS ranges (model.guards: the Checks sheet and the Car data form say the same)
+    from suspkin.model.guards import car_data_guards
+    for sev, fid, text in car_data_guards(veh):
+        cell = _setup(data, f"car.{fid}")[1]
+        (c.error if sev == "error" else c.warn)(text, "Setup", cell, "Check the value and its unit (Setup's Unit "
+                                                                     "column)")
     return veh
 
 
@@ -753,10 +742,6 @@ def _sheet_checks(data: WorkbookData, c: _Collect, opts: Mapping[str, S.AxleOpti
                         c.warn(f"{what.lower()} {i} to {j} is {d / sc:.4g} {fr['units']}, outside the usual "
                                f"{lo / sc:.4g} to {hi / sc:.4g}", cid, rows[j].cell(0, cid),
                                "A point on the wrong part, or another unit?", cid, j)
-            if o.topology == "double_wishbone" and o.rod != "none" and "RA1" in pts and "RA2" in pts:
-                if float(np.linalg.norm(pts["RA1"] - pts["RA2"])) * sc < S.COINCIDENT_MM:
-                    c.error("RA1 and RA2 coincide", cid, rows["RA2"].cell(0, cid),
-                            "Give two points on the rocker's pivot axis, at least 20 mm apart", cid, "RA2")
         tol = S.symmetry_tol_mm()
         far = []
         for k in lm["L"]:
@@ -791,11 +776,56 @@ def _sheet_checks(data: WorkbookData, c: _Collect, opts: Mapping[str, S.AxleOpti
                        "Check the wheel centres, or the CAD axes and origin on Setup", "RL", "WC")
 
 
+def _guards(data: WorkbookData, c: _Collect, opts: Mapping[str, S.AxleOptions], corners: Mapping[str, Any],
+            fr: Mapping[str, Any]) -> None:
+    """The plausibility guards (``model.guards``, the Checks sheet's "Static alignment and geometry"): the static
+    alignment, the wheel axis, the order of the points, the ground under each corner and left against right."""
+    from suspkin.model.guards import axle_guards, corner_guards, ground_guards, left_template
+    ground: dict[str, float] = {}
+    for ax in S.AXLES:
+        o = opts[ax]
+        if o.is_axle:
+            continue
+        cc = corners[ax]
+        lr = _num(_setup(data, f"{ax}.loaded_radius")[0])
+        tpl = {}
+        for side, cid in (("L", S.LEFT_OF[ax]), ("R", S.RIGHT_OF[ax])):
+            pts, rows, _ = cc[side]
+            if not pts:
+                continue
+            P = left_template({k: _to_mm(fr, v) for k, v in pts.items()}, side == "R")
+            tpl[side] = P
+            exported = side == "L" or not cc["mirrored"]
+            gs = corner_guards(P, o.topology, o.rod != "none", o.steering,
+                               o.rod_attach if o.rod != "none" else None) if exported else []
+            for g in gs:
+                k = next((x for x in g.keys if x in rows), None)
+                (c.error if g.severity == "error" else c.warn)(
+                    g.text, cid, rows[k].cell(0, cid) if k else "", "Measure the joint centre the row's 'Where to "
+                    "measure' names, never a face or edge", cid, k)
+            if lr is not None and "WC" in P:
+                ground[cid] = float(P["WC"][2] - lr * fr["scale"])
+        if "L" in tpl and "R" in tpl:
+            rows = cc["R"][1]
+            for g in axle_guards(tpl["L"], tpl["R"]):
+                k = g.keys[0]
+                R = S.RIGHT_OF[ax]
+                (c.error if g.severity == "error" else c.warn)(
+                    g.text, R, rows[k].cell(0, R) if k in rows else "", f"Measure the joint centre on both sides "
+                    f"({S.LEFT_OF[ax]} and {R}), unless the car is asymmetric by design", R, k)
+    for g in ground_guards(ground):
+        cid = "FR" if "FL and FR" in g.text else "RR" if "RL and RR" in g.text else "RL"
+        rows = data.sheets.get(cid, {})
+        (c.error if g.severity == "error" else c.warn)(
+            g.text, cid, rows["WC"].cell(2, cid) if "WC" in rows else "", "Check the wheel centre's height (Z in "
+            "suspkin's frame) and the loaded radius on Setup", cid, "WC")
+
+
 def _wrong_side(c: _Collect, cid: str, o: S.AxleOptions, mm: Mapping[str, np.ndarray], rows: Mapping[str, Any],
                 sg: float, fr: Mapping[str, Any], exported: bool) -> None:
     """Points on the other side of the centreline. An error on an exported corner when its wheel centre or most of
-    its points are there (a corner typed with the other side's sign), or an outboard point far over (a sign slip);
-    a check otherwise (a chassis point near the centreline)."""
+    its points are there (a corner typed with the other side's sign), an outboard point far over or a chassis point
+    across the centreline (a sign slip); a check otherwise (a point on the centreline, or a mirrored corner)."""
     wrong = [k for k, q in mm.items() if q[1] * sg <= 0]
     if not wrong:
         return
@@ -809,12 +839,18 @@ def _wrong_side(c: _Collect, cid: str, o: S.AxleOptions, mm: Mapping[str, np.nda
                 f"{'left' if sg > 0 else 'right'} side has y {'above' if sg > 0 else 'below'} 0 in suspkin's frame), or "
                 "check the CAD axes and origin on Setup", cid, k0)
         return
+    n_inb = sum(1 for k in mm if k in inb)
+    across = [k for k in wrong if k in inb and mm[k][1] * sg < 0]
     for k in wrong:
-        far = k not in inb and abs(mm[k][1]) > S.WRONG_SIDE_MM
+        # an error: an outboard point far over (a sign slip), or a chassis point across the centreline (not on it)
+        # while most chassis points are on the corner's side (most of them across: a geometry or frame like that on
+        # purpose, a check)
+        far = abs(mm[k][1]) > S.WRONG_SIDE_MM if k not in inb else (mm[k][1] * sg < 0 and 2 * len(across) < n_inb)
         msg = f"{k} is on the other side of the centreline (y {mm[k][1] / sc:.1f} {u})"
         if exported and far:
-            c.error(msg, cid, rows[k].cell(1, cid), "A sign slip? An outboard point belongs on the corner's own side",
-                    cid, k)
+            c.error(msg, cid, rows[k].cell(1, cid), "A sign slip? " + ("Chassis points belong" if k in inb else
+                                                                        "An outboard point belongs") +
+                    " on the corner's own side", cid, k)
         else:
             c.warn(msg, cid, rows[k].cell(0, cid), "Check the point, or the CAD axes and origin on Setup", cid, k)
 
@@ -869,7 +905,16 @@ def _validate(rep: WorkbookReport, c: _Collect, data: WorkbookData) -> None:
             if hp.mirrored and any(b.get("symmetric_partner") == cid for b in doc["corners"]):
                 continue
             for w in hp.warnings:
-                c.warn(f"{cid}: {w}", cid)
+                if not w.startswith("plausibility ("):         # _guards said it, with its cell
+                    c.warn(f"{cid}: {w}", cid)
+            from suspkin.model.guards import bump_steer_guard, design_bump_steer
+            bs = bump_steer_guard(design_bump_steer(hf, cid))
+            if bs is not None:
+                rows = data.sheets.get(cid, {})
+                k = next((x for x in bs.keys if x in rows), None)
+                (c.error if bs.severity == "error" else c.warn)(
+                    f"{cid}: {bs.text}", cid, rows[k].cell(0, cid) if k else "", "Measure the tie rod or toe link's "
+                    "joint centres (TRO on the upright, TRI on the chassis or rack)", cid, k)
             try:
                 iss = build_corner(hp).input_checks()
             except Exception as exc:  # noqa: BLE001 - the corner does not build: one error naming it

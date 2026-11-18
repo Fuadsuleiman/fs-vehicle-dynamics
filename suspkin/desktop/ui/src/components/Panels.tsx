@@ -1,3 +1,4 @@
+import { WheelRate } from './WheelRate';
 import { useState } from 'preact/hooks';
 import { MissingData } from './CarData';
 import { Glyph, Icon } from '../icons';
@@ -277,7 +278,7 @@ export function Properties() {
         const stale = assumed && ax.assumed!.state === 'stale';
         return <>
           <span class="gc" title={assumed ? ax.assumed!.note : undefined}>{k}{assumed ? <span class={stale ? 'vwarn' : 'muted'} data-testid={`prop-assumed-${key}`}>{stale ? ' (assumed, moved)' : ' (assumed)'}</span> : null}</span>
-          <span class={'gc v num' + (flag ? ' flag' : '')} data-testid={`prop-${key}`}>{key === 'wheel_rate_N_per_mm' && v == null ? 'not set' : fmt(v as number, d)}</span>
+          <span class={'gc v num' + (flag ? ' flag' : '')} data-testid={`prop-${key}`}>{key === 'wheel_rate_N_per_mm' ? (v == null ? 'not set' : <WheelRate v={v as number} testid="prop-wr-warn" />) : fmt(v as number, d)}</span>
           <span class="gc u">{u}</span>
         </>;
       })}

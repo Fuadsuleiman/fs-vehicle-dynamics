@@ -2,6 +2,45 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
+## 0.3.1 (unreleased): guards against typed hardpoints and car data; a model that failed is not a spin
+
+- **Plausibility guards** (`suspkin/model/guards.py`), one set of thresholds shared by the workbook's Checks sheet
+  (Excel 2007 formulas), its importer (the same severity, naming the sheet and cell), the STEP import's typed
+  coordinates (step 4, with a Go to) and the hardpoint loader (warnings). A wheel centre typed 45 mm off used to pass
+  every check and then show 32° of camber; it is now red.
+  - Static alignment per corner, in the solver's conventions: camber (red over 10°, amber over 4°), toe (red over 5°,
+    amber over 1.5°), caster (−5 to 15°) and KPI (−5 to 20°). The message names the points.
+  - The wheel axis: WC to SP 5 to 150 mm (amber under 20 mm), SP inboard of WC, within 15° of lateral, WC outboard of
+    the ball joints and TRO.
+  - The order of the points: front pivots at least 20 mm ahead of the rear ones, UBJ above LBJ, ball joints outboard
+    of their pivots, upper pivots above the lower ones, and the rocker axis points at least 5 mm apart (amber under
+    15 mm).
+  - The ground under each corner (WC height minus the loaded radius): left and right of an axle (amber over 5 mm,
+    red over 20 mm) and the rake (amber over 50 mm).
+  - Left against right: above 10 mm the amber says "one of them was probably measured on a face, not the joint
+    centre (or the car is asymmetric by design)".
+  - The upright's envelope (LBJ, UBJ, TRO, PO within 350 mm of WC), TRO outboard of TRI, a chassis point across the
+    centreline (a sign slip), and at import the bump steer at design (red over 40°/m, amber over 20°/m).
+  - An unsteered axle's caster and KPI outside the usual range are amber (red only beyond ±30°); the upper pivots
+    are red only more than 10 mm below the lower ones, amber when level.
+  - README and every corner sheet: "Measure the joint centre (ball centre, bolt axis at mid-gap, bearing mid-plane),
+    never a face or edge".
+- **Car data in FS ranges** (Setup checks, the Car data form, the importer). These are spring rate, damper stroke,
+  compressed at ride height, bump-stop gap, mass, CG height, weight split and brake bias. A value outside the FS
+  range is amber; one that is not a car's at all (a unit slip) is red. A spring rate in N/m or lbf/in is refused with
+  the value it probably meant. A wheel rate over 1000 N/mm shows a warning icon and a tooltip.
+- **Simulation: the geometry check before a run** (`dynamics/precheck.py`). It covers static alignment, the wheel
+  axis, the upright's envelope, a bump steer over 40°/m, corner-map points that do not solve near design and a spring
+  rate in N/m or lbf/in. The run is refused with the
+  corner and points named ("RL camber is 32.0° (from WC and SP): fix the hardpoints first"). The app has **Run
+  anyway** (for a run or a sweep), and `dynamics run` and `dynamics sweep` have `--run-anyway`.
+- **Simulation: a model that failed is not a spin.** A run whose state is not a car's (over 5 g, a force over
+  100 kN, body rates beyond a spinning car's) stops as `model_failed`. It names the corner that went first and the
+  inputs to check. A link over 100 kN in the run's link loads names the link ("RL toe link force 600 kN at 0.40 s:
+  check the RL toe link and wheel points").
+- **Start screen**: New hardpoint workbook and Import hardpoint workbook cards beside Import from STEP.
+- Playwright: each spec starts from a clean car (app.spec no longer fails after alignment.spec).
+
 ## 0.3.0 (2026-11-18): the hardpoint workbook (docs/hardpoint_workbook.md)
 
 - **A hardpoint input workbook made for suspkin.** `python -m suspkin workbook-template` and File, New hardpoint

@@ -39,6 +39,8 @@ def add_parser(sub: Any) -> None:
     r.add_argument("--pct", type=float, default=0.85, help="driver's share of the GG-V limit (default 0.85)")
     r.add_argument("--store", default="sim_runs", help="run store folder (default ./sim_runs)")
     r.add_argument("--set", nargs="*", default=[], metavar="KEY=VALUE", help="setup changes (YAML values)")
+    r.add_argument("--run-anyway", action="store_true",
+                   help="run even when the geometry check refuses the car (static alignment, wheel axis, bump steer)")
     _track_args(r)
     sw = ds.add_parser("sweep", help="run one setup parameter over values in parallel")
     sw.add_argument("setup")
@@ -47,6 +49,8 @@ def add_parser(sub: Any) -> None:
     sw.add_argument("--track", default="skidpad")
     sw.add_argument("--store", default="sim_runs")
     sw.add_argument("--workers", type=int)
+    sw.add_argument("--run-anyway", action="store_true",
+                    help="run even when the geometry check refuses the car (static alignment, wheel axis, bump steer)")
     _track_args(sw)
     co = ds.add_parser("compliance", help="the setup's compliance coefficients, steering stiffness, kingpin geometry")
     co.add_argument("setup")
@@ -106,9 +110,14 @@ def run(a: Any) -> int:
     if a.dcmd == "run":
         return _run(a)
     if a.dcmd == "sweep":
+        from suspkin.dynamics.precheck import GeometryRefused
         from suspkin.dynamics.sweep import sweep
         s = load_setup(a.setup)
-        res = sweep(s, a.key, [yaml.safe_load(v) for v in a.values], _spec(a.track, a), a.store, workers=a.workers)
+        try:
+            res = sweep(s, a.key, [yaml.safe_load(v) for v in a.values], _spec(a.track, a), a.store,
+                        workers=a.workers, force=a.run_anyway)
+        except GeometryRefused as exc:
+            return _refused(s.name, exc)
         for v, r in zip(a.values, res):
             t = r["timing"].get("time_s")
             print(f"{a.key} = {v}: {r['status']}" + (f", {t:.3f} s" if t is not None else "") + f"  ({r['id']})")
@@ -189,9 +198,15 @@ def _run(a: Any) -> int:
     s = load_setup(a.setup)
     if a.set:
         s = s.with_values({k: yaml.safe_load(v) for k, v in (x.split("=", 1) for x in a.set)})
-    out = run_one(s.raw, str(s.base_dir), _spec(a.track, a), {"pct_of_limit": a.pct}, store=a.store)
+    from suspkin.dynamics.precheck import GeometryRefused
+    try:
+        out = run_one(s.raw, str(s.base_dir), _spec(a.track, a), {"pct_of_limit": a.pct}, store=a.store,
+                      force=a.run_anyway)
+    except GeometryRefused as exc:
+        return _refused(s.name, exc)
     t = out["timing"].get("time_s")
-    print(f"{out['name']}: {out['status']}" + (f", time {t:.3f} s" if t is not None else ""))
+    print(f"{out['name']}: {out['status'].replace('model_failed', 'the model failed')}"
+          + (f", time {t:.3f} s" if t is not None else ""))
     for k, v in out["summary"].items():
         if isinstance(v, float):
             print(f"  {k}: {v:.4g}")
@@ -207,6 +222,15 @@ def _run(a: Any) -> int:
     elif ld:
         print(f"  link loads: {ld.get('status')}: {ld.get('message', '')}")
     return 0 if out["status"] == "completed" else 2
+
+
+def _refused(name: str, exc: Any) -> int:
+    """The geometry check's refusal (``dynamics.precheck``) in words; exit code 2."""
+    print(f"{name}: geometry check failed")
+    for i in exc.issues:
+        print(f"  [error] {i['text']}")
+    print("  nothing was run; with --run-anyway it runs regardless (only if you know the geometry is right)")
+    return 2
 
 
 def _line(a: Any) -> int:

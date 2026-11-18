@@ -1848,7 +1848,8 @@ class StepImport:
                     "Give them in step 3: confirm a proposal, pick a face, enter the coordinates, mirror from the "
                     "other side or fill them from a hardpoint file.", 3, L, st["missing"][0])
             for w in v["warnings"]:
-                self._classified(add, "warning", ax, w)
+                if "plausibility (" not in w:              # the guards below say it once, with their Go to
+                    self._classified(add, "warning", ax, w)
             if st["fits"]:
                 add("warning", ax, f"{', '.join(st['fits'])} from a least-squares fit (labelled fit in the files)",
                     "Fine when the face is not exact; pick an exact face if there is one.", 3, L, st["fits"][0])
@@ -1877,6 +1878,12 @@ class StepImport:
                     for w in kin["warnings"]:
                         if not w.startswith("the corner does not"):
                             self._classified(add, "warning", ax, w)
+                    # plausibility (model.guards, as the workbook's checks): a picked or typed point that is a face or
+                    # edge instead of the joint centre, or a typing slip, tilts the wheel or crosses the arms
+                    # (each corner picked on its own: the right one too when it is not mirrored)
+                    for sev, cid, text, key in guard_findings(files[ax]):
+                        add(sev, ax, text, "Pick or enter the joint centre (ball centre, bolt axis at mid-gap, "
+                            "bearing mid-plane), never a face or edge, in step 3.", 3, cid, key)
             # points that are not CAD geometry stay a warning even when the corner solves: solving says the points
             # are consistent, not that they are right. One message per corner (each its own Go to)
             for c in (L, Rc):
@@ -2481,6 +2488,19 @@ def _default_bodies(block: Mapping[str, Any]) -> dict[str, list[str]]:
 #: than 15 mm each way
 CHECK_BUMP_MM = 25.0
 CHECK_RACK_MM = 15.0
+
+
+def guard_findings(hf: Any) -> list[tuple[str, str, str, str]]:
+    """The plausibility guards (``model.guards``) of an axle's hardpoint file, every corner given (a right corner
+    picked on its own too; a mirrored one once, as its left) and its bump steer at design: (severity, corner, words,
+    the point to go to)."""
+    from suspkin.model.guards import bump_steer_guard, corner_guards, design_bump_steer, distinct_corners, topology_args
+    out = []
+    for cid, cc in distinct_corners(hf.corners):
+        gs = corner_guards(cc.points, **topology_args(cc.topology))
+        bs = bump_steer_guard(design_bump_steer(hf, cid))
+        out += [(g.severity, cid, f"{cid}: {g.text}", g.keys[0]) for g in gs + ([bs] if bs is not None else [])]
+    return out
 
 
 def _kinematic_check(hf: Any, hp: Any = None) -> dict[str, Any]:

@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from suspkin.io.workbook import spec as S
+from suspkin.model import guards as G
 
 FONT = "Arial"
 C_TITLE = "1C2126"
@@ -208,6 +209,8 @@ class _Book:
             ("2", "FL and RL: type X, Y, Z of every point in yellow, in your CAD's own frame and units, exactly as "
                   "the CAD gives them. The picture beside each symbol shows the point in red, in a front and a side "
                   "view; 'Where to measure' says which centre to take.", None),
+            ("Centres", G.MEASURE_CENTRES + ". The Checks sheet's 'Static alignment and geometry' catches most "
+                        "slips (a wheel centre typed off tilts the wheel tens of degrees).", "centres"),
             ("3", "FR and RR: leave them empty when Setup says the right side mirrors the left. Otherwise fill them "
                   "too, in the same frame (the right side has the other sign of the lateral coordinate).", None),
             ("4", "Source note: where each number came from (for example 'CAD 2026-10 sphere centre', 'measured on "
@@ -248,6 +251,11 @@ class _Book:
             if kind == "head":
                 row += 1
                 self.cell(ws, f"B{row}", a, st.accent)
+            elif kind == "centres":
+                fill, text = SEV[2]
+                self.cell(ws, f"B{row}", a, st.Font(name=FONT, size=10, bold=True, color=text), align=st.top)
+                self.cell(ws, f"C{row}", b, st.Font(name=FONT, size=10, bold=True, color=text), align=st.wrap)
+                ws.row_dimensions[row].height = 28
             elif kind == "input":
                 self.cell(ws, f"B{row}", a, st.bold, st.input, border=True)
                 self.cell(ws, f"C{row}", b, st.font, align=st.wrap)
@@ -367,6 +375,7 @@ class _Book:
         self.cell(ws, "A3", '="X, Y, Z in "&sk_units&", in your CAD frame: forward is CAD "&sk_forward&", up is '
                             'CAD "&sk_up&" (Setup)."', st.bold)
         self.cell(ws, "A4", "Yellow: type here. Status: green ok, amber check, red to fix, grey not needed.", st.sub)
+        self.cell(ws, "A5", G.MEASURE_CENTRES + ".", st.Font(name=FONT, size=10, bold=True, color=SEV[2][1]))
         heads = ["Picture", "Symbol", "Name", "Where to measure", "X", "Y", "Z", "Source note", "Status",
                  "needed", "x mm", "y mm", "z mm", "given", "severity", "text", "side ok"]
         for j, h in enumerate(heads):
@@ -377,6 +386,11 @@ class _Book:
         ws.add_data_validation(num_dv)
         keyrows = {}
         inboard = S.inboard_keys(o)
+        # a chassis point across the centreline while most of the others are on the corner's side: a sign slip
+        # (most of them across: a geometry or frame like that on purpose, a check)
+        inb_r = [FIRST + i for i, pr in enumerate(rows) if pr.key in inboard]
+        n_inb = "+".join(f"IF($N${q}=3,1,0)" for q in inb_r) or "0"
+        n_across = "+".join(f"IF($N${q}=3,IF($L${q}*{sg}<0,1,0),0)" for q in inb_r) or "0"     # (no AND: eager)
         for i, pr in enumerate(rows):
             r = FIRST + i
             keyrows[pr.key] = r
@@ -412,8 +426,9 @@ class _Book:
                 ws[f"Q{r}"] = f'=IF($N{r}<3,"",1)'
             else:
                 ws[f"Q{r}"] = f'=IF($N{r}<3,"",IF($L{r}*{sg}>0,1,0))'
-            # on the other side: an error for an outboard point far over on an exported corner (a sign slip)
-            far = ("FALSE" if pr.key in inboard else
+            # on the other side: an error on an exported corner for an outboard point far over or a chassis point
+            # across the centreline (a sign slip); a check for a chassis point on it
+            far = (f'AND($J{r}<>"mirrored",$L{r}*{sg}<0,2*({n_across})<({n_inb}))' if pr.key in inboard else
                    f'AND($J{r}<>"mirrored",ABS($L{r})>{S.WRONG_SIDE_MM:g})')
             ws[f"O{r}"] = (f'=IF($P{r}>0,2,IF(AND($N{r}>0,$N{r}<3),2,IF($N{r}=0,IF($J{r}="yes",2,3),'
                            f'IF($J{r}="no",3,IF($Q{r}=0,IF({far},2,1),0)))))')
@@ -463,7 +478,7 @@ class _Book:
         for c, w in (("A", 44), ("B", 10), ("C", 16), ("D", 8), ("E", 34), ("F", 60), ("G", 8), ("H", 8),
                      ("I", 10), ("J", 10)):
             ws.column_dimensions[c].width = w
-        for c in "GHIJ":
+        for c in "GHIJKLM":
             ws.column_dimensions[c].hidden = True
         self.cell(ws, "A1", "Checks", st.title)
         self.cell(ws, "A2", "Live: they change as you type. The importer runs the same checks and names the sheet "
@@ -556,25 +571,40 @@ class _Book:
                     f'=IF(LEN({n}&"")=0,"not set",IF({_vname(it.key)}<>"?","ok","error: choose from the list"))',
                     f'=IF(LEN({n}&"")=0,3,IF({_vname(it.key)}<>"?",0,2))')
                 continue
-            if fid in ("front_weight_fraction", "brake_front_fraction"):
-                ok, why = f"AND({n}>=0,{n}<=1)", '"error: a share from 0 to 1 (65 % is 0.65)"'
-            elif fid.startswith("damper_compressed_at_design_mm"):
-                ax = fid.split(".")[1]
-                stroke = _name(f"car.damper_stroke_mm.{ax}")
-                ok = f"AND({n}>=0,OR(NOT(ISNUMBER({stroke})),{n}<={stroke}))"
-                why = '"error: from 0 to the damper stroke"'
-            elif fid.startswith("bump_stop_gap_mm") or fid.startswith("design_travel_mm"):
-                ok, why = f"{n}>=0", '"error: must be 0 or more"'
-            else:
-                ok, why = f"{n}>0", '"error: must be above 0"'
-            extra = ""
-            if fid == "cg_height_mm":
-                extra = f',IF({n}<50,"check: very low; a value in metres? (0.28 m is 280 mm)",'
-            add(it.label, "Setup", f'=IF(ISNUMBER({n}),{n},"")', it.unit or None, None,
-                f'=IF(LEN({n}&"")=0,"not set",IF(NOT(ISNUMBER({n})),"error: not a number",IF({ok}'
-                + (f"{extra}\"ok\"),{why})))" if extra else f',"ok",{why})))'),
-                f'=IF(LEN({n}&"")=0,3,IF(NOT(ISNUMBER({n})),2,IF({ok},' + (f"IF({n}<50,1,0),2)))" if extra
-                                                                             else "0,2)))"))
+            # the FS ranges of model.guards (the importer and the Car data form refuse the same values)
+            key = fid.split(".")[0]
+            status, sev = '"ok"', "0"
+            tests: list[tuple[str, int, str]] = []
+            if key in ("spring_rate_front", "spring_rate_rear"):
+                e_lo, w_lo, w_hi, e_hi = G.SPRING_N_PER_MM
+                hint = (f'IF(AND({n}/1000>={w_lo:g},{n}/1000<={w_hi:g}),": did you mean "&ROUND({n}/1000,3)&" N/mm '
+                        f'(the value looks like N/m)?",IF(AND({n}*{G.LBF_IN!r}>={w_lo:g},{n}*{G.LBF_IN!r}<={w_hi:g}),'
+                        f'": did you mean "&ROUND({n}*{G.LBF_IN!r},1)&" N/mm (the value looks like lbf/in)?",""))')
+                tests = [(f"OR({n}<{e_lo:g},{n}>{e_hi:g})", 2, f'"error: not an FS spring ({w_lo:g} to {w_hi:g} '
+                                                               f'N/mm)"&{hint}'),
+                         (f"OR({n}<{w_lo:g},{n}>{w_hi:g})", 1, f'"check: unusual for an FS car ({w_lo:g} to {w_hi:g} '
+                                                               f'N/mm)"&{hint}')]
+            elif key in G.CAR_RANGES:
+                lo, hi, unit = G.CAR_RANGES[key]
+                u = f" {unit}" if unit else ""
+                tip = (' (65 % is 0.65)' if unit == "" else ' (a value in metres?)' if unit == "mm" else "")
+                h_lo, h_hi = G.CAR_HARD[key]
+                tests = [(f"OR({n}<{h_lo:g},{n}>{h_hi:g})", 2, f'"error: not a car\'s value (FS range {lo:g} to '
+                                                            f'{hi:g}{u}){tip}"'),
+                         (f"OR({n}<{lo:g},{n}>{hi:g})", 1, f'"check: outside the FS range {lo:g} to {hi:g}{u}"')]
+            if key == "damper_compressed_at_design_mm":
+                stroke = _name(f"car.damper_stroke_mm.{fid.split('.')[1]}")
+                tests.append((f"OR({n}<0,AND(ISNUMBER({stroke}),{n}>{stroke}))", 2,
+                              '"error: from 0 to the damper stroke"'))
+            elif key == "design_travel_mm":
+                tests.append((f"{n}<0", 2, '"error: must be 0 or more"'))
+            for test, code, msg in reversed(tests):
+                status, sev = f"IF({test},{msg},{status})", f"IF({test},{code},{sev})"
+            add(it.label, "Setup", f'=IF(ISNUMBER({n}),{n},"")', it.unit or None,
+                f"{G.SPRING_N_PER_MM[1]:g} to {G.SPRING_N_PER_MM[2]:g}" if key.startswith("spring_rate") else
+                f"{G.CAR_RANGES[key][0]:g} to {G.CAR_RANGES[key][1]:g}" if key in G.CAR_RANGES else None,
+                f'=IF(LEN({n}&"")=0,"not set",IF(NOT(ISNUMBER({n})),"error: not a number",{status}))',
+                f'=IF(LEN({n}&"")=0,3,IF(NOT(ISNUMBER({n})),2,{sev}))')
         # --- points
         head("Points filled")
         for name, info in self.sheets.items():
@@ -623,7 +653,8 @@ class _Book:
             bad = f"AND({exported},OR({wc},COUNTIF({q},0)*2>COUNT({q}),COUNTIFS({q},0,{o_},2)>0))"
             add("Points on the corner's own side", name, f"=COUNTIF({q},0)", None, "0",
                 f'=IF(COUNTIF({q},0)=0,"ok",IF({bad},"error: "&COUNTIF({q},0)&" point(s) on the other side of the '
-                f'centreline (the wheel centre, most points or an outboard point far over): {name} typed with the '
+                f'centreline (the wheel centre, most points, an outboard point far over or a chassis point across): '
+                f'{name} typed with the '
                 f'other side\'s sign, or the CAD axes on Setup","check: "&COUNTIF({q},0)&" point(s) on the other side '
                 f'of the centreline: see the amber rows of {name}, or the CAD axes on Setup"))',
                 f"=IF(COUNTIF({q},0)=0,0,IF({bad},2,1))")
@@ -687,22 +718,8 @@ class _Book:
                 ws[f"C{r}"].number_format = "0.0###"
                 for c in "HIJ":
                     ws[f"{c}{r}"].font = st.sub
-        # --- rocker axis
-        if any(self.opts[a].topology == "double_wishbone" for a in S.AXLES):
-            head("Rocker axis")
-            for name, info in self.sheets.items():
-                if self.opts[info["axle"]].topology != "double_wishbone" or info["side"] is None:
-                    continue
-                d = "+".join(f"({self._at(name, 'RA1', c)}-{self._at(name, 'RA2', c)})^2" for c in "EFG")
-                both = f"AND({self._at(name, 'RA1', 'N')}=3,{self._at(name, 'RA2', 'N')}=3)"
-                unused = f'{self._at(name, "RA1", "J")}="no"'
-                lim = S.COINCIDENT_MM
-                add("Rocker axis points apart (RA1 to RA2)", name, f'=IFERROR(IF({both},SQRT({d}),""),"")', "=sk_units",
-                    f"=\"over \"&ROUND({lim:g}/sk_scale,4)",
-                    f'=IF($C§="",IF({unused},"not used","not given"),IF($C§*sk_scale<{lim:g},"error: RA1 and RA2 '
-                    f'coincide: two points on the rocker\'s pivot axis, at least 20 mm apart","ok"))',
-                    f'=IF($C§="",3,IF($C§*sk_scale<{lim:g},2,0))')
-                ws[f"C{self.row - 1}"].number_format = "0.0###"
+        # --- plausibility (model.guards: the same thresholds as the importer)
+        self._write_guards(head, add)
         # --- symmetry
         tol = S.symmetry_tol_mm()
         head(f"Left and right (when both are given; more than {tol:g} mm apart is flagged)")
@@ -716,8 +733,11 @@ class _Book:
                      f"{self._at(R, key, 'L')})^2+({self._at(L, key, 'M')}-{self._at(R, key, 'M')})^2)")
                 add(f"{key} left and right", f"{L}, {R}", f'=IFERROR(IF({both},{d}/sk_scale,""),"")', "=sk_units",
                     f"=\"up to \"&ROUND({tol:g}/sk_scale,4)",
-                    f'=IF($C§="","not compared",IF($C§*sk_scale<={tol:g},"ok","check: the right side is not the '
-                    f'mirror image of the left here"))', f'=IF($C§="",3,IF($C§*sk_scale<={tol:g},0,1))')
+                    f'=IF($C§="","not compared",IF($C§*sk_scale<={tol:g},"ok",IF($C§*sk_scale>{G.ASYMMETRY_MM:g},'
+                    f'"check: left and right differ by "&ROUND($C§*sk_scale,0)&" mm: one of them was probably '
+                    f'measured on a face, not the joint centre (or the car is asymmetric by design)","check: the right '
+                    f'side is not the mirror image of the left here")))',
+                    f'=IF($C§="",3,IF($C§*sk_scale<={tol:g},0,1))')
                 ws[f"C{self.row - 1}"].number_format = "0.0###"
         last = self.row - 1
         self.status_format(ws, f"F{CHECK_FIRST}:F{last}", "G", CHECK_FIRST)
@@ -731,6 +751,181 @@ class _Book:
         ws["G3"].font = st.sub
         self.status_format(ws, "A3", "G", 3)
         ws.freeze_panes = "A6"
+
+    def _write_guards(self, head: Any, add: Any) -> None:
+        """The Checks sheet's plausibility rows (``model.guards``): static alignment, the wheel axis, the order of the
+        points, the rocker axis and the ground. Hidden helpers in columns H to M of each row."""
+        ws = self.ws_checks
+        head("Static alignment and geometry (from the points: a typing or measuring slip shows here)")
+
+        def V(sheet: str, key: str, ax: str) -> str:
+            """A point's coordinate in suspkin's frame, mm, on the left template (a right corner mirrored)."""
+            col = {"x": "K", "y": "L", "z": "M"}[ax]
+            v = self._at(sheet, key, col)
+            return f"(-{v})" if ax == "y" and self.sheets[sheet]["side"] == "right" else v
+
+        def given(sheet: str, *keys: str) -> str:
+            return "AND(" + ",".join(f"IFERROR({self._at(sheet, k, 'N')},0)=3" for k in keys) + ")"
+
+        def row(label: str, sheet: str, keys: tuple[str, ...], helpers: dict[str, str], value: str, unit: str | None,
+                expected: str | None, tests: list[tuple[str, int, str]], exported: str) -> None:
+            r = self.row
+            for c, f in helpers.items():
+                ws[f"{c}{r}"] = f'=IFERROR({f},"")'
+                ws[f"{c}{r}"].font = self.st.sub
+            g = given(sheet, *keys)
+            status, sev = '"ok"', "0"
+            for test, code, msg in reversed(tests):
+                status = f"IF({test},{msg},{status})"
+                sev = f"IF({test},{code},{sev})"
+            add(label, sheet, f'=IFERROR(IF({g},{value},""),"")', unit, expected,
+                f'=IF(NOT({exported}),"not checked: mirrored from the left",IF($C§="","not given",{status}))',
+                f'=IF(NOT({exported}),3,IF($C§="",3,{sev}))')
+            if value.startswith("DEGREES") or "sk_scale" in value:
+                ws[f"C{r}"].number_format = "0.0#"
+
+        def deg(x: str) -> str:
+            return f'TEXT(${x}§,"0.0")&" deg"'
+        for name, info in self.sheets.items():
+            if info["side"] is None:
+                continue
+            o = self.opts[info["axle"]]
+            dw = o.topology == "double_wishbone"
+            exported = "TRUE" if info["side"] == "left" else 'sk_mirror<>"Yes"'
+            have = set(info["rows"])
+            # the spin axis a = SP - WC, its sign with a_y >= 0 (outputs.wheel): K the raw a_y, H, I, J the axis
+            d = {ax: f"({V(name, 'SP', ax)}-{V(name, 'WC', ax)})" for ax in "xyz"}
+            ce, cw = G.CAMBER_DEG
+            te, tw = G.TOE_DEG
+            for label, value, (hi, warn), what in (
+                    ("Static camber (from WC and SP)", "DEGREES(ATAN2(SQRT($H§^2+$I§^2),-$J§))", (ce, cw), "camber"),
+                    ("Static toe, in positive (from WC and SP)", "DEGREES(ATAN2($I§,$H§))", (te, tw), "toe")):
+                helpers = {c: f for c, f in (("K", d["y"]), ("H", f"IF($K{self.row}<0,-1,1)*{d['x']}"),
+                                             ("I", f"ABS($K{self.row})"), ("J", f"IF($K{self.row}<0,-1,1)*{d['z']}"))}
+                row(label, name, ("WC", "SP"), helpers, value.replace("§", str(self.row)), "deg",
+                    f"within +-{warn:g} (+-{hi:g} at most)",
+                    [(f"ABS($C§)>{hi:g}", 2, f'"error: {what} "&{deg("C")}&" from WC and SP: check WC and SP"'),
+                     (f"ABS($C§)>{warn:g}", 1, f'"check: {what} "&{deg("C")}&" from WC and SP, unusual for an FS '
+                                              f'car: check WC and SP"')], exported)
+            helpers = {"K": d["y"], "H": f"IF($K{self.row}<0,-1,1)*{d['x']}", "I": f"ABS($K{self.row})",
+                       "J": f"IF($K{self.row}<0,-1,1)*{d['z']}"}
+            row("Spin axis from lateral (WC to SP)", name, ("WC", "SP"), helpers,
+                f"DEGREES(ATAN2($I{self.row},SQRT($H{self.row}^2+$J{self.row}^2)))", "deg",
+                f"under {G.SPIN_LATERAL_DEG:g}",
+                [(f"$C§>{G.SPIN_LATERAL_DEG:g}", 2, f'"error: the spin axis is "&{deg("C")}&" from lateral: check '
+                                                    f'WC and SP"')], exported)
+            le, lw, hw = G.SPIN_MM
+            row("Wheel centre to spin axis point (WC to SP)", name, ("WC", "SP"), {},
+                f"SQRT({d['x']}^2+{d['y']}^2+{d['z']}^2)/sk_scale", "=sk_units",
+                f"={lw:g}/sk_scale&\" to \"&{hw:g}/sk_scale",
+                [(f"$C§*sk_scale<{le:g}", 2, '"error: WC and SP are "&ROUND($C§*sk_scale,1)&" mm apart: the spin '
+                                            'axis is undefined; check WC and SP"'),
+                 (f"$C§*sk_scale<{lw:g}", 1, '"check: WC and SP are only "&ROUND($C§*sk_scale,1)&" mm apart: take '
+                                            'SP 30 to 100 mm inboard"'),
+                 (f"$C§*sk_scale>{hw:g}", 1, '"check: SP is far from WC: check SP"')], exported)
+            row("Spin axis point inboard of the wheel centre", name, ("WC", "SP"), {},
+                f"({V(name, 'WC', 'y')}-{V(name, 'SP', 'y')})/sk_scale", "=sk_units", "above 0",
+                [("$C§<=0", 2, '"error: SP is not inboard of WC: check WC and SP"')], exported)
+            mac = o.topology == "macpherson"
+            upr = [k for k in (("LBJ", "UBJ", "TRO") if dw else ("LBJ", "TRO") if mac else ()) if k in have]
+            if upr:
+                ys = ",".join(f"IF({given(name, k)},{V(name, k, 'y')},-1E+9)" for k in upr)
+                row(f"Wheel centre outboard of {', '.join(upr)}", name, ("WC",), {},
+                    f"({V(name, 'WC', 'y')}-MAX({ys}))/sk_scale", "=sk_units", "above 0",
+                    [("$C§<=0", 2, f'"error: WC is not outboard of {", ".join(upr)}: check WC, {", ".join(upr)}"')],
+                    exported)
+                # the upright's envelope: a point far from WC is a unit or sign slip
+                env = upr + (["PO"] if dw and o.rod != "none" and o.rod_attach and "PO" in have else [])
+                for k in env:
+                    row(f"{k} within {G.UPRIGHT_ENVELOPE_MM:g} mm of the wheel centre", name, (k, "WC"), {},
+                        "SQRT(" + "+".join(f"({V(name, k, ax)}-{V(name, 'WC', ax)})^2" for ax in "xyz")
+                        + ")/sk_scale", "=sk_units", f"=\"up to \"&ROUND({G.UPRIGHT_ENVELOPE_MM:g}/sk_scale,4)",
+                        [(f"$C§*sk_scale>{G.UPRIGHT_ENVELOPE_MM:g}", 2,
+                          f'"error: {k} is "&ROUND($C§*sk_scale,0)&" mm from WC, outside any upright: a unit or sign '
+                          f'slip? Check {k}"')], exported)
+            if (dw or mac) and {"TRO", "TRI"} <= have:
+                row("Tie rod or toe link: TRO outboard of TRI", name, ("TRO", "TRI"), {},
+                    f"({V(name, 'TRO', 'y')}-{V(name, 'TRI', 'y')})/sk_scale", "=sk_units", "above 0",
+                    [("$C§<=0", 2, '"error: TRO is not outboard of TRI: swapped, or a slip? Check TRO and TRI"')],
+                    exported)
+            if not dw:
+                continue
+            u = {ax: f"({V(name, 'UBJ', ax)}-{V(name, 'LBJ', ax)})" for ax in "xyz"}
+            fixed = o.steering == "fixed_toe_link"           # an unsteered axle: out of the range is a check only
+            ab = G.ALIGN_ABSURD_DEG
+            for label, value, (lo, hi), what in (
+                    ("Caster (from LBJ and UBJ)", f"DEGREES(ATAN2({u['z']},-{u['x']}))", G.CASTER_DEG, "caster"),
+                    ("KPI (from LBJ and UBJ)", f"DEGREES(ATAN2({u['z']},-{u['y']}))", G.KPI_DEG, "KPI")):
+                tests = ([(f"ABS($C§)>{ab:g}", 2, f'"error: {what} "&{deg("C")}&" from LBJ and UBJ: check LBJ and '
+                                                  f'UBJ"'),
+                          (f"OR($C§<{lo:g},$C§>{hi:g})", 1, f'"check: {what} "&{deg("C")}&" from LBJ and UBJ, '
+                                                            f'outside {lo:g} to {hi:g} (an unsteered axle)"')]
+                         if fixed else
+                         [(f"OR($C§<{lo:g},$C§>{hi:g})", 2, f'"error: {what} "&{deg("C")}&" from LBJ and UBJ: check '
+                                                            f'LBJ and UBJ"')])
+                row(label, name, ("LBJ", "UBJ"), {}, value, "deg", f"{lo:g} to {hi:g}", tests, exported)
+            for f, r_, arm in (("LF", "LR", "lower"), ("UF", "UR", "upper")):
+                row(f"{arm.capitalize()} wishbone: front pivot {f} ahead of rear pivot {r_}", name, (f, r_), {},
+                    f"({V(name, f, 'x')}-{V(name, r_, 'x')})/sk_scale", "=sk_units",
+                    f"=\"over \"&ROUND({G.PIVOT_ORDER_MM:g}/sk_scale,4)",
+                    [(f"$C§*sk_scale<{G.PIVOT_ORDER_MM:g}", 2, f'"error: {f} is not ahead of {r_} by '
+                                                              f'{G.PIVOT_ORDER_MM:g} mm: swapped or on the wrong part? '
+                                                              f'Check {f} and {r_}"')], exported)
+            row("Upper ball joint above the lower (UBJ over LBJ)", name, ("LBJ", "UBJ"), {},
+                f"({V(name, 'UBJ', 'z')}-{V(name, 'LBJ', 'z')})/sk_scale", "=sk_units", "above 0",
+                [("$C§<=0", 2, '"error: UBJ is not above LBJ: check UBJ and LBJ"')], exported)
+            for bj, (a_, b_) in (("LBJ", ("LF", "LR")), ("UBJ", ("UF", "UR"))):
+                row(f"{bj} outboard of its pivots {a_}, {b_}", name, (bj, a_, b_), {},
+                    f"({V(name, bj, 'y')}-MAX({V(name, a_, 'y')},{V(name, b_, 'y')}))/sk_scale", "=sk_units",
+                    "above 0", [("$C§<=0", 2, f'"error: {bj} is not outboard of {a_} and {b_}: check them"')],
+                    exported)
+            ph = G.PIVOT_HEIGHT_MM
+            row("Upper wishbone pivots above the lower", name, ("LF", "LR", "UF", "UR"), {},
+                f"(({V(name, 'UF', 'z')}+{V(name, 'UR', 'z')})-({V(name, 'LF', 'z')}+{V(name, 'LR', 'z')}))/2/"
+                "sk_scale", "=sk_units", f"=\"over \"&ROUND({ph:g}/sk_scale,4)",
+                [(f"$C§*sk_scale<-{ph:g}", 2, '"error: UF, UR are below LF, LR: given to the wrong wishbone? Check '
+                                             'them"'),
+                 (f"$C§*sk_scale<{ph:g}", 1, f'"check: UF, UR are within {ph:g} mm of the height of LF, LR: unusual; '
+                                            'check them"')], exported)
+            if "RA1" in have:
+                re_, rw = G.ROCKER_AXIS_MM
+                unused = f'{self._at(name, "RA1", "J")}="no"'
+                row("Rocker axis points apart (RA1 to RA2)", name, ("RA1", "RA2"), {},
+                    "SQRT(" + "+".join(f"({V(name, 'RA1', ax)}-{V(name, 'RA2', ax)})^2" for ax in "xyz")
+                    + ")/sk_scale", "=sk_units", f"=\"over \"&ROUND({rw:g}/sk_scale,4)",
+                    [(unused, 3, '"not used"'),
+                     (f"$C§*sk_scale<{re_:g}", 2, '"error: RA1 and RA2 are "&ROUND($C§*sk_scale,1)&" mm apart: use '
+                                                 'the two bearing mid-planes, as far apart as the rocker allows"'),
+                     (f"$C§*sk_scale<{rw:g}", 1, '"check: RA1 and RA2 are only "&ROUND($C§*sk_scale,1)&" mm apart: '
+                                                'use the two bearing mid-planes, as far apart as the rocker allows"')],
+                    exported)
+        # the ground under each corner: WC height minus the loaded radius
+        corner_axes = [a for a in S.AXLES if not self.opts[a].is_axle]
+        if corner_axes:
+            head("Ground under each corner (wheel centre height minus the loaded radius)")
+
+            def ground(cid: str, ax: str) -> str:
+                return f"({V(cid, 'WC', 'z')}-{_name(ax + '.loaded_radius')}*sk_scale)"
+            lo, hi = G.GROUND_LR_MM
+            for ax in corner_axes:
+                L, R = S.LEFT_OF[ax], S.RIGHT_OF[ax]
+                ok = f"AND(ISNUMBER({_name(ax + '.loaded_radius')}),{given(L, 'WC')},{given(R, 'WC')})"
+                add(f"{ax.capitalize()} ground, left against right", f"{L}, {R}",
+                    f'=IFERROR(IF({ok},ABS({ground(L, ax)}-{ground(R, ax)})/sk_scale,""),"")', "=sk_units",
+                    f"=\"up to \"&ROUND({lo:g}/sk_scale,4)",
+                    f'=IF($C§="","not compared",IF($C§*sk_scale>{hi:g},"error: the ground under {L} and {R} differs '
+                    f'by "&ROUND($C§*sk_scale,1)&" mm: check the wheel centres\' heights and the loaded radius",'
+                    f'IF($C§*sk_scale>{lo:g},"check: the ground under {L} and {R} differs by "&ROUND($C§*sk_scale,1)'
+                    f'&" mm","ok")))', f'=IF($C§="",3,IF($C§*sk_scale>{hi:g},2,IF($C§*sk_scale>{lo:g},1,0)))')
+            if len(corner_axes) == 2:
+                ok = ("AND(ISNUMBER(sk_front_loaded_radius),ISNUMBER(sk_rear_loaded_radius),"
+                      f"{given('FL', 'WC')},{given('RL', 'WC')})")
+                add("Rake: ground front against rear", "FL, RL",
+                    f'=IFERROR(IF({ok},ABS({ground("FL", "front")}-{ground("RL", "rear")})/sk_scale,""),"")',
+                    "=sk_units", f"=\"up to \"&ROUND({G.RAKE_MM:g}/sk_scale,4)",
+                    f'=IF($C§="","not compared",IF($C§*sk_scale>{G.RAKE_MM:g},"check: the ground under the front and '
+                    f'the rear differs by "&ROUND($C§*sk_scale,0)&" mm: check the wheel centres\' heights and the '
+                    f'loaded radii","ok"))', f'=IF($C§="",3,IF($C§*sk_scale>{G.RAKE_MM:g},1,0))')
 
     def _at(self, sheet: str, key: str, col: str) -> str:
         """The value of ``col`` in the row of ``key`` on a point sheet (found by its symbol)."""

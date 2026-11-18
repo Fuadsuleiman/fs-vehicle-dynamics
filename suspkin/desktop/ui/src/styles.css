@@ -357,7 +357,7 @@ table.cmptab tr.chg td:nth-child(2) { font-weight: 600; }
 .startscreen .shead p { margin: 0; }
 .startscreen .sside { display: flex; gap: 6px; flex: none; }
 .startscreen .sside .btn, .tour .btn, .toast .btn { display: inline-flex; align-items: center; gap: 6px; height: 24px; }
-.scards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.scards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; }
 .scard { display: grid; grid-template-columns: 24px 1fr; grid-template-rows: auto 1fr auto; column-gap: 10px; row-gap: 3px;
   align-items: start; text-align: left; padding: 14px; min-height: 96px; background: var(--surface); border: 1px solid var(--border);
   border-radius: 2px; color: var(--text); }
@@ -603,3 +603,5 @@ table.findings.align tr:hover td { background: transparent; }
 .dialog .body .wb-axle label { grid-template-columns: 110px minmax(0, 1fr); }
 .wb-axle select { min-width: 0; }
 .dialog .phead svg { margin-right: 6px; }
+.wr-warn { display: inline-flex; align-items: center; gap: 3px; color: var(--warning-text); }
+.wr-warn svg { color: var(--warning); }

@@ -376,7 +376,8 @@ def test_partial_and_wrong_rows_status_checks_and_importer(tmp_path, generic):
         return next(r for r in ch if r[0].startswith(text) and r[1] == where)
     assert find("Every needed point", "FL")[3:] == ("error: 1 row(s) with text in a number cell", 2)
     assert find("Points on the corner's own side", "FL")[4] == 2
-    assert find("Rocker axis points apart", "FL")[3].startswith("error: RA1 and RA2 coincide")
+    assert find("Rocker axis points apart", "FL")[3:] == ("error: RA1 and RA2 are 0 mm apart: use the two bearing "
+                                                          "mid-planes, as far apart as the rocker allows", 2)
     assert find("Pushrod (PO to PI)", "FL")[3].startswith("check: outside the usual range")
     assert find("Front loaded tyre radius", "Setup")[3].startswith("error: give it")
     assert find("TRO left and right", "FL, FR")[3] == "not compared"
@@ -391,7 +392,7 @@ def test_partial_and_wrong_rows_status_checks_and_importer(tmp_path, generic):
     assert lines["FL!F12"].severity == "error" and "partial row" in lines["FL!F12"].text
     assert lines["FL!E11"].severity == "error" and "'5.0 mm' is not a number" in lines["FL!E11"].text
     assert lines["FL!F13"].severity == "error" and "other side of the centreline" in lines["FL!F13"].text
-    assert lines["FL!E21"].severity == "error" and "RA1 and RA2 coincide" in lines["FL!E21"].text
+    assert lines["FL!E21"].severity == "error" and "RA1 and RA2 are 0.0 mm apart" in lines["FL!E21"].text
     assert any(x.where == "FL!E19" and "outside the usual" in x.text for x in rep.warnings)
     assert any(x.sheet == "Setup" and "loaded tyre radius" in x.text for x in rep.errors)
     assert lines["RL!F12"].severity == "error" and lines["RL!E14"].text == "TRI (Toe link inner (fixed, no steering)) is missing"
@@ -476,7 +477,8 @@ def test_duplicate_rows_and_setup_items_are_errors(tmp_path, generic):
 @needs_lo
 def test_wrong_side_corner_is_an_error(tmp_path, generic):
     """An asymmetric car whose right corner is typed with the left side's sign is an error (it would save two left
-    corners); a single outboard point flipped is an error too; a chassis point just over the centreline is a check."""
+    corners); a single outboard point flipped is an error too, and so is a single chassis point across the
+    centreline (a sign slip); a chassis point on the centreline is a check."""
     a = template_from_project(tmp_path / "a.xlsx", GEN / "project.yaml", mirror=False)
     fr = read_workbook(a).sheets["FR"]
     fill_workbook(a, a, {"FR": {k: [v.raw[0], -v.raw[1], v.raw[2]] for k, v in fr.items() if v.raw[0] is not None}})
@@ -491,12 +493,25 @@ def test_wrong_side_corner_is_an_error(tmp_path, generic):
     dc = list(read_workbook(b).sheets["FL"]["DC"].raw)
     fill_workbook(b, b, {"FR": {"TRO": [tro[0], -tro[1], tro[2]]}, "FL": {"DC": [dc[0], -20.0, dc[2]]}})
     rep = import_workbook(b)
-    assert [x.where for x in rep.errors] == ["FR!F13"]
-    assert any(x.where == "FL!E23" and "other side" in x.text for x in rep.warnings)   # DC near the centreline
+    # the two sign slips (the flipped TRO also leaves the upright's envelope and is no longer outboard of TRI);
+    # (both sides typed) TRO and DC more than 10 mm from their mirror images are checks
+    assert sorted({x.where for x in rep.errors}) == ["FL!F23", "FR!E13", "FR!F13"]
+    assert sum("TRO is 1165 mm from WC" in x.text or "TRO is not outboard of TRI" in x.text for x in rep.errors) == 2
+    assert next(x for x in rep.errors if x.where == "FL!F23").text == "DC is on the other side of the centreline (y -20.0 mm)"
+    assert {x.where for x in rep.warnings if "probably measured on a face" in x.text} == {"FR!E13", "FR!E23"}
     assert xlsx_recalc.recalc(b)["total_errors"] == 0
     ws = _values(b)["FR"]
     assert ws.cell(_row_of(ws, "TRO"), 9).value.startswith("error: wrong side") and ws.cell(_row_of(ws, "TRO"), 15).value == 2
     ws = _values(b)["FL"]
+    assert ws.cell(_row_of(ws, "DC"), 9).value.startswith("error: wrong side") and ws.cell(_row_of(ws, "DC"), 15).value == 2
+    # on the centreline: a check
+    c = template_from_project(tmp_path / "c.xlsx", GEN / "project.yaml", mirror=False)
+    fill_workbook(c, c, {"FL": {"DC": [dc[0], 0.0, dc[2]]}, "FR": {"DC": [dc[0], 0.0, dc[2]]}})
+    rep = import_workbook(c)
+    assert not [x for x in rep.errors if "centreline" in x.text], [x.line() for x in rep.errors]
+    assert any(x.where == "FL!E23" and "other side" in x.text for x in rep.warnings)
+    assert xlsx_recalc.recalc(c)["total_errors"] == 0
+    ws = _values(c)["FL"]
     assert ws.cell(_row_of(ws, "DC"), 9).value.startswith("check: wrong side") and ws.cell(_row_of(ws, "DC"), 15).value == 1
     # a mirrored workbook: right points typed for the symmetry check only stay checks
     m = Path(shutil.copy(generic[0], tmp_path / "m.xlsx"))
