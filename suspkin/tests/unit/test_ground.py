@@ -159,7 +159,55 @@ def test_tyre_deflection_lowers_the_car_at_full_bump(car):
     # the spring's extra wheel load at full bump over the tyre's stiffness (about k MR² z / k_t)
     assert 5.0 < d < 25.0
     assert soft.heights["floor_front"]["static"] == pytest.approx(40.0, abs=1e-9)
-    assert "assumed" not in " ".join(soft.notes) or cd.sources["tyre_vertical_stiffness_N_per_mm"] == "assumed"
+    # the fixture's car data has no tyre stiffness and no unsprung masses: the tyre deflection rests on assumed data,
+    # it says which, the rigid-tyre heights come with it and the minimum is never shown as passed
+    assert cd.sources["tyre_vertical_stiffness_N_per_mm"] == "assumed"
+    assert set(soft.assumed) == {"tyre_vertical_stiffness_N_per_mm", "unsprung_mass_front_kg", "unsprung_mass_rear_kg"}
+    assert any("rests on assumed car data (tyre vertical stiffness 95 N/mm" in n for n in soft.notes)
+    assert soft.heights_rigid["floor_front"]["heave_bump"] == pytest.approx(rigid.heights["floor_front"]["heave_bump"])
+    c = [x for x in soft.checks if x["point"] == "floor_front" and x["id"].startswith("ground.") and x["rule"] != "T2.2.1"]
+    assert c and all(x["severity"] in ("warning", "error") for x in c) and "with rigid tyres" in c[0]["text"]
+    assert not rigid.assumed and not any("assumed" in n for n in rigid.notes)
+    # the car data given: nothing assumed, the same check passes when it is clear
+    full = clearance_car_data({"mass_kg": 280, "front_weight_fraction": 0.47, "tyre_vertical_stiffness_N_per_mm": 95,
+                               "unsprung_mass_front_kg": 14, "unsprung_mass_rear_kg": 14}, {"front": 45.0, "rear": 45.0})
+    e = envelope(g, _spec(_pt("floor_front", [0, 0, 80], "floor")), tr, full, tyre_deflection=True)
+    assert not e.assumed and [x["severity"] for x in e.checks if x["point"] == "floor_front"] == ["ok"]
+    # an assumed spring rate moves the minimum: the spread is shown, never hidden
+    soft90 = envelope(g, gs, tr, clearance_car_data({}, {"front": 90.0, "rear": 90.0}), tyre_deflection=True)
+    assert soft90.minimum("floor_front")[0] < soft.minimum("floor_front")[0] - 5
+    assert soft90.minimum_rigid("floor_front")[0] == pytest.approx(rigid.minimum("floor_front")[0])
+
+
+def test_bump_stop_load_at_full_bump(car):
+    """A bump stop whose gap is below full bump: without its rate the full-bump clearance is marked approximate
+    (amber at least); with its rate the stop's force beyond the gap deflects the tyre further."""
+    p, _vm, g, _cd = car
+    tr = _travel(p)
+    gs = _spec(_pt("floor_front", [0, 0, 80], "floor"))
+    base = {"mass_kg": 280, "front_weight_fraction": 0.47, "tyre_vertical_stiffness_N_per_mm": 95,
+            "unsprung_mass_front_kg": 14, "unsprung_mass_rear_kg": 14}
+    springs = {"front": 45.0, "rear": 45.0}
+    no_stop = envelope(g, gs, tr, clearance_car_data(base, springs))
+    gap = {"bump_stop_gap_mm": {"front": 10.0, "rear": 10.0}}
+    missing = envelope(g, gs, tr, clearance_car_data({**base, **gap}, springs))
+    assert missing.stop_missing == {"front": True, "rear": True}
+    assert any(n.startswith("approximate: front full bump") for n in missing.notes)
+    c = [x for x in missing.checks if x["point"] == "floor_front" and x["rule"] != "T2.2.1"]
+    assert c[0]["severity"] == "warning" and "bump stop load is not included" in c[0]["text"]
+    assert missing.heights["floor_front"]["heave_bump"] == pytest.approx(no_stop.heights["floor_front"]["heave_bump"])
+    rate = envelope(g, gs, tr, clearance_car_data({**base, **gap, "bump_stop_rate_N_per_mm": {"front": 200.0,
+                                                                                              "rear": 200.0}}, springs))
+    assert rate.stop_missing == {"front": False, "rear": False}
+    comp = g.damper_compression("FL", tr["front"]["design_range"][1])
+    assert comp > 10.0
+    extra = 200.0 * (comp - 10.0) * g.motion_ratio("FL", tr["front"]["design_range"][1]) / 95.0     # mm of tyre
+    d = no_stop.heights["floor_front"]["dive"] - rate.heights["floor_front"]["dive"]
+    assert d == pytest.approx(extra, rel=0.05)
+    assert rate.heights["floor_front"]["dive_rebound"] < no_stop.heights["floor_front"]["dive_rebound"]
+
+
+
 
 
 def _checks(env, rule=None, sev=None, point=None):
@@ -184,10 +232,14 @@ def test_checks_t222_t221_red_and_the_margin_amber(car):
     z = 200.0 - low + 3.0                       # the same point lowered so that its lowest is 3 mm
     env2 = envelope(g, _spec(_pt("skid", [0, 0, z], "chassis")), tr, cd, tyre_deflection=False)
     assert env2.minimum("skid")[0] == pytest.approx(3.0, abs=1e-3)
-    a = _checks(env2, sev="warning", point="skid")
-    assert len(a) == 1 and a[0]["id"] == "ground.margin" and a[0]["rule"] == ""
+    a = [c for c in _checks(env2, sev="warning", point="skid") if c["id"] == "ground.margin"]
+    assert len(a) == 1 and a[0]["rule"] == ""
     env3 = envelope(g, _spec(_pt("skid", [0, 0, z], "chassis"), margin_mm=2.0), tr, cd, tyre_deflection=False)
-    assert not _checks(env3, sev="warning", point="skid")
+    assert not [c for c in _checks(env3, sev="warning", point="skid") if c["id"] == "ground.margin"]
+    # T2.2.1: amber just above 30 mm static (within the margin), red under it, nothing well above
+    for zz, want in ((32.0, ["warning"]), (29.0, ["error"]), (36.0, [])):
+        e = envelope(g, _spec(_pt("skid", [0, 0, zz], "chassis")), tr, cd, tyre_deflection=False)
+        assert [c["severity"] for c in _checks(e, "T2.2.1")] == want, zz
 
 
 def test_checks_t821_front_wing_height_static_and_full_rebound(car):
@@ -196,30 +248,66 @@ def test_checks_t821_front_wing_height_static_and_full_rebound(car):
     env = envelope(g, _spec(_pt("wing_top", [700, 550, 200], "front_wing")), tr, cd, tyre_deflection=False)
     rise = env.heights["wing_top"]["heave_rebound"] - 200.0
     assert rise > 20
-    # red at full rebound only: above 250 mm there, below it static
+    # above 250 mm at full rebound only: amber (the rule is measured static), below it static and without the driver
     z = 250.0 - rise + 2.0
     env = envelope(g, _spec(_pt("wing_top", [700, 550, z], "front_wing")), tr, cd, tyre_deflection=False)
-    r = _checks(env, "T8.2.1", "error")
+    assert not _checks(env, "T8.2.1", "error")
+    r = _checks(env, "T8.2.1", "warning")
     assert [c["condition"] for c in r] == ["heave_rebound"] and "250 mm limit" in r[0]["text"]
-    assert "outboard of the front tyre's inboard point" in r[0]["text"]
+    assert "outboard of the front tyre's inboard point" in r[0]["text"] and "measured static" in r[0]["text"]
     # amber within the margin under the limit
     z = 250.0 - rise - 2.0
     env = envelope(g, _spec(_pt("wing_top", [700, 550, z], "front_wing")), tr, cd, tyre_deflection=False)
     assert [c["severity"] for c in _checks(env, "T8.2.1")] == ["warning"]
-    # static above the limit: red at static too
+    # static above the limit: red at static
     env = envelope(g, _spec(_pt("wing_top", [700, 550, 260], "front_wing")), tr, cd, tyre_deflection=False)
-    assert {c["condition"] for c in _checks(env, "T8.2.1", "error")} == {"static", "heave_rebound"}
+    assert {c["condition"] for c in _checks(env, "T8.2.1", "error")} == {"static"}
     # on the centreline (inboard of the tyres): the 500 mm limit forward of the head restraint
     env = envelope(g, _spec(_pt("nose", [700, 0, 260], "front_wing")), tr, cd, tyre_deflection=False)
     assert not _checks(env, "T8.2.1")
     # behind the front axle: 500 mm forward of the head restraint, 1.1 m behind it (its station given)
     hr = {"head_restraint_x_mm": -1400.0}
     env = envelope(g, _spec(_pt("sidepod", [-1000, 300, 600], "aero"), **hr), tr, cd, tyre_deflection=False)
-    assert [c["limit_mm"] for c in _checks(env, "T8.2.1", "error")] == [500.0, 500.0]
+    assert [c["limit_mm"] for c in _checks(env, "T8.2.1", "error")] == [500.0]
     env = envelope(g, _spec(_pt("rear_wing", [-1900, 0, 600], "aero"), **hr), tr, cd, tyre_deflection=False)
     assert not _checks(env, "T8.2.1")
+    # review 0.3.2: without the station a point behind the front axle over 500 mm is never passed silently
     env = envelope(g, _spec(_pt("rear_wing", [-1900, 0, 600], "aero")), tr, cd, tyre_deflection=False)
-    assert not _checks(env, "T8.2.1")       # without the station: the 1.1 m limit behind the front axle
+    c = _checks(env, "T8.2.1")
+    assert [x["severity"] for x in c] == ["warning"] and "give the head restraint's station" in c[0]["text"]
+    env = envelope(g, _spec(_pt("diffuser", [-1900, 0, 120], "aero")), tr, cd, tyre_deflection=False)
+    assert not _checks(env, "T8.2.1")
+
+
+def test_t821_inboard_edge_of_the_tyre_follows_the_camber(car):
+    """The 250 mm zone starts at the front tyre's most inboard point: with camber the inboard sidewall's top leans
+    in by R sin(camber) beyond its edge at the wheel centre's height."""
+    from suspkin.ground.envelope import tyre_inboard_y
+    _p, _vm, g, _cd = car
+    cs = g.corner("FL", 0.0)
+    a = cs.a
+    R = g.radius("FL")
+    y_edge = abs(float(cs.C[1] - a[1] * 100.0))                      # the sidewall's centre, 200 mm tyre
+    assert tyre_inboard_y(g, 200.0) == pytest.approx(y_edge - R * math.sqrt(1 - a[1] ** 2), abs=1e-9)
+    cs2 = g.corner("FL", 25.0)                                       # a cambered wheel: further in than its edge
+    assert math.sqrt(1 - cs2.a[1] ** 2) > 0
+
+
+def test_t821_without_the_driver_is_red(car):
+    """FS Rules 2026 T8.2.4: the aero limits hold without the driver. The car without its (assumed 75 kg) driver
+    rises; a wing under 250 mm with the driver but over it without is red at the no-driver pose."""
+    p, vm, _g, _cd = car
+    veh = {"mass_kg": 280, "cg_height_mm": 280, "front_weight_fraction": 0.47}
+    springs = {"front": 45.0, "rear": 45.0}
+    a = analyse(vm, _spec(_pt("wing_top", [700, 550, 200], "front_wing")), _travel(p), veh, springs, loads=False)
+    rise = a.env.no_driver["wing_top"] - 200.0
+    assert 1.0 < rise < 20.0 and "75 kg driver" in a.env.no_driver_text and "assumed" in a.env.no_driver_text
+    a = analyse(vm, _spec(_pt("wing_top", [700, 550, 250.0 - rise / 2], "front_wing")), _travel(p), veh, springs,
+                loads=False)
+    red = [c for c in a.env.checks if c["rule"] == "T8.2.1" and c["severity"] == "error"]
+    assert [c["condition"] for c in red] == ["no_driver"] and "without the driver" in red[0]["text"]
+    row = next(r for r in a.to_dict()["envelope"]["rows"] if r["point"] == "wing_top")
+    assert row["no_driver"] == pytest.approx(250.0 + rise / 2, abs=0.01)
 
 
 def test_checks_t251_wheel_travel_from_the_travel_source(car):
@@ -438,40 +526,120 @@ def test_app_state_pose_and_ride_height_target(app):
 
 
 # ------------------------------------------------------------------------------------------------ simulation
-def test_simulation_channels_events_and_the_result_line(tmp_path):
-    """A wing 12 mm above the ground over a 25 mm bump: the clearance channel starts at the static height, the run
-    has the 'touched the ground' event (an error, T2.2.2) and the result line names the point and the time."""
+def test_simulation_channels_match_the_kinematic_pose_and_give_the_events(tmp_path):
+    """A step steer on a flat road (the road never reaches a point by itself): at every sample checked, each point's
+    clearance channel equals its height above the ground under the body placed by the kinematic engine from the
+    run's four wheel travels and its tyres' radii (``CarGeometry.support_pose``, R0 - Fz/Cz of the run's tyre). The
+    roll lowers the right wing into the ground: the 'touched the ground' event (an error, T2.2.2) and the result
+    line; the left wing never comes near it."""
+    from suspkin.dynamics.build import build_car
+    from suspkin.dynamics.runs import load_run
     from suspkin.dynamics.setup import load_setup
     from suspkin.dynamics.sweep import run_one
-    from suspkin.ground.simrun import spec_for_project
-    from suspkin.dynamics.runs import load_run
+    from suspkin.ground.simrun import run_spec, spec_for_project
     s = load_setup(os.path.join(GEN, "dynamics", "baseline.yaml"))
+    tyre = build_car(s).params.tyre
     doc = yaml.safe_load(open(PROJ, encoding="utf-8"))
     doc["corners"] = {k: os.path.join(GEN, v) for k, v in doc["corners"].items()}
-    doc["ground_clearance"] = {"points": [_pt("front_wing_left", [700, 350, 12], "front_wing",
-                                              name="Front wing lowest point, left"),
-                                          _pt("floor_front", [0, 0, 40], "floor", name="Floor at the front axle",
-                                              ride_height="front")]}
+    pts = {"front_wing_left": [700, 350, 60], "front_wing_right": [700, -350, 0.5], "floor_front": [0, 0, 40],
+           "diffuser": [-1900, 0, 120]}
+    doc["ground_clearance"] = {"points": [
+        _pt("front_wing_left", pts["front_wing_left"], "front_wing", name="Front wing lowest point, left"),
+        _pt("front_wing_right", pts["front_wing_right"], "front_wing", name="Front wing lowest point, right"),
+        _pt("floor_front", pts["floor_front"], "floor", name="Floor at the front axle", ride_height="front"),
+        _pt("diffuser", pts["diffuser"], "aero", name="Diffuser")]}
     pp = tmp_path / "car.yaml"
     pp.write_text(yaml.safe_dump(doc), encoding="utf-8")
     spec = spec_for_project(pp)
-    assert [p["static_mm"] for p in spec["points"]] == pytest.approx([12.0, 40.0])
-    r = run_one(copy.deepcopy(s.raw), str(s.base_dir), {"kind": "straight", "duration_s": 1.5, "road": [
-        {"kind": "bump", "at_m": 15, "height_mm": 25, "side": "both"}]}, store=str(tmp_path / "runs"), loads=False,
-        meta={"ground_clearance": spec})
-    ev = [e for e in r["events"] if e["kind"] == "ground_contact"]
-    assert len(ev) == 1 and ev[0]["severity"] == "error"
-    assert ev[0]["message"].startswith("Front wing lowest point, left touched the ground at t = ") and "T2.2.2" in ev[0]["message"]
-    assert r["summary"]["ground_clearance_line"].startswith("Minimum ground clearance")
-    assert r["summary"]["ground_clearance_min_point"] == "Front wing lowest point, left"
-    assert r["summary"]["ground_clearance_min_mm"] <= 0
+    assert [p["static_mm"] for p in spec["points"]] == pytest.approx([60.0, 0.5, 40.0, 120.0])
+    r = run_one(copy.deepcopy(s.raw), str(s.base_dir), {"kind": "step_steer", "speed": 15, "rack_mm": -8,
+                                                         "duration_s": 2.0},
+                store=str(tmp_path / "runs"), loads=False, meta={"ground_clearance": spec})
+    assert r["status"] == "completed"
     run, _meta = load_run(tmp_path / "runs", r["id"])
     ch = run.channels
-    assert {"ground_clearance_front_wing_left", "ground_clearance_floor_front", "ground_clearance_min",
-            "ride_height_abs_front"} <= set(ch)
-    assert ch["ride_height_abs_front"][0] == pytest.approx(40.0, abs=1.5)
-    assert np.allclose(ch["ground_clearance_min"], np.minimum(ch["ground_clearance_front_wing_left"],
-                                                              ch["ground_clearance_floor_front"]))
-    # the absolute ride height follows the existing ride-height change channel at the front axle line (the road under
-    # the point is sampled at the point itself, under the axle line there: a tenth of a mm on the bump's flank)
-    assert np.allclose(ch["ride_height_abs_front"] - 40.0, ch["ride_height_front"], atol=0.25)
+    # the kinematic engine's body pose from the run's wheel travels and tyre radii
+    geom = car_geometry(project_vehicle(load_project(pp)), clearance_car_data({}, {}))
+    n = len(ch["time"])
+    for i in (0, n // 3, n // 2, n - 1):
+        travel = {c: float(ch[f"wheel_travel_{c}"][i]) for c in ("FL", "FR", "RL", "RR")}
+        radii = {c: tyre.R0 * 1e3 - float(ch[f"Fz_{c}"][i]) / (tyre.Cz * 1e-3) for c in travel}
+        sp = geom.support_pose(travel, radii)
+        for pid, xyz in pts.items():
+            assert ch[f"ground_clearance_{pid}"][i] == pytest.approx(sp.height(xyz), abs=0.05), (i, pid)
+    # the car rolls right side down: the right wing goes lower than its static, the left one higher
+    assert ch["roll"][-1] > 0.5
+    assert ch["ground_clearance_front_wing_left"][-1] > 60.0 + 5 and ch["ground_clearance_front_wing_right"][-1] < 0
+    ev = [e for e in r["events"] if e["kind"].startswith("ground_")]
+    assert [(e["kind"], e["severity"]) for e in ev] == [("ground_contact", "error")]
+    assert ev[0]["message"].startswith("Front wing lowest point, right touched the ground at t = ")
+    assert "T2.2.2" in ev[0]["message"] and ev[0]["t"] > 0.5             # after the steer, not from the road
+    line = r["summary"]["ground_clearance_line"]
+    assert line.startswith("Minimum ground clearance -") and "Front wing lowest point, right at t = " in line
+    assert np.allclose(ch["ground_clearance_min"], np.min([ch[f"ground_clearance_{k}"] for k in pts], axis=0))
+    assert np.allclose(ch["ride_height_abs_front"], ch["ground_clearance_floor_front"])
+    # the run's spec of the open car's points (the app's path) is the project's
+    gs = S.parse_block(doc["ground_clearance"])
+    assert run_spec(gs, geom)["points"] == spec["points"]
+
+
+def test_a_cleared_ride_height_of_a_default_point_stays_cleared():
+    """Review 0.3.2: a default floor point whose ride height the user cleared (null) did not keep it cleared: the
+    block dropped the key and the default came back."""
+    gs = S.apply_changes(S.parse_block({}), {"points": [{"id": "floor_front", "xyz": [0, 0, 40], "ride_height": None}]})
+    assert gs.floor_point("front") is None and gs.by_id("floor_front").ride_height is None
+    blk = gs.to_block()
+    assert next(p for p in blk["points"] if p["id"] == "floor_front")["ride_height"] is None
+    back = S.parse_block(yaml.safe_load(yaml.safe_dump(blk)))
+    assert back.by_id("floor_front").ride_height is None and back.floor_point("front") is None
+    # a user point that takes the axle: the unset default gives it up, through a save too
+    gs = S.apply_changes(S.parse_block({}), {"points": [{"name": "Plank", "kind": "floor", "xyz": [100, 0, 35],
+                                                          "ride_height": "front"}]})
+    back = S.parse_block(yaml.safe_load(yaml.safe_dump(gs.to_block())))
+    assert back.floor_point("front").id == "plank" and back.by_id("floor_front").ride_height is None
+    assert back.by_id("floor_rear").ride_height == "rear"
+
+
+def test_workbook_takes_more_user_points_and_their_ride_height(tmp_path):
+    """Review 0.3.2: more than three points of the user's own (the template has three free rows) and a user point
+    that gives the ride height survive the workbook round trip."""
+    from suspkin.io.workbook.fill import template_from_project
+    from suspkin.io.workbook.reader import import_workbook
+    doc = yaml.safe_load(open(PROJ, encoding="utf-8"))
+    doc["corners"] = {k: os.path.join(GEN, v) for k, v in doc["corners"].items()}
+    pts = [_pt(f"endplate_{i}", [600 + i, 300 + 10 * i, 50 + i], "aero", name=f"Endplate {i}") for i in range(5)]
+    pts.append(_pt("plank", [100, 0, 35], "floor", name="Plank", ride_height="front"))
+    pts.append(_pt("floor_front", [0, 0, 40], "floor", name="Floor at the front axle"))
+    doc["ground_clearance"] = S.apply_changes(S.parse_block({}), {"points": [
+        {k: v for k, v in p.items() if k != "id"} | ({"id": p["id"]} if p["id"] == "floor_front" else {})
+        for p in pts]}).to_block()
+    pp = tmp_path / "car.yaml"
+    pp.write_text(yaml.safe_dump(doc), encoding="utf-8")
+    want = S.parse_block(doc["ground_clearance"])
+    assert want.floor_point("front").id == "plank" and len(want.set_points()) == 7
+    wb = template_from_project(tmp_path / "car.xlsx", pp, units="mm", forward="+Z", up="+Y", origin=(10, 0, 5))
+    rep = import_workbook(wb)
+    assert rep.ok, [x.line() for x in rep.errors]
+    got = S.parse_block(rep.project["ground_clearance"])
+    assert {p.name for p in got.set_points()} == {p.name for p in want.set_points()}
+    for p in want.set_points():
+        q = next(x for x in got.set_points() if x.name == p.name)
+        assert np.allclose(q.xyz, p.xyz, atol=1e-6) and q.kind == p.kind
+    assert got.floor_point("front").name == "Plank" and got.by_id("floor_front").ride_height is None
+    assert got.floor_point("rear") is None or got.floor_point("rear").set
+
+
+def test_ride_height_target_solves_an_unlinked_right_corner_too(app):
+    """Review 0.3.2: with the right corner set on its own, the target solves both rods (the floor point is on the
+    centreline) and says so."""
+    a, _tmp = app
+    a.route("POST", "/api/open", {"example": "generic_fs_car"})
+    a.route("POST", "/api/ground", {"action": "points", "points": [{"id": "floor_front", "xyz": [0, 0, 40]}]})
+    a.route("POST", "/api/alignment", {"action": "unlink", "corner": "FR"})
+    r = a.route("POST", "/api/ground", {"action": "target", "axle": "front", "mm": 44.0})
+    assert r["achieved_mm"] == pytest.approx(44.0, abs=0.01) and r["corners"] == ["FL", "FR"]
+    c = r["alignment"]["corners"]
+    assert c["FR"]["settings"]["rod_turns"] == pytest.approx(c["FL"]["settings"]["rod_turns"], abs=1e-6)
+    assert c["FL"]["settings"]["rod_turns"] > 0.5
+    assert "both rods" in r["note"]
+    assert not r["alignment"]["summary"]["unlinked_right"]          # both corners alike: nothing asymmetric

@@ -54,6 +54,13 @@ FIELDS: list[tuple[str, str | None, str, str, str, str]] = [
      "Hub motors (outboard) or a diff and shafts on the body (inboard): it sets the anti-squat geometry."),
     ("drive_reaction", "front", "Front drive", "", "choice:outboard,inboard",
      "Front hub motors (outboard) or front shafts (inboard), for a car that drives the front."),
+    ("bump_stop_rate_N_per_mm", "front", "Front bump stop rate", "N/mm", "number",
+     "At the damper, beyond the gap: the tyre's load at full bump in the ground clearance; without it the full-bump "
+     "clearance is marked approximate."),
+    ("bump_stop_rate_N_per_mm", "rear", "Rear bump stop rate", "N/mm", "number",
+     "At the damper, beyond the gap: the rear tyre's load at full bump in the ground clearance."),
+    ("driver_mass_kg", None, "Driver mass", "kg", "number",
+     "The car without its driver for the aero height limits (FS Rules 2026 T8.2.4); without it 75 kg is assumed."),
     ("tyre_vertical_stiffness_N_per_mm", None, "Tyre vertical stiffness", "N/mm", "number",
      "The tyre's deflection in the ground clearance and the roll gradient with tyres; without it 95 N/mm is assumed."),
     ("max_braking_g", None, "Maximum braking deceleration", "g", "number",

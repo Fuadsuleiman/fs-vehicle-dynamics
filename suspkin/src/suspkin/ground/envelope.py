@@ -85,6 +85,23 @@ class Envelope:
     notes: list[str] = field(default_factory=list)
     tyre: dict[str, Any] = field(default_factory=dict)
     margin_mm: float = S.MARGIN_MM
+    #: the same heights with rigid tyres (the spread the tyre deflection's data makes); {} when the tyres are rigid
+    heights_rigid: dict[str, dict[str, float]] = field(default_factory=dict)
+    #: the car data the heights rest on that was assumed (keys of ``cardata.ASSUMED``) and its words
+    assumed: list[str] = field(default_factory=list)
+    assumed_text: str = ""
+    #: per axle: its full bump goes past the bump stop's gap and the stop's rate is not given (the load is short)
+    stop_missing: dict[str, bool] = field(default_factory=dict)
+    #: the car without its driver (``loaded.no_driver``): point id -> mm, and how it was found
+    no_driver: dict[str, float] = field(default_factory=dict)
+    no_driver_text: str = ""
+
+    def minimum_rigid(self, pid: str) -> tuple[float, str]:
+        h = self.heights_rigid.get(pid) or {}
+        if not h:
+            return math.nan, ""
+        k = min(h, key=lambda c: h[c] if math.isfinite(h[c]) else math.inf)
+        return h[k], k
 
     def minimum(self, pid: str) -> tuple[float, str]:
         """(lowest height, the condition that sets it) of a point."""
@@ -172,9 +189,14 @@ def static_loads(geom: CarGeometry, cd: ClearanceCarData) -> dict[str, float]:
     return {"FL": W * ff / 2, "FR": W * ff / 2, "RL": W * (1 - ff) / 2, "RR": W * (1 - ff) / 2}
 
 
+#: the car data the tyre deflection's loads rest on
+TYRE_KEYS = ("tyre_vertical_stiffness_N_per_mm", "spring_rate_front", "spring_rate_rear", "mass_kg",
+             "front_weight_fraction", "unsprung_mass_front_kg", "unsprung_mass_rear_kg")
+
+
 def envelope(geom: CarGeometry, gspec: S.GroundSpec, travel: Mapping[str, Mapping[str, Any]],
-             cd: ClearanceCarData, tyre_deflection: bool = True, conditions: Sequence[str] | None = None
-             ) -> Envelope:
+             cd: ClearanceCarData, tyre_deflection: bool = True, conditions: Sequence[str] | None = None,
+             no_driver: Mapping[str, float] | None = None, no_driver_text: str = "") -> Envelope:
     """Every set point's height in every condition (module docstring) and the checks."""
     pts = gspec.set_points()
     limits: dict[str, tuple[float, float]] = {}
@@ -199,60 +221,85 @@ def envelope(geom: CarGeometry, gspec: S.GroundSpec, travel: Mapping[str, Mappin
     kt = cd["tyre_vertical_stiffness_N_per_mm"]
     tyre_info: dict[str, Any] = {"on": bool(tyre_deflection), "k_N_per_mm": kt,
                                  "source": cd.sources.get("tyre_vertical_stiffness_N_per_mm")}
+    assumed = [k for k in TYRE_KEYS if cd.sources.get(k) == "assumed"] if tyre_deflection else []
+    stop_missing: dict[str, bool] = {}
+    for ax in ("front", "rear"):
+        gap, rate = cd.bump_stop.get(ax, (None, None))
+        k = "FL" if ax == "front" else "RL"
+        comp = geom.damper_compression(k, limits[ax][0]) if gap is not None else math.nan
+        stop_missing[ax] = bool(tyre_deflection and gap is not None and rate is None and math.isfinite(comp)
+                                and comp > gap + 1e-6)
     if tyre_deflection:
-        notes.append("tyre deflection: each tyre carries the spring's extra wheel load at its travel (no bump stop, "
-                     f"no anti-roll bar), {kt:g} N/mm"
-                     + (" (assumed: give the tyre's vertical stiffness in Car data)"
-                        if cd.sources.get("tyre_vertical_stiffness_N_per_mm") == "assumed" else ""))
+        stops = [ax for ax in ("front", "rear") if cd.bump_stop.get(ax, (None, None))[1] is not None]
+        notes.append("tyre deflection: each tyre carries the spring's extra wheel load at its travel"
+                     + (f" and the {' and '.join(stops)} bump stop beyond its gap" if stops else "")
+                     + f" (no anti-roll bar), {kt:g} N/mm")
+        if assumed:
+            notes.append(f"the tyre deflection rests on assumed car data ({cd.assumed_text(assumed)[9:]}): give them in "
+                         "Car data; the rigid-tyre heights are shown beside")
+        for ax, miss in stop_missing.items():
+            if miss:
+                notes.append(f"approximate: {ax} full bump goes past the bump stop's gap and its rate is not given: the "
+                             "bump stop load is not included (give the bump stop rate in Car data)")
     wanted = list(conditions) if conditions is not None else [c[0] for c in CONDITIONS] + ["any"]
     states = {cid: st for cid, _l, st in CONDITIONS}
 
-    def pose(state: str) -> SupportPose:
+    def pose(state: str, tyre: bool) -> SupportPose:
         z = corner_travel(state, limits)
         radii, loads = None, {}
-        if tyre_deflection:
+        if tyre:
             radii = {}
             for k in CORNERS:
                 ax = AXLE[k]
+                gap, rate = cd.bump_stop.get(ax, (None, None))
                 dF = geom.wheel_load_change(k, z[k], cd[f"spring_rate_{ax}"], static_N[k],
-                                            cd[f"unsprung_mass_{ax}_kg"])
+                                            cd[f"unsprung_mass_{ax}_kg"], gap, rate)
                 dF = max(dF, -static_N[k])                  # a wheel never extends past its unloaded radius
                 radii[k] = geom.radius(k) - dF / kt
                 loads[k] = static_N[k] + dF
         return geom.support_pose(z, radii, loads)
 
-    poses: dict[str, SupportPose] = {}
-    heights: dict[str, dict[str, float]] = {p.id: {} for p in pts}
-    for cid in wanted:
-        if cid == "any":
-            continue
-        sp = pose(states[cid])
-        poses[cid] = sp
-        for p in pts:
-            heights[p.id][cid] = sp.height(p.xyz) if sp.ok else math.nan
-        if not sp.ok:
-            notes.append(f"{COND_LABEL[cid]}: {sp.message}")
-        elif sp.lifted and sp.lift_mm > 0.5:
-            notes.append(f"{COND_LABEL[cid]}: the car stands on three wheels; {sp.lifted} hangs {sp.lift_mm:.1f} mm "
-                         "above the ground (the axles reach their limits at different roll angles)")
-    combo: dict[str, str] = {}
-    if "any" in wanted:
-        best: dict[str, tuple[float, str]] = {}
-        for state in ("".join(s) for s in itertools.product("br", repeat=4)):
-            sp = pose(state)
-            if not sp.ok:
+    def run(tyre: bool, say: bool) -> tuple[dict[str, dict[str, float]], dict[str, SupportPose], dict[str, str]]:
+        poses: dict[str, SupportPose] = {}
+        heights: dict[str, dict[str, float]] = {p.id: {} for p in pts}
+        for cid in wanted:
+            if cid == "any":
                 continue
-            poses.setdefault(f"combo:{state}", sp)
+            sp = pose(states[cid], tyre)
+            poses[cid] = sp
             for p in pts:
-                h = sp.height(p.xyz)
-                if p.id not in best or h < best[p.id][0]:
-                    best[p.id] = (h, state)
-        for p in pts:
-            if p.id in best:
-                heights[p.id]["any"] = best[p.id][0]
-                combo[p.id] = best[p.id][1]
+                heights[p.id][cid] = sp.height(p.xyz) if sp.ok else math.nan
+            if not say:
+                continue
+            if not sp.ok:
+                notes.append(f"{COND_LABEL[cid]}: {sp.message}")
+            elif sp.lifted and sp.lift_mm > 0.5:
+                notes.append(f"{COND_LABEL[cid]}: the car stands on three wheels; {sp.lifted} hangs {sp.lift_mm:.1f} "
+                             "mm above the ground (the axles reach their limits at different roll angles)")
+        combo: dict[str, str] = {}
+        if "any" in wanted:
+            best: dict[str, tuple[float, str]] = {}
+            for state in ("".join(s) for s in itertools.product("br", repeat=4)):
+                sp = pose(state, tyre)
+                if not sp.ok:
+                    continue
+                poses.setdefault(f"combo:{state}", sp)
+                for p in pts:
+                    h = sp.height(p.xyz)
+                    if p.id not in best or h < best[p.id][0]:
+                        best[p.id] = (h, state)
+            for p in pts:
+                if p.id in best:
+                    heights[p.id]["any"] = best[p.id][0]
+                    combo[p.id] = best[p.id][1]
+        return heights, poses, combo
+
+    heights, poses, combo = run(bool(tyre_deflection), True)
+    rigid = run(False, False)[0] if tyre_deflection else {}
     static = {p.id: geom.static_height(p.xyz) for p in pts}
-    env = Envelope(pts, heights, poses, combo, static, tr_out, [], notes, tyre_info, gspec.margin_mm)
+    env = Envelope(pts, heights, poses, combo, static, tr_out, [], notes, tyre_info, gspec.margin_mm, rigid,
+                   assumed, cd.assumed_text(assumed) if assumed else "", stop_missing, dict(no_driver or {}),
+                   no_driver_text)
     env.checks = checks(env, geom, gspec)
     return env
 
@@ -262,24 +309,35 @@ def combo_text(state: str) -> str:
     return ", ".join(f"{k} {STATE_WORD[c]}" for k, c in zip(CORNERS, state))
 
 
+def tyre_inboard_y(geom: CarGeometry, width: float) -> float:
+    """|y| of the front tyre's most inboard point at the design pose (mm): the inboard sidewall's circle, centre
+    C − a w/2 on the tilted spin axis a, radius the loaded radius, reaches R sqrt(1 − a_y²) further in under camber."""
+    cs = geom.corner("FL", 0.0)
+    C, a = np.asarray(cs.C, float), np.asarray(cs.a, float)
+    R = geom.radius("FL")
+    c_in = C - a * width / 2.0
+    return abs(float(c_in[1])) - R * math.sqrt(max(0.0, 1.0 - float(a[1]) ** 2))
+
+
 def t821_limit(p: S.ClearancePoint, geom: CarGeometry, widths: Mapping[str, tuple[float, str]],
-               head_restraint_x: float | None) -> tuple[float, str]:
-    """The T8.2.1 height limit of an aero point (mm) and why that one."""
+               head_restraint_x: float | None) -> tuple[float, str, bool]:
+    """The T8.2.1 height limit of an aero point (mm), why that one, and whether it rests on a head-restraint station
+    that is not given (a point behind the front axle held to 1.1 m)."""
     x, y = float(p.xyz[0]), abs(float(p.xyz[1]))
-    wc_y = abs(float(geom.wheel_centre("FL")[1]))
     w, wsrc = widths["front"]
-    inboard = wc_y - w / 2.0
+    inboard = tyre_inboard_y(geom, w)
     if x > geom.x_front and y > inboard:
         return S.T821_FRONT_MM, (f"in front of the front axle and outboard of the front tyre's inboard point (|y| > "
-                                 f"{inboard:.0f} mm, tyre width {w:g} mm{' assumed' if wsrc == 'assumed' else ''})")
+                                 f"{inboard:.0f} mm under the static camber, tyre width {w:g} mm"
+                                 f"{' assumed' if wsrc == 'assumed' else ''})"), False
     if head_restraint_x is not None:
         if x > head_restraint_x:
-            return S.T821_FORWARD_MM, "forward of the head restraint"
-        return S.T821_REAR_MM, "behind the head restraint"
+            return S.T821_FORWARD_MM, "forward of the head restraint", False
+        return S.T821_REAR_MM, "behind the head restraint", False
     if x > geom.x_front:
-        return S.T821_FORWARD_MM, "in front of the front axle (forward of the head restraint)"
+        return S.T821_FORWARD_MM, "in front of the front axle (forward of the head restraint)", False
     return S.T821_REAR_MM, ("behind the front axle; the head restraint's station is not given, so the 1.1 m limit "
-                            "behind it is applied (500 mm applies forward of it)")
+                            "behind it is applied (500 mm applies forward of it)"), True
 
 
 def checks(env: Envelope, geom: CarGeometry, gspec: S.GroundSpec) -> list[dict[str, Any]]:
@@ -294,15 +352,32 @@ def checks(env: Envelope, geom: CarGeometry, gspec: S.GroundSpec) -> list[dict[s
         rule = "T2.2.2" if p.aero else ""
         where = COND_LABEL.get(cond, cond).lower() + (f" ({combo_text(env.any_combo[p.id])})"
                                                       if cond == "any" and p.id in env.any_combo else "")
+        # what the lowest value rests on: assumed car data in the tyre deflection, a bump stop left out
+        caveat = []
+        state = env.any_combo.get(p.id, "") if cond == "any" else dict((c[0], c[2]) for c in CONDITIONS).get(cond, "")
+        if cond != "static" and env.assumed:
+            rl, _rc = env.minimum_rigid(p.id)
+            caveat.append(f"it rests on assumed car data ({env.assumed_text[9:]}): {rl:.1f} mm with rigid tyres")
+        missing = [ax for ax, miss in env.stop_missing.items() if miss and
+                   "b" in (state[:2] if ax == "front" else state[2:])]
+        if missing:
+            caveat.append(f"approximate: the {' and '.join(missing)} bump stop load is not included")
+        cav = ("; " + "; ".join(caveat)) if caveat else ""
         if math.isfinite(low) and low <= 0.0:
             out.append({"id": "ground.contact", "severity": "error", "rule": rule, "point": p.id, "condition": cond,
                         "value_mm": low, "limit_mm": 0.0,
                         "text": f"{p.name} touches the ground at {where}: {low:.1f} mm"
-                                + (f" ({S.RULES} T2.2.2: an aero device must not touch the track)" if p.aero else "")})
+                                + (f" ({S.RULES} T2.2.2: an aero device must not touch the track)" if p.aero else "")
+                                + cav})
         elif math.isfinite(low) and low < m:
             out.append({"id": "ground.margin", "severity": "warning", "rule": rule, "point": p.id, "condition": cond,
                         "value_mm": low, "limit_mm": m,
-                        "text": f"{p.name} is {low:.1f} mm above the ground at {where}, inside the {m:g} mm margin"})
+                        "text": f"{p.name} is {low:.1f} mm above the ground at {where}, inside the {m:g} mm margin" + cav})
+        elif math.isfinite(low) and caveat:
+            # a minimum that rests on assumed data or leaves a load out is never shown as passed
+            out.append({"id": "ground.assumed", "severity": "warning", "rule": rule, "point": p.id, "condition": cond,
+                        "value_mm": low, "limit_mm": m,
+                        "text": f"{p.name}: lowest {low:.1f} mm, at {where}{cav}"})
         elif math.isfinite(low):
             out.append({"id": "ground.clear", "severity": "ok", "rule": rule, "point": p.id, "condition": cond,
                         "value_mm": low, "limit_mm": m,
@@ -313,15 +388,26 @@ def checks(env: Envelope, geom: CarGeometry, gspec: S.GroundSpec) -> list[dict[s
                         "condition": "static", "value_mm": st, "limit_mm": S.T221_MM,
                         "text": f"{p.name}: static clearance {st:.1f} mm with the driver is below the {S.T221_MM:g} mm "
                                 f"minimum ({S.RULES} T2.2.1)"})
+        elif math.isfinite(st) and st < S.T221_MM + m:
+            out.append({"id": "ground.static", "severity": "warning", "rule": "T2.2.1", "point": p.id,
+                        "condition": "static", "value_mm": st, "limit_mm": S.T221_MM,
+                        "text": f"{p.name}: static clearance {st:.1f} mm with the driver is within {m:g} mm of the "
+                                f"{S.T221_MM:g} mm minimum ({S.RULES} T2.2.1)"})
         if p.aero:
-            lim, why = t821_limit(p, geom, widths, gspec.head_restraint_x_mm)
-            for cid in ("static", "heave_rebound"):
-                v = h.get(cid, math.nan)
+            lim, why, unknown_hr = t821_limit(p, geom, widths, gspec.head_restraint_x_mm)
+            # the rule is static, as measured, with or without the driver (T8.2.4): red there; full rebound is the
+            # highest the travel takes it, amber
+            vals = [("static", h.get("static", math.nan), "at static with the driver", True),
+                    ("no_driver", env.no_driver.get(p.id, math.nan),
+                     f"at static without the driver ({env.no_driver_text})" if env.no_driver_text else
+                     "at static without the driver", True),
+                    ("heave_rebound", h.get("heave_rebound", math.nan), "at full rebound", False)]
+            for cid, v, c_words, hard in vals:
                 if not math.isfinite(v):
                     continue
-                c_words = "at static" if cid == "static" else "at full rebound"
                 if v > lim:
-                    sev, txt = "error", f"is {v:.1f} mm high {c_words}, above the {lim:g} mm limit"
+                    sev = "error" if hard else "warning"
+                    txt = f"is {v:.1f} mm high {c_words}, above the {lim:g} mm limit"
                 elif v > lim - m:
                     sev, txt = "warning", f"is {v:.1f} mm high {c_words}, within {m:g} mm of the {lim:g} mm limit"
                 else:
@@ -329,7 +415,16 @@ def checks(env: Envelope, geom: CarGeometry, gspec: S.GroundSpec) -> list[dict[s
                 out.append({"id": "ground.t821", "severity": sev, "rule": "T8.2.1", "point": p.id, "condition": cid,
                             "value_mm": v, "limit_mm": lim,
                             "text": f"{p.name} {txt} ({S.RULES} T8.2.1: {why}; T8.2.4: with or without the driver, in "
-                                    "any setup)"})
+                                    "any setup)" + ("" if hard else ": the rule is measured static; full rebound is "
+                                                                    "the highest the travel takes it")})
+            if unknown_hr:
+                top = max((v for _c, v, _w, _h in vals if math.isfinite(v)), default=math.nan)
+                if math.isfinite(top) and top > S.T821_FORWARD_MM - m:
+                    out.append({"id": "ground.t821_station", "severity": "warning", "rule": "T8.2.1", "point": p.id,
+                                "condition": "static", "value_mm": top, "limit_mm": S.T821_FORWARD_MM,
+                                "text": f"{p.name} is {top:.1f} mm high, over {S.T821_FORWARD_MM - m:g} mm: give the "
+                                        f"head restraint's station to check {S.RULES} T8.2.1 (500 mm forward of it, "
+                                        "1.1 m behind it)"})
     for ax in ("front", "rear"):
         t = env.travel[ax]
         b, r = t["bump_mm"], t["rebound_mm"]
@@ -359,5 +454,5 @@ def checks(env: Envelope, geom: CarGeometry, gspec: S.GroundSpec) -> list[dict[s
     return out
 
 
-__all__ = ["COND_LABEL", "CONDITIONS", "Envelope", "STATE_WORD", "TYRE_WIDTH_DEFAULT", "checks", "combo_text",
+__all__ = ["TYRE_KEYS", "tyre_inboard_y", "COND_LABEL", "CONDITIONS", "Envelope", "STATE_WORD", "TYRE_WIDTH_DEFAULT", "checks", "combo_text",
            "corner_travel", "envelope", "static_loads", "t821_limit", "tyre_widths", "wheel_kt"]

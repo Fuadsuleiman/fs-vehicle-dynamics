@@ -29,14 +29,33 @@ def fill_workbook(template: str | Path, out: str | Path, points: Mapping[str, Ma
     if ground:
         # the ground clearance rows of Setup: a default point by its id, the user's own into the free rows
         ws = wb["Setup"]
+        from copy import copy as _copy
         rows = {str(ws.cell(r, 5).value)[7:]: r for r in range(1, ws.max_row + 1)
                 if str(ws.cell(r, 5).value or "").startswith("ground:")}
         free = [k for k in rows if k.startswith("extra")]
+        n_extra = len(free)
         for g in ground:
             gid = str(g["id"])
             if gid not in rows:
                 if not free:
-                    raise KeyError(f"Setup has no free ground clearance row for '{gid}'")
+                    # more points of the user's own than free rows: one more row after the last, styled as it
+                    last = max(rows.values())
+                    n_extra += 1
+                    new = f"extra{n_extra}"
+                    for col in range(1, 12):
+                        src, dst = ws.cell(last, col), ws.cell(last + 1, col)
+                        if src.has_style:
+                            dst._style = _copy(src._style)
+                    ws.cell(last + 1, 3).value = ws.cell(last, 3).value
+                    ws.cell(last + 1, 4).value = ws.cell(last, 4).value
+                    ws.cell(last + 1, 5).value = f"ground:{new}"
+                    ws.row_dimensions[last + 1].height = ws.row_dimensions[last].height
+                    for dv in ws.data_validations.dataValidation:
+                        for col in ("B", "F", "G", "H", "K"):
+                            if f"{col}{last}" in dv.sqref:
+                                dv.add(f"{col}{last + 1}")
+                    rows[new] = last + 1
+                    free.append(new)
                 gid = free.pop(0)
                 ws.cell(rows[gid], 1).value = g.get("name")
                 ws.cell(rows[gid], 2).value = g.get("kind", "aero")
@@ -44,6 +63,8 @@ def fill_workbook(template: str | Path, out: str | Path, points: Mapping[str, Ma
                 ws.cell(rows[gid], 6 + i).value = x
             if g.get("note"):
                 ws.cell(rows[gid], 9).value = g["note"]
+            if "ride_height" in g:
+                ws.cell(rows[gid], 11).value = g["ride_height"] or None
     for sheet, pts in (points or {}).items():
         ws = wb[sheet]
         rows = {str(ws.cell(r, 2).value): r for r in range(1, ws.max_row + 1) if ws.cell(r, 2).value}
@@ -168,13 +189,16 @@ def template_from_project(out: str | Path, project: str | Path, units: str = "mm
             v = v[0 if it.extra["pair"] == "bump" else 1]
         if v is not None and not isinstance(v, Mapping):
             setup[it.key] = v
+    from suspkin.ground.spec import parse_block
     gc = []
-    for g in ((doc.get("ground_clearance") or {}).get("points") or []):
-        if g.get("xyz") is None:
+    for g in parse_block(doc.get("ground_clearance") or {}).points:
+        if g.xyz is None:
+            if g.default:                        # an unset default: its ride-height cell as the project has it
+                gc.append({"id": g.id, "ride_height": g.ride_height})
             continue
-        xyz = from_iso({"p": g["xyz"]}, forward, up, units, origin)["p"]
-        gc.append({"id": g["id"], "name": g["name"], "kind": g.get("kind", "aero"),
-                   "xyz": [float(x) for x in xyz], "note": g.get("source") or ""})
+        xyz = from_iso({"p": g.xyz}, forward, up, units, origin)["p"]
+        gc.append({"id": g.id, "name": g.name, "kind": g.kind, "xyz": [float(x) for x in xyz],
+                   "note": g.source or "", "ride_height": g.ride_height})
     return fill_workbook(out, out, sheets, setup, gc)
 
 

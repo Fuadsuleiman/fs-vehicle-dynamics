@@ -141,8 +141,11 @@ class GroundAnalysis:
             rows = []
             for p in pts:
                 low, cond = e.minimum(p.id)
+                rl, rc = e.minimum_rigid(p.id)
                 rows.append({"point": p.id, "name": p.name, "kind": p.kind, "static": _f(st[p.id]),
                              "heights": {c: _f(v) for c, v in e.heights.get(p.id, {}).items()},
+                             "heights_rigid": {c: _f(v) for c, v in e.heights_rigid.get(p.id, {}).items()},
+                             "min_rigid_mm": _f(rl), "no_driver": _f(e.no_driver.get(p.id)),
                              "min_mm": _f(low), "min_condition": cond,
                              "min_label": COND_LABEL.get(cond, cond),
                              "combo": combo_text(e.any_combo[p.id]) if p.id in e.any_combo else ""})
@@ -151,6 +154,8 @@ class GroundAnalysis:
                 ov["combo_text"] = combo_text(ov["combo"])
             out["envelope"] = {"rows": rows, "overall": {**ov, "mm": _f(ov["mm"])} if ov else None,
                                "checks": e.checks, "travel": e.travel, "notes": e.notes, "tyre": e.tyre,
+                               "assumed": e.assumed, "assumed_text": e.assumed_text, "stop_missing": e.stop_missing,
+                               "no_driver_text": e.no_driver_text,
                                "poses": {cid: {"heave_mm": _f(sp.heave_mm), "roll_deg": _f(sp.roll_deg, 4),
                                                "pitch_deg": _f(sp.pitch_deg, 4), "lifted": sp.lifted,
                                                "lift_mm": _f(sp.lift_mm), "ok": sp.ok, "message": sp.message,
@@ -195,7 +200,25 @@ def analyse(vm: Any, gspec: S.GroundSpec, travel: Mapping[str, Mapping[str, Any]
     cd = clearance_car_data(vehicle, spring_rates, wheel_kt(vm))
     geom = car_geometry(vm, cd)
     notes: list[str] = []
-    env = envelope(geom, gspec, travel, cd, tyre_deflection) if gspec.set_points() else None
+    env = None
+    if gspec.set_points():
+        nd: dict[str, float] = {}
+        nd_text = ""
+        if any(p.aero for p in gspec.set_points()):
+            # the aero height limits hold without the driver too (T8.2.4): the car at rest without its driver
+            from suspkin.ground.loaded import no_driver_pose
+            try:
+                lp = no_driver_pose(vm, geom, cd, gspec.set_points(), tyre_deflection)
+                if lp.ok:
+                    nd = dict(lp.heights)
+                    nd_text = (f"{cd['driver_mass_kg']:g} kg driver out at the CG's station"
+                               + (f"; {cd.assumed_text(['driver_mass_kg'])}" if cd.sources.get("driver_mass_kg")
+                                  == "assumed" else ""))
+                else:
+                    notes.append(f"the car without its driver could not be solved: {lp.message}")
+            except (ValueError, ArithmeticError) as exc:
+                notes.append(f"the car without its driver could not be solved: {exc}")
+        env = envelope(geom, gspec, travel, cd, tyre_deflection, no_driver=nd, no_driver_text=nd_text)
     lps: list[LoadedPose] = []
     if loads and gspec.set_points():
         try:

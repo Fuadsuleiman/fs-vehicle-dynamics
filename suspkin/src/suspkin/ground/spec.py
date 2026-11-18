@@ -101,12 +101,14 @@ class ClearancePoint:
         return self.xyz is not None
 
     def to_dict(self) -> dict[str, Any]:
-        """The project file's entry (only what is set)."""
+        """The project file's entry (only what is set; a default floor point that gave up its axle says null)."""
         d: dict[str, Any] = {"id": self.id, "name": self.name, "kind": self.kind}
         if self.xyz is not None:
             d["xyz"] = [round(float(x), 4) for x in self.xyz]
         if self.ride_height:
             d["ride_height"] = self.ride_height
+        elif self.default and any(x[0] == self.id and x[3] for x in DEFAULTS):
+            d["ride_height"] = None
         if self.source:
             d["source"] = self.source
         return d
@@ -146,7 +148,8 @@ class GroundSpec:
             out["margin_mm"] = float(self.margin_mm)
         if self.head_restraint_x_mm is not None:
             out["head_restraint_x_mm"] = float(self.head_restraint_x_mm)
-        pts = [p.to_dict() for p in self.points if p.set or not p.default]
+        pts = [p.to_dict() for p in self.points if p.set or not p.default or
+               (p.ride_height is None and any(x[0] == p.id and x[3] for x in DEFAULTS))]
         if pts:
             out["points"] = pts
         return out
@@ -236,7 +239,7 @@ def parse_block(block: Any) -> GroundSpec:
         xyz = g.get("xyz")
         pts.append(ClearancePoint(pid, str(g.get("name") or name), str(g.get("kind") or kind),
                                   None if xyz is None else np.asarray(xyz, float),
-                                  g.get("ride_height", rh) if "ride_height" in g or not g else rh,
+                                  g["ride_height"] if "ride_height" in g else rh,   # null: the user cleared it
                                   str(g.get("source") or ""), True, where))
     for pid, g in given.items():
         xyz = g.get("xyz")
@@ -296,7 +299,9 @@ def apply_changes(spec: GroundSpec, changes: Mapping[str, Any]) -> GroundSpec:
             continue
         for k in ("name", "kind", "xyz", "ride_height", "source"):
             if k in ch:
-                if ch[k] is None or ch[k] == "":
+                if k == "ride_height" and not ch[k]:
+                    pts[pid][k] = None                  # kept as null: a default does not take its axle back
+                elif ch[k] is None or ch[k] == "":
                     pts[pid].pop(k, None)
                 else:
                     pts[pid][k] = list(ch[k]) if k == "xyz" else ch[k]
@@ -305,7 +310,11 @@ def apply_changes(spec: GroundSpec, changes: Mapping[str, Any]) -> GroundSpec:
         if ch.get("ride_height") in ("front", "rear"):
             for oid, o in pts.items():                     # one point per axle
                 if oid != pid and o.get("ride_height") == ch["ride_height"]:
-                    o.pop("ride_height", None)
+                    o["ride_height"] = None
+            for d in DEFAULTS:                              # a default not written yet that holds the axle
+                if d[0] != pid and d[3] == ch["ride_height"] and d[0] not in pts:
+                    pts[d[0]] = {"id": d[0], "name": d[1], "kind": d[2], "ride_height": None}
+                    order.append(d[0])
     if issues:
         raise GroundSpecError(issues)
     new: dict[str, Any] = {"points": [pts[i] for i in order if i in pts]}

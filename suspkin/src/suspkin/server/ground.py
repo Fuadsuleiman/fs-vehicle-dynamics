@@ -227,7 +227,7 @@ def ride_target(s: Any, body: Mapping[str, Any]) -> dict[str, Any]:
     p = spec.floor_point(ax)
     if p is None:
         raise SessionError(f"no floor point gives the {ax} ride height: set 'Floor at the {ax} axle' first")
-    left = "FL" if ax == "front" else "RL"
+    left, right = ("FL", "FR") if ax == "front" else ("RL", "RR")
     st0 = align_state(s)
     if not st0["adjusters"][ax].get("has_rod"):
         raise SessionError(f"the {ax} axle has no push or pullrod to adjust")
@@ -248,9 +248,14 @@ def ride_target(s: Any, body: Mapping[str, Any]) -> dict[str, Any]:
         w = w if ax == "front" else 1.0 - w
         if w < 0.2:
             raise SessionError(f"{p.name} is too far from the {ax} axle for its rod to set the height there")
-        cur = align_state(s)["corners"][left].get("readouts", {}).get("ride_height_mm") or 0.0
+        ast = align_state(s)
+        # an unlinked right corner has its own rod: both corners take the axle's change (the floor point is on the
+        # centreline); a linked one follows the left
+        corners = [left] + ([right] if not ast["corners"][right]["linked"] else [])
         try:
-            res = act(s, {"action": "solve", "corner": left, "targets": {"ride_height_mm": float(cur) + err / w}})
+            for c in corners:
+                cur = (ast["corners"][c].get("readouts") or {}).get("ride_height_mm") or 0.0
+                res = act(s, {"action": "solve", "corner": c, "targets": {"ride_height_mm": float(cur) + err / w}})
         except SessionError as exc:
             if it:
                 act(s, {"action": "restore", "block": before})
@@ -258,8 +263,12 @@ def ride_target(s: Any, body: Mapping[str, Any]) -> dict[str, Any]:
         created = created or res.get("created", "")
     out = {k: res.get(k) for k in ("alignment", "model", "solved")} if res else {
         "alignment": align_state(s), "model": s.describe(), "solved": {}}
+    both = not align_state(s)["corners"][right]["linked"]
     out.update(before=before, block=copy.deepcopy(s.alignment), created=created,
-               ground=state(s), achieved_mm=h, target_mm=target, point=p.id)
+               ground=state(s), achieved_mm=h, target_mm=target, point=p.id,
+               corners=[left, right] if both else [left],
+               note=(f"{left} and {right} are set on their own: both rods were solved for the axle's ride height" if both
+                     else f"{right} follows {left} (linked)"))
     return out
 
 

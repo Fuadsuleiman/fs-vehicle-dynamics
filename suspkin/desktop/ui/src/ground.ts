@@ -15,7 +15,8 @@ export type GPoint = { id: string; name: string; kind: string; xyz: [number, num
 export type GCheck = { id: string; severity: 'error' | 'warning' | 'ok' | 'info'; rule: string; point: string | null;
   condition: string; value_mm: number; limit_mm: number; text: string };
 export type GRow = { point: string; name: string; kind: string; static: number | null; heights: Record<string, number | null>;
-  min_mm: number | null; min_condition: string; min_label: string; combo: string };
+  min_mm: number | null; min_condition: string; min_label: string; combo: string;
+  heights_rigid: Record<string, number | null>; min_rigid_mm: number | null; no_driver: number | null };
 export type GLoad = { case: string; label: string; ok: boolean; motion: Record<string, number>; heights: Record<string, number | null>;
   lines: string[]; notes: string[]; message: string; assumed: string; loads_N: Record<string, number> };
 export type GState = {
@@ -25,7 +26,8 @@ export type GState = {
   notes: string[]; rules_note: string; conditions: { id: string; label: string; state: string }[];
   envelope?: { rows: GRow[]; overall: { point: string; name: string; condition: string; label: string; mm: number; combo_text?: string } | null;
     checks: GCheck[]; travel: Record<'front' | 'rear', { bump_mm: number; rebound_mm: number; bump_text: string; rebound_text: string; known: boolean }>;
-    notes: string[]; tyre: { on: boolean; k_N_per_mm: number; source: string } };
+    notes: string[]; tyre: { on: boolean; k_N_per_mm: number; source: string };
+    assumed: string[]; assumed_text: string; stop_missing: Record<string, boolean>; no_driver_text: string };
   loads?: GLoad[]; has_loads: boolean; tyre: boolean; generation: number; summary: string; kinds: Record<string, string>; cad: boolean;
 };
 type View = { label: string; heights: Record<string, number | null>; key: string } | null;
@@ -214,7 +216,7 @@ export const groundApi = {
       await adoptModel(r.model);
       ground.set({ state: r.ground });
       const g = r.solved?.garage?.rod_turns ? ` (rod ${r.solved.garage.rod_turns})` : '';
-      store.set({ message: `${axle === 'front' ? 'Front' : 'Rear'} ride height ${r.achieved_mm.toFixed(2)} mm at ${r.ground.ride_height[axle].name}${g}` });
+      store.set({ message: `${axle === 'front' ? 'Front' : 'Rear'} ride height ${r.achieved_mm.toFixed(2)} mm at ${r.ground.ride_height[axle].name}${g}; ${r.note}` });
     } catch (e: any) {
       if (!(e instanceof EngineDown)) { ground.set({ error: e.message }); align.set({ error: e.message }); }
     } finally { ground.set({ busy: false }); align.set({ busy: false }); }

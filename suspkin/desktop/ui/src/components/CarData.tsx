@@ -13,8 +13,8 @@ type Missing = { id: string; axle: string | null; text: string };
 
 const GROUPS: { title: string; keys: string[] }[] = [
   { title: 'Springs', keys: ['spring_rate_front', 'spring_rate_rear'] },
-  { title: 'Dampers and travel', keys: ['damper_stroke_mm', 'damper_compressed_at_design_mm', 'bump_stop_gap_mm', 'design_travel_mm'] },
-  { title: 'Mass and CG', keys: ['mass_kg', 'cg_height_mm', 'front_weight_fraction'] },
+  { title: 'Dampers and travel', keys: ['damper_stroke_mm', 'damper_compressed_at_design_mm', 'bump_stop_gap_mm', 'bump_stop_rate_N_per_mm', 'design_travel_mm'] },
+  { title: 'Mass and CG', keys: ['mass_kg', 'cg_height_mm', 'front_weight_fraction', 'driver_mass_kg'] },
   { title: 'Brakes and drive', keys: ['brake_front_fraction', 'brake_reaction', 'drive', 'drive_reaction'] },
   { title: 'Tyres and the ground clearance load cases', keys: ['tyre_vertical_stiffness_N_per_mm', 'max_braking_g', 'max_lateral_g'] },
 ];

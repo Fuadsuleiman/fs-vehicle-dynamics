@@ -26,10 +26,12 @@ ASSUMED: dict[str, tuple[Any, str]] = {
     "max_lateral_g": (1.6, "maximum lateral acceleration"),
     "spring_rate_front": (45.0, "front spring rate"),
     "spring_rate_rear": (45.0, "rear spring rate"),
+    "driver_mass_kg": (75.0, "driver mass"),
 }
 UNITS = {"mass_kg": "kg", "cg_height_mm": "mm", "front_weight_fraction": "", "unsprung_mass_front_kg": "kg",
          "unsprung_mass_rear_kg": "kg", "brake_front_fraction": "", "tyre_vertical_stiffness_N_per_mm": "N/mm",
-         "max_braking_g": "g", "max_lateral_g": "g", "spring_rate_front": "N/mm", "spring_rate_rear": "N/mm"}
+         "max_braking_g": "g", "max_lateral_g": "g", "spring_rate_front": "N/mm", "spring_rate_rear": "N/mm",
+         "driver_mass_kg": "kg"}
 #: other names of the same quantity in a hardpoint file's vehicle block
 ALIASES = {"mass_kg": ("total_mass_kg",)}
 
@@ -55,6 +57,9 @@ class ClearanceCarData:
     sources: dict[str, str] = field(default_factory=dict)
     brake_reaction: dict[str, str] = field(default_factory=lambda: {"front": "outboard", "rear": "outboard"})
     arb: dict[str, Any] = field(default_factory=dict)
+    #: per axle the bump stop: gap at the damper from ride height (mm) and its rate at the damper (N/mm), None when
+    #: not given (``bump_stop_gap_mm``, ``bump_stop_rate_N_per_mm``)
+    bump_stop: dict[str, tuple[float | None, float | None]] = field(default_factory=dict)
 
     def __getitem__(self, k: str) -> float:
         return self.values[k]
@@ -73,7 +78,8 @@ class ClearanceCarData:
 
     def to_dict(self) -> dict[str, Any]:
         return {"values": dict(self.values), "sources": dict(self.sources), "assumed": self.assumed,
-                "brake_reaction": dict(self.brake_reaction)}
+                "brake_reaction": dict(self.brake_reaction),
+                "bump_stop": {ax: {"gap_mm": g, "rate_N_per_mm": r} for ax, (g, r) in self.bump_stop.items()}}
 
 
 def clearance_car_data(vehicle: Mapping[str, Any] | None, spring_rates: Mapping[str, float | None] | None = None,
@@ -103,6 +109,12 @@ def clearance_car_data(vehicle: Mapping[str, Any] | None, spring_rates: Mapping[
             out.values[k], out.sources[k] = float(default), "assumed"
         else:
             out.values[k], out.sources[k] = float(v), "car data"
+    from suspkin.travel import axle_value
+    for ax in ("front", "rear"):
+        gap = _num(axle_value(veh, "bump_stop_gap_mm", ax))
+        rate = _num(axle_value(veh, "bump_stop_rate_N_per_mm", ax))
+        out.bump_stop[ax] = (gap if gap is not None and gap >= 0 else None, rate if rate is not None and rate > 0
+                             else None)
     br = _v(veh.get("brake_reaction"))
     if isinstance(br, str) and br in ("outboard", "inboard"):
         out.brake_reaction = {"front": br, "rear": br}

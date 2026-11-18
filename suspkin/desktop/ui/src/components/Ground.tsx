@@ -163,16 +163,24 @@ function EnvelopeTab(p: { st: GState; busy: boolean; view: string }) {
   const conds = st.conditions;
   const ov = e.overall;
   return <>
+    {(e.assumed?.length > 0 || Object.values(e.stop_missing ?? {}).some(Boolean)) && <div class="small" style={{ padding: '2px 8px', color: 'var(--warning-text)' }} data-testid="ground-assumed">
+      <Icon name="alert-triangle" size={13} class="sev-warning" /> {e.assumed?.length ? `The tyre deflection rests on assumed car data (${e.assumed_text.replace(/^assumed: /, '')}): the minima are amber at least; the rigid-tyre column shows the spread. ` : ''}
+      {Object.entries(e.stop_missing ?? {}).filter(([, v]) => v).map(([ax]) => `Approximate: the ${ax} bump stop load is not included at full bump (give its rate in Car data). `).join('')}
+      <button class="btn link" onClick={() => store.set({ carData: { focus: 'spring_rate_front' } })}>Car data</button></div>}
     <table class="findings genv" data-testid="ground-envelope">
       <thead><tr><th>Point (mm above the ground)</th>
         {conds.map((c) => <th class="val" title={c.label}><span class="ch">{SHORT[c.id] ?? c.id}
           {c.id !== 'any' && <button class="iconbtn tiny" aria-label={`Show ${c.label} in 3D`} title={`Show ${c.label.toLowerCase()} in 3D, with the ground`}
             data-testid={`ground-show-${c.id}`} aria-pressed={p.view === c.id} disabled={p.busy} onClick={() => void groundApi.showPose({ condition: c.id })}><Icon name="eye" size={12} /></button>}</span></th>)}
+        {st.tyre && <th class="val" title="The same worst case with rigid tyres: the spread the tyre deflection's car data makes">Lowest, rigid tyres</th>}
+        <th class="val" title="At rest without the driver (FS Rules 2026 T8.2.4)">No driver</th>
         <th>Lowest, set by</th></tr></thead>
       <tbody>{e.rows.map((r) => <tr data-testid="ground-env-row" data-point={r.point}>
         <td>{r.name}</td>
         {conds.map((c) => <Lvl v={r.heights[c.id]} margin={st.margin_mm} testid={`ground-env-${r.point}-${c.id}`}
           strong={r.min_condition === c.id} />)}
+        {st.tyre && <Lvl v={r.min_rigid_mm} margin={st.margin_mm} testid={`ground-env-${r.point}-rigid`} />}
+        <td class="val" data-testid={`ground-env-${r.point}-nodriver`}>{r.no_driver === null || r.no_driver === undefined ? '-' : fmt(r.no_driver, 1)}</td>
         <td data-testid={`ground-env-${r.point}-by`}>{r.min_label}{r.min_condition === 'any' && r.combo ? `: ${r.combo}` : ''}
           {r.min_condition === 'any' && <button class="btn link" data-testid={`ground-show-any-${r.point}`} onClick={() => void groundApi.showPose({ condition: `any:${r.point}` })}>Show</button>}</td>
       </tr>)}</tbody>

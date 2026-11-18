@@ -184,7 +184,7 @@ class LoadSolver:
             F[k] = {"P": kin["P"], "F": fz * n + Fx * xg + ay_g * fz * yg}
         return Fz, {"F": F, "n": n, "xg": xg, "yg": yg}
 
-    def _residual(self, x: Sequence[float], ax_g: float, ay_g: float, start: Any
+    def _residual(self, x: Sequence[float], ax_g: float, ay_g: float, start: Any, dm: float = 0.0
                   ) -> tuple[np.ndarray, Any, dict[str, float], Any]:
         """r(x) = (ΣFz − W, roll moment, pitch moment) at body motion x (heave, roll, pitch), with the tyre radii at
         their own loads (a few secant passes at the same motion)."""
@@ -225,7 +225,7 @@ class LoadSolver:
                 break
             dF = new
         F = info["F"]
-        W = self.m * G_STANDARD
+        W = (self.m - dm) * G_STANDARD          # dm: a mass taken out at the CG's station (the driver)
         Mv = np.zeros(3)
         for k in CORNERS:
             Mv += np.cross(F[k]["P"] - self.r_cg, F[k]["F"])
@@ -234,7 +234,8 @@ class LoadSolver:
 
     # ------------------------------------------------------------------------------------------- solve
     def solve(self, case: str, label: str, ax_g: float, ay_g: float, x0: Sequence[float] | None = None,
-              J0: np.ndarray | None = None, tol: Sequence[float] = (0.5, 0.05, 0.05)) -> tuple[LoadedPose, Any]:
+              J0: np.ndarray | None = None, tol: Sequence[float] = (0.5, 0.05, 0.05), dm: float = 0.0
+              ) -> tuple[LoadedPose, Any]:
         """Equilibrium at a steady acceleration (braking ax_g > 0, lateral ay_g: + a left turn). Returns the pose
         and the Jacobian for the next case."""
         x = np.array(x0 if x0 is not None else self._guess(ax_g, ay_g), float)
@@ -242,7 +243,7 @@ class LoadSolver:
         out = LoadedPose(case, label, ax_g, ay_g, False)
         start = self.vp0
         try:
-            r, vp, Fz, info = self._residual(x, ax_g, ay_g, start)
+            r, vp, Fz, info = self._residual(x, ax_g, ay_g, start, dm)
             J = J0
             it = 0
             for it in range(1, 25):
@@ -253,14 +254,14 @@ class LoadSolver:
                     for j in range(3):
                         xp = x.copy()
                         xp[j] += h[j]
-                        J[:, j] = (self._residual(xp, ax_g, ay_g, vp)[0] - r) / h[j]
+                        J[:, j] = (self._residual(xp, ax_g, ay_g, vp, dm)[0] - r) / h[j]
                 dx = -np.linalg.solve(J, r)
                 lim = np.array([15.0, 1.5, 1.5])               # a step at most this far (mm, deg, deg)
                 sc = float(np.max(np.abs(dx) / lim))
                 if sc > 1.0:
                     dx = dx / sc
                 xn = x + dx
-                rn, vpn, Fzn, infon = self._residual(xn, ax_g, ay_g, vp)
+                rn, vpn, Fzn, infon = self._residual(xn, ax_g, ay_g, vp, dm)
                 # Broyden's update keeps the chord Jacobian close between the full ones
                 J = J + np.outer((rn - r) - J @ dx, dx) / float(dx @ dx)
                 x, r, vp, Fz, info = xn, rn, vpn, Fzn, infon
@@ -292,6 +293,19 @@ class LoadSolver:
 
     def _guess(self, ax_g: float, ay_g: float) -> np.ndarray:
         return np.zeros(3)
+
+
+def no_driver_pose(vm: Any, geom: CarGeometry, cd: ClearanceCarData, points: Sequence[Any], tyre: bool = True
+                   ) -> LoadedPose:
+    """The car at rest without its driver (FS Rules 2026 T8.2.4): the driver's mass (car data, else 75 kg assumed)
+    taken out at the centre of gravity's station, the springs and tyres finding the new pose. Each point's height."""
+    solver = LoadSolver(vm, geom, cd, tyre)
+    dm = cd["driver_mass_kg"]
+    lp, _J = solver.solve("no_driver", f"without the {dm:g} kg driver", 0.0, 0.0, dm=dm)
+    if lp.ok:
+        for p in points:
+            lp.heights[p.id] = float(lp.n @ np.asarray(p.xyz, float) - lp.d)
+    return lp
 
 
 def loaded_poses(vm: Any, geom: CarGeometry, cd: ClearanceCarData, points: Sequence[Any], tyre: bool = True,
@@ -326,4 +340,4 @@ def loaded_poses(vm: Any, geom: CarGeometry, cd: ClearanceCarData, points: Seque
     return out
 
 
-__all__ = ["CASES", "LoadSolver", "LoadedPose", "loaded_poses"]
+__all__ = ["CASES", "LoadSolver", "LoadedPose", "loaded_poses", "no_driver_pose"]

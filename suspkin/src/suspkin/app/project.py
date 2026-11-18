@@ -62,7 +62,7 @@ VEHICLE_KEYS = {"mass_kg", "cg_height_mm", "front_weight_fraction", "wheelbase_m
                 # the travel source (suspkin.travel): damper position, bump stop, a design travel per axle
                 "damper_compressed_at_design_mm", "bump_stop_gap_mm", "design_travel_mm",
                 # the ground clearance's load cases (suspkin.ground.loaded)
-                "max_braking_g", "max_lateral_g"}
+                "max_braking_g", "max_lateral_g", "bump_stop_rate_N_per_mm", "driver_mass_kg"}
 
 
 def _num_ok(x: Any) -> bool:
@@ -86,6 +86,7 @@ _SPECIAL = {"damper_travel_mm": _per_axle(lambda v: isinstance(v, list) and len(
             "damper_stroke_mm": _per_axle(lambda v: _num_ok(v) and v > 0),
             "damper_compressed_at_design_mm": _per_axle(lambda v: _num_ok(v) and v >= 0),
             "bump_stop_gap_mm": _per_axle(lambda v: _num_ok(v) and v >= 0),
+            "bump_stop_rate_N_per_mm": _per_axle(lambda v: _num_ok(v) and v > 0),
             "design_travel_mm": _per_axle(_pair_ok),
             "ackermann_intent": lambda v: v in ("pro", "parallel", "anti") or (
                 isinstance(v, (int, float)) and not isinstance(v, bool)),
@@ -107,7 +108,8 @@ FRACTIONS = ("front_weight_fraction", "brake_front_fraction", "drive_front_fract
 #: car data that must be positive
 POSITIVE = ("mass_kg", "cg_height_mm", "wheelbase_mm", "spring_rate_front", "spring_rate_rear",
             "unsprung_mass_front_kg", "unsprung_mass_rear_kg", "tyre_vertical_stiffness_N_per_mm",
-            "air_density_kg_m3", "c_factor_mm_per_rev", "max_braking_g", "max_lateral_g")
+            "air_density_kg_m3", "c_factor_mm_per_rev", "max_braking_g", "max_lateral_g",
+            "driver_mass_kg")
 
 
 def _range_issue(k: str, v: float) -> str:

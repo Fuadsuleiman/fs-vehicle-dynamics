@@ -179,12 +179,12 @@ def read_workbook(path: str | Path) -> WorkbookData:
             raise WorkbookError(f"{p.name}: the Setup sheet is missing")
         sform = list(forms["Setup"].iter_rows(min_col=1, max_col=5, values_only=True))
         ground: list[dict[str, Any]] = []
-        for r, row in enumerate(vals["Setup"].iter_rows(min_col=1, max_col=9, values_only=True), 1):
-            row = tuple(row) + (None,) * 9
+        for r, row in enumerate(vals["Setup"].iter_rows(min_col=1, max_col=11, values_only=True), 1):
+            row = tuple(row) + (None,) * 11
             key = row[4] if len(row) > 4 else None
             if isinstance(key, str) and key.strip().startswith("ground:"):
                 ground.append({"id": key.strip()[7:], "name": row[0], "kind": row[1], "xyz": (row[5], row[6], row[7]),
-                               "note": row[8], "row": r})
+                               "note": row[8], "ride_height": row[10], "row": r})
                 continue
             if isinstance(key, str) and key.strip() and not key.startswith("key ("):
                 key = key.strip()
@@ -547,7 +547,6 @@ def _ground(data: WorkbookData, c: _Collect, fr: Mapping[str, Any]) -> dict[str,
     in the car's frame (mm), its source the cells. A row with only some of them, or text, is an error naming the
     cells; a row with nothing typed is skipped."""
     from suspkin.ground.spec import DEFAULT_IDS, DEFAULTS, KINDS, slug
-    rh = {d[0]: d[3] for d in DEFAULTS}
     names = {d[0]: d[1] for d in DEFAULTS}
     pts: list[dict[str, Any]] = []
     used: set[str] = set()
@@ -585,9 +584,21 @@ def _ground(data: WorkbookData, c: _Collect, fr: Mapping[str, Any]) -> dict[str,
         src = f"workbook Setup!{cells}" + (f": {note}" if note else "")
         e: dict[str, Any] = {"id": pid, "name": name, "kind": kind, "xyz": [round(float(x), 6) for x in mm],
                              "source": src}
-        if rh.get(pid):
-            e["ride_height"] = rh[pid]
+        rh = "" if _blank(g.get("ride_height")) else str(g["ride_height"]).strip().lower()
+        if rh in ("front", "rear"):
+            e["ride_height"] = rh
+        elif rh:
+            c.error(f"ground clearance point '{name}': 'gives the ride height' is '{g['ride_height']}'", "Setup",
+                    f"K{r}", "Choose front, rear or leave it blank")
+            continue
+        elif pid in DEFAULT_IDS and any(d[0] == pid and d[3] for d in DEFAULTS):
+            e["ride_height"] = None                  # a default floor point the user took the axle from
         pts.append(e)
+    for ax in ("front", "rear"):
+        own = [e for e in pts if e.get("ride_height") == ax]
+        if len(own) > 1:
+            c.error(f"{len(own)} ground clearance points give the {ax} ride height: "
+                    + ", ".join(e["name"] for e in own), "Setup", "", "Keep 'front' or 'rear' on one row each")
     return {"points": pts} if pts else {}
 
 

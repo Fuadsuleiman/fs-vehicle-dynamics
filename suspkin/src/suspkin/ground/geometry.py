@@ -272,9 +272,10 @@ class CarGeometry:
 
     # ------------------------------------------------------------------------------------------- tyre loads
     def wheel_load_change(self, name: str, z: float, spring_rate: float | None, static_N: float,
-                          unsprung_kg: float) -> float:
-        """The spring's extra wheel load at travel z (N, + more load; module docstring), 0 without a spring rate or
-        a damper."""
+                          unsprung_kg: float, stop_gap: float | None = None, stop_rate: float | None = None) -> float:
+        """The spring's extra wheel load at travel z (N, + more load; module docstring), with the bump stop's force
+        beyond its gap (damper mm from ride height) when its rate (N/mm at the damper) is given; 0 without a spring
+        rate or a damper."""
         if spring_rate is None or not math.isfinite(spring_rate) or abs(z) < 1e-12:
             return 0.0
         s0, s = self.corner(name, 0.0), self.corner(name, z)
@@ -282,8 +283,16 @@ class CarGeometry:
         if not (s.ok and math.isfinite(mr0) and math.isfinite(mr) and abs(mr0) > 1e-6):
             return 0.0
         Fs0 = max(static_N - unsprung_kg * G_STANDARD, 0.0) / mr0
-        Fs = Fs0 + spring_rate * (s0.L - s.L)
+        comp = s0.L - s.L
+        Fs = Fs0 + spring_rate * comp
+        if stop_gap is not None and stop_rate is not None and comp > stop_gap:
+            Fs += stop_rate * (comp - stop_gap)
         return Fs * mr - Fs0 * mr0
+
+    def damper_compression(self, name: str, z: float) -> float:
+        """Damper compression from ride height at travel z (mm, NaN without a damper)."""
+        s0, s = self.corner(name, 0.0), self.corner(name, z)
+        return s0.L - s.L if s.ok else math.nan
 
 
 def _disc_low(C: Arr, a: Arr, R: float, n: Arr) -> Arr:
