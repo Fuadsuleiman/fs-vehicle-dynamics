@@ -301,26 +301,34 @@ const NAMES: Record<string, [string, string]> = {
   RD: ['Damper on the rocker', 'the damper eye on the rocker'],
   DC: ['Damper on the chassis', 'the damper eye on the chassis'],
 };
-export function plainName(key: string, top?: any): string {
+/** ``short``: without '(fixed, no steering)' where the text around says it once already (a list, a drawn point). */
+export function plainName(key: string, top?: any, short = false): string {
   let n = NAMES[key]?.[0] ?? key;
   // an axle without steering (the rear of most cars): its links are toe links, fixed, never 'steering'
-  if ((key === 'TRO' || key === 'TRI') && top?.steering?.type === 'fixed_toe_link') n = n.replace('Tie rod', 'Toe link') + ' (fixed, no steering)';
+  if ((key === 'TRO' || key === 'TRI') && top?.steering?.type === 'fixed_toe_link') n = n.replace('Tie rod', 'Toe link') + (short ? '' : ' (fixed, no steering)');
   if ((key === 'PO' || key === 'PI') && top?.rod?.type === 'pullrod') n = n.replace('Pushrod', 'Pull rod');
   if ((key === 'RD') && top?.rod?.type === 'none') n = 'Damper on the ' + (String(top?.damper?.attach ?? 'lower_wishbone').replace('_', ' '));
   return n;
 }
 export function plainWhat(key: string, top?: any): string {
   let w = NAMES[key]?.[1] ?? '';
-  if (key === 'TRI' && top?.steering?.type === 'fixed_toe_link') w = 'the toe link\'s ball joint on the chassis (fixed, no steering)';
-  if (key === 'TRO' && top?.steering?.type === 'fixed_toe_link') w = 'the toe link\'s ball joint on the upright\'s arm (fixed, no steering)';
+  if (key === 'TRI' && top?.steering?.type === 'fixed_toe_link') w = 'the toe link\'s ball joint on the chassis';
+  if (key === 'TRO' && top?.steering?.type === 'fixed_toe_link') w = 'the toe link\'s ball joint on the upright\'s arm';
   return w;
 }
 /** "Tie rod outer (TRO)" */
-export const named = (key: string, top?: any) => (NAMES[key] ? `${plainName(key, top)} (${key})` : key);
+export const named = (key: string, top?: any, short = false) => (NAMES[key] ? `${plainName(key, top, short)} (${key})` : key);
 /** Every hardpoint key in an engine message spelled out once: "FL TRO, TRI" becomes "FL Tie rod outer (TRO), Tie rod
  *  inner (TRI)". */
 export function spellOut(text: string, top?: any): string {
-  return text.replace(/(?<![A-Za-z0-9_(])(LF|LR|UF|UR|LBJ|UBJ|TRO|TRI|WC|SP|CP|PO|PI|RA1|RA2|RD|DC)(?![A-Za-z0-9_)])/g, (k) => named(k, top));
+  // a list of keys: the toe link's '(fixed, no steering)' is said once, after the first one
+  let said = false;
+  return text.replace(/(?<![A-Za-z0-9_(])(LF|LR|UF|UR|LBJ|UBJ|TRO|TRI|WC|SP|CP|PO|PI|RA1|RA2|RD|DC)(?![A-Za-z0-9_)])/g, (k) => {
+    const toe = (k === 'TRO' || k === 'TRI') && top?.steering?.type === 'fixed_toe_link';
+    const out = named(k, top, toe && said);
+    if (toe) said = true;
+    return out;
+  });
 }
 
 export const FAMILY: Record<string, string> = { LF: 'lower', LR: 'lower', LBJ: 'lower', UF: 'upper', UR: 'upper', UBJ: 'upper',

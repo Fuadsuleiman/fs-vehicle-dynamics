@@ -119,7 +119,7 @@ export function CornerDiagram(p: { rows: Row[]; selected: string | null; corner:
           aria-label={`${plainName(k, p.top)} (${k}), ${st.word}`} onClick={() => p.onPick(k)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); p.onPick(k); } }}>
           {isSel && <circle class="halo" cx={x} cy={y} r="13" />}
           {INBOARD.has(k) ? <rect x={x - 6} y={y - 6} width="12" height="12" /> : <circle cx={x} cy={y} r="6.5" />}
-          <text x={x + dx} y={y + dy} text-anchor={anchor}>{plainName(k, p.top)}</text>
+          <text x={x + dx} y={y + dy} text-anchor={anchor}>{plainName(k, p.top, true)}</text>
         </g>;
       })}
     </svg>
