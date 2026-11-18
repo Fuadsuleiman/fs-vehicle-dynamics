@@ -4,6 +4,33 @@ Dated, newest first. Changes to an output definition are flagged **[output defin
 
 ## Unreleased: test-strength audit and engine caches
 
+- **Import STEP: a long session keeps what the detection found.** A state fuzzer (`tests/unit/step_fuzz.py`) drives
+  the wizard's routes through random sessions (express, the frame confirmed, swapped, flipped and set again, loaded
+  radius, toe, confirm and undo, picks on faces, typed and mirrored points, skip and put back, fill, topology, picks
+  saved and loaded, the unit, the file read again) and checks after every step that a fresh high point is never lost
+  or moved unless the user changed it, that no two rows share a joint, that "by elimination" never appears on a
+  corner whose wishbones were found, and that the counts agree. It found that **choosing another unit** ("the
+  numbers are in: cm" or inches) crashed the recognition (two parts' features compared by value, numpy arrays in an
+  `in` test) and left the import with the new unit and the old points: every vehicle coordinate was then off by the
+  unit's factor. The recognition no longer crashes, and a unit change that fails changes nothing.
+- **Import STEP: a picked face snaps to the joint's centre.** A click on a ball, a rod end or a spherical bearing
+  gives its sphere centre; on a bolt shank or a lug of a clevis, the point on the bolt's axis midway between the
+  lugs; on a bush, bore or rocker bearing, its mid-plane on its axis; on a rocker's pivot bore or bolt, its two ends
+  to choose from. The detection's own features and exact snaps are used, and the preview says what it snapped to
+  ("snapped: bolt axis, clevis mid-gap"). Several features near the click are offered as choices, none preferred.
+  With none within reach the point stays on the clicked surface, labelled "on a surface, not a joint centre: check
+  it", at low confidence, with a step 4 line and a warning listing such points.
+- **Import STEP: a rear toe link is never called steering.** On an axle with fixed toe links the rows, the corner
+  diagram, the missing-points banner, the skip buttons and texts, the step 2 axle and free-upright boxes, the
+  evidence, the assumed-points label and the hardpoint files' provenance say "toe link (fixed, no steering)"; the
+  assumed toe links are placed so that the toe does not change over bump.
+- Import STEP: after the front steering is skipped (or its points given), step 3 no longer says "give TRO and TRI":
+  the note names what is still missing, or goes. "N points found automatically" counts only the engine's own
+  points accepted unchanged (the engine counts them: `summary.found_auto`); a pick, a typed, mirrored, filled or
+  assumed point, a chosen alternative or a suggestion from the other side is not one of them. Typed coordinates
+  name the axes next to every field, the axes toggle and the Apply button say which frame the numbers are in, and
+  the row and its properties say which frame a typed point was given in.
+
 - Simulation caches (corner maps, link-load influence, compliance tables, GG-V envelopes) and the STEP
   tessellation cache are keyed on a fingerprint of the engine code. A map built by an older engine was reused
   after an update before; an update now starts from an empty cache and removes the old folders.

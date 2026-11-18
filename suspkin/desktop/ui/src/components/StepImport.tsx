@@ -413,7 +413,7 @@ function StepPoints() {
       pick again {st.frame_change.reset.join(', ')}</span></div>}
     {cs && !cs.found && <div class="sw-note warn"><Icon name="alert-triangle" size={14} class="sev-warning" /><span>This corner was not found in the STEP file.</span></div>}
     {missing.length > 0 && <div class="sw-note warn small" data-testid="sw-missing"><Icon name="alert-triangle" size={14} class="sev-warning" /><span>Not in the
-      CAD: {spellOut(byCorner(missing))}. Give each one: pick its face in the view, enter its coordinates, mirror it from the other side or fill the missing points from a hardpoint file.{' '}
+      CAD: {allCorners.filter((c) => missing.some(([k]) => k === c)).map((c) => spellOut(`${c} ${missing.filter(([k]) => k === c).map(([, key]) => key).join(', ')}`, st.topology?.[st.corners![c].axle])).join('; ')}. Give each one: pick its face in the view, enter its coordinates, mirror it from the other side or fill the missing points from a hardpoint file.{' '}
       <button class="btn tbtn" data-testid="sw-missing-next" onClick={() => goTo(missing[0][0], missing[0][1])}>Go to {missing[0][0]} {plainName(missing[0][1], st.topology?.[st.corners![missing[0][0]].axle])}</button>
       {(['front', 'rear'] as const).filter((ax) => { const m = missing.filter(([c]) => st.corners![c].axle === ax); return m.length > 0 && m.every(([, k]) => k === 'TRO' || k === 'TRI'); })
         .map((ax) => <> <button class="btn tbtn" data-testid={`sw-skip-steering-${ax}`} disabled={!!w.busy}
@@ -439,7 +439,7 @@ function StepPoints() {
     </div>
     {sel ? <PointDetail r={sel} corner={w.corner} problem={(live?.problems ?? []).find((p) => p.key === sel.key) ?? null} /> : <div class="sw-detail muted">Select a hardpoint to see its evidence and alternatives, or to pick it on another face.
       Arrow keys move through the list; Enter confirms.</div>}
-    {cs && cs.notes.length > 0 && <div class="sw-notes small muted">{cs.notes.map((n) => <div>{n}</div>)}</div>}
+    {cs && cs.notes.length > 0 && <div class="sw-notes small muted" data-testid="sw-corner-notes">{cs.notes.map((n) => <div>{n}</div>)}</div>}
   </div>;
 }
 
@@ -713,11 +713,13 @@ function where(g: { step: number; corner: string | null; key: string | null }) {
 /** One check message: what is wrong, what to do, and a Go to for the point, corner or step it is about. */
 function IssueRow(p: { i: Issue }) {
   const i = p.i;
+  // the keys in the words of the axle's topology (a rear toe link is never a tie rod)
+  const top = useWiz((w) => (i.axle ? w.st.topology?.[i.axle] : i.goto.corner ? w.st.topology?.[i.goto.corner.startsWith('F') ? 'front' : 'rear'] : undefined));
   const err = i.severity === 'error';
   const note = !err && /^Only a note/.test(i.fix);
   return <li class="sw-issue" data-testid="sw-issue">
     <Icon name={err ? 'circle-x' : note ? 'info-circle' : 'alert-triangle'} size={14} class={err ? 'sev-critical' : note ? '' : 'sev-warning'} />
-    <span><span class={err ? 'vcrit' : ''}>{i.axle ? `${i.axle === 'front' ? 'Front' : 'Rear'}: ` : ''}{spellOut(i.text)}.</span> <span class="muted">{spellOut(i.fix)}</span>
+    <span><span class={err ? 'vcrit' : ''}>{i.axle ? `${i.axle === 'front' ? 'Front' : 'Rear'}: ` : ''}{spellOut(i.text, top)}.</span> <span class="muted">{spellOut(i.fix, top)}</span>
       {' '}<button class={`btn tbtn${err ? ' fixbtn' : ''}`} data-testid="sw-issue-goto" onClick={() => stepApi.goTo(i.goto)}>{err ? 'Fix: go to' : 'Go to'} {where(i.goto)}</button>
       {err && i.goto.corner && i.goto.key && <SkipFix corner={i.goto.corner} keyName={i.goto.key} />}</span></li>;
 }

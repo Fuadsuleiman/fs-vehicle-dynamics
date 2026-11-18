@@ -243,7 +243,11 @@ class StepFuzz:
                         if r["status"] == "skipped" or r.get("how") == "assumed"]
                 if cand:
                     row = rng.choice(cand)
-            return "/api/step/skip", {"corner": row[0], "key": row[1], "undo": k == "undo_skip"}, {row, "*steering"}
+            marks = {row, "*steering"}
+            if row[1] in ("RD", "DC"):               # a damper skipped: its rows go on both corners of the axle
+                cs = ("FL", "FR") if row[0].startswith("F") else ("RL", "RR")
+                marks |= {(c, kk) for c in cs for kk in ("RD", "DC")}
+            return "/api/step/skip", {"corner": row[0], "key": row[1], "undo": k == "undo_skip"}, marks
         if k == "alias":
             row = self._rand_row(rng, st)
             return ("/api/step/alias", {"corner": row[0], "key": row[1], "alias": rng.choice(["", "my name"])}, set()) \

@@ -47,7 +47,7 @@ def _row(st, c, k):
 @pytest.fixture(scope="module")
 def habits_car(tmp_path_factory):
     a, tmp = _app(tmp_path_factory, "habits")
-    tr = realistic_car(FRONT, REAR, tmp / "habits.step", layout="creo", naming="unnamed", origin=(5.0, -20.0, 320.0),
+    tr = realistic_car(FRONT, REAR, tmp / "habits.step", layout="creo", naming="named", origin=(5.0, -20.0, 320.0),
                        omit=OMIT, options=HABITS)
     a.step.load(str(tr["path"]))
     yield a, tmp, tr
