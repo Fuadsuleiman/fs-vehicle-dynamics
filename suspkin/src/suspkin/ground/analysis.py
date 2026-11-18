@@ -148,9 +148,10 @@ class GroundAnalysis:
                 h = lp.heights.get(p.id)
                 if h is None:
                     continue
-                lines.append(f"at {lp.label.lower()} the {p.name[0].lower() + p.name[1:]} is {h:.0f} mm above the ground"
-                             if h > 0 else f"at {lp.label.lower()} the {p.name[0].lower() + p.name[1:]} touches the "
-                                           f"ground ({h:.1f} mm)")
+                at = f"at {lp.label}" + ("," if "," in lp.label else "")
+                nm = p.name[0].lower() + p.name[1:]
+                lines.append(f"{at} the {nm} is {h:.0f} mm above the ground" if h > 0 else
+                             f"{at} the {nm} touches the ground ({h:.1f} mm)")
         d["lines"] = lines
         return d
 

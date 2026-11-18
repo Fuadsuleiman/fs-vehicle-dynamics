@@ -54,6 +54,12 @@ FIELDS: list[tuple[str, str | None, str, str, str, str]] = [
      "Hub motors (outboard) or a diff and shafts on the body (inboard): it sets the anti-squat geometry."),
     ("drive_reaction", "front", "Front drive", "", "choice:outboard,inboard",
      "Front hub motors (outboard) or front shafts (inboard), for a car that drives the front."),
+    ("tyre_vertical_stiffness_N_per_mm", None, "Tyre vertical stiffness", "N/mm", "number",
+     "The tyre's deflection in the ground clearance and the roll gradient with tyres; without it 95 N/mm is assumed."),
+    ("max_braking_g", None, "Maximum braking deceleration", "g", "number",
+     "The ground clearance under braking (the nose dive); without it 1.6 g is assumed."),
+    ("max_lateral_g", None, "Maximum lateral acceleration", "g", "number",
+     "The ground clearance in a corner (the roll); without it 1.6 g is assumed."),
 ]
 #: hardpoint-file keys of the same quantity (a file's vehicle block is its own axle's)
 FILE_KEY = {"spring_rate_front": "spring_rate_N_per_mm", "spring_rate_rear": "spring_rate_N_per_mm",

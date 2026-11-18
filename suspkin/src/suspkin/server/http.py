@@ -355,6 +355,10 @@ class App:
             from suspkin.server.cardata import car_data_state
             s._need()
             return car_data_state(s)
+        if method == "GET" and path == "/api/ground":
+            from suspkin.server.ground import state as ground_state
+            s._need()
+            return ground_state(s)
         if method == "GET" and path == "/api/forces/cases":
             return {"cases": visuals.force_cases()}
         if method != "POST":
@@ -495,6 +499,9 @@ class App:
         if path == "/api/alignment":
             from suspkin.server.alignment import act
             return act(s, body)
+        if path == "/api/ground":
+            from suspkin.server.ground import route as ground_route
+            return ground_route(s, body, self._task)
         if path == "/api/car_data":
             from suspkin.server.cardata import set_car_data
             return set_car_data(s, body.get("values") or {})

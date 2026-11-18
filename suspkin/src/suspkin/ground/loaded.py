@@ -306,9 +306,9 @@ def loaded_poses(vm: Any, geom: CarGeometry, cd: ClearanceCarData, points: Seque
     for cid, label, fb, fl in CASES:
         if cases is not None and cid not in cases:
             continue
-        lab = label.replace("Maximum braking", f"{ab * fb:.2g} g braking").replace(
-            "Maximum lateral", f"{ay * abs(fl):.2g} g lateral").replace("(0.71 of each)",
-                                                                       f"({ab * fb:.2g} g braking, {ay * abs(fl):.2g} g lateral)")
+        turn = "left turn" if fl > 0 else "right turn"
+        lab = (f"{ab * fb:.2g} g braking" if not fl else f"{ay * abs(fl):.2g} g lateral, {turn}" if not fb else
+               f"{ab * fb:.2g} g braking with {ay * abs(fl):.2g} g lateral, {turn}")
         lp, Jn = solver.solve(cid, lab, ab * fb, ay * fl, J0=J)
         J = Jn if Jn is not None else J
         if lp.ok:
