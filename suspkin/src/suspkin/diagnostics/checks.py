@@ -762,6 +762,14 @@ def chk_damper_stroke(ctx: CornerContext) -> list[Finding]:
              "reduce the design wheel travel / add a bump stop that engages first",
              "re-centre the static position in the stroke (preload/ride height)"]
     tr = ctx.travel()
+    if tr is not None and tr.bump_stop_mm is not None:
+        # the stop does not end the checked travel (that goes on to full damper compression): where it engages
+        out.append(Finding("damper.stroke", "info", f"the bump stop engages at {tr.bump_stop_mm:.1f} mm of bump",
+                           tr.bump_stop_mm, "mm", "", _where(ctx, f"bump {tr.bump_stop_mm:.6g} mm"),
+                           "From there the bump stop adds its rate to the spring: the wheel rate rises and the car "
+                           "rides on the stop in the hardest corners and bumps.",
+                           ["check the stop's gap and rate against the wheel travel the car uses"],
+                           CHECKS["damper.stroke"].reference, {"bump_stop_mm": tr.bump_stop_mm}))
     if tr is not None and tr.design_bump.source != "design":
         # the travel follows the car: the preset's travel is what the damper must allow
         req = ctx.th.travel()

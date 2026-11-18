@@ -597,8 +597,11 @@ class SimSession:
         unsaved = bool((kg or {}).get("unsaved_car_data"))
         if same and (edits or unsaved):
             if not edits:
-                return {"edited": True, "car_files": files, "edits": {}, "alignment": None,
-                        "label": f"the saved hardpoint files ({names}) with the Kinematics car's unsaved car data"}
+                lab = f"the saved hardpoint files ({names}) with the Kinematics car's unsaved project data"
+                if al.get("unlinked_right"):
+                    lab += (f"; symmetric approximation: {', '.join(al['unlinked_right'])} set on its own, the "
+                            "simulation uses each axle's left corner setting for both sides")
+                return {"edited": True, "car_files": files, "edits": {}, "alignment": None, "label": lab}
             parts = []
             if al.get("aligned"):
                 parts.append(f"the alignment setup '{al.get('setup')}' ({al.get('label')})")

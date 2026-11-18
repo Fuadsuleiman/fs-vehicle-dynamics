@@ -394,13 +394,12 @@ def axle_travel(hp: CornerHardpoints | CornerModel, vehicle: Mapping[str, Any] |
     for name in ("bump", "rebound"):
         c = cand[name]
         link = c.get("linkage")
-        if "damper" in c or (damper_mm and link):
-            # the damper's data is known: it ends this side, or the linkage stops before it does
-            real[name] = min(([c["damper"]] if "damper" in c else []) + ([link] if link else []),
-                             key=lambda s_: s_.value_mm)
+        if "damper" in c:
+            real[name] = min([c["damper"]] + ([link] if link else []), key=lambda s_: s_.value_mm)
             known_sides.append(name)
             continue
-        why = (f"the damper does not end the {name} travel within the {search_mm:g} mm searched" if damper_mm
+        why = (f"the damper does not end the {name} travel before the linkage stops" if damper_mm and link else
+               f"the damper does not end the {name} travel within the {search_mm:g} mm searched" if damper_mm
                else "no damper stroke given")
         pre = SideLimit(preset[name], "preset", f"preset design travel ({why})")
         real[name] = min([pre] + ([link] if link else []), key=lambda s_: s_.value_mm)

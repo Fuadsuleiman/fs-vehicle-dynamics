@@ -192,7 +192,8 @@ def compare(a: Any, b: Any, preset: str = "fs", with_checks: bool = True) -> dic
     tr = {ax: design_travel(a, ax, preset) for ax in ("front", "rear")}
     ca, cb = curves(a, tr), curves(b, tr)
     out: dict[str, Any] = {"a": {"name": a.project.name, "edited": any(a.edits.values())},
-                           "b": {"name": b.project.name, "path": str(b.project.path or b.project.corners["front"])},
+                           "b": {"name": getattr(b, "compare_label", "") or b.project.name,
+                                 "path": str(b.project.path or b.project.corners["front"])},
                            "hardpoints": hardpoint_diff(a, b), "layout": layout_diff(a, b),
                            "results": results_diff(ca, cb, tr),
                            "curves": {"a": ca, "b": cb}, "quantities": [list(q) for q in QUANTITIES]}
