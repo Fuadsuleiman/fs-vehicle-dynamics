@@ -148,7 +148,14 @@ test('a limit stop names the engine status', async ({ page }) => {
   await v.fill('0'); await v.press('Enter');
   await waitTable(page, 'bump:front:0');
   await page.evaluate(() => (window as any).__store.set({ rack: 0, limit: null }));
-  await v.fill('45'); await v.press('Enter');
+  // inside the solved range but past the car's travel (its damper): the pose solves and the banner names the limit
+  const t = await page.evaluate(() => (window as any).__store.get().model.axles.front.travel.fs);
+  await v.fill(String(Math.ceil(t.range[1]) + 1)); await v.press('Enter');
+  await expect(page.getByTestId('limit')).toContainText('Beyond the bump travel');
+  await page.evaluate(() => (window as any).__store.set({ limit: null }));
+  // past the precomputed table (the car's travel plus its margin, both axles): the end of the swept range
+  const R = await page.evaluate(() => (window as any).__kin.range());
+  await v.fill(String(R + 5)); await v.press('Enter');
   await expect(page.getByTestId('limit')).toContainText('end of the swept range');
 });
 
@@ -208,7 +215,10 @@ test('checker shows the same findings as python -m suspkin check', async ({ page
   await page.locator('[data-testid=finding-row][data-check="damper.stroke"][data-corner="FL"]').click();
   await page.screenshot({ path: path.join(SHOTS, 'checker.png') });
   await page.getByTestId('show-in-3d').click();
-  await expect(page.getByTestId('info-bump')).toHaveText('-25.00');
+  // the travel follows the car: the damper tops out short of the preset's 25 mm, and the finding is posed there
+  const pose = await page.evaluate(() => (window as any).__store.get().report.findings.find((f: any) => f.id === 'damper.stroke' && f.where.corner === 'FL').pose.bump);
+  expect(pose).toBeGreaterThan(-25);
+  await expect(page.getByTestId('info-bump')).toHaveText(pose.toFixed(2));
   await expect(page.getByTestId('readout-source')).toHaveText('exact');
   const sel = await page.evaluate(() => (window as any).__store.get().selection);
   expect(sel).toEqual({ type: 'corner', corner: 'FL' });
