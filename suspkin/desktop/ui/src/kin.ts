@@ -762,25 +762,26 @@ class Kin {
     }
   }
 
-  async undo() {
-    const s = store.get(); const e = s.undo[s.undo.length - 1];
-    if (!e) return;
-    const ok = e.kind === 'alignment' ? await (await import('./align')).alignApi.restore(e.before)
-      : await this.edit(e.axle, e.key, e.before, false);
-    if (ok) {
-      const t = store.get();
-      store.set({ undo: t.undo.slice(0, -1), redo: [...t.redo, e] });
-    }
-  }
+  /** Undo and redo run one after another: a second Ctrl+Z while the first is still re-solving takes the next
+   * entry, never the same one again. */
+  private history: Promise<unknown> = Promise.resolve();
 
-  async redo() {
-    const s = store.get(); const e = s.redo[s.redo.length - 1];
+  undo() { return (this.history = this.history.then(() => this.step('undo')).catch(() => null)); }
+
+  redo() { return (this.history = this.history.then(() => this.step('redo')).catch(() => null)); }
+
+  private async step(dir: 'undo' | 'redo') {
+    const s = store.get();
+    const from = dir === 'undo' ? s.undo : s.redo;
+    const e = from[from.length - 1];
     if (!e) return;
-    const ok = e.kind === 'alignment' ? await (await import('./align')).alignApi.restore(e.after)
-      : await this.edit(e.axle, e.key, e.after, false);
+    const target = dir === 'undo' ? e.before : e.after;
+    const ok = e.kind === 'alignment' ? await (await import('./align')).alignApi.restore(target)
+      : await this.edit(e.axle, e.key, target, false);
     if (ok) {
       const t = store.get();
-      store.set({ redo: t.redo.slice(0, -1), undo: [...t.undo, e] });
+      if (dir === 'undo') store.set({ undo: t.undo.slice(0, -1), redo: [...t.redo, e] });
+      else store.set({ redo: t.redo.slice(0, -1), undo: [...t.undo, e] });
     }
   }
 
