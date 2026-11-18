@@ -82,13 +82,16 @@ def read_source(path: str | Path) -> dict[str, Any]:
             wrep = workbook_to_documents(read_workbook(p))
         except (WorkbookError, KeyError, OSError) as exc:
             raise FillError(f"{p.name}: {exc}") from None
-        if not wrep.documents:
+        # the points the workbook gives, in suspkin's frame, even when other rows have errors: only those rows are
+        # left out; its problems become the fill's notes
+        for cid, pts in wrep.points_mm.items():
+            if pts:
+                side = "left" if cid in ("FL", "RL") else "right"
+                corners.append({"axle": "front" if cid.startswith("F") else "rear", "side": side, "id": cid,
+                                "points": {k: np.asarray(v, float) for k, v in pts.items()}, "warnings": []})
+        notes += [f"{p.name}: {x.line()}" for x in wrep.problems]
+        if not corners:
             raise FillError(f"{p.name}: no hardpoints read: " + "; ".join(x.line() for x in wrep.errors[:3]))
-        for ax, doc in wrep.documents.items():
-            try:
-                corners += _corners(load_hardpoints_dict(doc, f"{p.name} ({ax})"), ax)
-            except HardpointError as exc:
-                notes.append(f"{ax} axle of the workbook not used: {exc}")
         kind = "workbook"
     elif suf in (".xlsx", ".xlsm"):
         from suspkin.io.xlsx_import import read_suspension_sheet, sheet_to_documents

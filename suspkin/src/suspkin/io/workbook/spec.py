@@ -91,6 +91,48 @@ LINK_RANGES_MM: dict[str, tuple[float, float]] = {"wishbone": (150.0, 750.0), "u
 UNIT_SLIP_MM = (20.0, 20000.0)
 #: the rocker axis points closer than this (mm): coincident (the loader's zero-length rule)
 COINCIDENT_MM = 1.0
+#: an outboard point on the wrong side of the centreline by more than this (mm) is an error (a sign slip), not a check
+WRONG_SIDE_MM = 100.0
+#: the names of the units, for "these look like inches"
+UNIT_WORDS = {"mm": "millimetres", "m": "metres", "in": "inches"}
+
+
+def inboard_keys(opts: "AxleOptions") -> set[str]:
+    """The chassis points of an axle's corner (a single one on the wrong side is a check, not an error)."""
+    if opts.is_axle:
+        return set()
+    if opts.topology == "double_wishbone":
+        return set(INBOARD)
+    from suspkin.topology import corner_topology
+    return set(corner_topology(opts.topology).chassis_points(parsed(opts)))
+
+
+def unit_guess(units: str, track_mm: float | None, wheelbase_mm: float | None,
+               links: "list[tuple[float, float, float]] | None" = None) -> str | None:
+    """Another unit the numbers look like: the track and wheelbase (or, without them, most link lengths: (mm, low,
+    high)) are outside the usual FS ranges in ``units`` and inside them read in that unit. None otherwise."""
+    from suspkin.cad.link import DEFAULT_CHECKS
+    from suspkin.model.frames import UNITS
+    tlo, thi = (float(v) for v in DEFAULT_CHECKS["track_mm"])
+    wlo, whi = (float(v) for v in DEFAULT_CHECKS["wheelbase_mm"])
+
+    def fits(f: float) -> bool | None:
+        tests = []
+        if track_mm is not None:
+            tests.append(tlo <= track_mm * f <= thi)
+        if wheelbase_mm is not None:
+            tests.append(wlo <= wheelbase_mm * f <= whi)
+        if tests:
+            return all(tests)
+        if links:
+            return sum(lo <= d * f <= hi for d, lo, hi in links) * 2 > len(links)
+        return None
+    if fits(1.0) is not False:
+        return None
+    for u in UNIT_CHOICES:
+        if u != units and fits(UNITS[u] / UNITS[units]):
+            return u
+    return None
 
 
 def symmetry_tol_mm() -> float:

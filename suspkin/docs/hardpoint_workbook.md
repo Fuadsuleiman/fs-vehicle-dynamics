@@ -88,8 +88,10 @@ gives no formula error in any state of the workbook (tested with LibreOffice). E
 |---|---|---|
 | Setup: car name, units, CAD axes, origin, mirror switch, each axle's dropdowns, a damper on a rocker without a rod, the loaded radius (unless CP is given), the car data (shares 0 to 1, positive values, compressed at most the stroke) | invalid or missing | no car name; CG under 50 mm; pictures drawn for another layout |
 | Every needed point given | text in a number cell; partial rows; missing points | |
+| Every symbol, and every Setup item, on one row only | a copied row (the importer names both cells) | |
 | Coordinates in the unit chosen (a likely unit slip) | every coordinate under 20 mm, or one over 20 m | |
-| Points on the corner's own side | | a left point at y <= 0 (or a right point at y >= 0) in suspkin's frame |
+| The numbers are in the unit chosen | the track and the wheelbase fit the FS ranges only in another unit ("these look like inches") | |
+| Points on the corner's own side | an exported corner with its wheel centre or most points over the centreline (typed with the other side's sign); an outboard point more than 100 mm over | a chassis point just over the centreline (y <= 0 on the left, y >= 0 on the right) |
 | Track (2 x wheel centre y) and wheelbase | | outside the CAD import's FS ranges (900 to 1600 mm, 1525 to 2000 mm) |
 | Link lengths: wishbone legs, upright, tie rod or toe link, push or pullrod, damper eye to eye, spin axis | | outside the usual FS range (150 to 750, 120 to 400, 100 to 700, 150 to 700, 120 to 450, 10 to 300 mm), shown in the chosen unit |
 | Rocker axis RA1 to RA2 | under 1 mm (the loader's zero-length rule) | |
@@ -117,7 +119,9 @@ python -m suspkin import-workbook car.xlsx --out-dir DIR [--stem NAME] \
     [--skip-steering front] [--skip-damper rear] [--mirror-right front]
 ```
 
-Errors name the sheet and the cell, for example `FL!F12: UBJ (Upper ball joint): partial row, Y is blank. Fill X, Y
+The importer runs the same checks with the same thresholds. It also refuses a formula with no saved value (open
+and save the workbook in Excel first), takes a dropdown typed as its internal value (`pullrod`) as the Checks sheet
+does, and warns when the Setup layout is not the one the pictures were drawn for. Errors name the sheet and the cell, for example `FL!F12: UBJ (Upper ball joint): partial row, Y is blank. Fill X, Y
 and Z, or clear the row`. Nothing is written while an error remains (exit 1). On the team's old sheet the command does
 exactly what `import-xlsx` does.
 

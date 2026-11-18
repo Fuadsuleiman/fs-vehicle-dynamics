@@ -279,7 +279,7 @@ def _view(cv: _Canvas, P: Mapping[str, np.ndarray], mem: list[dict[str, Any]], k
         for (nm, fam), w in zip(names, widths):
             cv.text((x, 240), nm, FAMILY[fam], 11, True, "ls")
             x += w + gap
-        note = placement_note(key, steering_word(mem))
+        note = placement_note(key, steering_word(mem), any(m["name"] == "rocker" for m in mem))
         if note:
             cv.text((ox + PANEL_W / 2, 256), note, MUTED, 10.5, False, "ms")
     else:
@@ -296,7 +296,7 @@ def steering_word(mem: list[dict[str, Any]]) -> str:
     return "toe link" if any(m["name"].startswith("toe link") for m in mem) else "tie rod"
 
 
-def placement_note(key: str, steer: str = "tie rod") -> str:
+def placement_note(key: str, steer: str = "tie rod", rocker: bool = True) -> str:
     """The line under the front view for a member whose place varies between cars: the drawing shows one place, the
     joint is what to measure."""
     if key in ("TRO", "TRI"):
@@ -304,7 +304,8 @@ def placement_note(key: str, steer: str = "tie rod") -> str:
     if key in ("PO", "PI"):
         return "Rod: where it attaches is indicative, it varies by car"
     if key in ("RA1", "RA2", "RD", "DC"):
-        return "Rocker and damper: position indicative, it varies by car"
+        return ("Rocker and damper: position indicative, it varies by car" if rocker else
+                "Damper: where it attaches is indicative, it varies by car")
     return ""
 
 

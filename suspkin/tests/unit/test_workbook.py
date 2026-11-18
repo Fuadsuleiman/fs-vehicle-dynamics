@@ -115,6 +115,7 @@ def test_template_rows_names_and_pictures(tmp_path):
     assert "rod-end ball" in rl.cell(rr["TRO"], 4).value and "where it bolts to the upright" in rl.cell(rr["TRO"], 4).value
     assert "mid-gap of its bracket's lugs" in fl.cell(rows["PO"], 4).value
     assert pictures.placement_note("TRI", "toe link") == "Toe link: height and position indicative, they vary by car"
+    assert "rocker" not in pictures.placement_note("RD", rocker=False).lower()
     assert "varies by car" in pictures.placement_note("PO") and pictures.placement_note("LF") == ""
     # a direct-acting corner has no rod or rocker: those rows say so instead of a picture
     assert len(rl._images) == len(S.DW_KEYS) - 4
@@ -346,7 +347,8 @@ def test_partial_and_wrong_rows_status_checks_and_importer(tmp_path, generic):
     st = {ws.cell(r, 2).value: (ws.cell(r, 9).value, ws.cell(r, 15).value) for r in range(7, ws.max_row + 1)}
     assert st["UBJ"] == ("error: fill X, Y and Z", 2)
     assert st["LBJ"] == ("error: not a number", 2)
-    assert st["TRO"][0].startswith("check: wrong side (y -560") and st["TRO"][1] == 1
+    # an outboard point far over the centreline: a sign slip, an error (a chassis point near it stays a check)
+    assert st["TRO"][0].startswith("error: wrong side (y -560") and st["TRO"][1] == 2
     assert st["LF"] == ("ok", 0) and st["CP"] == ("optional", 3)
     # the colours: one conditional format per severity on the status column, from the hidden severity column
     # (read from the workbook as written: LibreOffice's own copy stores the formats its way)
@@ -359,7 +361,7 @@ def test_partial_and_wrong_rows_status_checks_and_importer(tmp_path, generic):
     def find(text, where):
         return next(r for r in ch if r[0].startswith(text) and r[1] == where)
     assert find("Every needed point", "FL")[3:] == ("error: 1 row(s) with text in a number cell", 2)
-    assert find("Points on the corner's own side", "FL")[4] == 1
+    assert find("Points on the corner's own side", "FL")[4] == 2
     assert find("Rocker axis points apart", "FL")[3].startswith("error: RA1 and RA2 coincide")
     assert find("Pushrod (PO to PI)", "FL")[3].startswith("check: outside the usual range")
     assert find("Front loaded tyre radius", "Setup")[3].startswith("error: give it")
@@ -374,7 +376,7 @@ def test_partial_and_wrong_rows_status_checks_and_importer(tmp_path, generic):
     lines = {x.where: x for x in rep.problems}
     assert lines["FL!F12"].severity == "error" and "partial row" in lines["FL!F12"].text
     assert lines["FL!E11"].severity == "error" and "'5.0 mm' is not a number" in lines["FL!E11"].text
-    assert lines["FL!E13"].severity == "warning" and "other side of the centreline" in lines["FL!E13"].text
+    assert lines["FL!F13"].severity == "error" and "other side of the centreline" in lines["FL!F13"].text
     assert lines["FL!E21"].severity == "error" and "RA1 and RA2 coincide" in lines["FL!E21"].text
     assert any(x.where == "FL!E19" and "outside the usual" in x.text for x in rep.warnings)
     assert any(x.sheet == "Setup" and "loaded tyre radius" in x.text for x in rep.errors)
@@ -423,6 +425,162 @@ def test_setup_errors_unit_slip_and_symmetry(tmp_path, generic):
     assert {r[4] for r in _checks(g)} <= {0, 3}
 
 
+def _copy(generic, tmp_path, name):
+    return Path(shutil.copy(generic[0], tmp_path / name))
+
+
+@needs_lo
+def test_duplicate_rows_and_setup_items_are_errors(tmp_path, generic):
+    """A symbol on two rows (a copied row, inserted anywhere) or a Setup item on two rows: an error naming both
+    cells, in the importer and on the Checks sheet."""
+    p = _copy(generic, tmp_path, "dup.xlsx")
+    wb = openpyxl.load_workbook(p)
+    ws = wb["FL"]
+    for c in range(2, 9):
+        ws.cell(31, c).value = ws.cell(_row_of(ws, "LBJ"), c).value
+    ws.cell(31, 5).value = 45.0
+    st = wb["Setup"]
+    r = next(r for r in range(1, st.max_row + 1) if st.cell(r, 5).value == "units")
+    last = st.max_row + 2
+    st.cell(last, 5).value = "units"
+    st.cell(last, 2).value = "in"
+    wb.save(p)
+    rep = import_workbook(p)
+    assert not rep.ok
+    lbj = next(x for x in rep.errors if x.key == "LBJ")
+    assert lbj.text == "LBJ is on 2 rows: FL!B11 and FL!B31" and lbj.where == "FL!B31"
+    u = next(x for x in rep.errors if "'units'" in x.text)
+    assert f"Setup!B{r} and Setup!B{last}" in u.text
+    assert xlsx_recalc.recalc(p)["total_errors"] == 0
+    ch = _checks(p)
+    assert next(x for x in ch if x[0] == "Every symbol on one row only" and x[1] == "FL")[3:] == (
+        "error: 2 rows share a symbol: keep one row per symbol on FL", 2)
+    assert next(x for x in ch if x[0] == "Every symbol on one row only" and x[1] == "RL")[4] == 0
+    assert next(x for x in ch if x[0] == "Every Setup item on one row only")[4] == 2
+
+
+@needs_lo
+def test_wrong_side_corner_is_an_error(tmp_path, generic):
+    """An asymmetric car whose right corner is typed with the left side's sign is an error (it would save two left
+    corners); a single outboard point flipped is an error too; a chassis point just over the centreline is a check."""
+    a = template_from_project(tmp_path / "a.xlsx", GEN / "project.yaml", mirror=False)
+    fr = read_workbook(a).sheets["FR"]
+    fill_workbook(a, a, {"FR": {k: [v.raw[0], -v.raw[1], v.raw[2]] for k, v in fr.items() if v.raw[0] is not None}})
+    rep = import_workbook(a)
+    e = next(x for x in rep.errors if x.corner == "FR")
+    assert e.text.startswith("FR is on the other side of the centreline") and e.where == "FR!F15"   # WC's Y
+    assert xlsx_recalc.recalc(a)["total_errors"] == 0
+    row = next(x for x in _checks(a) if x[0] == "Points on the corner's own side" and x[1] == "FR")
+    assert row[3].startswith("error: 16 point(s) on the other side") and row[4] == 2
+    b = template_from_project(tmp_path / "b.xlsx", GEN / "project.yaml", mirror=False)
+    tro = list(read_workbook(b).sheets["FR"]["TRO"].raw)
+    dc = list(read_workbook(b).sheets["FL"]["DC"].raw)
+    fill_workbook(b, b, {"FR": {"TRO": [tro[0], -tro[1], tro[2]]}, "FL": {"DC": [dc[0], -20.0, dc[2]]}})
+    rep = import_workbook(b)
+    assert [x.where for x in rep.errors] == ["FR!F13"]
+    assert any(x.where == "FL!E23" and "other side" in x.text for x in rep.warnings)   # DC near the centreline
+    assert xlsx_recalc.recalc(b)["total_errors"] == 0
+    ws = _values(b)["FR"]
+    assert ws.cell(_row_of(ws, "TRO"), 9).value.startswith("error: wrong side") and ws.cell(_row_of(ws, "TRO"), 15).value == 2
+    ws = _values(b)["FL"]
+    assert ws.cell(_row_of(ws, "DC"), 9).value.startswith("check: wrong side") and ws.cell(_row_of(ws, "DC"), 15).value == 1
+    # a mirrored workbook: right points typed for the symmetry check only stay checks
+    m = Path(shutil.copy(generic[0], tmp_path / "m.xlsx"))
+    fill_workbook(m, m, {"FR": {"TRO": tro}})
+    assert import_workbook(m).ok
+
+
+@needs_lo
+@pytest.mark.parametrize("typed,unit,word", [("in", "mm", "inches"), ("m", "in", "metres"), ("mm", "m", "millimetres")])
+def test_numbers_in_another_unit_are_named(tmp_path, typed, unit, word):
+    """Inches typed with the unit set to mm (and the like): the track and the wheelbase fit the FS ranges only in
+    the other unit, an error naming it, in the importer and on the Checks sheet."""
+    p = template_from_project(tmp_path / "u.xlsx", GEN / "project.yaml", typed)
+    fill_workbook(p, p, setup={"units": unit})
+    rep = import_workbook(p)
+    e = next(x for x in rep.errors if "look like" in x.text)
+    assert e.text.startswith(f"the numbers look like {word}") and e.sheet == "Setup"
+    assert xlsx_recalc.recalc(p)["total_errors"] == 0
+    row = next(x for x in _checks(p) if x[0] == "The numbers are in the unit chosen (track and wheelbase)")
+    assert row[3].endswith(f"these look like {word} (Units on Setup)") and row[4] == 2
+    ok = template_from_project(tmp_path / "ok.xlsx", GEN / "project.yaml", typed)
+    assert import_workbook(ok).ok
+
+
+@needs_lo
+def test_formulas_units_internal_values_and_layout(tmp_path, generic):
+    """A formula with no saved value is said, in a point row and on Setup; ft is refused; a dropdown typed as its
+    internal value is taken by the importer and the Checks alike; a layout other than the pictures' is a warning."""
+    p = _copy(generic, tmp_path, "f.xlsx")
+    wb = openpyxl.load_workbook(p)
+    ws = wb["FL"]
+    ws.cell(_row_of(ws, "WC"), 5).value = "=1+1"
+    st = wb["Setup"]
+    rows = {st.cell(r, 5).value: r for r in range(1, st.max_row + 1)}
+    st.cell(rows["car.mass_kg"], 2).value = "=280"
+    wb.save(p)
+    rep = import_workbook(p)
+    assert next(x for x in rep.errors if x.key == "WC").text == "WC (Wheel centre), X: a formula with no saved value"
+    assert any("'car.mass_kg' is a formula with no saved value" in x.text for x in rep.errors)
+    q = _copy(generic, tmp_path, "ft.xlsx")
+    fill_workbook(q, q, setup={"units": "ft"})
+    assert any(x.text == "the unit is 'ft'" for x in import_workbook(q).errors)
+    v = _copy(generic, tmp_path, "v.xlsx")
+    fill_workbook(v, v, setup={"rear.rod": "pullrod", "rear.rod_attach": "upper_wishbone", "units": "MM"})
+    rep = import_workbook(v)
+    assert rep.ok and rep.options["rear"].rod == "pullrod"
+    w = next(x for x in rep.warnings if "pictures were drawn for" in x.text)
+    assert w.sheet == "Setup" and "pullrod on the upper wishbone" in w.text
+    assert xlsx_recalc.recalc(v)["total_errors"] == 0
+    ch = _checks(v)
+    assert next(x for x in ch if x[0] == "Rear push or pull rod")[4] == 0
+    assert next(x for x in ch if x[0] == "Units")[4] == 0
+    assert next(x for x in ch if x[0] == "Rear pictures match the layout")[4] == 1
+    # the dropdowns use defined names (Excel 2007 refuses a list on another sheet)
+    dv = [d.formula1 for d in openpyxl.load_workbook(generic[0])["Setup"].data_validations.dataValidation
+          if d.type == "list"]
+    assert dv and all(re.fullmatch(r"=?sk_list_\w+", f) for f in dv)
+
+
+def test_step_fill_takes_a_partly_filled_workbook(tmp_path, generic):
+    """The STEP import's fill takes the points a partly filled workbook gives, with its problems as notes."""
+    from suspkin.cad.pick.fill import read_source
+    p = _copy(generic, tmp_path, "part.xlsx")
+    fill_workbook(p, p, {"FL": {"UBJ": [-10.0, None, 330.0], "TRO": None}})
+    src = read_source(p)
+    fl = next(c for c in src["corners"] if c["id"] == "FL")
+    assert "UBJ" not in fl["points"] and "TRO" not in fl["points"]
+    assert np.allclose(fl["points"]["LBJ"], [5.0, 570.0, 120.0])
+    assert any("FL!F12" in n for n in src["notes"]) and any("TRO" in n for n in src["notes"])
+
+
+def test_asymmetric_round_trip(tmp_path):
+    """A car whose right corners are not the mirror of the left ones: FR and RR come back as typed."""
+    d = tmp_path / "car"
+    d.mkdir()
+    for ax in S.AXLES:
+        doc = yaml.safe_load((GEN / f"{ax}.yaml").read_text(encoding="utf-8"))
+        left = doc["corners"][0]
+        left.pop("symmetric_partner")
+        right = copy.deepcopy(left)
+        right.update(id=S.RIGHT_OF[ax], side="right")
+        right["points"] = {k: [v[0] + (3.0 if k in ("UBJ", "TRO") else 0.0), -v[1] - (2.0 if k == "LBJ" else 0.0), v[2]]
+                           for k, v in left["points"].items()}
+        doc["corners"] = [left, right]
+        (d / f"{ax}.yaml").write_text(yaml.safe_dump(doc), encoding="utf-8")
+    shutil.copy(GEN / "project.yaml", d / "project.yaml")
+    p = template_from_project(tmp_path / "a.xlsx", d / "project.yaml", "m", "+Z", "+Y", (0.1, 0.0, -0.2), mirror=False)
+    rep = import_workbook(p, tmp_path / "out")
+    assert rep.ok, [x.line() for x in rep.errors]
+    assert any("left and right differ" in x.text for x in rep.warnings)
+    for ax in S.AXLES:
+        want, got = load_hardpoints(d / f"{ax}.yaml"), load_hardpoints(rep.written[ax])
+        for cid in (S.LEFT_OF[ax], S.RIGHT_OF[ax]):
+            for k, v in want.corners[cid].points.items():
+                assert np.allclose(got.corners[cid].points[k], v, atol=1e-9), (cid, k)
+        assert not np.allclose(got.corners[S.RIGHT_OF[ax]].points["UBJ"], got.corners[S.LEFT_OF[ax]].points["UBJ"])
+
+
 def test_importer_messages_for_missing_and_ignored_points(tmp_path, generic):
     p = Path(shutil.copy(generic[0], tmp_path / "m.xlsx"))
     fill_workbook(p, p, {"RL": {"WC": None}}, {"rear.damper": "Lower wishbone", "car_name": None})
@@ -453,8 +611,10 @@ def test_skips_as_the_step_import(tmp_path, generic):
     assert {(x.corner, x.key) for x in rep.errors} >= {("FL", "TRO"), ("FL", "TRI"), ("RL", "TRI"), ("RL", "RD")}
     assert "--skip-steering front" in next(x for x in rep.errors if x.key == "TRO").fix
     skip = {"steering": {"front", "rear"}, "damper": {"rear"}}
+    # the frame is wrong for these numbers (they are ISO 8855): the corners land on the wrong side, an error even with
+    # the skips; fixed back, the skips stay
     rep = workbook_to_documents(read_workbook(p), skip)
-    # the frame is wrong for these numbers now (they are ISO 8855): fix it back, the skips stay
+    assert not rep.ok and any("other side of the centreline" in x.text for x in rep.errors)
     fill_workbook(p, p, setup={"forward": "+X", "up": "+Z"})
     rep = workbook_to_documents(read_workbook(p), skip)
     assert rep.ok, [x.line() for x in rep.errors]

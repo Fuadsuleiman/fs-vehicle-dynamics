@@ -58,6 +58,11 @@ def _name(key: str) -> str:
     return "sk_" + key.replace(".", "_")
 
 
+def _lname(key: str) -> str:
+    """The defined name of a dropdown's list (``sk_list_front_rod``)."""
+    return "sk_list_" + key.replace(".", "_")
+
+
 def _vname(key: str) -> str:
     """The defined name of a choice row's value (``sk_v_front_rod``)."""
     return "sk_v_" + key.replace(".", "_")
@@ -137,6 +142,7 @@ class _Book:
                 ws[f"{b}{9 + i}"] = float(val) if key == "units" else val
             end = 9 + len(pairs) - 1
             self.lists[key] = f"'{S.LISTS_SHEET}'!${a}$9:${a}${end}"
+            self.define(_lname(key), self.lists[key])          # the dropdowns use the name (Excel 2007)
             self.lists[key + ".values"] = f"'{S.LISTS_SHEET}'!${b}$9:${b}${end}"
             col += 2
         # the CAD frame table: key, R (9), the words of X, Y, Z
@@ -166,8 +172,10 @@ class _Book:
             derived.append((f"sk_{h}", f"=IF(sk_frame_i>0,INDEX({self.frame_cols[h]},sk_frame_i),0)"))
         for it in self.items:
             if it.kind == "choice" and it.key != "units":
-                derived.append((_vname(it.key), f"=IFERROR(INDEX({self.lists[it.key + '.values']},"
-                                                 f"MATCH({_name(it.key)},{self.lists[it.key]},0)),\"?\")"))
+                # the label, or the value itself typed (the importer takes both)
+                vals, labs = self.lists[it.key + '.values'], self.lists[it.key]
+                derived.append((_vname(it.key), f"=IFERROR(INDEX({vals},MATCH({_name(it.key)},{labs},0)),"
+                                                 f"IFERROR(INDEX({vals},MATCH({_name(it.key)},{vals},0)),\"?\"))"))
         for ax in S.AXLES:
             o = self.opts[ax]
             derived.append((f"sk_gen_{ax}", json.dumps(S.options_meta(o))))
@@ -299,7 +307,7 @@ class _Book:
                 self.cell(ws, f"B{row}", None, st.code if it.kind == "choice" else st.font, st.input, st.top, True)
                 if it.kind == "choice":
                     if it.key not in dv_cache:
-                        dv = DataValidation(type="list", formula1="=" + self.lists[it.key], allow_blank=True,
+                        dv = DataValidation(type="list", formula1="=" + _lname(it.key), allow_blank=True,
                                             error="Choose one of the list.", errorTitle="Choose from the list")
                         ws.add_data_validation(dv)
                         dv_cache[it.key] = dv
@@ -368,6 +376,7 @@ class _Book:
                                 allow_blank=True, errorStyle="warning", error="Type a number.", errorTitle="A number")
         ws.add_data_validation(num_dv)
         keyrows = {}
+        inboard = S.inboard_keys(o)
         for i, pr in enumerate(rows):
             r = FIRST + i
             keyrows[pr.key] = r
@@ -403,12 +412,15 @@ class _Book:
                 ws[f"Q{r}"] = f'=IF($N{r}<3,"",1)'
             else:
                 ws[f"Q{r}"] = f'=IF($N{r}<3,"",IF($L{r}*{sg}>0,1,0))'
+            # on the other side: an error for an outboard point far over on an exported corner (a sign slip)
+            far = ("FALSE" if pr.key in inboard else
+                   f'AND($J{r}<>"mirrored",ABS($L{r})>{S.WRONG_SIDE_MM:g})')
             ws[f"O{r}"] = (f'=IF($P{r}>0,2,IF(AND($N{r}>0,$N{r}<3),2,IF($N{r}=0,IF($J{r}="yes",2,3),'
-                           f'IF($J{r}="no",3,IF($Q{r}=0,1,0)))))')
+                           f'IF($J{r}="no",3,IF($Q{r}=0,IF({far},2,1),0)))))')
             ws[f"I{r}"] = (f'=IF($P{r}>0,"error: not a number",IF(AND($N{r}>0,$N{r}<3),"error: fill X, Y and Z",'
                            f'IF($N{r}=0,IF($J{r}="yes","missing",IF($J{r}="optional","optional",'
                            f'IF($J{r}="mirrored","mirrored from the left","not needed"))),'
-                           f'IF($J{r}="no","not needed (ignored)",IF($Q{r}=0,"check: wrong side (y "&'
+                           f'IF($J{r}="no","not needed (ignored)",IF($Q{r}=0,IF({far},"error: ","check: ")&"wrong side (y "&'
                            f'ROUND($L{r}/sk_scale,1)&" "&sk_units&")",IF($J{r}="mirrored","ok (symmetry check)",'
                            f'"ok"))))))')
             self.cell(ws, f"I{r}", None, st.font, align=st.wrap, border=True)
@@ -580,6 +592,16 @@ class _Book:
                 f'IF({blank}>0,{blank}&" missing","")&": see the red rows of {name}",'
                 f'IF({mirrored}>0,"not needed: mirrored from the left","ok")))',
                 f'=IF({text}>0,2,IF(OR({partial}>0,{blank}>0),2,IF({mirrored}>0,3,0)))')
+        for name, info in self.sheets.items():
+            b = f"'{name}'!$B${info['first']}:$B${info['first'] + 300}"
+            n = f'SUMPRODUCT((COUNTIF({b},{b})>1)*({b}<>""))'
+            add("Every symbol on one row only", name, f"={n}", None, "0",
+                f'=IF({n}=0,"ok","error: "&{n}&" rows share a symbol: keep one row per symbol on {name}")',
+                f"=IF({n}=0,0,2)")
+        e = "Setup!$E$5:$E$400"
+        n = f'SUMPRODUCT((COUNTIF({e},{e})>1)*({e}<>""))'
+        add("Every Setup item on one row only", "Setup", f"={n}", None, "0",
+            f'=IF({n}=0,"ok","error: "&{n}&" Setup rows share an item: delete the copy")', f"=IF({n}=0,0,2)")
         # --- units and placement
         head("Units and placement")
         lo_u, hi_u = S.UNIT_SLIP_MM
@@ -595,10 +617,16 @@ class _Book:
             if info["side"] is None:
                 continue
             q = f"'{name}'!$Q${info['first']}:$Q${info['last']}"
+            o_ = f"'{name}'!$O${info['first']}:$O${info['last']}"
+            exported = "TRUE" if info["side"] == "left" else 'sk_mirror<>"Yes"'
+            wc = f'IFERROR({self._at(name, "WC", "Q")}=0,FALSE)' if "WC" in info["rows"] else "FALSE"
+            bad = f"AND({exported},OR({wc},COUNTIF({q},0)*2>COUNT({q}),COUNTIFS({q},0,{o_},2)>0))"
             add("Points on the corner's own side", name, f"=COUNTIF({q},0)", None, "0",
-                f'=IF(COUNTIF({q},0)=0,"ok","check: "&COUNTIF({q},0)&" point(s) on the other side of the '
-                f'centreline: see the amber rows of {name}, or the CAD axes on Setup")',
-                f"=IF(COUNTIF({q},0)=0,0,1)")
+                f'=IF(COUNTIF({q},0)=0,"ok",IF({bad},"error: "&COUNTIF({q},0)&" point(s) on the other side of the '
+                f'centreline (the wheel centre, most points or an outboard point far over): {name} typed with the '
+                f'other side\'s sign, or the CAD axes on Setup","check: "&COUNTIF({q},0)&" point(s) on the other side '
+                f'of the centreline: see the amber rows of {name}, or the CAD axes on Setup"))',
+                f"=IF(COUNTIF({q},0)=0,0,IF({bad},2,1))")
         tlo, thi = (float(v) for v in DEFAULT_CHECKS["track_mm"])
         wlo, whi = (float(v) for v in DEFAULT_CHECKS["wheelbase_mm"])
         for axle in S.AXLES:
@@ -616,6 +644,20 @@ class _Book:
         if not (self.opts["front"].is_axle or self.opts["rear"].is_axle):
             xf, xr = self._at("FL", "WC", "K"), self._at("RL", "WC", "K")
             both = f"AND(IFERROR({self._at('FL', 'WC', 'N')},0)=3,IFERROR({self._at('RL', 'WC', 'N')},0)=3)"
+            from suspkin.model.frames import UNITS
+            yt = self._at("FL", "WC", "L")
+            tt, wt = f"(2*{yt}/sk_scale)", f"(({xf}-{xr})/sk_scale)"
+
+            def fits(sc: str) -> str:
+                return (f"AND({tt}*{sc}>={tlo:g},{tt}*{sc}<={thi:g},{wt}*{sc}>={wlo:g},{wt}*{sc}<={whi:g})")
+            guess = '"ok"'
+            for u in reversed(S.UNIT_CHOICES):
+                guess = (f'IF(AND(sk_units<>"{u}",{fits(repr(UNITS[u]))}),"error: the track and the wheelbase fit '
+                         f'the FS ranges in {S.UNIT_WORDS[u]}: these look like {S.UNIT_WORDS[u]} (Units on Setup)",'
+                         f"{guess})")
+            add("The numbers are in the unit chosen (track and wheelbase)", "FL, RL", None, "=sk_units", None,
+                f'=IF({both},IF({fits("sk_scale")},"ok",{guess}),"not given")',
+                f'=IF({both},IF({fits("sk_scale")},0,IF(LEFT({guess},5)="error",2,0)),3)')
             add("Wheelbase (front minus rear wheel centre x)", "FL, RL", f'=IF({both},({xf}-{xr})/sk_scale,"")',
                 "=sk_units", f"={wlo:g}/sk_scale&\" to \"&{whi:g}/sk_scale",
                 f'=IF({both},IF(AND({xf}-{xr}>={wlo:g},{xf}-{xr}<={whi:g}),"ok","check: outside the usual FS '

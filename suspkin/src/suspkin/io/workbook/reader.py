@@ -88,6 +88,12 @@ class WorkbookData:
     sheets: dict[str, dict[str, PointCells]]
     generated: dict[str, S.AxleOptions]
     version: str = ""
+    #: a symbol on more than one row: (sheet, key) -> the rows (the first row is read; the import refuses)
+    duplicates: dict[tuple[str, str], list[int]] = field(default_factory=dict)
+    #: a Setup key on more than one row: key -> its value cells (the import refuses)
+    setup_duplicates: dict[str, list[str]] = field(default_factory=dict)
+    #: Setup keys whose value cell is a formula (a blank value then means: no saved value)
+    setup_formulas: set[str] = field(default_factory=set)
 
 
 @dataclass
@@ -165,13 +171,24 @@ def read_workbook(path: str | Path) -> WorkbookData:
                                     f"({exc}): make a new workbook and copy the values into it") from None
         version = str(lists["B2"].value or "")
         setup: dict[str, tuple[Any, str]] = {}
+        setup_dups: dict[str, list[str]] = {}
+        setup_f: set[str] = set()
         if "Setup" not in vals.sheetnames:
             raise WorkbookError(f"{p.name}: the Setup sheet is missing")
+        sform = list(forms["Setup"].iter_rows(min_col=1, max_col=5, values_only=True))
         for r, row in enumerate(vals["Setup"].iter_rows(min_col=1, max_col=5, values_only=True), 1):
             key = row[4] if len(row) > 4 else None
             if isinstance(key, str) and key.strip() and not key.startswith("key ("):
-                setup[key.strip()] = (row[1], f"B{r}")
+                key = key.strip()
+                setup_dups.setdefault(key, []).append(f"B{r}")
+                if key in setup:
+                    continue                    # the first row is read; a second one is refused below
+                setup[key] = (row[1], f"B{r}")
+                fv = sform[r - 1][1] if r - 1 < len(sform) and len(sform[r - 1]) > 1 else None
+                if isinstance(fv, str) and fv.startswith("="):
+                    setup_f.add(key)
         sheets: dict[str, dict[str, PointCells]] = {}
+        dups: dict[tuple[str, str], list[int]] = {}
         names = [n for n in vals.sheetnames if n in S.CORNERS or n in ("Front axle", "Rear axle")]
         for n in names:
             rows = list(vals[n].iter_rows(min_col=1, max_col=9, values_only=True))
@@ -189,13 +206,17 @@ def read_workbook(path: str | Path) -> WorkbookData:
                 key = key.strip()
                 fr = tuple(frows[i]) + (None,) * 9 if i < len(frows) else (None,) * 9
                 isf = tuple(isinstance(fr[c], str) and fr[c].startswith("=") for c in (4, 5, 6))
-                pts.setdefault(key, PointCells(key, i + 1, (row[4], row[5], row[6]),
-                                               "" if row[7] is None else str(row[7]).strip(), isf))  # type: ignore
+                if key in pts:                  # the first row is read; the import refuses a symbol on two rows
+                    dups.setdefault((n, key), [pts[key].row]).append(i + 1)
+                    continue
+                pts[key] = PointCells(key, i + 1, (row[4], row[5], row[6]),
+                                      "" if row[7] is None else str(row[7]).strip(), isf)  # type: ignore
             sheets[n] = pts
     finally:
         vals.close()
         forms.close()
-    return WorkbookData(str(p), hashlib.sha256(raw).hexdigest(), setup, sheets, gen, version)
+    return WorkbookData(str(p), hashlib.sha256(raw).hexdigest(), setup, sheets, gen, version, dups,
+                        {k: v for k, v in setup_dups.items() if len(v) > 1}, setup_f)
 
 
 # ------------------------------------------------------------------------------------------------ helpers
@@ -270,10 +291,11 @@ def _options(data: WorkbookData, c: _Collect) -> dict[str, S.AxleOptions]:
 def _frame(data: WorkbookData, c: _Collect) -> dict[str, Any] | None:
     from suspkin.model.frames import UNITS, rotation_from_axes
     units, ucell = _setup(data, "units")
+    units = S.value_of(tuple((u, u) for u in S.UNIT_CHOICES), units) or units
     fwd, fcell = _setup(data, "forward")
     up, _ = _setup(data, "up")
     ok = True
-    if units not in UNITS:
+    if units not in S.UNIT_CHOICES:
         c.error(f"the unit is {'blank' if _blank(units) else repr(units)}", "Setup", ucell,
                 f"Choose {', '.join(S.UNIT_CHOICES)}")
         ok = False
@@ -353,6 +375,11 @@ def _corner_points(data: WorkbookData, sheet: str, o: S.AxleOptions, c: _Collect
             elif need == "yes":
                 missing.append(k)
             continue
+        unsaved = [i for i in range(3) if not filled[i] and pc.formula[i]]
+        if unsaved:
+            c.error(f"{k} ({name}), {', '.join('XYZ'[i] for i in unsaved)}: a formula with no saved value", sheet,
+                    pc.cell(unsaved[0], sheet), "Open the workbook in Excel and save it, or type the numbers", sheet, k)
+            continue
         bad = [i for i in range(3) if filled[i] and nums[i] is None]
         for i in bad:
             c.error(f"{k} ({name}), {'XYZ'[i]}: {pc.raw[i]!r} is not a number", sheet, pc.cell(i, sheet),
@@ -384,8 +411,28 @@ def workbook_to_documents(data: WorkbookData, skip: Mapping[str, Any] | None = N
     rep = WorkbookReport(data=data)
     c = _Collect(rep)
     skip = {k: set(v) for k, v in (skip or {}).items()}
+    for (sheet, key), rws in sorted(data.duplicates.items()):
+        c.error(f"{key} is on {len(rws)} rows: " + " and ".join(f"{sheet}!B{r}" for r in rws), sheet, f"B{rws[1]}",
+                "Keep one row per symbol (delete or rename the copy): the importer cannot tell which is meant",
+                sheet if sheet in S.CORNERS else None, key)
+    for key, cells in sorted(data.setup_duplicates.items()):
+        c.error(f"the Setup item '{key}' is on {len(cells)} rows: " + " and ".join(f"Setup!{x}" for x in cells),
+                "Setup", cells[1], "Keep one row per item (delete the copy)")
+    for key in sorted(data.setup_formulas):
+        v, cell = _setup(data, key)
+        if v is None and not key.startswith("axes_"):       # the axes readouts are the sheet's own formulas
+            c.error(f"the Setup item '{key}' is a formula with no saved value", "Setup", cell,
+                    "Open the workbook in Excel and save it, or type the value")
     opts = _options(data, c)
     rep.options = opts
+    for ax in S.AXLES:
+        o, g = opts[ax], data.generated[ax]
+        if o.topology == "double_wishbone" and (o.rod, o.rod_attach if o.rod != "none" else None, o.damper,
+                                                o.steering) != (g.rod, g.rod_attach if g.rod != "none" else None,
+                                                                g.damper, g.steering):
+            c.warn(f"the {ax} layout on Setup ({o.describe()}) is not the one the pictures were drawn for "
+                   f"({g.describe()})", "Setup", _setup(data, f"{ax}.rod")[1],
+                   "The rows needed follow Setup; make a new workbook for matching pictures")
     fr = _frame(data, c)
     name, ncell = _setup(data, "car_name")
     car = " ".join(str(name).split()) if not _blank(name) else Path(data.path).stem
@@ -451,6 +498,10 @@ def workbook_to_documents(data: WorkbookData, skip: Mapping[str, Any] | None = N
             c.error(f"the {ax} loaded tyre radius is {lr!r}", "Setup", lcell, "A number above 0, in the workbook's "
                                                                               "unit")
     _sheet_checks(data, c, opts, corners, fr)
+    for ax in S.AXLES:                  # the points given, in suspkin's frame, even with errors elsewhere (STEP fill)
+        if not opts[ax].is_axle:
+            for side, cid in (("L", S.LEFT_OF[ax]), ("R", S.RIGHT_OF[ax])):
+                rep.points_mm[cid] = {k: _to_mm(fr, v) for k, v in corners[ax][side][0].items()}
     if any(p.severity == "error" for p in rep.problems):
         return rep
     stem = re.sub(r"[^\w.-]+", "_", car).strip("_") or "car"
@@ -694,10 +745,7 @@ def _sheet_checks(data: WorkbookData, c: _Collect, opts: Mapping[str, S.AxleOpti
             sg = 1.0 if side == "L" else -1.0
             mm = {k: _to_mm(fr, v) for k, v in pts.items()}
             lm[side] = mm
-            for k, q in mm.items():
-                if q[1] * sg <= 0:
-                    c.warn(f"{k} is on the other side of the centreline (y {q[1] / sc:.1f} {fr['units']})", cid,
-                           rows[k].cell(0, cid), "Check the point, or the CAD axes and origin on Setup", cid, k)
+            _wrong_side(c, cid, o, mm, rows, sg, fr, exported=side == "L" or not cc["mirrored"])
             for i, j, what, lo, hi in S.link_rows(o):
                 if i in pts and j in pts:
                     d = float(np.linalg.norm(pts[i] - pts[j])) * sc
@@ -730,6 +778,7 @@ def _sheet_checks(data: WorkbookData, c: _Collect, opts: Mapping[str, S.AxleOpti
                 c.warn(f"the {ax} track (2 x wheel centre y) is {2 * wc[1]:.0f} mm, outside the usual {tlo:g} to "
                        f"{thi:g} mm", S.LEFT_OF[ax], rows["WC"].cell(1, S.LEFT_OF[ax]),
                        "Check the wheel centre, or the CAD axes and origin on Setup", S.LEFT_OF[ax], "WC")
+    _unit_slip(data, c, opts, corners, fr)
     if not any(opts[a].is_axle for a in S.AXLES):
         f = corners["front"]["L"][0].get("WC")
         r = corners["rear"]["L"][0].get("WC")
@@ -740,6 +789,60 @@ def _sheet_checks(data: WorkbookData, c: _Collect, opts: Mapping[str, S.AxleOpti
                 c.warn(f"the wheelbase (front minus rear wheel centre x) is {wb:.0f} mm, outside the usual {wlo:g} to "
                        f"{whi:g} mm", "RL", corners["rear"]["L"][1]["WC"].cell(0, "RL"),
                        "Check the wheel centres, or the CAD axes and origin on Setup", "RL", "WC")
+
+
+def _wrong_side(c: _Collect, cid: str, o: S.AxleOptions, mm: Mapping[str, np.ndarray], rows: Mapping[str, Any],
+                sg: float, fr: Mapping[str, Any], exported: bool) -> None:
+    """Points on the other side of the centreline. An error on an exported corner when its wheel centre or most of
+    its points are there (a corner typed with the other side's sign), or an outboard point far over (a sign slip);
+    a check otherwise (a chassis point near the centreline)."""
+    wrong = [k for k, q in mm.items() if q[1] * sg <= 0]
+    if not wrong:
+        return
+    sc, u = fr["scale"], fr["units"]
+    inb = S.inboard_keys(o)
+    whole = "WC" in wrong or len(wrong) * 2 > len(mm)
+    if exported and whole:
+        k0 = "WC" if "WC" in wrong else wrong[0]
+        c.error(f"{cid} is on the other side of the centreline: {', '.join(wrong)} (y {mm[k0][1] / sc:.1f} {u} for "
+                f"{k0})", cid, rows[k0].cell(1, cid), f"Type {cid}'s own coordinates (the "
+                f"{'left' if sg > 0 else 'right'} side has y {'above' if sg > 0 else 'below'} 0 in suspkin's frame), or "
+                "check the CAD axes and origin on Setup", cid, k0)
+        return
+    for k in wrong:
+        far = k not in inb and abs(mm[k][1]) > S.WRONG_SIDE_MM
+        msg = f"{k} is on the other side of the centreline (y {mm[k][1] / sc:.1f} {u})"
+        if exported and far:
+            c.error(msg, cid, rows[k].cell(1, cid), "A sign slip? An outboard point belongs on the corner's own side",
+                    cid, k)
+        else:
+            c.warn(msg, cid, rows[k].cell(0, cid), "Check the point, or the CAD axes and origin on Setup", cid, k)
+
+
+def _unit_slip(data: WorkbookData, c: _Collect, opts: Mapping[str, S.AxleOptions], corners: Mapping[str, Any],
+               fr: Mapping[str, Any]) -> None:
+    """Numbers in another unit than Setup's (inches typed as mm): the track and the wheelbase, or most link lengths,
+    are outside the FS ranges and inside them in that other unit."""
+    if any(opts[a].is_axle for a in S.AXLES):
+        return
+    wc = {ax: corners[ax]["L"][0].get("WC") for ax in S.AXLES}
+    wcm = {ax: None if v is None else _to_mm(fr, v) for ax, v in wc.items()}
+    track = 2 * wcm["front"][1] if wcm["front"] is not None else (2 * wcm["rear"][1] if wcm["rear"] is not None
+                                                                   else None)
+    wb = float(wcm["front"][0] - wcm["rear"][0]) if all(v is not None for v in wcm.values()) else None
+    links = []
+    for ax in S.AXLES:
+        pts = corners[ax]["L"][0]
+        for i, j, _w, lo, hi in S.link_rows(opts[ax]):
+            if i in pts and j in pts:
+                links.append((float(np.linalg.norm(pts[i] - pts[j])) * fr["scale"], lo, hi))
+    u = S.unit_guess(fr["units"], track, wb, links)
+    if u is not None:
+        c.error(f"the numbers look like {S.UNIT_WORDS[u]}, not {S.UNIT_WORDS[fr['units']]}: the track"
+                + (f" ({track:.0f} mm) and the wheelbase ({wb:.0f} mm)" if wb is not None else
+                   f" ({track:.0f} mm)" if track is not None else " and most link lengths")
+                + " are outside the usual FS ranges and fit them in " + S.UNIT_WORDS[u], "Setup",
+                _setup(data, "units")[1], f"Choose {u} on Setup if that is the unit of the numbers")
 
 
 def _validate(rep: WorkbookReport, c: _Collect, data: WorkbookData) -> None:
