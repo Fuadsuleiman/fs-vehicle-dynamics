@@ -54,14 +54,36 @@ def test_the_wheel_centre_typo_is_refused_before_the_run(tmp_path):
         run_one(raw, str(DYN), {"kind": "skidpad"}, {"pct_of_limit": 0.85}, store=str(tmp_path / "runs"), force=True)
 
 
-def test_the_cli_refuses_and_names_the_corner(tmp_path, capsys):
-    from suspkin.__main__ import main
-    raw = _car(tmp_path / "car", WC_TYPO)
+def _setup_file(tmp_path: Path, edits: dict) -> Path:
+    raw = _car(tmp_path / "car", edits)
     raw["tyre"]["file"] = str((DYN / raw["tyre"]["file"]).resolve())
     for ax in ("front", "rear"):
         raw["arb"][ax]["geometry"] = str((DYN / raw["arb"][ax]["geometry"]).resolve())
     p = tmp_path / "setup.yaml"
     p.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+    return p
+
+
+def test_the_app_refuses_the_run_and_the_sweep_before_a_process_starts(tmp_path, monkeypatch):
+    from suspkin.server.session import SessionError
+    from suspkin.server.sim import SimSession
+    monkeypatch.setenv("SUSPKIN_SIM_STORE", str(tmp_path / "runs"))
+    sim = SimSession(lambda e: None)
+    sim.load_setup(str(_setup_file(tmp_path, WC_TYPO)))
+    spawned = []
+    monkeypatch.setattr(sim, "_spawn", lambda *a, **k: spawned.append(k) or {"id": "r", "status": "completed"})
+    with pytest.raises(SessionError, match=r"^Run refused: RL camber is 32.0° \(from WC and SP\): fix the hardpoints"):
+        sim.start_run({"kind": "skidpad"})
+    with pytest.raises(SessionError, match=r"^Run refused: RL camber"):
+        sim.start_sweep("arb.front.at_bar_Nm_per_deg", [0.0, 100.0], {"kind": "skidpad"}, workers=1)
+    assert spawned == []
+    j = sim.start_run({"kind": "skidpad"}, force=True)["job"]           # Run anyway
+    assert sim.wait(j, 60)["state"] == "done" and spawned == [{"force": True}]
+
+
+def test_the_cli_refuses_and_names_the_corner(tmp_path, capsys):
+    from suspkin.__main__ import main
+    p = _setup_file(tmp_path, WC_TYPO)
     assert main(["dynamics", "run", str(p), "--track", "skidpad", "--store", str(tmp_path / "runs")]) == 2
     out = capsys.readouterr().out
     assert "geometry check failed" in out and "[error] RL camber is 32.0° (from WC and SP): fix the hardpoints" in out

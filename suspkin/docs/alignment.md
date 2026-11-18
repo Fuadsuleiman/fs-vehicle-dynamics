@@ -201,7 +201,13 @@ matters:
 A blank field takes the hardpoint file's value, shown in grey. Values are checked before they are kept: shares (weight
 split, brake bias) from 0 to 1 (65 is refused with "did you mean 0.65?"), masses, CG height and spring rates
 positive, the damper compressed at ride height no more than its stroke. A CG height under 50 mm is kept with a warning
-(a value in metres?). Anything that fails while the car is rebuilt or described leaves the car and its project exactly
+(a value in metres?). From 0.3.1 the form also warns, with the words the workbook's Checks use, when a value is
+outside the FS ranges of `suspkin/model/guards.py`: spring rate 5 to 500 N/mm, damper stroke 20 to 150 mm, bump-stop
+gap 0 to 100 mm, mass 150 to 450 kg, CG height 150 to 450 mm, weight split and brake bias 0.3 to 0.8. A spring rate
+that looks like another unit is refused with the value it probably meant, for example "rear spring rate 45000 N/mm is
+not an FS spring (5 to 500 N/mm): did you mean 45 N/mm (the value looks like N/m)?" (or lbf/in). A wheel rate over
+1000 N/mm is never shown silently: the readout carries a warning icon and a tooltip naming the spring rate as the
+likely cause. Anything that fails while the car is rebuilt or described leaves the car and its project exactly
 as they were, so a saved project always opens again. The project file is validated the same way on opening, with the
 same messages. A missing value shows as one line with a Set button, never as an error. For example: "Front spring rate not set: wheel rate, roll stiffness and the simulation need it". The
 wheel rate readout says "not set" until there is a spring rate (the project's, else the file's `spring_rate_N_per_mm`).

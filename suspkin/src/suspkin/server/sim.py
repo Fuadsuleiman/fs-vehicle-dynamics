@@ -768,7 +768,7 @@ class SimSession:
             try:
                 prog(0.0, "building the corner maps and the model")
                 job.result = self._spawn(job, raw, base, spec, driver, t_max, job.name, prog, {"geometry": geo},
-                                         force)
+                                         **({"force": True} if force else {}))
                 job.state = "cancelled" if (job.result is None or job.result.get("status") == "cancelled") else "done"
             except Exception as exc:  # noqa: BLE001 - report every failure to the app
                 job.state, job.error = "failed", f"{type(exc).__name__}: {exc}" if not isinstance(exc, RuntimeError) \
@@ -838,7 +838,7 @@ class SimSession:
 
         def one(i: int) -> dict[str, Any] | None:
             res = self._spawn(job, raws[i], base, spec, driver, 120.0, labels[i], lambda f, m: None,
-                              {"geometry": geos[i]}, force)
+                              {"geometry": geos[i]}, **({"force": True} if force else {}))
             with lock:
                 done[0] += 1
                 job.fraction, job.message = done[0] / len(values), f"{done[0]} of {len(values)} runs"
