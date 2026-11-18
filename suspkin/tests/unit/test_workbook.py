@@ -791,3 +791,32 @@ def test_app_routes_template_import_skip_check_save(tmp_path, generic):
         st = app.route("POST", "/api/workbook/load", {"path": str(TEAM)})
         assert st["kind"] == "team" and st["summary"]["missing"] == 0
         assert app.route("POST", "/api/workbook/validate", {})["ok"]
+
+
+def test_skip_with_the_inner_tie_rod_typed_and_the_outer_blank_gives_zero_bump_steer(tmp_path):
+    """Review 0.3.2: TRI typed, TRO blank, the front steering skipped. The importer dropped the typed TRI, placed TRO
+    on the assumed arm and wrote back only TRO, so the corner had its typed TRI with that TRO: about -130 deg/m. TRO is
+    now placed for the typed TRI: about 0 deg/m at design on both sides, the typed TRI kept."""
+    from suspkin.model.hardpoints import load_hardpoints_dict
+    from suspkin.sweeps import sweep
+    p = template_from_project(tmp_path / "lr.xlsx", GEN / "project.yaml", mirror=False)
+    fill_workbook(p, p, {"FL": {"TRO": None}, "FR": {"TRO": None}})
+    rep = workbook_to_documents(read_workbook(p), {"steering": {"front"}})
+    assert rep.ok, [x.line() for x in rep.errors]
+    tri0 = np.asarray(next(c for c in load_hardpoints(GEN / "front.yaml").corners.values()
+                           if c.side == "left").points["TRI"], float)
+    seen = 0
+    for blk in rep.documents["front"]["corners"]:
+        M = np.array([1.0, -1.0, 1.0]) if blk["side"] == "right" else np.ones(3)
+        assert blk["provenance"]["assumed"]["steering"] == ["TRO"]
+        assert np.allclose(np.asarray(blk["points"]["TRI"], float) * M, tri0, atol=1e-6)   # the typed TRI is kept
+        doc = copy.deepcopy(rep.documents["front"])
+        b = copy.deepcopy(blk)
+        b["points"] = {k: [float(x) for x in np.asarray(v, float) * M] for k, v in b["points"].items()}
+        b["side"], b["id"] = "left", "FL"                               # the corner on the left template
+        doc["corners"] = [b]
+        t = sweep(load_hardpoints_dict(doc), bump=(-25.0, 25.0, 5.0))
+        i0 = list(t["bump_mm"]).index(0.0)
+        assert abs(float(t["bump_steer_deg_per_m"][i0])) < 0.05, (blk["id"], float(t["bump_steer_deg_per_m"][i0]))
+        seen += 1
+    assert seen == 2

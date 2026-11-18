@@ -409,9 +409,11 @@ def _corner_points(data: WorkbookData, sheet: str, o: S.AxleOptions, c: _Collect
 
 
 def _assume_steering(P_mm: Mapping[str, np.ndarray]) -> dict[str, Any]:
+    """The assumed steering of a corner from its typed points: a typed TRO or TRI is kept and the missing one placed for
+    it (``zero_bump_steer``). 0.3.2 fix: a typed TRI used to be dropped, TRO placed on the arm and only TRO written
+    back, so the corner kept its typed TRI with a TRO not synthesised for it (about -130 deg/m of bump steer)."""
     from suspkin.cad.pick.assume import zero_bump_steer
-    return zero_bump_steer({k: v for k, v in P_mm.items() if k not in ("TRO", "TRI")} | (
-        {"TRO": P_mm["TRO"]} if "TRO" in P_mm else {}))
+    return zero_bump_steer(dict(P_mm))
 
 
 def workbook_to_documents(data: WorkbookData, skip: Mapping[str, Any] | None = None) -> WorkbookReport:

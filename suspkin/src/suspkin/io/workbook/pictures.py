@@ -429,7 +429,7 @@ def _draw_ground(pid: str) -> "_Canvas":
     gy = 168.0
     # ---- side view, from the car's left: forward to the left
     fx, rx, r = 92.0, 232.0, 30.0
-    cv.poly([(42, gy - 16), (40, gy - 26), (70, gy - 44), (150, gy - 54), (170, gy - 82), (196, gy - 84),
+    cv.poly([(42, gy - 16), (40, gy - 26), (70, gy - 44), (150, gy - 54), (170, gy - 83), (196, gy - 84),
              (212, gy - 60), (262, gy - 56), (276, gy - 30), (272, gy - 16)], body_fill, body_edge, 1.2)
     cv.rect((20, gy - 14), (60, gy - 9), wing)                       # front wing ahead of the front wheel
     cv.rect((18, gy - 24), (22, gy - 9), wing)                       # its endplate

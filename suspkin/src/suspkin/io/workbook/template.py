@@ -396,7 +396,7 @@ class _Book:
                 img = Image(str(ground_picture_path(pid)))
                 img.width, img.height = 300, 107
                 ws.add_image(img, f"J{r}")
-                ws.row_dimensions[r].height = 82
+                ws.row_dimensions[r].height = 81
             else:
                 ws.row_dimensions[r].height = 30
             self.setup_row[f"ground:{pid}"] = r
