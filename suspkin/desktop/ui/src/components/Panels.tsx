@@ -1,4 +1,5 @@
 import { useState } from 'preact/hooks';
+import { MissingData } from './CarData';
 import { Glyph, Icon } from '../icons';
 import { kin } from '../kin';
 import { AXLE_OF, CORNER_NAME, SIDE_OF, store, useStore, fmt, type Corner, type Vec3 } from '../store';
@@ -223,7 +224,8 @@ export function Properties() {
   let pos: any = null;
   if (sel?.type === 'point') {
     const p = ax.points[sel.key];
-    const xyz = p.xyz;
+    // a point the alignment setup moved: the fields edit its CAD position (the setup applies on top)
+    const xyz = ((p as any).cad_xyz ?? p.xyz) as Vec3;
     const commit = (i: number, v: number) => {
       const n: Vec3 = [...xyz] as Vec3;
       n[i] = i === 1 ? v * mirror : v;
@@ -253,6 +255,7 @@ export function Properties() {
   const warns = (report?.findings ?? []).filter((f) => f.where.corner === corner && f.severity === 'warning').length;
   return <aside class="panel props" aria-label="Properties" data-testid="properties">
     <div class="phead">Properties</div>
+    <MissingData />
     {who}
     {pos}
     <div class="grid3">
@@ -264,7 +267,7 @@ export function Properties() {
         const stale = assumed && ax.assumed!.state === 'stale';
         return <>
           <span class="gc" title={assumed ? ax.assumed!.note : undefined}>{k}{assumed ? <span class={stale ? 'vwarn' : 'muted'} data-testid={`prop-assumed-${key}`}>{stale ? ' (assumed, moved)' : ' (assumed)'}</span> : null}</span>
-          <span class={'gc v num' + (flag ? ' flag' : '')} data-testid={`prop-${key}`}>{key === 'wheel_rate_N_per_mm' && v == null ? 'no spring' : fmt(v as number, d)}</span>
+          <span class={'gc v num' + (flag ? ' flag' : '')} data-testid={`prop-${key}`}>{key === 'wheel_rate_N_per_mm' && v == null ? 'not set' : fmt(v as number, d)}</span>
           <span class="gc u">{u}</span>
         </>;
       })}

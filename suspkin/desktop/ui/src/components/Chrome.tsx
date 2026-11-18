@@ -77,6 +77,14 @@ export function Ribbon(p: { covered?: boolean } = {}) {
           <RB icon="cube" label="Isometric" disabled={!has} onClick={() => viewApi.view('iso')} />
           <RB icon="perspective" label={s.ortho ? 'Orthographic' : 'Perspective'} pressed={s.ortho} onClick={() => { store.set({ ortho: !s.ortho }); persist('ortho', !s.ortho); }} testid="projection" />
         </Group>
+        <Group cap="Setup">
+          <RB icon="tool" label="Alignment" pressed={s.bottom === 'alignment'} disabled={!has} testid="rb-alignment" onClick={() => store.set({ bottom: 'alignment' })}
+            title="Camber, toe, caster and ride height per corner, and the shims and rod turns that set them" />
+          <RB icon="forms" label="Car data" disabled={!has} testid="rb-cardata" onClick={() => store.set({ carData: {} })}
+            title="Spring rates, damper stroke, bump stops, mass, CG, brake bias and the brake and drive layout" />
+          <RB icon="clipboard-list" label="Setup sheet" disabled={!has} testid="rb-setupsheet" onClick={() => store.set({ setupSheetDialog: true })}
+            title="A garage setup sheet of a named setup (PDF and xlsx)" />
+        </Group>
         <Group cap="Analysis">
           <RB icon="layout-columns" label="2D views" pressed={s.views2d} disabled={!has} testid="rb-2d" onClick={() => { store.set({ views2d: !s.views2d }); persist('views2d', !s.views2d); }} />
           <RB icon="ruler-2" label="Clearance" pressed={s.bottom === 'clearance'} disabled={!has} testid="rb-clearance" onClick={() => store.set({ bottom: 'clearance' })} />

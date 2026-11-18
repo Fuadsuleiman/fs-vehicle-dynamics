@@ -44,7 +44,7 @@ export function onCompareModel(l: (m: Model | null) => void): () => void { liste
 let seq = 0;
 
 export const cmpApi = {
-  async open(req: { path?: string; example?: string; front?: string; rear?: string }) {
+  async open(req: { path?: string; example?: string; front?: string; rear?: string; setup?: string }) {
     const my = ++seq;
     cmp.set({ busy: true, error: '' });
     try {
@@ -86,7 +86,7 @@ export function ghostPoints(m: Model, c: Corner): Points {
 // A changes (an edit, another car opened as A, a save that reopens it): the comparison follows
 let tmr: any = 0;
 onApiPost((p) => {
-  if (!/^\/api\/(edit|open|save)$/.test(p) || !cmp.get().model) return;
+  if (!/^\/api\/(edit|open|save|alignment|car_data)$/.test(p) || !cmp.get().model) return;
   cmp.set({ diff: null });
   clearTimeout(tmr); tmr = setTimeout(() => void cmpApi.refresh(), 300);
 });

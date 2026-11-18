@@ -21,6 +21,8 @@ import { useCmp } from './compare';
 import { StartScreen, useStartShown } from './components/Start';
 import { runTour, Tour, TourOffer } from './components/Tour';
 import { StepImport } from './components/StepImport';
+import { AlignmentPanel, NameDialog, SetupSheetDialog } from './components/Alignment';
+import { CarDataDialog } from './components/CarData';
 import { offerTourOnce, refreshCadAvailable } from './welcome';
 
 function applyTheme() {
@@ -37,6 +39,7 @@ function Results() {
   return <section class="panel results" aria-label="Results">
     <div class="ptabs" role="tablist" aria-label="Result panels">
       <button role="tab" aria-selected={(bottom === 'curves')} onClick={() => store.set({ bottom: 'curves' })}>Curves</button>
+      <button role="tab" aria-selected={(bottom === 'alignment')} onClick={() => store.set({ bottom: 'alignment' })} data-testid="bottom-alignment">Alignment</button>
       <button role="tab" aria-selected={(bottom === 'checks')} onClick={() => store.set({ bottom: 'checks' })} data-testid="bottom-checks">Checks{n !== null ? ` (${n})` : ''}</button>
       <button role="tab" aria-selected={(bottom === 'clearance')} onClick={() => store.set({ bottom: 'clearance' })} data-testid="bottom-clearance">Clearance</button>
       <button role="tab" aria-selected={(bottom === 'forces')} onClick={() => store.set({ bottom: 'forces' })} data-testid="bottom-forces">Forces</button>
@@ -44,6 +47,7 @@ function Results() {
       {comparing && <button role="tab" aria-selected={(bottom === 'compare')} onClick={() => store.set({ bottom: 'compare' })} data-testid="bottom-compare">Compare</button>}
     </div>
     <div style={{ flex: 1, minHeight: 0, display: bottom === 'curves' ? 'grid' : 'none' }}><Plots /></div>
+    {bottom === 'alignment' && <AlignmentPanel />}
     {bottom === 'checks' && <ChecksBottom />}
     {bottom === 'clearance' && <ClearancePanel />}
     {bottom === 'forces' && <ForcesPanel />}
@@ -123,6 +127,9 @@ function App() {
     <FileMenu />
     <CompareDialog />
     <ReportDialog />
+    <CarDataDialog />
+    <SetupSheetDialog />
+    <NameDialog />
     <PathDialog />
     <TourOffer />
     <Tour />

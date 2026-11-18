@@ -187,7 +187,7 @@ export function ViewportPanel() {
           <div class="h"><span>{CORNER_NAME[active]}</span><span data-testid="readout-source">{source === 'exact' ? 'exact' : source === 'interpolated' ? 'interpolated' : 'solving'}</span></div>
           <div class="r"><span>Bump</span><b data-testid="ro-bump">{fmt(readouts.bump_mm, 2)}</b><i>mm</i></div>
           <div class="r"><span>Motion ratio</span><b data-testid="ro-mr">{fmt(readouts.motion_ratio, 4)}</b><i /></div>
-          <div class="r"><span>Wheel rate</span><b data-testid="ro-wr">{readouts.wheel_rate_N_per_mm == null ? 'no spring' : fmt(readouts.wheel_rate_N_per_mm, 2)}</b><i>N/mm</i></div>
+          <div class="r"><span>Wheel rate</span><b data-testid="ro-wr" title={readouts.wheel_rate_N_per_mm == null ? 'Spring rate not set: Car data' : ''}>{readouts.wheel_rate_N_per_mm == null ? 'not set' : fmt(readouts.wheel_rate_N_per_mm, 2)}</b><i>N/mm</i></div>
           <div class="r"><span>Camber</span><b data-testid="ro-camber">{fmt(readouts.camber_deg, 3)}</b><i>deg</i></div>
           <div class="r"><span>Toe (+ in)</span><b data-testid="ro-toe">{fmt(readouts.toe_deg, 3)}</b><i>deg</i></div>
           <div class="r"><span>Damper length</span><b data-testid="ro-damper">{fmt(readouts.damper_length_mm, 2)}</b><i>mm</i></div>

@@ -23,6 +23,8 @@ export function CompareDialog() {
   const busy = useCmp((s) => s.busy);
   const err = useCmp((s) => s.error);
   const [path, setPath] = useState('');
+  const setups = useStore((s) => (s.model as any)?.alignment?.setups as string[] | undefined) ?? [];
+  const active = useStore((s) => (s.model as any)?.alignment?.active as string | undefined) ?? '';
   if (!open) return null;
   const close = () => store.set({ compareDialog: false });
   return <div class="backdrop" onClick={(e) => { if (e.target === e.currentTarget) close(); }}>
@@ -30,6 +32,10 @@ export function CompareDialog() {
       <div class="phead">Compare with…<button class="iconbtn" aria-label="Close" onClick={close}><Icon name="x" size={14} /></button></div>
       <div class="body">
         <div class="muted small">The open car is A (with its unsaved edits); the design you pick is B, the reference. Every difference is A − B.</div>
+        {setups.length > 1 && <div class="cmprecent" data-testid="cmp-setups">
+          <div class="muted small">Another alignment setup of this car (A is the active setup, {active})</div>
+          <div class="ex">{setups.filter((n) => n !== active).map((n) => <button class="btn" disabled={busy} data-testid={`cmp-setup-${n}`} onClick={() => void cmpApi.open({ setup: n })}>{n}</button>)}</div>
+        </div>}
         <div class="ex">{Object.entries(ex).map(([k, v]) => <button class="btn" disabled={busy} data-testid={`cmp-example-${k}`} onClick={() => void cmpApi.open({ example: k })}>{v.name}</button>)}</div>
         {recent.filter((r) => r.kind === 'project').length > 0 && <div class="cmprecent">
           <div class="muted small">Saved versions and recent files</div>

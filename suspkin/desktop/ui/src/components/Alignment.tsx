@@ -5,7 +5,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { Icon } from '../icons';
 import { alignApi, useAlign, type AlignCorner } from '../align';
-import { CORNERS, CORNER_NAME, fmt, store, useStore, type Corner } from '../store';
+import { CORNERS, CORNER_NAME, fmt, store, useStore } from '../store';
 import { ask, askPath, fullPath } from '../files';
 
 type Row = { key: string; label: string; unit: string; nd: number; kind: 'readout' | 'setting'; target?: string; when?: (c: AlignCorner, adj: any) => boolean };
