@@ -605,3 +605,13 @@ table.findings.align tr:hover td { background: transparent; }
 .dialog .phead svg { margin-right: 6px; }
 .wr-warn { display: inline-flex; align-items: center; gap: 3px; color: var(--warning-text); }
 .wr-warn svg { color: var(--warning); }
+
+/* ground clearance (components/Ground.tsx): the lowest value of a row is bold and outlined; point labels in 3D */
+table.findings td.gmin { box-shadow: inset 0 0 0 1px var(--border-strong); }
+table.findings td.gmin.clr-bad { box-shadow: inset 0 0 0 1px var(--clr-bad); }
+table.findings td.gmin.clr-near { box-shadow: inset 0 0 0 1px var(--clr-near); }
+table.findings td.clr-bad, table.findings td.clr-near { font-weight: 600; }
+table.findings.genv th .ch { display: inline-flex; align-items: center; gap: 2px; }
+table.findings td.acell .gin { padding: 2px 4px; }
+.olabel.glabel { font-size: 11.5px; }
+.olabel.glabel.ok { border-color: var(--measure); }

@@ -16,6 +16,7 @@ const GROUPS: { title: string; keys: string[] }[] = [
   { title: 'Dampers and travel', keys: ['damper_stroke_mm', 'damper_compressed_at_design_mm', 'bump_stop_gap_mm', 'design_travel_mm'] },
   { title: 'Mass and CG', keys: ['mass_kg', 'cg_height_mm', 'front_weight_fraction'] },
   { title: 'Brakes and drive', keys: ['brake_front_fraction', 'brake_reaction', 'drive', 'drive_reaction'] },
+  { title: 'Tyres and the ground clearance load cases', keys: ['tyre_vertical_stiffness_N_per_mm', 'max_braking_g', 'max_lateral_g'] },
 ];
 
 const text = (f: Field, v: any) => (v === null || v === undefined ? '' : f.kind === 'pair' && Array.isArray(v) ? v.join(', ') : String(v));

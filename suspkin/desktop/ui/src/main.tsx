@@ -24,6 +24,7 @@ import { StepImport } from './components/StepImport';
 import { Workbook } from './components/WorkbookImport';
 import { AlignmentPanel, NameDialog, SetupSheetDialog } from './components/Alignment';
 import { CarDataDialog, CarDataOffer } from './components/CarData';
+import { GroundPanel } from './components/Ground';
 import { offerTourOnce, refreshCadAvailable } from './welcome';
 
 function applyTheme() {
@@ -43,6 +44,7 @@ function Results() {
       <button role="tab" aria-selected={(bottom === 'alignment')} onClick={() => store.set({ bottom: 'alignment' })} data-testid="bottom-alignment">Alignment</button>
       <button role="tab" aria-selected={(bottom === 'checks')} onClick={() => store.set({ bottom: 'checks' })} data-testid="bottom-checks">Checks{n !== null ? ` (${n})` : ''}</button>
       <button role="tab" aria-selected={(bottom === 'clearance')} onClick={() => store.set({ bottom: 'clearance' })} data-testid="bottom-clearance">Clearance</button>
+      <button role="tab" aria-selected={(bottom === 'ground')} onClick={() => store.set({ bottom: 'ground' })} data-testid="bottom-ground">Ground clearance</button>
       <button role="tab" aria-selected={(bottom === 'forces')} onClick={() => store.set({ bottom: 'forces' })} data-testid="bottom-forces">Forces</button>
       <button role="tab" aria-selected={(bottom === 'measure')} onClick={() => store.set({ bottom: 'measure' })} data-testid="bottom-measure">Measurements</button>
       {comparing && <button role="tab" aria-selected={(bottom === 'compare')} onClick={() => store.set({ bottom: 'compare' })} data-testid="bottom-compare">Compare</button>}
@@ -51,6 +53,7 @@ function Results() {
     {bottom === 'alignment' && <AlignmentPanel />}
     {bottom === 'checks' && <ChecksBottom />}
     {bottom === 'clearance' && <ClearancePanel />}
+    {bottom === 'ground' && <GroundPanel />}
     {bottom === 'forces' && <ForcesPanel />}
     {bottom === 'measure' && <MeasurePanel />}
     {bottom === 'compare' && <ComparePanel />}

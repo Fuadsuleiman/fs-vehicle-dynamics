@@ -60,6 +60,9 @@ class Kin {
   drawListeners = new Set<(c: Corner) => void>();
   /** Called when a car is opened (not after an edit). */
   openListeners = new Set<(m: Model) => void>();
+  /** a pose shown from outside the sliders (the ground clearance's worst cases): left on any slider move */
+  posed = false;
+  poseLeftListeners = new Set<() => void>();
   /** Called after "Show at" moved the car to a finding's pose (the clearance tab shows a clearance finding). */
   findingListeners = new Set<(f: Finding) => void>();
 
@@ -400,6 +403,7 @@ class Kin {
   // ------------------------------------------------------------------ bump
   /** Move one corner to bump b (mm). live: table interpolation (or throttled exact); otherwise exact. */
   setBump(c: Corner, b: number, live: boolean): number {
+    this.unpose();
     const s = store.get();
     if (s.roll !== 0) this.leaveRoll();
     const t = this.peek('bump', AXLE_OF[c], this.templateRack(c));
@@ -502,6 +506,7 @@ class Kin {
   }
 
   setRack(r: number, live: boolean): number {
+    this.unpose();
     const s = store.get();
     if (!this.hasRack('FL')) return 0;
     let limit: string | null = null;
@@ -594,6 +599,29 @@ class Kin {
     return pr;
   }
 
+  /** Draw a vehicle pose given by the engine (the shape of /api/vehicle: corners' points and transforms, the body ->
+   *  world transform): the ground clearance's worst cases. Any slider move leaves it. */
+  showPose(p: RollPose) {
+    store.set({ roll: 0 });
+    this.drawRoll(p, 'exact');
+    for (const c of CORNERS) this.vp?.setGhost(c, true);
+    this.posed = true;
+  }
+
+  /** Back from a shown pose to the design pose. */
+  leavePose() {
+    if (!this.posed) return;
+    this.posed = false;
+    this.leaveRoll();
+  }
+
+  private unpose() {
+    if (!this.posed) return;
+    this.posed = false;
+    this.vp?.setTransform(null);
+    this.poseLeftListeners.forEach((l) => l());
+  }
+
   private leaveRoll() {
     store.set({ roll: 0 });
     this.vp?.setTransform(null);
@@ -603,6 +631,7 @@ class Kin {
   }
 
   setRoll(phi: number, live: boolean): number {
+    this.unpose();
     const s = store.get();
     const R = this.rollRange();
     const t = this.rollTables.get(`${this.gen}:${r6(s.rack)}:${R}`);

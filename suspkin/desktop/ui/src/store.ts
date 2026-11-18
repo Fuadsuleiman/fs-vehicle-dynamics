@@ -63,7 +63,7 @@ export type State = {
   ortho: boolean;
   tab: 'kinematics' | 'checks' | 'simulation' | 'view';
   motion: 'bump' | 'roll' | 'steer';
-  bottom: 'curves' | 'checks' | 'clearance' | 'forces' | 'measure' | 'compare' | 'alignment';
+  bottom: 'curves' | 'checks' | 'clearance' | 'forces' | 'measure' | 'compare' | 'alignment' | 'ground';
   selection: Selection;
   active: Corner;
   bump: Record<Corner, number>;

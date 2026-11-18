@@ -309,12 +309,23 @@ def act(s: Any, body: Mapping[str, Any]) -> dict[str, Any]:
         except AlignmentError as exc:
             raise SessionError(str(exc)) from None
         before = s.alignment
+        proj_before = copy.deepcopy(s.project.alignment) if s.project is not None else None
+
+        def _back() -> None:
+            s.alignment = before
+            if s.project is not None:
+                s.project.alignment = proj_before
+            s._rebuild()
         s.alignment = block
+        # the project's block too, before the rebuild: a car with no point moved by the setup (the baseline) is built
+        # from the project (``project_vehicle``), which applies the project's active setup (0.3.2 fix: an undo back
+        # to the baseline kept the vehicle model of the setup undone)
+        if s.project is not None:
+            s.project.alignment = copy.deepcopy(block)
         s._rebuild()
         bad = dict(s.align_error)
         if bad:
-            s.alignment = before
-            s._rebuild()
+            _back()
             raise SessionError("The setting was refused: " + "; ".join(f"{ax} axle: {m}" for ax, m in bad.items()))
         # a right corner whose own values do not assemble is refused too (it is not in the kinematic model)
         from suspkin.alignment.apply import left_corner
@@ -325,11 +336,8 @@ def act(s: Any, body: Mapping[str, Any]) -> dict[str, Any]:
                 try:
                     adjust_corner(left_corner(s.cad_file(ax)), axle_adjusters(block, ax), corner_settings(st2, c))
                 except AlignmentError as exc:
-                    s.alignment = before
-                    s._rebuild()
+                    _back()
                     raise SessionError(f"The setting was refused: {c}: {exc}") from None
-        if s.project is not None:
-            s.project.alignment = copy.deepcopy(block)
         s.project_dirty = True
         return {"alignment": state(s), "model": s.describe(), "solved": solved, "before": before,
                 "block": copy.deepcopy(block), "created": created}

@@ -253,10 +253,7 @@ def ride_target(s: Any, body: Mapping[str, Any]) -> dict[str, Any]:
             res = act(s, {"action": "solve", "corner": left, "targets": {"ride_height_mm": float(cur) + err / w}})
         except SessionError as exc:
             if it:
-                s.alignment = before
-                if s.project is not None:
-                    s.project.alignment = copy.deepcopy(before)
-                s._rebuild()
+                act(s, {"action": "restore", "block": before})
             raise SessionError(f"{ax} ride height {target:g} mm at {p.name}: {exc}") from None
         created = created or res.get("created", "")
     out = {k: res.get(k) for k in ("alignment", "model", "solved")} if res else {

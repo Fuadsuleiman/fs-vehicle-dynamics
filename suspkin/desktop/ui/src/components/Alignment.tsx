@@ -7,6 +7,7 @@ import { Icon } from '../icons';
 import { alignApi, useAlign, type AlignCorner } from '../align';
 import { CORNERS, CORNER_NAME, fmt, store, useStore } from '../store';
 import { ask, askPath, fullPath } from '../files';
+import { RideHeights } from './Ground';
 
 type Row = { key: string; label: string; unit: string; nd: number; kind: 'readout' | 'setting'; target?: string; when?: (c: AlignCorner, adj: any) => boolean };
 
@@ -86,6 +87,7 @@ export function AlignmentPanel() {
       <span class="muted" data-testid="align-status">{busy ? 'Solving…' : st.summary.label}</span>
     </div>
     {err && <div class="err" style={{ padding: '2px 8px' }} data-testid="align-error">{err}</div>}
+    <RideHeights />
     {st.active === 'baseline' && <div class="small muted" style={{ padding: '2px 8px' }} data-testid="align-baseline-note">The baseline is the CAD geometry: the first change makes a new setup from it.</div>}
     {st.summary.unlinked_right.length > 0 && <div class="asym" data-testid="align-asym">
       <Icon name="alert-triangle" size={14} class={st.summary.symmetric ? 'sev-warning' : 'sev-critical'} />
