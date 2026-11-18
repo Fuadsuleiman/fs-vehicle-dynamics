@@ -20,6 +20,11 @@ async function openExample(page: Page, example = 'generic_fs_car') {
   page.off('dialog', discard);
 }
 
+/** The bottom panel scrolled back to its top before a screenshot (a click scrolls its target into view). */
+async function top(page: Page) {
+  await page.evaluate(() => document.querySelectorAll('.ascroll').forEach((e) => { (e as HTMLElement).scrollTop = 0; }));
+}
+
 async function typeIn(page: Page, id: string, text: string) {
   const f = page.getByTestId(id);
   await f.click(); await f.fill(text); await f.press('Enter');
@@ -52,6 +57,7 @@ test('ground clearance: points entered, the worst case over the travel limits, i
   await expect(page.getByTestId('ground-front_wing_left-min')).toHaveAttribute('data-level', 'bad');
   await expect(page.getByTestId('ground-status')).toContainText('Lowest: Front wing lowest point, left');
   await expect(page.getByTestId('ground-label-front_wing_left')).toBeVisible();
+  await top(page);
   await page.screenshot({ path: path.join(SHOTS, 'ground-points.png') });
 
   // the worst-case table: point x condition, the lowest of each row marked with the condition that sets it
@@ -72,6 +78,7 @@ test('ground clearance: points entered, the worst case over the travel limits, i
   expect(after.some((x, i) => Math.abs(x - before[i]) > 1e-4)).toBeTruthy();
   const wingDive = await page.getByTestId('ground-env-front_wing_left-dive').textContent();
   await expect(page.getByTestId('ground-label-front_wing_left')).toContainText(`${wingDive} mm`);
+  await top(page);
   await page.screenshot({ path: path.join(SHOTS, 'ground-worst-case.png') });
   await page.getByTestId('ground-back').click();
   await expect(page.getByTestId('ground-back')).toHaveCount(0);
@@ -86,6 +93,7 @@ test('ground clearance: points entered, the worst case over the travel limits, i
   await typeIn(page, 'ground-floor_front-z', '25');
   await page.getByTestId('ground-tab-checks').click();
   await expect(page.locator('[data-testid="ground-check"][data-rule="T2.2.1"][data-severity="error"]')).toHaveCount(1);
+  await top(page);
   await page.screenshot({ path: path.join(SHOTS, 'ground-checks.png') });
 });
 
@@ -105,6 +113,7 @@ test('ride height target at the floor point solves the rod turns; undo; braking 
   await expect(page.getByTestId('align-setup')).toHaveValue('setup 1');
   expect(parseFloat(await page.getByTestId('align-FL-rod_turns').inputValue())).toBeGreaterThan(0.5);
   await expect(page.getByTestId('align-FL-rod_turns-garage')).toContainText('lengthen');
+  await top(page);
   await page.screenshot({ path: path.join(SHOTS, 'ground-ride-height.png') });
   // undo brings the rod and the ride height back
   await page.keyboard.press('Control+z');
@@ -119,5 +128,6 @@ test('ride height target at the floor point solves the rod turns; undo; braking 
   await expect(page.getByTestId('ground-load-line')).toContainText('assumed');
   await page.getByTestId('ground-show-load-braking').click();
   await expect(page.getByTestId('ground-status')).toContainText('Showing: 1.6 g braking');
+  await top(page);
   await page.screenshot({ path: path.join(SHOTS, 'ground-braking.png') });
 });

@@ -227,6 +227,10 @@ def _warnings(veh: Mapping[str, Any]) -> list[str]:
         said.add("mass_kg")
     # one line per field: the FS-range line, unless the lines below say it in their own words
     out += [t[0].upper() + t[1:] for _sev, f, t in car_data_guards(veh) if f not in said]
+    for k, what in (("max_braking_g", "braking deceleration"), ("max_lateral_g", "lateral acceleration")):
+        g = veh.get(k)
+        if isinstance(g, (int, float)) and not isinstance(g, bool) and (g > 3.0 or 0 < g < 0.5):
+            out.append(f"maximum {what} {g:g} g is outside what an FS car reaches (about 1.2 to 2.5 g with downforce)")
     if "cg_height_mm" in said:
         out.append(f"CG height {cg:g} mm is very low: a value in metres? (0.28 m is 280 mm)")
     if "mass_kg" in said:
