@@ -120,6 +120,14 @@ right-handed CAD frame); `+Z` forward and `+Y` up equals `Z_FORWARD_Y_UP` (the o
 Any other convention: `suspkin.io.convert` and `python -m suspkin convert` (point tables), or the templates
 (`python -m suspkin template TOPOLOGY --forward ... --up ...`).
 
+## Alignment adjusters and travel source
+
+The hardpoint file is the CAD geometry. Garage adjustments (camber shims at the upper ball joint, tie-rod or toe-link
+turns, push or pullrod turns, caster spacers) are saved in the project as named setups and applied on top of the
+file: they never rewrite it. The vehicle block's `damper_travel_mm`, or `damper_stroke_mm` with
+`damper_compressed_at_design_mm`, and `bump_stop_gap_mm` set the wheel travel the app and the checker use. The
+schema, the exact hardpoint change of each adjuster and the travel-source rules are in `docs/alignment.md`.
+
 ## Other corner topologies
 
 `topology.suspension` may be `double_wishbone` (this page), `macpherson`, `multilink`, `trailing_arm` or
