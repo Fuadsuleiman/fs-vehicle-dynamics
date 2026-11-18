@@ -477,7 +477,8 @@ def test_duplicate_rows_and_setup_items_are_errors(tmp_path, generic):
 @needs_lo
 def test_wrong_side_corner_is_an_error(tmp_path, generic):
     """An asymmetric car whose right corner is typed with the left side's sign is an error (it would save two left
-    corners); a single outboard point flipped is an error too; a chassis point just over the centreline is a check."""
+    corners); a single outboard point flipped is an error too, and so is a single chassis point across the
+    centreline (a sign slip); a chassis point on the centreline is a check."""
     a = template_from_project(tmp_path / "a.xlsx", GEN / "project.yaml", mirror=False)
     fr = read_workbook(a).sheets["FR"]
     fill_workbook(a, a, {"FR": {k: [v.raw[0], -v.raw[1], v.raw[2]] for k, v in fr.items() if v.raw[0] is not None}})
@@ -492,14 +493,25 @@ def test_wrong_side_corner_is_an_error(tmp_path, generic):
     dc = list(read_workbook(b).sheets["FL"]["DC"].raw)
     fill_workbook(b, b, {"FR": {"TRO": [tro[0], -tro[1], tro[2]]}, "FL": {"DC": [dc[0], -20.0, dc[2]]}})
     rep = import_workbook(b)
-    # the sign slip, and (both sides typed) TRO and DC more than 10 mm from their mirror images
-    assert [x.where for x in rep.errors] == ["FR!F13", "FR!E13", "FR!E23"]
-    assert all("probably measured on a face" in x.text for x in rep.errors[1:])
-    assert any(x.where == "FL!E23" and "other side" in x.text for x in rep.warnings)   # DC near the centreline
+    # the two sign slips (the flipped TRO also leaves the upright's envelope and is no longer outboard of TRI);
+    # (both sides typed) TRO and DC more than 10 mm from their mirror images are checks
+    assert sorted({x.where for x in rep.errors}) == ["FL!F23", "FR!E13", "FR!F13"]
+    assert sum("TRO is 1165 mm from WC" in x.text or "TRO is not outboard of TRI" in x.text for x in rep.errors) == 2
+    assert next(x for x in rep.errors if x.where == "FL!F23").text == "DC is on the other side of the centreline (y -20.0 mm)"
+    assert {x.where for x in rep.warnings if "probably measured on a face" in x.text} == {"FR!E13", "FR!E23"}
     assert xlsx_recalc.recalc(b)["total_errors"] == 0
     ws = _values(b)["FR"]
     assert ws.cell(_row_of(ws, "TRO"), 9).value.startswith("error: wrong side") and ws.cell(_row_of(ws, "TRO"), 15).value == 2
     ws = _values(b)["FL"]
+    assert ws.cell(_row_of(ws, "DC"), 9).value.startswith("error: wrong side") and ws.cell(_row_of(ws, "DC"), 15).value == 2
+    # on the centreline: a check
+    c = template_from_project(tmp_path / "c.xlsx", GEN / "project.yaml", mirror=False)
+    fill_workbook(c, c, {"FL": {"DC": [dc[0], 0.0, dc[2]]}, "FR": {"DC": [dc[0], 0.0, dc[2]]}})
+    rep = import_workbook(c)
+    assert not [x for x in rep.errors if "centreline" in x.text], [x.line() for x in rep.errors]
+    assert any(x.where == "FL!E23" and "other side" in x.text for x in rep.warnings)
+    assert xlsx_recalc.recalc(c)["total_errors"] == 0
+    ws = _values(c)["FL"]
     assert ws.cell(_row_of(ws, "DC"), 9).value.startswith("check: wrong side") and ws.cell(_row_of(ws, "DC"), 15).value == 1
     # a mirrored workbook: right points typed for the symmetry check only stay checks
     m = Path(shutil.copy(generic[0], tmp_path / "m.xlsx"))

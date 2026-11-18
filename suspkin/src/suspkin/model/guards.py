@@ -239,8 +239,11 @@ def bump_steer_guard(v: float | None) -> Guard | None:
 
 
 def design_bump_steer(hf: Any, corner_id: str) -> float | None:
-    """The bump steer at design of a corner of a loaded hardpoint file (deg/m), None when it does not solve or has
-    no toe."""
+    """The bump steer at design of a corner of a loaded hardpoint file (deg/m), None when it does not solve, has no
+    toe, or its tie rods or toe links were assumed (skipped as not designed yet: not the user's numbers)."""
+    prov = getattr(hf.corners.get(corner_id), "provenance", None)
+    if isinstance(prov, Mapping) and isinstance(prov.get("assumed"), Mapping) and prov["assumed"].get("steering"):
+        return None
     try:
         from suspkin.sweeps import sweep
         t = sweep(hf, bump=(0.0, 0.0, 1.0), corner_id=corner_id)
