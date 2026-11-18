@@ -37,7 +37,7 @@ function layout(top: any, front: boolean): Layout {
   }
   // the topology says whether the steering link is a rack's tie rod or a fixed toe link
   const st = typeof top?.steering === 'string' ? top.steering : top?.steering?.type;
-  const link = st === 'rack' ? 'Tie rod' : st === 'fixed_toe_link' ? 'Toe link' : front ? 'Tie rod' : 'Toe link';
+  const link = st === 'rack' ? 'Tie rod' : st === 'fixed_toe_link' ? 'Toe link (fixed, no steering)' : front ? 'Tie rod' : 'Toe link (fixed, no steering)';
   const parts: Layout['parts'] = [
     { label: 'Upper wishbone', at: [340, 207], family: 'upper', path: `M${P(pts.UF)} L${P(pts.UBJ)} L${P(pts.UR)} Z` },
     { label: 'Lower wishbone', at: [400, 398], family: 'lower', path: `M${P(pts.LF)} L${P(pts.LBJ)} L${P(pts.LR)} Z` },
@@ -58,14 +58,16 @@ function layout(top: any, front: boolean): Layout {
 }
 
 /** What the diagram says about a point: where it came from, in words a user can act on. */
-export function pointState(r: Row): { cls: string; word: string; text: string } {
+export function pointState(r: Row, top?: any): { cls: string; word: string; text: string } {
+  const toe = (typeof top?.steering === 'string' ? top.steering : top?.steering?.type) === 'fixed_toe_link';
   if (r.status === 'missing') return { cls: 'missing', word: 'missing', text: 'Not found in the CAD.' };
   if (r.status === 'skipped') return { cls: 'skipped', word: 'skipped', text: 'Skipped.' };
-  if (r.how === 'assumed') return { cls: 'assumed', word: 'assumed', text: 'Assumed: the steering is not designed yet.' };
+  if (r.how === 'assumed') return { cls: 'assumed', word: 'assumed', text: toe ? 'Assumed: the toe link (fixed, no steering) is not designed yet.' : 'Assumed: the steering is not designed yet.' };
   if (r.how === 'mirror') return { cls: 'typed', word: 'mirrored', text: `Mirrored from the other side${r.mirror ? ` (${r.mirror})` : ''}.` };
   if (r.how === 'file') return { cls: 'typed', word: 'filled', text: 'Filled from a file.' };
   if (r.how === 'hand' || r.source === 'typed' || r.pick_status === 'typed') return { cls: 'typed', word: 'typed', text: 'Typed by you.' };
-  if (r.source === 'picked') return { cls: 'found', word: 'picked', text: 'Picked by you in 3D.' };
+  if (r.source === 'picked' && r.how === 'surface') return { cls: 'unsure', word: 'picked on a surface', text: 'Picked by you on a surface, not a joint centre: check it.' };
+  if (r.source === 'picked') return { cls: 'found', word: 'picked', text: `Picked by you in 3D${r.note ? ` (${r.note})` : ''}.` };
   if (r.status === 'proposed' && r.confidence && r.confidence !== 'high')
     return { cls: 'unsure', word: `proposed, ${r.confidence} confidence`, text: `Proposed at ${r.confidence} confidence: check it in 3D.` };
   if (r.status === 'proposed') return { cls: 'found', word: 'found, not confirmed yet', text: 'Found in the CAD, not confirmed yet.' };
@@ -110,21 +112,21 @@ export function CornerDiagram(p: { rows: Row[]; selected: string | null; corner:
       {keys.map((k) => {
         const r = byKey[k];
         const [x, y] = L.pts[k];
-        const st = pointState(r);
+        const st = pointState(r, p.top);
         const [dx, dy, anchor] = (p.top?.rod?.type === 'pullrod' && LABEL_PULL[k]) || LABEL_AT[k] || [0, 20, 'middle'];
         const isSel = k === p.selected;
         return <g class={`hp ${st.cls}${isSel ? ' sel' : ''}`} data-testid={`sw-dp-${k}`} data-state={st.word} role="button" tabIndex={0}
           aria-label={`${plainName(k, p.top)} (${k}), ${st.word}`} onClick={() => p.onPick(k)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); p.onPick(k); } }}>
           {isSel && <circle class="halo" cx={x} cy={y} r="13" />}
           {INBOARD.has(k) ? <rect x={x - 6} y={y - 6} width="12" height="12" /> : <circle cx={x} cy={y} r="6.5" />}
-          <text x={x + dx} y={y + dy} text-anchor={anchor}>{plainName(k, p.top)}</text>
+          <text x={x + dx} y={y + dy} text-anchor={anchor}>{plainName(k, p.top, true)}</text>
         </g>;
       })}
     </svg>
     <div class="sw-dsel small" data-testid="sw-diagram-sel">
       {sel ? <>
         <b>{plainName(sel.key, p.top)} ({sel.key})</b><span>: {plainWhat(sel.key, p.top)}.</span>
-        <span class="muted" data-testid="sw-diagram-state"> {pointState(sel).text}</span>
+        <span class="muted" data-testid="sw-diagram-state"> {pointState(sel, p.top).text}</span>
         {' '}<button class="btn tbtn" data-testid="sw-diagram-3d" onClick={p.onShow3d}>Show in 3D</button>
       </> : <span class="muted" data-testid="sw-diagram-key">Click a point to select it. Red: not in the CAD. Orange ring: proposed below high confidence, check it.
         Hollow: typed, mirrored or filled. Dashed: assumed or skipped.</span>}

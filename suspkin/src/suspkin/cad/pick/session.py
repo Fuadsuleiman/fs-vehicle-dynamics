@@ -607,7 +607,8 @@ class PickSession:
         corner["provenance"] = {"cad_pick": self.provenance()}
         assumed = sorted(k for k, r in self.assignments.items() if not k.endswith("_R") and r.recipe.get("assumed"))
         if assumed:
-            from suspkin.cad.pick.assume import LABEL, NOTE, signature
+            from suspkin.cad.pick.assume import label_for, signature
+            LABEL, NOTE = label_for((block.get("steering") or {}).get("type", "rack") == "rack")
             # read by the app (point properties), the setup checker (an info item; the steering checks not run while
             # the points are as placed: ``assume.assumed_status`` compares the signature with the current points)
             corner["provenance"]["points"] = {k: {"source": LABEL, "note": NOTE} for k in assumed}

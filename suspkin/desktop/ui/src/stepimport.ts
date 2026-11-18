@@ -11,7 +11,11 @@ export type Row = { key: string; description: string; alias: string; status: 'pr
   mode: string | null; exact: boolean; pick_status: string | null; evidence: string[]; faces: number[]; instance: number | null;
   part: string | null; choice: number; alternatives: Alt[]; suggested?: boolean;
   /** how a typed point came: by hand, filled from a file, mirrored from the other side */
-  note?: string; how?: 'hand' | 'file' | 'mirror' | 'assumed' | null; mirror?: string | null;
+  note?: string; how?: 'hand' | 'file' | 'mirror' | 'assumed' | 'joint' | 'surface' | null; mirror?: string | null;
+  /** the engine's own point, accepted unchanged (counted as found automatically) */
+  auto?: boolean;
+  /** a typed point: the axes it was typed in */
+  typed_frame?: 'cad' | 'vehicle' | null;
   /** what 'Skip: not designed yet' does for this row (null: it cannot be skipped) */
   skip?: 'steering' | 'damper' | 'symmetry' | null };
 export type Problem = { corner: string; text: string; culprits: string[]; key: string | null; link: string | null; fix: string };
@@ -41,13 +45,18 @@ export type ImportState = { loaded: boolean; worker?: boolean; loading?: boolean
   loaded_radius?: { front: number | null; rear: number | null }; tyre_radius?: { front: number | null; rear: number | null };
   wheels?: { id: number; centre: number[]; axis: number[]; corner: string | null; tyre_radius_mm: number | null }[];
   topology?: Record<string, any>; topology_proposed?: Record<string, any>; corners?: Record<string, CornerState>;
-  summary?: { confirmed: number; proposed: number; missing: number; high: number; skipped?: number }; use_right?: boolean; relocation?: any; message?: string;
+  summary?: { confirmed: number; proposed: number; missing: number; high: number; skipped?: number; found_auto?: number;
+    found_auto_conf?: { high: number; medium: number; low: number } }; use_right?: boolean; relocation?: any; message?: string;
   free_steer?: Record<string, FreeSteer>; toe?: Record<string, number | null>; live?: Record<string, Live>;
   axes?: { aligned: boolean; axes: Record<string, string> }; express?: Express; fill?: FillReport; validation?: any;
   skipped?: Skipped };
 export type SnapPreview = { face: number; surface: string; part: string; path: string; hit: number[];
+  /** what the first result is ('snapped: sphere centre'), null when several joint features are near: the user chooses */
+  snapped?: string | null; choices?: number;
   results: { status: string; mode: string; message: string; point: number[] | null; exact: boolean; radius: number | null;
-    residual_rms_mm: number | null; suggestion: string | null; end?: string }[] };
+    residual_rms_mm: number | null; suggestion: string | null; end?: string;
+    /** a joint feature of the click (mode 'joint'): its key and what it is; a point on a surface (no joint near) */
+    feature?: string; label?: string; distance_mm?: number; direct?: boolean; surface?: boolean }[] };
 export type PartRow = { index: number; path: string; display: string; occurrence: number; proposal: { body: string; reason: string } | null;
   body: string | null; changed: boolean };
 
@@ -205,8 +214,8 @@ export const stepApi = {
     const r = await run('Snapping to the exact face', () => api<SnapPreview>('/api/step/snap', { face, hit }));
     if (r) wiz.set({ preview: { ...r, hit } });
   },
-  async assign(corner: string, key: string, face: number, hit: number[], mode: string, end?: string, acceptFit = false) {
-    const st = await run('Assigning', () => api<ImportState>('/api/step/assign', { corner, key, face, hit, mode, end, accept_fit: acceptFit }));
+  async assign(corner: string, key: string, face: number, hit: number[], mode: string, end?: string, acceptFit = false, feature?: string) {
+    const st = await run('Assigning', () => api<ImportState>('/api/step/assign', { corner, key, face, hit, mode, end, accept_fit: acceptFit, ...(feature ? { feature } : {}) }));
     if (st) { adopt(st); wiz.set({ picking: false, preview: null }); }
   },
   async validate() {
@@ -292,9 +301,11 @@ const NAMES: Record<string, [string, string]> = {
   RD: ['Damper on the rocker', 'the damper eye on the rocker'],
   DC: ['Damper on the chassis', 'the damper eye on the chassis'],
 };
-export function plainName(key: string, top?: any): string {
+/** ``short``: without '(fixed, no steering)' where the text around says it once already (a list, a drawn point). */
+export function plainName(key: string, top?: any, short = false): string {
   let n = NAMES[key]?.[0] ?? key;
-  if ((key === 'TRO' || key === 'TRI') && top?.steering?.type === 'fixed_toe_link') n = n.replace('Tie rod', 'Toe link');
+  // an axle without steering (the rear of most cars): its links are toe links, fixed, never 'steering'
+  if ((key === 'TRO' || key === 'TRI') && top?.steering?.type === 'fixed_toe_link') n = n.replace('Tie rod', 'Toe link') + (short ? '' : ' (fixed, no steering)');
   if ((key === 'PO' || key === 'PI') && top?.rod?.type === 'pullrod') n = n.replace('Pushrod', 'Pull rod');
   if ((key === 'RD') && top?.rod?.type === 'none') n = 'Damper on the ' + (String(top?.damper?.attach ?? 'lower_wishbone').replace('_', ' '));
   return n;
@@ -302,14 +313,22 @@ export function plainName(key: string, top?: any): string {
 export function plainWhat(key: string, top?: any): string {
   let w = NAMES[key]?.[1] ?? '';
   if (key === 'TRI' && top?.steering?.type === 'fixed_toe_link') w = 'the toe link\'s ball joint on the chassis';
+  if (key === 'TRO' && top?.steering?.type === 'fixed_toe_link') w = 'the toe link\'s ball joint on the upright\'s arm';
   return w;
 }
 /** "Tie rod outer (TRO)" */
-export const named = (key: string, top?: any) => (NAMES[key] ? `${plainName(key, top)} (${key})` : key);
+export const named = (key: string, top?: any, short = false) => (NAMES[key] ? `${plainName(key, top, short)} (${key})` : key);
 /** Every hardpoint key in an engine message spelled out once: "FL TRO, TRI" becomes "FL Tie rod outer (TRO), Tie rod
  *  inner (TRI)". */
 export function spellOut(text: string, top?: any): string {
-  return text.replace(/(?<![A-Za-z0-9_(])(LF|LR|UF|UR|LBJ|UBJ|TRO|TRI|WC|SP|CP|PO|PI|RA1|RA2|RD|DC)(?![A-Za-z0-9_)])/g, (k) => named(k, top));
+  // a list of keys: the toe link's '(fixed, no steering)' is said once, after the first one
+  let said = false;
+  return text.replace(/(?<![A-Za-z0-9_(])(LF|LR|UF|UR|LBJ|UBJ|TRO|TRI|WC|SP|CP|PO|PI|RA1|RA2|RD|DC)(?![A-Za-z0-9_)])/g, (k) => {
+    const toe = (k === 'TRO' || k === 'TRI') && top?.steering?.type === 'fixed_toe_link';
+    const out = named(k, top, toe && said);
+    if (toe) said = true;
+    return out;
+  });
 }
 
 export const FAMILY: Record<string, string> = { LF: 'lower', LR: 'lower', LBJ: 'lower', UF: 'upper', UR: 'upper', UBJ: 'upper',

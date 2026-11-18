@@ -48,7 +48,10 @@ front steering: not designed yet") is the user's explicit choice, never automati
 "Assumed or skipped" line, and saving is not blocked.
 
 - **Steering** (TRO, TRI; a toe link at the rear): the tie rods (toe links) of both corners of the axle are
-  *assumed for zero bump steer at design* (`suspkin.cad.pick.assume`). The outer point, when it is missing too, goes
+  *assumed for zero bump steer at design* (`suspkin.cad.pick.assume`). An axle with fixed toe links (most rears)
+  has no steering, and the wizard never calls it one: its links are "toe link (fixed, no steering)" in the rows,
+  the corner diagram, the step 2 axle and the free-upright box, and the skip reads "Skip the rear toe links (fixed,
+  no steering): not designed yet", assumed so that the toe does not change over bump. The outer point, when it is missing too, goes
   on a 70 mm steering arm at the wheel centre's height, perpendicular to the kingpin, behind it (in front when the
   rod's outer end is behind). The inner point comes from three-position synthesis: with the toe held, the wishbones
   move the upright to -10, 0 and +10 mm of wheel travel; the three positions of the outer point lie on a circle, and
@@ -66,7 +69,8 @@ front steering: not designed yet") is the user's explicit choice, never automati
   The skip assumes only what is missing (or already assumed): a corner whose tie rod is in the CAD keeps it, and
   `cad.assumed` names the corners and points that are assumed. When the inputs cannot give a real steering (the
   wishbones lock, the toe cannot be held, a tie rod shorter than 100 mm or longer than 700 mm), the skip is refused
-  with the reason, never a silent fallback. The steering arm is placed without the brake disc and rim: the note says
+  with the reason, never a silent fallback. The step 3 note that asks for the front tie rods the CAD does not hold
+  ("give TRO and TRI") says only what is still missing of them, and goes once they are given, skipped or assumed. The steering arm is placed without the brake disc and rim: the note says
   to check that it clears them.
 - **The assumed steering follows its geometry.** In the wizard it is placed again after every change of a point it
   rests on (a pick, typed or mirrored point, a fill, an undo, a choice of alternative, a relabel, a toe or origin
@@ -136,6 +140,32 @@ per corner (a superseded one is dropped); every result is dropped and checked ag
 toe, the topology or a picks file changes what the points mean, and after any undo. Points typed or filled stay a
 warning in step 4 even when their corner solves (solving shows they are consistent, not that they are right).
 
+## Picking a face: the joint's centre
+
+A click on a face (**Pick a face**, `POST /api/step/snap`) snaps to the joint feature of that part, from the
+detection's own features and exact snaps (`detect.pick_features`), never to the clicked surface when a joint is near:
+
+| What was clicked | Where the point goes | Shown as |
+| --- | --- | --- |
+| a ball, a rod end or a spherical bearing (any face of the part) | the sphere centre | snapped: sphere centre |
+| a bolt shank or a lug of a clevis that holds a ball | on the bolt's axis, midway between the lugs | snapped: bolt axis, clevis mid-gap |
+| a lug or bolt of a pivot with a gap (an empty clevis too) | the same rule | snapped: bolt axis, clevis mid-gap |
+| a bush, or a bore of a pivot | its mid-plane on its axis | snapped: bush mid-plane, on its axis |
+| a rocker's pivot bearing | the bearing's mid-plane on its axis | snapped: bearing mid-plane, on its axis |
+| a rocker's pivot bore, its bolt or bracket (no bearings) | both ends of the bore on the axis, to choose | snapped: rocker pivot axis at the bore's start or end |
+| a part whose bore axis runs through a ball (a wishbone tube's end, a rocker eye, a damper eye) | the sphere centre | snapped: sphere centre, on this part's bore axis |
+| a hub bearing, a tyre or rim face of a wheel feature | the wheel centre or the spin axis point | snapped: wheel centre, spin axis point |
+
+A feature of the clicked face itself is taken up to 80 mm from the click, one the part only hosts up to 40 mm. When
+several joint features are that near (a rocker plate between its pivot and its eyes, a pivot bolt with its two
+bore ends), all are offered and none is preferred: the user chooses ("3 joint features are near the click: choose
+the one that is RA1"). With no joint feature near the click, the point stays on the exact face where it was clicked
+(`surface_point`), labelled "on a surface, not a joint centre: check it", at low confidence; step 4 lists every such
+point ("Picked on a surface, not a joint centre: RL PO") and the checks give it a warning with a Go to. The face's own
+snaps (sphere centre, cylinder axis, circle centre, vertex, fits) are still listed below. A joint pick is the
+detection's exact snap: picked by the user, high, its label kept in the row, the picks file and the step-4 counts
+(a pick is never counted as found automatically).
+
 ## The corner diagram
 
 While points are missing (or one is selected) in step 3, the right pane shows a generic double-wishbone corner seen
@@ -152,9 +182,12 @@ Points are spelled out wherever a user reads them: "Tie rod outer (TRO)".
 ## Step 4: only what needs the user
 
 Step 4 shows the errors (each with a fix button: Go to, and Skip where the point can be skipped), one "Assumed or
-skipped" line, and one line "N points found automatically, M at medium confidence: Show" (N counts only the CAD's
-own points: not the ones picked, typed, mirrored, filled or assumed; the accepted list, the
-warnings and the kinematic summaries behind it). The CAD parts and their bodies and the picks file are in a closed
+skipped" line, a line listing the points picked on a surface (not a joint centre), and one line "N points found
+automatically, M at medium confidence: Show". The engine counts N (`summary.found_auto`, each row's `auto`): the
+rows whose point is the detection's own proposal, accepted unchanged. A point picked, typed, mirrored, filled,
+assumed, chosen among the alternatives or suggested from the other side is not counted, and neither is a proposal
+not accepted yet; M is how many of them are below high confidence (`summary.found_auto_conf`). Behind Show: the
+accepted list, the warnings and the kinematic summaries. The CAD parts and their bodies and the picks file are in a closed
 "Advanced" section; no part is ever selected unless the user selects it (a selection never carries over from another
 file). The tyre-radius note is a hint at the loaded-radius field.
 
@@ -193,14 +226,17 @@ bores, an offset beyond 1 mm, or no bolt: medium.
    whose partner is held is turned to the partner's toe. Uprights that are mirror images (not steered) are not
    turned. A toe typed here overrides the default ("Use the default" restores it); "Keep the CAD position" leaves
    them as they are. Either way the points of a free upright are at most medium (where it sits is not CAD
-   geometry).
+   geometry). On an axle with fixed toe links (no steering) the box says so: "Rear upright: no toe link (fixed,
+   no steering) in the CAD", and its uprights are "turned", never "steered".
 3. **Hardpoints.** A checklist per corner (FL, RL exported; FR, RR for the symmetry check): status (proposed,
    confirmed, missing), confidence, coordinates in the vehicle frame. Selecting a row highlights its face (accent)
    and its part, dims the other parts (or shows only that part) and lists the evidence and the alternatives.
    Actions: Confirm (Enter), Confirm all high-confidence, Undo, choose an alternative, **Pick a face** (click a face
    in the view: the engine snaps it exactly and offers the modes that apply, a fit only with an explicit "accept a
-   fit", labelled fit in the files), Enter coordinates (CAD frame, mm; recorded as `typed`), your own name for the
-   point. Link lines are drawn between the points (solid when both ends are confirmed, dashed while proposed).
+   fit", labelled fit in the files; see Picking a face), Enter coordinates (the axes are named next to each field:
+   "X left" in the STEP file's axes or "x forward" in the vehicle frame; the toggle between the two is shown pressed,
+   Apply says which ("Apply in the vehicle frame"), and the row and its properties say which axes a typed point was
+   given in), your own name for the point. Link lines are drawn between the points (solid when both ends are confirmed, dashed while proposed).
    What the CAD does not hold is asked for: a banner lists the missing points per corner ("Go to" the first one),
    each is picked on a face or typed. A member the CAD holds on one side only is **suggested** from the other side
    (status Suggested, never high) and listed too: check each one before confirming it.
@@ -318,6 +354,21 @@ is a warning, only design is an error; asymmetry above 0.5 mm is a warning.
 | revised file with the upper wishbone moved 2 mm | every pick found: UF, UR, UBJ moved by exactly 2 mm, the rest unchanged; typed points kept |
 | part bodies | 198 of 199 parts by their features, the frame tubes by the fallback (chassis): all correct |
 | whole wizard (server routes and Playwright) | the opened car's camber, toe, roll centre, motion ratio and damper length over bump and rack equal the known car's to 6e-12 (asserted 1e-6) |
+
+## A long session keeps its points (the session fuzzer)
+
+`tests/unit/step_fuzz.py` drives the routes through random sessions of 15 to 40 actions: express, the frame
+confirmed, swapped, flipped and set again by its axes, the loaded radius, the toe, confirm and undo, choices,
+picks on the corner's faces, typed and mirrored points, skip and put back, fill from a file, topology changes,
+picks saved and loaded (at once or later), the unit and the file read again. After every step: a row the fresh
+detection found at high confidence is still there, at the same point and still high, unless the user changed that
+row (by name in the proposed frame, by point in another); no two engine-made rows of a corner share a point; "by
+elimination" never appears on a corner whose wheel had both wishbones; the summary agrees with the rows, the
+found-automatically count with the rows it counts, and the import's unit with its detection's. The repository runs
+it on synthetic cars with a team's CAD habits (`tests/unit/test_step_session.py`). It found that a unit change
+("the numbers are in: cm" or inches) crashed the recognition and kept the old points under the new unit, every
+vehicle coordinate off by the unit's factor: the recognition no longer crashes, and a unit change whose
+recognition fails changes nothing.
 
 ## Limits
 

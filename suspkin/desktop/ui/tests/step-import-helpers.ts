@@ -54,6 +54,17 @@ export function makeNoTieStep() {
   }
 }
 
+// the generic car with the rear toe links and their mounts left out of the CAD (the rear has no steering)
+export const NOTOE_STEP = path.join(OUT, 'no_rear_toe_links_car.step');
+export function makeNoToeStep() {
+  fs.mkdirSync(OUT, { recursive: true });
+  if (!fs.existsSync(NOTOE_STEP)) {
+    execFileSync('python', ['-m', 'suspkin.cad.demo', path.join(GEN, 'front.yaml'), path.join(GEN, 'rear.yaml'), NOTOE_STEP, '--realistic',
+      '--layout', 'creo', '--naming', 'named', '--origin', '12.5', '-30', '400', '--omit', 'RL:tie_rod', 'RR:tie_rod'],
+    { cwd: SUSPKIN, env: { ...process.env, PYTHONPATH: path.join(SUSPKIN, 'src') }, stdio: 'inherit' });
+  }
+}
+
 export const NODAMPER_STEP = path.join(OUT, 'no_rear_damper_car.step');
 export function makeNoDamperStep() {
   fs.mkdirSync(OUT, { recursive: true });

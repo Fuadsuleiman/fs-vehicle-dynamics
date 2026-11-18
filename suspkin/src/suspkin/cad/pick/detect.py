@@ -627,7 +627,8 @@ def _wheel_centre(F: Features, asm: Any, cl: list, k: int) -> tuple[list, float 
                       tpos(_feature_point(outer))))
         if len(seen_b) == 2:
             break
-    thin = [g for g in groups if 100.0 <= max(c.r for c in g.faces) * s <= 320.0 and g not in barrels]
+    in_barrels = {id(b) for b in barrels}      # by identity: dataclass equality compares numpy arrays
+    thin = [g for g in groups if 100.0 <= max(c.r for c in g.faces) * s <= 320.0 and id(g) not in in_barrels]
     if thin and not cands:
         notes.append(f"wheel {k + 1}: only thin discs on the spin axis (a brake disc is not the wheel's centre plane)")
     rank = {"tyre": 0, "pair": 1, "barrel": 2, "shoulder": 3}
@@ -2587,15 +2588,18 @@ def _free_steer(det: Detection, lab: dict[str, Any], fr: FrameProposal,
         free = [c for c in free if c in info]
         if not free:
             continue
+        steers = (a["topology"].get("steering") or {}).get("type") == "rack"
+        link = "tie rod or toe link" if steers else "toe link (fixed, no steering)"
+        turned_w = "steered" if steers else "turned"
         if len(free) == 2:
             steer = 0.5 * (info[L]["cad_toe_deg"] - info[R]["cad_toe_deg"])
             turned = abs(steer) > STEER_MIN_DEG
             # free uprights turn independently: their mean toe is not design intent either, so 0 unless typed
             default = 0.0 if turned else 0.5 * (info[L]["cad_toe_deg"] + info[R]["cad_toe_deg"])
-            how = (f"both {axle} uprights: no tie rod or toe link holds them in the CAD ("
+            how = (f"both {axle} uprights: no {link} holds them in the CAD ("
                    + ", ".join(f"{c} {info[c]['cad_toe_deg']:+.2f} deg toe" for c in (L, R)) + ")")
-            how += (f": they sit steered {abs(steer):.2f} deg the same way" if turned else
-                    ": they are mirror images (not steered)")
+            how += (f": they sit {turned_w} {abs(steer):.2f} deg the same way" if turned else
+                    f": they are mirror images (not {turned_w})")
         else:
             c = free[0]
             o = R if c == L else L
@@ -2604,7 +2608,7 @@ def _free_steer(det: Detection, lab: dict[str, Any], fr: FrameProposal,
             steer = info[c]["cad_toe_deg"] - info[o]["cad_toe_deg"]
             default = info[o]["cad_toe_deg"]
             turned = abs(steer) > ONE_SIDE_MIN_DEG
-            how = (f"the {c} upright: no tie rod or toe link holds it in the CAD "
+            how = (f"the {c} upright: no {link} holds it in the CAD "
                    f"({info[c]['cad_toe_deg']:+.2f} deg toe, the {o} one held at {info[o]['cad_toe_deg']:+.2f} deg)")
             how += (f": it sits turned {steer:+.2f} deg against the other side" if turned else
                     ": it sits as the other side's mirror image")
@@ -2614,7 +2618,7 @@ def _free_steer(det: Detection, lab: dict[str, Any], fr: FrameProposal,
                "free": free, "steer_deg": abs(steer), "turned": turned, "default_toe_deg": default,
                "target_toe_deg": target, "kept": explicit and toe.get(axle) is None}
         lab["free_steer"][axle] = rec
-        cap = ("nothing holds this upright in the CAD (no tie rod or toe link): where it sits about its kingpin is not "
+        cap = (f"nothing holds this upright in the CAD (no {link}): where it sits about its kingpin is not "
                "CAD geometry; check")
         if target is None:
             lab["notes"].append(how + (": kept as in the CAD (the points are at most medium)" if explicit else
@@ -2953,12 +2957,13 @@ def _label_corner(det: Detection, r: Roles, fr: FrameProposal, corner: str, is_f
     rack = False
     if r.steer is not None:
         rack = bool(r.steer.get("rack"))
+        link = "tie rod" if rack else "toe link (fixed, no steering)"
         c_tr = "high" if r.steer.get("two_ball") else "medium"
-        e_tr = [] if r.steer.get("two_ball") else ["not a ball or rod end at both ends: check it is the tie rod"]
-        put("TRO", r.steer["outer"], c_tr, ["outer end of the tie rod (a link from the upright to an inboard "
+        e_tr = [] if r.steer.get("two_ball") else [f"not a ball or rod end at both ends: check it is the {link}"]
+        put("TRO", r.steer["outer"], c_tr, [f"outer end of the {link} (a link from the upright to an inboard "
                                             "joint)"] + e_tr, cap=guess)
-        put("TRI", r.steer["inner"], c_tr, ["inner end of the tie rod" + (", on the steering rack" if rack else
-                                                                         ", on a chassis bracket")] + e_tr, cap=guess)
+        put("TRI", r.steer["inner"], c_tr, [f"inner end of the {link}" + (", on the steering rack" if rack else
+                                                                          ", on a chassis bracket")] + e_tr, cap=guess)
     else:
         for key in ("TRO", "TRI"):
             missing[key] = "no tie rod or toe link found (a rod from an upright joint to an inboard joint)"
@@ -3072,6 +3077,9 @@ def _label_corner(det: Detection, r: Roles, fr: FrameProposal, corner: str, is_f
         notes.append("the front axle's tie rods and steering rack are not in the CAD: give TRO and TRI (type them or "
                      "pick them on the upright's steering arm)")
     steering = {"type": "rack", "axis": [0, 1, 0]} if rack else {"type": "fixed_toe_link"}
+    if not rack:                           # no steering on this axle: its links are toe links, never tie rods
+        notes = [re.sub(r"^tie rod: (.*)not a tie rod$", r"toe link: \1not a toe link", n) for n in notes]
+        notes = [re.sub(r"^tie rod: ", "toe link (fixed, no steering): ", n) for n in notes]
     block: dict[str, Any] = {"suspension": "double_wishbone", "steering": steering}
     if rod_kind is not None and r.rocker is not None:
         block["rod"] = {"type": rod_kind, "attach": rod_attach}
@@ -3094,6 +3102,141 @@ def _label_corner(det: Detection, r: Roles, fr: FrameProposal, corner: str, is_f
     if r.arb is not None:
         notes.append(f"anti-roll bar: {r.arb['note']}: not proposed, pick it as an extra point if wanted")
     return {"proposals": props, "missing": missing, "topology": block, "notes": notes}
+
+
+#: a picked face snaps to a joint feature of its own within this distance of the click (true mm), to one its part only
+#: hosts (the axis of a tube or a bearing through the joint) within ``PICK_NEAR_MM``; farther, the click stays a point on
+#: the surface
+PICK_DIRECT_MM = 80.0
+PICK_NEAR_MM = 40.0
+
+
+def pick_features(det: Detection, face: int, inst: int | None, hit: Any = None) -> list[dict[str, Any]]:
+    """The joint features a click on ``face`` (of part ``inst``, at ``hit`` on the viewing mesh) can mean, nearest
+    first: a ball's or a rod end's sphere centre, the clevis point of a ball (on the bolt's axis, midway between the
+    lugs), a pivot (a bush or bore mid-plane, a clevis gap), a rocker's pivot bearing (its mid-plane on its axis), a
+    spherical bearing in a part's bore, the wheel centre and spin point. Each is the detection's own exact snap
+    (``Detection.snaps``): {feature (the snap's key), label ('sphere centre', 'bolt axis, clevis mid-gap', ...),
+    point, distance_mm (from the click), direct (the face is the feature's own), joint}. Features that give the same
+    point are one. Plain data (no OpenCascade)."""
+    s = det.scale
+    h = None if hit is None else np.asarray(hit, float)
+    out: list[dict[str, Any]] = []
+
+    def reach(key: str, direct: bool) -> bool:
+        sn = det.snaps.get(key)
+        if sn is None or not sn.ok or (h is None and not direct):
+            return False
+        return h is None or float(np.linalg.norm(np.asarray(sn.point, float) - h)) * s <= (
+            PICK_DIRECT_MM if direct else PICK_NEAR_MM)
+
+    def add(key: str, label: str, direct: bool, joint: int | None = None, force: bool = False) -> None:
+        sn = det.snaps.get(key)
+        if sn is None or not sn.ok or not (force or reach(key, direct)):
+            return
+        p = np.asarray(sn.point, float)
+        d = 0.0 if h is None else float(np.linalg.norm(p - h)) * s
+        out.append({"feature": key, "label": label, "point": p, "distance_mm": d, "direct": direct, "joint": joint})
+
+    def faces_of(x: Any) -> set[int]:
+        if isinstance(x, Group):
+            return {c.face for c in x.faces}
+        return set(_feature_faces(x))
+
+    # the joints the recognised members use: a part that only hosts a joint (a tube aimed at it) offers it only when
+    # it is one of these (a tube's axis also runs through balls of other members, an old design, a drop link)
+    role: set[int] = set()
+    for r in det.roles.values():
+        role |= set(r.upright_joints)
+        for a in r.arms:
+            role |= {a["bj"], *a["pivots"]}
+        for m, ks in ((r.steer, ("outer", "inner")), (r.rod, ("outer", "inner")), (r.damper, ("moving", "chassis"))):
+            if m is not None:
+                role |= {m[k] for k in ks if m.get(k) is not None}
+        if r.rocker is not None:
+            role |= {r.rocker["pivot"], *r.rocker["eyes"]}
+
+    for j in det.joints:
+        own = set(j.faces)
+        for _, a in j.alts:
+            own |= faces_of(a)
+        if j.feature is not None:
+            own |= faces_of(j.feature)
+        if j.group is not None:
+            own |= faces_of(j.group)
+        cl = j.clevis
+        cl_faces = faces_of(cl["feature"]) if cl is not None else set()
+        if cl is not None:
+            for g in cl.get("pivots", []):
+                cl_faces |= {c.face for _, a in g.alts if isinstance(a, Group) for c in a.faces}
+                if g.group is not None:
+                    cl_faces |= faces_of(g.group)
+        cl_parts = set(cl["parts"]) if cl is not None else set()
+        axis = "bolt" if (cl is not None and cl.get("bolt") is not None) else "lug"
+        if j.kind == "sphere":
+            on_ball = face in own or (inst is not None and inst in j.parts)
+            on_clevis = face in cl_faces or (inst is not None and inst in cl_parts)
+            host = inst is not None and inst in j.hosts and not on_ball and not on_clevis and j.id in role
+            if on_ball:
+                add(f"j{j.id}", "sphere centre", True, j.id)
+            elif host:
+                add(f"j{j.id}", "sphere centre, on this part's bore axis", False, j.id)
+            if cl is not None and (on_clevis or on_ball):
+                add(f"j{j.id}.clevis", f"{axis} axis, clevis mid-gap", on_clevis, j.id)
+            elif cl is not None and host:
+                add(f"j{j.id}.clevis", f"{axis} axis, clevis mid-gap", False, j.id)
+            continue
+        direct = face in own
+        near = inst is not None and (inst == j.inst or inst in j.hosts or inst in j.parts)
+        if not (direct or near):
+            continue
+        if j.feature is not None:
+            bolt = "bolt" in (j.what or "")
+            label = ("bolt" if bolt else "lug") + " axis, clevis mid-gap" + (" (an empty clevis)" if j.empty else "")
+        elif j.what == "bush":
+            label = "bush mid-plane, on its axis"
+        elif j.what and j.what.startswith("bore"):
+            label = "bore mid-plane, on its axis"
+        else:
+            label = "pivot mid-plane, on its axis"
+        add(f"j{j.id}", label, direct, j.id)
+    for r in det.roles.values():
+        rk = r.rocker
+        if rk is None:
+            continue
+        if rk.get("bearings"):
+            # a rocker's pivot in two bearings: each bearing's mid-plane on the axis (the rocker's axis points)
+            for i, g in enumerate(rk["bearings"]):
+                fs = faces_of(g)
+                if face in fs or (inst is not None and inst == g.inst):
+                    add(f"j{rk['pivot']}.brg{i}", "bearing mid-plane, on its axis", face in fs, rk["pivot"])
+            # a click on what carries both bearings (the pivot bolt, the rocker's bore): both, to choose from
+            jp = det.joints[rk["pivot"]]
+            if inst is not None and inst in jp.carriers() and not any(inst == g.inst for g in rk["bearings"]):
+                keys = [f"j{rk['pivot']}.brg{i}" for i in range(len(rk["bearings"]))]
+                both = any(reach(k, False) for k in keys)
+                for k in keys:
+                    add(k, "bearing mid-plane, on its axis", False, rk["pivot"], force=both)
+            continue
+        # a rocker's pivot bore: its two ends on the axis (the rocker's axis points), from the bore or what is on it
+        jp = det.joints[rk["pivot"]]
+        fs = faces_of(rk["group"])
+        if face in fs or (inst is not None and (inst == rk["group"].inst or inst in jp.carriers())):
+            ends = [f"j{rk['pivot']}.{e}" for e in ("start", "end")]
+            both = any(reach(k, face in fs) for k in ends)          # the two ends make the axis: both or neither
+            for k, end in zip(ends, ("start", "end")):
+                add(k, f"rocker pivot axis at the bore's {end}", face in fs, rk["pivot"], force=both)
+    for w in det.wheels:
+        for tag, rows, what in (("wc", w.wc, "wheel centre"), ("sp", w.sp, "spin axis point")):
+            for k, row in enumerate(rows):
+                if face in faces_of(row[2]):
+                    add(f"w{w.id}.{tag}{k}", f"{what} ({row[1]})", True)
+    out.sort(key=lambda c: (not c["direct"], c["distance_mm"]))
+    uniq: list[dict[str, Any]] = []
+    for c in out:
+        if not any(float(np.linalg.norm(c["point"] - u["point"])) * s < 1e-6 for u in uniq):
+            uniq.append(c)
+    return uniq
 
 
 def proposals_for_axle(lab: Mapping[str, Any], axle: str) -> dict[str, Any]:

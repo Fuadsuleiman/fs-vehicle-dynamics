@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { freshEngine } from './fresh-engine';
-import { api, FRONT_YAML, HABITS_STEP, HABITS_TOE, HABITS_TRUTH, makeHabitsStep, makeNoDamperStep, makeNoTieStep, makeStep, NODAMPER_STEP, NOTIE_STEP, openWizard, OUT, readAndFrame, STEP, store, TRUTH, wizState } from './step-import-helpers';
+import { api, FRONT_YAML, HABITS_STEP, HABITS_TOE, HABITS_TRUTH, makeHabitsStep, makeNoDamperStep, makeNoTieStep, makeNoToeStep, makeStep, NODAMPER_STEP, NOTIE_STEP, NOTOE_STEP, openWizard, OUT, readAndFrame, STEP, store, TRUTH, wizState } from './step-import-helpers';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 test.beforeAll(() => { makeStep(); makeHabitsStep(); });
@@ -62,12 +62,16 @@ test('Import STEP: an unnamed assembly becomes the known car, its parts on their
   }, { p: lbj.point, faces: lbj.faces });
   expect(at.x, `a screen point on the LBJ bearing: ${JSON.stringify(at)}`).toBeDefined();
   await page.mouse.click(at!.x, at!.y);
+  // the click snaps to the joint: the ball's centre, said so, offered first (the face's own snaps below it)
+  await expect(page.getByTestId('sw-snap-joint').first()).toContainText('Snapped: sphere centre');
   await expect(page.getByTestId('sw-pickbox')).toContainText('Sphere centre');
-  await page.getByTestId('sw-use-sphere_centre').click();
-  await expect(page.getByTestId('sw-row-LBJ')).toContainText('Confirmed');
+  await page.getByTestId('sw-snap-joint').first().getByRole('button', { name: 'Use' }).click();
+  await expect(page.getByTestId('sw-row-LBJ')).toContainText('Picked');
   w = await wizState(page);
   const back = w.st.corners.FL.rows.find((r: any) => r.key === 'LBJ');
   expect(back.source).toBe('picked');
+  expect([back.how, back.confidence, back.note]).toEqual(['joint', 'high', 'snapped: sphere centre']);
+  await expect(page.getByTestId('sw-detail-cad')).toContainText('snapped: sphere centre');
   await page.getByTestId('sw-isolate').click();
   for (let i = 0; i < 3; i++) expect(Math.abs(back.vehicle[i] - truth.iso.FL.LBJ[i])).toBeLessThan(1e-9);
   // keyboard: arrow keys move through the rows
@@ -298,8 +302,15 @@ test('Import STEP: points not in the CAD are filled from a hardpoint file and ch
   // the axes of typed coordinates are said in words, from the confirmed frame
   await page.getByTestId('sw-type').click();
   await expect(page.getByTestId('sw-xyz-axes')).toContainText("STEP file's axes, mm: X left, Y up, Z forward");
+  // the axes named at each field, the toggle's state and the Apply button say which axes the numbers are in
+  for (const [a, word] of [['x', 'left'], ['y', 'up'], ['z', 'forward']]) await expect(page.getByTestId(`sw-xyz-word-${a}`)).toHaveText(word);
+  await expect(page.getByTestId('sw-xyz-cad')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('sw-xyz-apply')).toHaveText("Apply in the STEP file's axes");
   await page.getByTestId('sw-xyz-vehicle').click();
   await expect(page.getByTestId('sw-xyz-axes')).toContainText('vehicle frame, mm: x forward, y left, z up');
+  for (const [a, word] of [['x', 'forward'], ['y', 'left'], ['z', 'up']]) await expect(page.getByTestId(`sw-xyz-word-${a}`)).toHaveText(word);
+  await expect(page.getByTestId('sw-xyz-vehicle')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('sw-xyz-apply')).toHaveText('Apply in the vehicle frame');
   await page.getByTestId('sw-type').click();
   await page.screenshot({ path: path.join(__dirname, '../test-results', 'wizard-express-missing.png') });
   await page.getByTestId('sw-fill').click();
@@ -309,8 +320,11 @@ test('Import STEP: points not in the CAD are filled from a hardpoint file and ch
   await expect(page.getByTestId('sw-validation')).toContainText('Every check passed', { timeout: 120_000 });
   await expect(page.getByTestId('sw-found-line')).toContainText('4 filled from front.yaml');
   const w = await wizState(page);
-  // the count of points found automatically leaves out the filled (typed) ones
-  await expect(page.getByTestId('sw-found-line')).toContainText(`${w.st.summary.confirmed - 4} points found automatically`);
+  // the count of points found automatically: the engine's own points accepted unchanged (not the filled ones)
+  const own = (st: any) => Object.values<any>(st.corners).flatMap((c) => c.rows).filter((r) => r.status === 'confirmed' && r.source === 'detected' && !r.how && r.choice < 0).length;
+  expect(w.st.summary.found_auto).toBe(own(w.st));
+  expect(w.st.summary.found_auto).toBeLessThanOrEqual(w.st.summary.confirmed - 4);
+  await expect(page.getByTestId('sw-found-line')).toContainText(`${w.st.summary.found_auto} points found automatically`);
   const tro = w.st.corners.FL.rows.find((r: any) => r.key === 'TRO');
   expect(tro.source).toBe('typed');
   expect(tro.confidence).toBe('medium');
@@ -382,6 +396,12 @@ test('Import STEP: a car with no steering designed yet saves in four clicks, the
   await expect(page.getByTestId('sw-assumed-line')).toContainText('front steering not designed');
   await expect(page.getByTestId('sw-assumed-line')).toContainText('rack about');
   await expect(page.getByTestId('sw-issues')).toHaveCount(0);
+  // step 3 no longer asks for the tie rods once they are assumed (its note says what is left, here nothing)
+  await page.getByTestId('sw-step-3').click();
+  await page.getByTestId('sw-corner-FL').click();
+  await expect(page.getByTestId('sw-rows')).toBeVisible();
+  expect(await page.getByTestId('sw-corner-notes').count() === 0 || !(await page.getByTestId('sw-corner-notes').innerText()).includes('give TRO')).toBe(true);
+  await page.getByTestId('sw-step-4').click();
   await page.screenshot({ path: path.join(__dirname, '../test-results', 'wizard-skip-check.png') });
   // nothing is preselected among the CAD parts
   await page.getByTestId('sw-advanced').locator('summary').click();
@@ -444,9 +464,12 @@ test('Import STEP: parts selected on one file are not selected on the next; the 
   await expect(page.getByTestId('sw-part').first()).toBeVisible({ timeout: 60_000 });
   await expect(page.getByTestId('sw-bulk-apply')).toHaveText('Assign selected (0)');
   expect(await page.getByTestId('sw-parts').locator('input[type=checkbox]:checked').count()).toBe(0);
-  // the count of points found automatically leaves out the four assumed ones
+  // the count of points found automatically leaves out the four assumed ones (the engine counts them)
   const w = await wizState(page);
-  await expect(page.getByTestId('sw-found-line')).toContainText(`${w.st.summary.confirmed - 4} points found automatically`);
+  const own = Object.values<any>(w.st.corners).flatMap((c) => c.rows).filter((r) => r.status === 'confirmed' && r.source === 'detected' && !r.how && r.choice < 0).length;
+  expect(w.st.summary.found_auto).toBe(own);
+  expect(w.st.summary.found_auto).toBeLessThanOrEqual(w.st.summary.confirmed - 4);
+  await expect(page.getByTestId('sw-found-line')).toContainText(`${w.st.summary.found_auto} points found automatically`);
   // the diagram: a group of buttons; assumed and found told apart, in words and in the drawing
   await page.getByTestId('sw-step-3').click();
   await page.getByTestId('sw-corner-FL').click();
@@ -460,7 +483,9 @@ test('Import STEP: parts selected on one file are not selected on the next; the 
   await expect(page.getByTestId('sw-diagram-state')).toContainText('Assumed: the steering is not designed yet.');
   await page.screenshot({ path: path.join(__dirname, '../test-results', 'wizard-diagram-assumed.png') });
   await page.getByTestId('sw-corner-RL').click();
-  await expect(page.getByTestId('sw-diagram').locator('.member.tierod text')).toHaveText('Toe link');
+  // the rear has no steering: its link is a toe link, fixed, and the rows say so too
+  await expect(page.getByTestId('sw-diagram').locator('.member.tierod text')).toHaveText('Toe link (fixed, no steering)');
+  await expect(page.getByTestId('sw-row-TRO')).toContainText('Toe link outer (fixed, no steering)');
   await page.screenshot({ path: path.join(__dirname, '../test-results', 'wizard-diagram-states.png') });
   await page.getByTestId('sw-close').click();
   await page.getByRole('button', { name: /OK|Yes/ }).click({ timeout: 2000 }).catch(() => null);
@@ -504,4 +529,40 @@ test('Import STEP: a damper not designed yet is skipped, put back, and its skip 
   expect(rear).toContain('skipped');
   const rep = await api(page, '/api/check', { preset: 'fs' });
   expect(rep.findings.some((f: any) => f.id === 'topology.skipped' && f.severity === 'info')).toBeTruthy();
+});
+
+test('Import STEP: the rear has no steering: its toe links are said to be fixed, skipped as toe links, never as steering', async ({ page }) => {
+  makeNoToeStep();
+  await openWizard(page);
+  await page.getByTestId('sw-path').fill(NOTOE_STEP);
+  await page.getByTestId('sw-read').click();
+  await expect(page.getByTestId('sw-found')).toContainText('4 not found', { timeout: 180_000 });
+  await page.getByTestId('sw-express-lr-front').fill('230');
+  await page.getByTestId('sw-express-lr-rear').fill('230');
+  await page.getByTestId('sw-express').click();
+  const cont = page.getByTestId('sw-express-continue');
+  if (await cont.isVisible({ timeout: 5000 }).catch(() => false)) {
+    await expect(page.getByTestId('sw-express-skip-steering')).toContainText('rear toe links (fixed, no steering): not designed yet');
+    await expect(page.getByTestId('sw-express-links-rear')).toContainText('toe links (fixed, no steering) are not in the CAD');
+    await cont.click();
+  }
+  await expect(page.getByTestId('sw-missing')).toContainText('RL Toe link outer (fixed, no steering) (TRO)', { timeout: 120_000 });
+  const skip = page.getByTestId('sw-skip-steering-rear');
+  await expect(skip).toHaveText('Skip the rear toe links (fixed, no steering): not designed yet');
+  await page.getByTestId('sw-corner-RL').click();
+  await expect(page.getByTestId('sw-row-TRO')).toContainText('Toe link outer (fixed, no steering)');
+  await page.getByTestId('sw-row-TRO').click();
+  await expect(page.getByTestId('sw-skip')).toHaveText('Skip the toe links (fixed, no steering): not designed yet');
+  await page.getByTestId('sw-view-diagram').click();
+  await expect(page.getByTestId('sw-diagram').locator('.member.tierod text')).toHaveText('Toe link (fixed, no steering)');
+  await page.screenshot({ path: path.join(__dirname, '../test-results', 'wizard-rear-toe-links.png') });
+  // nowhere in the wizard is the rear called steering
+  expect(await page.getByTestId('step-wizard').innerText()).not.toMatch(/rear steer/i);
+  await skip.click();
+  await expect(page.getByTestId('sw-validation')).toContainText('Every check passed', { timeout: 120_000 });
+  await expect(page.getByTestId('sw-assumed-line')).toContainText('rear toe links (fixed, no steering) not designed');
+  expect(await page.getByTestId('step-wizard').innerText()).not.toMatch(/rear steer/i);
+  await page.screenshot({ path: path.join(__dirname, '../test-results', 'wizard-rear-toe-links-skipped.png') });
+  await page.getByTestId('sw-close').click();
+  await page.getByRole('button', { name: /OK|Yes/ }).click({ timeout: 2000 }).catch(() => null);
 });
