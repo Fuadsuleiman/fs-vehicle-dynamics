@@ -498,6 +498,7 @@ def workbook_to_documents(data: WorkbookData, skip: Mapping[str, Any] | None = N
             c.error(f"the {ax} loaded tyre radius is {lr!r}", "Setup", lcell, "A number above 0, in the workbook's "
                                                                               "unit")
     _sheet_checks(data, c, opts, corners, fr)
+    _guards(data, c, opts, corners, fr)
     for ax in S.AXLES:                  # the points given, in suspkin's frame, even with errors elsewhere (STEP fill)
         if not opts[ax].is_axle:
             for side, cid in (("L", S.LEFT_OF[ax]), ("R", S.RIGHT_OF[ax])):
@@ -753,10 +754,6 @@ def _sheet_checks(data: WorkbookData, c: _Collect, opts: Mapping[str, S.AxleOpti
                         c.warn(f"{what.lower()} {i} to {j} is {d / sc:.4g} {fr['units']}, outside the usual "
                                f"{lo / sc:.4g} to {hi / sc:.4g}", cid, rows[j].cell(0, cid),
                                "A point on the wrong part, or another unit?", cid, j)
-            if o.topology == "double_wishbone" and o.rod != "none" and "RA1" in pts and "RA2" in pts:
-                if float(np.linalg.norm(pts["RA1"] - pts["RA2"])) * sc < S.COINCIDENT_MM:
-                    c.error("RA1 and RA2 coincide", cid, rows["RA2"].cell(0, cid),
-                            "Give two points on the rocker's pivot axis, at least 20 mm apart", cid, "RA2")
         tol = S.symmetry_tol_mm()
         far = []
         for k in lm["L"]:
@@ -789,6 +786,48 @@ def _sheet_checks(data: WorkbookData, c: _Collect, opts: Mapping[str, S.AxleOpti
                 c.warn(f"the wheelbase (front minus rear wheel centre x) is {wb:.0f} mm, outside the usual {wlo:g} to "
                        f"{whi:g} mm", "RL", corners["rear"]["L"][1]["WC"].cell(0, "RL"),
                        "Check the wheel centres, or the CAD axes and origin on Setup", "RL", "WC")
+
+
+def _guards(data: WorkbookData, c: _Collect, opts: Mapping[str, S.AxleOptions], corners: Mapping[str, Any],
+            fr: Mapping[str, Any]) -> None:
+    """The plausibility guards (``model.guards``, the Checks sheet's "Static alignment and geometry"): the static
+    alignment, the wheel axis, the order of the points, the ground under each corner and left against right."""
+    from suspkin.model.guards import axle_guards, corner_guards, ground_guards, left_template
+    ground: dict[str, float] = {}
+    for ax in S.AXLES:
+        o = opts[ax]
+        if o.is_axle:
+            continue
+        cc = corners[ax]
+        lr = _num(_setup(data, f"{ax}.loaded_radius")[0])
+        tpl = {}
+        for side, cid in (("L", S.LEFT_OF[ax]), ("R", S.RIGHT_OF[ax])):
+            pts, rows, _ = cc[side]
+            if not pts:
+                continue
+            P = left_template({k: _to_mm(fr, v) for k, v in pts.items()}, side == "R")
+            tpl[side] = P
+            exported = side == "L" or not cc["mirrored"]
+            for g in corner_guards(P, o.topology, o.rod != "none") if exported else []:
+                k = next((x for x in g.keys if x in rows), None)
+                (c.error if g.severity == "error" else c.warn)(
+                    g.text, cid, rows[k].cell(0, cid) if k else "", "Measure the joint centre the row's 'Where to "
+                    "measure' names, never a face or edge", cid, k)
+            if lr is not None and "WC" in P:
+                ground[cid] = float(P["WC"][2] - lr * fr["scale"])
+        if "L" in tpl and "R" in tpl:
+            rows = cc["R"][1]
+            for g in axle_guards(tpl["L"], tpl["R"]):
+                k = g.keys[0]
+                c.error(g.text, S.RIGHT_OF[ax], rows[k].cell(0, S.RIGHT_OF[ax]) if k in rows else "",
+                        f"Measure the joint centre on both sides ({S.LEFT_OF[ax]} and {S.RIGHT_OF[ax]})",
+                        S.RIGHT_OF[ax], k)
+    for g in ground_guards(ground):
+        cid = "FR" if "FL and FR" in g.text else "RR" if "RL and RR" in g.text else "RL"
+        rows = data.sheets.get(cid, {})
+        (c.error if g.severity == "error" else c.warn)(
+            g.text, cid, rows["WC"].cell(2, cid) if "WC" in rows else "", "Check the wheel centre's height (Z in "
+            "suspkin's frame) and the loaded radius on Setup", cid, "WC")
 
 
 def _wrong_side(c: _Collect, cid: str, o: S.AxleOptions, mm: Mapping[str, np.ndarray], rows: Mapping[str, Any],
