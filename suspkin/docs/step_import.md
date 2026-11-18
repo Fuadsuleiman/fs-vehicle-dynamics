@@ -355,6 +355,21 @@ is a warning, only design is an error; asymmetry above 0.5 mm is a warning.
 | part bodies | 198 of 199 parts by their features, the frame tubes by the fallback (chassis): all correct |
 | whole wizard (server routes and Playwright) | the opened car's camber, toe, roll centre, motion ratio and damper length over bump and rack equal the known car's to 6e-12 (asserted 1e-6) |
 
+## A long session keeps its points (the session fuzzer)
+
+`tests/unit/step_fuzz.py` drives the routes through random sessions of 15 to 40 actions: express, the frame
+confirmed, swapped, flipped and set again by its axes, the loaded radius, the toe, confirm and undo, choices,
+picks on the corner's faces, typed and mirrored points, skip and put back, fill from a file, topology changes,
+picks saved and loaded (at once or later), the unit and the file read again. After every step: a row the fresh
+detection found at high confidence is still there, at the same point and still high, unless the user changed that
+row (by name in the proposed frame, by point in another); no two engine-made rows of a corner share a point; "by
+elimination" never appears on a corner whose wheel had both wishbones; the summary agrees with the rows, the
+found-automatically count with the rows it counts, and the import's unit with its detection's. The repository runs
+it on synthetic cars with a team's CAD habits (`tests/unit/test_step_session.py`). It found that a unit change
+("the numbers are in: cm" or inches) crashed the recognition and kept the old points under the new unit, every
+vehicle coordinate off by the unit's factor: the recognition no longer crashes, and a unit change whose
+recognition fails changes nothing.
+
 ## Limits
 
 - Double wishbone corners only (push or pullrod with a rocker, direct-acting dampers; rack or fixed toe link). Other
