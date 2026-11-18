@@ -238,7 +238,8 @@ def test_routes_whole_import_and_open(server):
     base, app, tr, tmp = server
     code, st = call(base, "/api/step/load", {"path": str(tr["path"])})
     assert code == 200, st
-    assert st["summary"] == {"confirmed": 0, "proposed": 64, "missing": 0, "high": 64, "skipped": 0}
+    assert st["summary"] == {"confirmed": 0, "proposed": 64, "missing": 0, "high": 64, "skipped": 0, "found_auto": 0,
+                             "found_auto_conf": {"high": 0, "medium": 0, "low": 0}}
     code, mesh = call(base, "/api/step/mesh")
     assert code == 200 and mesh[:4] == b"SKF1"
     # export before the frame and the points are confirmed: refused with the reasons

@@ -56,9 +56,10 @@ class StepFuzz:
     sequence (every sequence starts from the loaded file as it was read)."""
 
     def __init__(self, app: Any, loaded_radius: dict[str, float], tmp: Path, *, fast: bool = True,
-                 fill_file: str | None = None, w_scale: int = 1, w_validate: int = 0) -> None:
+                 fill_file: str | None = None, w_scale: int = 1, w_validate: int = 0, w_reload: int = 0) -> None:
         self.app, self.si, self.lr, self.tmp = app, app.step, dict(loaded_radius), Path(tmp)
-        self.w_scale, self.w_validate = w_scale, w_validate
+        self.w_scale, self.w_validate, self.w_reload = w_scale, w_validate, w_reload
+        self.saved: set = set()
         if fast:                                   # the live checks and the kinematic checks are not under test here
             self.si._live_start = lambda axles: None  # type: ignore[method-assign]
             self.si.validate = lambda: {"ok": False, "errors": [], "warnings": [], "issues": [],  # type: ignore
@@ -68,6 +69,12 @@ class StepFuzz:
         self.base = self._baseline()
         self.fill_file = fill_file or self._fill_file()
         self.log: list[str] = []
+
+    def close(self) -> None:
+        """The import as it was read, with its own live and kinematic checks again."""
+        self.si.__dict__.pop("_live_start", None)
+        self.si.__dict__.pop("validate", None)
+        self.restore()
 
     # ------------------------------------------------------------------ state
     def _save(self) -> dict[str, Any]:
@@ -156,7 +163,7 @@ class StepFuzz:
     def action(self, rng: random.Random, st: dict[str, Any]) -> tuple[str, dict[str, Any], set]:
         """One random user action: (route, body, the rows it changes: (corner, key) or the special marks)."""
         kinds = (["express"] * 3 + ["confirm_frame"] * 3 + ["lr"] * 2 + ["toe"] * 3 + ["swap"] * 2 + ["flip"] +
-                 ["codes_same"] + ["codes_other"] * 0 + ["confirm"] * 5 + ["confirm_all"] * 2 + ["unconfirm"] * 3 +
+                 ["codes_same"] + ["codes_reverse"] + ["reload"] * self.w_reload + ["confirm"] * 5 + ["confirm_all"] * 2 + ["unconfirm"] * 3 +
                  ["choose"] * 2 + ["pick"] * 6 + ["coords"] * 3 + ["mirror"] * 2 + ["skip"] * 3 + ["undo_skip"] * 3 +
                  ["alias"] + ["fill"] * 2 + ["topology"] * 2 + ["topology_back"] * 2 + ["picks"] * 2 +
                  ["scale"] * self.w_scale + ["right"] + ["parts"] + ["validate"] * self.w_validate)
@@ -177,6 +184,16 @@ class StepFuzz:
             return "/api/step/frame", {"swap_front": True}, {"*swap"}
         if k == "flip":
             return "/api/step/frame", {"flip_up": True}, {"*flip"}
+        if k == "codes_reverse":
+            f, u = self.base["codes"]
+            if f and u:
+                flip = rng.random() < 0.5
+                f2 = ("-" if f[0] == "+" else "+") + f[1] if flip else f
+                u2 = u if flip else ("-" if u[0] == "+" else "+") + u[1]
+                return "/api/step/frame", {"forward": f2, "up": u2}, {"*codes"}
+            return "/api/step/state", {}, set()
+        if k == "reload":
+            return "/api/step/load", {"path": self.si.info["path"]}, {"*reload"}
         if k == "codes_same":
             f, u = self.base["codes"]
             if f and u:
@@ -253,8 +270,11 @@ class StepFuzz:
                 body["damper"] = (t.get("damper") or {}).get("attach")
             return "/api/step/topology", body, {"*topology"}
         if k == "picks":
-            p = str(self.tmp / f"fuzz_{rng.randint(0, 3)}.picks.yaml")
-            return "*picks", {"path": p}, set()
+            # save the session's picks, load them back at once, or load a file saved earlier in this session
+            i = rng.randint(0, 2)
+            p = str(self.tmp / f"fuzz_{i}.picks.yaml")
+            how = rng.choice(["both", "save", "load"]) if i in self.saved else "both"
+            return "*picks", {"path": p, "how": how, "slot": i}, {"*picks"} if how == "load" else set()
         if k == "scale":
             return "/api/step/scale", {"scale": rng.choice([10.0, 1.0])}, {"*scale"}
         if k == "parts":
@@ -285,9 +305,13 @@ class StepFuzz:
 
     def do(self, path: str, body: dict[str, Any]) -> tuple[bool, Any]:
         if path == "*picks":
-            ok, out = self.call("/api/step/picks/save", {"path": body["path"], "overwrite": True})
-            if not ok:
-                return ok, out
+            if body.get("how", "both") in ("both", "save"):
+                ok, out = self.call("/api/step/picks/save", {"path": body["path"], "overwrite": True})
+                if not ok:
+                    return ok, out
+                self.saved.add(body.get("slot"))
+                if body.get("how") == "save":
+                    return ok, out
             return self.call("/api/step/picks/load", {"path": body["path"]})
         if path == "*pick":
             ok, pv = self.call("/api/step/snap", {"face": body["face"], "hit": body["hit"]})
@@ -313,6 +337,10 @@ class StepFuzz:
     def check(self, st: dict[str, Any], touched: list, topo_same: dict[str, bool], scale_same: bool) -> list[str]:
         bad: list[str] = []
         corners = st.get("corners") or {}
+        # ---- the state is the detection's: the unit the points are read with is the one they were found with
+        det = self.si.det
+        if det is not None and abs(float(st.get("scale", 1.0)) - float(det.scale)) > 1e-12:
+            bad.append(f"counts: the import's scale {st.get('scale')} is not its detection's {det.scale}")
         # ---- counts
         s = st["summary"]
         tally = {"confirmed": 0, "proposed": 0, "missing": 0, "skipped": 0}
@@ -376,6 +404,10 @@ class StepFuzz:
                     continue
                 elif r["point"] is None or float(np.linalg.norm(np.asarray(r["point"], float) - p)) > 1e-6:
                     bad.append(f"kept: {c} {k} moved ({r['status']} {r['source']} {r['confidence']})")
+                elif (st.get("frame") or {}).get("confirmed") and r["confidence"] != "high" and r["source"] in (
+                        "detected", "") and r["choice"] < 0:
+                    bad.append(f"kept: {c} {k} is no longer high ({r['status']} {r['confidence']}: "
+                               f"{(r['evidence'] or [''])[-1][:80]})")
         return bad
 
     def frame_original(self, st: dict[str, Any]) -> bool:
@@ -387,6 +419,9 @@ class StepFuzz:
     def run(self, seed: int, n_steps: int, stop_at_first: bool = True) -> dict[str, Any]:
         rng = random.Random(seed)
         self.restore()
+        self.saved = set()
+        for i in range(3):
+            (self.tmp / f"fuzz_{i}.picks.yaml").unlink(missing_ok=True)
         st = self.state()
         touched: list = []                 # the points of the rows the user changed (physical joints)
         topo_same = {"front": True, "rear": True}
@@ -412,6 +447,10 @@ class StepFuzz:
             steps.append({"path": path, "body": body, "ok": ok, **({} if ok else {"error": str(out)[:200]})})
             if ok:
                 touched += list(before.values())
+                if "*picks" in marks or "*reload" in marks:
+                    # an earlier picks file or the file read again: the rows are the user's earlier state; the
+                    # points the user changed since the start stay theirs, the rest must be the detection's
+                    pass
                 if marks & {"*swap", "*flip", "*codes"}:
                     topo_same = {"front": True, "rear": True}       # a new frame proposes the topology again
                 if "*scale" in marks:

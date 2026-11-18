@@ -3123,14 +3123,19 @@ def pick_features(det: Detection, face: int, inst: int | None, hit: Any = None) 
     h = None if hit is None else np.asarray(hit, float)
     out: list[dict[str, Any]] = []
 
-    def add(key: str, label: str, direct: bool, joint: int | None = None) -> None:
+    def reach(key: str, direct: bool) -> bool:
         sn = det.snaps.get(key)
-        if sn is None or not sn.ok:
+        if sn is None or not sn.ok or (h is None and not direct):
+            return False
+        return h is None or float(np.linalg.norm(np.asarray(sn.point, float) - h)) * s <= (
+            PICK_DIRECT_MM if direct else PICK_NEAR_MM)
+
+    def add(key: str, label: str, direct: bool, joint: int | None = None, force: bool = False) -> None:
+        sn = det.snaps.get(key)
+        if sn is None or not sn.ok or not (force or reach(key, direct)):
             return
         p = np.asarray(sn.point, float)
         d = 0.0 if h is None else float(np.linalg.norm(p - h)) * s
-        if d > (PICK_DIRECT_MM if direct else PICK_NEAR_MM) or (h is None and not direct):
-            return
         out.append({"feature": key, "label": label, "point": p, "distance_mm": d, "direct": direct, "joint": joint})
 
     def faces_of(x: Any) -> set[int]:
@@ -3192,13 +3197,22 @@ def pick_features(det: Detection, face: int, inst: int | None, hit: Any = None) 
                 fs = faces_of(g)
                 if face in fs or (inst is not None and inst == g.inst):
                     add(f"j{rk['pivot']}.brg{i}", "bearing mid-plane, on its axis", face in fs, rk["pivot"])
+            # a click on what carries both bearings (the pivot bolt, the rocker's bore): both, to choose from
+            jp = det.joints[rk["pivot"]]
+            if inst is not None and inst in jp.carriers() and not any(inst == g.inst for g in rk["bearings"]):
+                keys = [f"j{rk['pivot']}.brg{i}" for i in range(len(rk["bearings"]))]
+                both = any(reach(k, False) for k in keys)
+                for k in keys:
+                    add(k, "bearing mid-plane, on its axis", False, rk["pivot"], force=both)
             continue
         # a rocker's pivot bore: its two ends on the axis (the rocker's axis points), from the bore or what is on it
         jp = det.joints[rk["pivot"]]
         fs = faces_of(rk["group"])
         if face in fs or (inst is not None and (inst == rk["group"].inst or inst in jp.carriers())):
-            for end in ("start", "end"):
-                add(f"j{rk['pivot']}.{end}", f"rocker pivot axis at the bore's {end}", face in fs, rk["pivot"])
+            ends = [f"j{rk['pivot']}.{e}" for e in ("start", "end")]
+            both = any(reach(k, face in fs) for k in ends)          # the two ends make the axis: both or neither
+            for k, end in zip(ends, ("start", "end")):
+                add(k, f"rocker pivot axis at the bore's {end}", face in fs, rk["pivot"], force=both)
     for w in det.wheels:
         for tag, rows, what in (("wc", w.wc, "wheel centre"), ("sp", w.sp, "spin axis point")):
             for k, row in enumerate(rows):
