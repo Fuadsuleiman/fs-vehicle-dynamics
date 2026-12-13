@@ -52,17 +52,14 @@ from suspkin.outputs.pose import Pose, solve_pose
 from suspkin.outputs.transmission import TransmissionConfig, transmission_config
 from suspkin.status import Status
 
+from suspkin.library import default as _library_default
+
 SCHEMA = "suspkin.loadcases/1"
 G = 9.81
 
 #: Tool defaults used when neither the cases file nor the Setup sheet gives a value (all stated in outputs).
-TOOL_DEFAULTS: dict[str, Any] = {
-    "mu": 1.7, "lateral_split": "proportional", "longitudinal_split": "proportional",
-    "brake_front_fraction": "ideal", "drive_front_fraction": 0.0,
-    "pneumatic_trail_mm": 0.0, "air_density_kg_m3": 1.2, "aero_balance_front": 0.5, "cla_m2": 0.0,
-    "brake_reaction": {"front": "outboard", "rear": "outboard"},
-    "drive_reaction": {"front": "outboard", "rear": "outboard"},
-}
+#: Read from the options library (suspkin/library/defaults.yaml ``load_cases``): nothing car-specific in the code.
+TOOL_DEFAULTS: dict[str, Any] = dict(_library_default("load_cases"))
 
 
 class LoadCaseError(ValueError):
@@ -191,9 +188,45 @@ def _vehicle_value(hfs: Sequence[HardpointFile], key: str) -> tuple[Any, str] | 
     return None
 
 
-def vehicle_from(doc: Mapping[str, Any], axles: Mapping[str, Axle]) -> Vehicle:
+def _mu_from(given: Mapping[str, Any], hfs: Sequence[HardpointFile], src: dict[str, str],
+             required: bool = True) -> float:
+    """Tyre–road friction μ when the cases file gives none (review general #13: no tool-wide value): the tyre spec
+    (``vehicle.tyre.mu`` or ``vehicle.tyre_mu`` of the cases file or a hardpoint file), else the category preset
+    (``vehicle.category`` of the cases file or a hardpoint file: fs, club_race, road; library load_cases.yaml)."""
+    from suspkin.library import preset as _preset
+    blocks = [("cases file", given)] + [(f"hardpoint file {hf.name}", hf.vehicle) for hf in hfs]
+    for where, b in blocks:
+        t = b.get("tyre")
+        mu = t.get("mu") if isinstance(t, Mapping) else b.get("tyre_mu")
+        if isinstance(mu, Mapping):
+            mu = mu.get("value")
+        if mu is not None:
+            src["mu"] = f"tyre spec ({where})"
+            return float(mu)
+    for where, b in blocks:
+        cat = b.get("category")
+        if isinstance(cat, Mapping):
+            cat = cat.get("value")
+        if cat is not None:
+            try:
+                mu = float(_preset("load_cases", str(cat))["mu"])
+            except Exception as exc:  # noqa: BLE001 - an unknown category in a user file
+                raise LoadCaseError(f"vehicle category {cat!r} ({where}) has no load-case preset: {exc}") from None
+            src["mu"] = f"category preset {cat} (load_cases.yaml, {where})"
+            return mu
+    if not required:
+        src["mu"] = "not given (no friction check)"
+        return float("inf")                          # pick() treats NaN as missing; inf: no friction limit checked
+    raise LoadCaseError("no tyre friction mu: give vehicle.mu, a tyre spec (vehicle.tyre.mu) or a vehicle category "
+                        "(fs, club_race, road) whose preset sets it (review general #13: there is no tool-wide mu)")
+
+
+def vehicle_from(doc: Mapping[str, Any], axles: Mapping[str, Axle], require_mu: bool = True) -> Vehicle:
     """Vehicle parameters: the cases file's ``vehicle`` block over the Setup sheet over derived values over
-    ``TOOL_DEFAULTS``. Raises LoadCaseError when a value has no source."""
+    ``TOOL_DEFAULTS``. Raises LoadCaseError when a value has no source. μ comes from the file, the tyre spec or the
+    category preset (``_mu_from``); ``require_mu=False`` (a roll-stiffness run, no friction check) sets it to +inf
+    (no friction limit is checked) with the source 'not given (no friction check)' instead of raising (review parity
+    F13: the docstring said NaN)."""
     given = dict(doc or {})
     hfs = [a.hardpoint_file for a in axles.values() if a.hardpoint_file is not None]
     src: dict[str, str] = {}
@@ -253,7 +286,7 @@ def vehicle_from(doc: Mapping[str, Any], axles: Mapping[str, Axle]) -> Vehicle:
         roll_stiffness_rear=float(pick("roll_stiffness_rear", None, lambda: ax("rear", "roll_stiffness_Nmm_per_rad"))),
         rc_height_front_mm=float(pick("rc_height_front_mm", None, lambda: ax("front", "krc_height_mm"))),
         rc_height_rear_mm=float(pick("rc_height_rear_mm", None, lambda: ax("rear", "krc_height_mm"))),
-        mu=float(pick("mu")),
+        mu=float(pick("mu", None, lambda: _mu_from(given, hfs, src, require_mu))),
         cla_m2=float(pick("cla_m2", "cla_m2")),
         aero_balance_front=float(pick("aero_balance_front")),
         air_density_kg_m3=float(pick("air_density_kg_m3")),
@@ -272,7 +305,7 @@ def vehicle_from(doc: Mapping[str, Any], axles: Mapping[str, Axle]) -> Vehicle:
 def _check_vehicle(v: Vehicle) -> None:
     nums = {k: x for k, x in asdict(v).items() if isinstance(x, (int, float)) and not isinstance(x, bool)}
     for k, x in nums.items():
-        if not math.isfinite(float(x)):
+        if not math.isfinite(float(x)) and not (k == "mu" and v.sources.get("mu", "").startswith("not given")):
             raise LoadCaseError(f"vehicle value '{k}' is not a finite number ({x})")
     if v.mass_kg <= 0 or v.wheelbase_mm <= 0 or v.track_front_mm <= 0 or v.track_rear_mm <= 0:
         raise LoadCaseError("mass, wheelbase and tracks must be positive")
@@ -662,9 +695,19 @@ def run_cases(axles: Mapping[str, Axle], vehicle: Vehicle, cases: Sequence[LoadC
     results: list[CaseResult] = []
     failed: list[CaseResult] = []
     jobs: list[tuple[LoadCase, CornerTyreLoad, str, float, float]] = []
+    from suspkin.forces.axle_loads import is_axle_level, run_axle_case
+    level = {an for an in use if is_axle_level(axles[an])}   # solid axles, twist beams: both wheels together
     for case in cases:
         tl = tyre_loads(vehicle, case, corners)
+        for an in sorted(level):
+            ids = set(axles[an].corners)
+            if case.corners and not ids & set(case.corners):
+                continue
+            for cr in run_axle_case(axles[an], case, {c: t for c, t in tl.items() if c in ids}, env):
+                (results if cr.loads.ok else failed).append(cr)
         for cid, t in tl.items():
+            if t.axle in level:
+                continue
             a = axles[t.axle]
             racks = env["rack_mm"] if "rack_travel" in a.model.drivers else [0.0]
             jobs.append((case, t, "case", case.bump_mm if case.bump_mm is not None else 0.0, case.rack_mm))
@@ -711,6 +754,9 @@ def run_cases(axles: Mapping[str, Axle], vehicle: Vehicle, cases: Sequence[LoadC
         if pose is None or not pose.ok:
             cl = corner_loads(a.model, np.full(a.model.system.n, np.nan), t.load, side=t.side)
             cl.status, cl.message = st, f"pose did not solve ({st.value})"
+            if pose is None and case.pose == "deflected" and not (math.isfinite(a.spring_rate) and a.spring_rate > 0):
+                cl.message = (f"deflected pose needs the spring rate: {a.name} axle has none (set "  # review parity F9
+                              "vehicle.spring_rate_N_per_mm in the hardpoint file, or use pose: ride / bump_mm)")
             failed.append(CaseResult(case.name, t.corner, t.axle, t.side, b, rack, src, t, cl, it))
             continue
         pls = []
@@ -748,7 +794,7 @@ def _arb_case_poses(axles: Mapping[str, Axle], tl_all: Mapping[str, Mapping[str,
     for case in cases:
         tl = tl_all[case.name]
         for an, a in axles.items():
-            if a.arb is None:
+            if a.arb is None or hasattr(a.model, "bodies"):
                 continue
             by_side = {sd: cid for cid, sd in a.corners.items()}
             if set(by_side) != {"left", "right"}:
@@ -839,6 +885,10 @@ def loads_csv(run: LoadsRun, envelope_rows: bool = False, meta: Mapping[str, Any
         "TRANSMISSION_CRITICAL), so every load of that solve is near a toggle and unreliable for sizing",
         "# loads are team-estimate based (Setup sheet) and quasi-static; see the run report for every assumption",
     ]
+    if any(r.loads.extras for r in run.results + run.failed):
+        head.append("# record quantity: a named topology value in axial_N, unit in the name (MacPherson: the strut side "
+                    "load strut_side_load_N and the strut bending moment at the point SL "
+                    "strut_bending_moment_SL_Nmm)")
     for k, v in (meta or {}).items():
         head.append(f"# {k}: {v}")
     buf.write("\n".join(head) + "\n")
@@ -867,6 +917,8 @@ def loads_csv(run: LoadsRun, envelope_rows: bool = False, meta: Mapping[str, Any
             w.writerow(base + ["pickup", pk.label, pk.point, pk.idealisation, ""] + _vec(pk.position_mm) +
                        _vec(pk.force_N) + _vec(pk.position_cad) + _vec(pk.force_cad_N) + ["chassis", "suspension"]
                        + tail)
+        for name, val in L.extras.items():           # topology quantities (MacPherson strut side load, bending)
+            w.writerow(base + ["quantity", name, "", "", f"{val:.3f}"] + [""] * 14 + tail)
     return buf.getvalue()
 
 
@@ -893,8 +945,21 @@ def axles_from_files(paths: Mapping[str, str | Path]) -> dict[str, Axle]:
     """Load the axle files named in a cases file ({axle: path})."""
     out = {}
     for name, p in paths.items():
-        out[name] = axle_from_file(load_hardpoints(p))
+        out[name] = load_axle_any(p, name)
     return out
+
+
+def load_axle_any(path: str | Path, name: str | None = None) -> Axle:
+    """An ``Axle`` from a corner hardpoint file (``suspkin.hardpoints/1``) or an axle-level file (``suspkin.axle/1``:
+    solid axle, twist beam), by its schema."""
+    try:
+        doc = yaml.safe_load(Path(path).read_text())
+    except (OSError, yaml.YAMLError):
+        doc = None
+    if isinstance(doc, dict) and doc.get("schema") == "suspkin.axle/1":
+        from suspkin.forces.axle_loads import axle_from_axle_file
+        return axle_from_axle_file(path, name=name)
+    return axle_from_file(load_hardpoints(path))
 
 
 def run_loads_file(corner_file: str | Path, cases_file: str | Path, idealisation: str = "truss",
@@ -906,13 +971,14 @@ def run_loads_file(corner_file: str | Path, cases_file: str | Path, idealisation
     own ``axle`` name. Returns (run, meta) where meta holds the inputs' names for the CSV header.
     Raises LoadCaseError / HardpointError for bad input files (user-facing boundary)."""
     cf = load_cases(cases_file)
-    hf = load_hardpoints(corner_file)
+    own = load_axle_any(corner_file)
     paths = dict(cf.axles)
-    name = hf.axle or "front"
+    name = own.name if own.hardpoint_file is None else (own.hardpoint_file.axle or "front")
+    own.name = name
     paths[name] = str(Path(corner_file).resolve())
     axles: dict[str, Axle] = {}
     for an, p in paths.items():
-        axles[an] = axle_from_file(hf if an == name else load_hardpoints(p))
+        axles[an] = own if an == name else load_axle_any(p, an)
     v = vehicle_from(cf.vehicle, axles)
     tc = {an: transmission_config(cf.placards, a.hardpoint_file.vehicle if a.hardpoint_file else None,
                                   source="cases file placards" if cf.placards else "vehicle block")

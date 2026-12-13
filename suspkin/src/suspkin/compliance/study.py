@@ -29,6 +29,7 @@ import numpy as np
 import yaml
 
 from suspkin.compliance.corner import CompliantCorner, cartesian_compliance
+from suspkin.compliance.generic import AxleCompliance as _AxleLevel, compliant_corner
 from suspkin.compliance.model import ComplianceError, CompliantSpec, spec_from_dict
 from suspkin.forces.structure import PatchLoad, TorqueReaction
 from suspkin.status import Status
@@ -135,7 +136,7 @@ def _element_rate(cc: CompliantCorner, name: str) -> float:
 def axle_compliance(model: Any, q: Any, spec: CompliantSpec, spring_rate: float, hold: str | None, target: float,
                     axle: str = "") -> AxleCompliance:
     """Coefficients, screw, ranking and required stiffness at one pose of a left-template corner."""
-    cc = CompliantCorner(model, q, spec, hold=hold, spring_rate=spring_rate)
+    cc = compliant_corner(model, q, spec, hold=hold, spring_rate=spring_rate)   # any topology (parity 2)
     out = AxleCompliance(axle)
     for key, ld in UNIT_LOADS.items():
         d = cc.solve_linear(ld, TorqueReaction())
@@ -168,6 +169,54 @@ def axle_compliance(model: Any, q: Any, spec: CompliantSpec, spring_rate: float,
     return out
 
 
+def axle_level_compliance(model: Any, q: Any, spec: CompliantSpec, rates: Mapping[str, float], hold: str | None,
+                          target: float, axle: str = "") -> AxleCompliance:
+    """Compliance of a solid axle or twist beam (``compliance.generic.AxleCompliance``): each UNIT_LOAD on the left
+    wheel alone (the K&C single-wheel input), the left wheel's coefficients with the corner keys, the right wheel's
+    response with a ``_R`` suffix (the coupling through the axle), the Maxwell-Mohr ranking of the left wheel's
+    toe, the required stiffness and the left wheel's 6 × 6 Cartesian compliance; plus the lateral force on both
+    wheels together (``steer_fy_both_deg_per_kN_L`` / ``_R``)."""
+    ac = _AxleLevel(model, q, spec, rates, hold=hold)
+    out = AxleCompliance(axle)
+    for key, ld in UNIT_LOADS.items():
+        r = ac.solve_linear({"left": ld}, TorqueReaction())
+        d, dr = r["left"], r["right"]
+        if not d.ok:
+            out.status = d.status.value
+            out.placards.append(f"{key}: {d.status.value}")
+        unit = "per_kN" if key != "mz" else "per_Nm"
+        out.coefficients[f"steer_{key}_deg_{unit}"] = d.toe_deg
+        out.coefficients[f"camber_{key}_deg_{unit}"] = d.camber_deg
+        out.coefficients[f"steer_{key}_deg_{unit}_R"] = dr.toe_deg
+        out.coefficients[f"camber_{key}_deg_{unit}_R"] = dr.camber_deg
+        out.coefficients[f"wc_{key}_x_mm_{unit}"], out.coefficients[f"wc_{key}_y_mm_{unit}"], \
+            out.coefficients[f"wc_{key}_z_mm_{unit}"] = (float(v) for v in d.wc_mm)
+        if key == "fy_inboard":
+            out.coefficients["lateral_stiffness_patch_N_per_mm"] = 1000.0 / abs(float(d.patch_mm[1]))
+            out.screw_fy = {"e_hat": d.screw.e_hat.tolist(), "point_mm": d.screw.r.tolist(),
+                            "pitch_mm_per_rad": d.screw.pitch, "angle_deg_per_kN": d.screw.h_deg}
+        rk = ac.contributions({"left": ld}, "left", "toe", TorqueReaction())
+        out.ranking[key] = dict(sorted(rk.items(), key=lambda kv: -abs(kv[1])))
+    both = ac.solve_linear({"left": UNIT_LOADS["fy_inboard"], "right": PatchLoad((0.0, -1000.0, 0.0))})
+    out.coefficients["steer_fy_both_deg_per_kN_L"] = both["left"].toe_deg
+    out.coefficients["steer_fy_both_deg_per_kN_R"] = both["right"].toe_deg
+    for key in ("fy_inboard", "fx_braking"):
+        total = abs(out.coefficients[f"steer_{key}_deg_per_kN"])
+        req: dict[str, dict[str, float]] = {}
+        for nm, share in out.ranking[key].items():
+            rate = _element_rate(ac, nm)
+            f = abs(share) / target
+            req[nm] = {"share_deg_per_kN": share, "rate_N_per_mm": rate, "factor_alone": f,
+                       "rate_alone_N_per_mm": rate * f if f > 1 else rate}
+        req["_all_elements_together"] = {"share_deg_per_kN": total, "rate_N_per_mm": math.nan,
+                                         "factor_alone": total / target, "rate_alone_N_per_mm": math.nan}
+        out.required[key] = req
+    out.cartesian_compliance = ac.cartesian_compliance("left").tolist()
+    out.placards.append("axle-level topology: single-wheel K&C inputs on the left wheel (coupling to the right in "
+                        "the _R coefficients); no combined curves")
+    return out
+
+
 def combined_curves(axle: Any, spec: CompliantSpec, hold: str | None, loads: Mapping[str, tuple[PatchLoad, str]],
                     bumps: Sequence[float]) -> dict[str, dict[str, list[float]]]:
     """Kinematic and kinematic + compliant toe and camber over ``bumps`` for each case load {case: (load in the
@@ -190,7 +239,7 @@ def combined_curves(axle: Any, spec: CompliantSpec, hold: str | None, loads: Map
                     d[k].append(math.nan)
                 continue
             w = p.wheel()
-            cc = CompliantCorner(m, p.q, spec, hold=hold, spring_rate=axle.spring_rate)
+            cc = compliant_corner(m, p.q, spec, hold=hold, spring_rate=axle.spring_rate)
             df = cc.solve_linear(tl, TorqueReaction())
             d["toe_kinematic_deg"].append(float(w.toe_deg))
             d["camber_kinematic_deg"].append(float(w.camber_deg))
@@ -215,13 +264,22 @@ def run_compliance_study(st: ComplianceStudy, axles: Sequence[str] | None = None
             raise ComplianceError(f"{st.path}: unknown axle(s) {bad} (study axles: {list(st.axles)})" if bad else
                                   f"{st.path}: no axle selected (study axles: {list(st.axles)})")
     use = [a for a in st.axles if axles is None or a in axles]
-    ax_objs = {a: axle_from_file(load_hardpoints(p)) for a, p in st.axles.items()}
+    from suspkin.forces.axle_loads import axle_from_axle_file
+    from suspkin.vehicle.model import is_axle_file
+    level = {a for a, p in st.axles.items() if is_axle_file(p)}          # solid axles, twist beams (parity 2)
+    ax_objs = {a: (axle_from_axle_file(p, name=a) if a in level else axle_from_file(load_hardpoints(p)))
+               for a, p in st.axles.items()}
     cf = load_cases(st.cases) if (curves and st.cases is not None) else None
     out: dict[str, AxleCompliance] = {}
     for n, a in enumerate(use):
         if progress is not None:
             progress(n, len(use), f"compliance {a}")
         ax = ax_objs[a]
+        if a in level:
+            from suspkin.topology.axle import solve_axle
+            p0 = solve_axle(ax.model)
+            out[a] = axle_level_compliance(ax.model, p0.q, st.specs[a], ax.spring_rates, st.hold, st.target, a)
+            continue
         p0 = solve_pose(ax.model)
         r = axle_compliance(ax.model, p0.q, st.specs[a], ax.spring_rate, st.hold, st.target, a)
         if cf is not None and len(ax_objs) == 2:
@@ -291,6 +349,7 @@ def compliance_run_arrays(res: Mapping[str, AxleCompliance]) -> dict[str, Any]:
                                     "outboard brake) and per N·m of Mz; wheel-centre height held (K&C)"}}
 
 
-__all__ = ["AxleCompliance", "ComplianceStudy", "SCHEMA", "UNIT_LOADS", "axle_compliance", "combined_curves",
+__all__ = ["AxleCompliance", "ComplianceStudy", "SCHEMA", "UNIT_LOADS", "axle_compliance", "axle_level_compliance",
+           "combined_curves",
            "lateral_steer_effect",
            "compliance_run_arrays", "load_compliance_study", "run_compliance_study"]

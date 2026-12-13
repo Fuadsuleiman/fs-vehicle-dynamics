@@ -1,0 +1,13 @@
+# Anti-roll bar materials and types (suspkin.library/1). Materials: shear modulus G and Young's modulus E (MPa).
+# Types are the suspkin.arb bar models (docs/arb_compliance_format.md).
+schema: suspkin.library/1
+library: arb
+materials:
+  spring_steel:  {label: "spring steel (50CrV4, 4140 QT)", G_MPa: 79300.0, E_MPa: 210000.0}
+  titanium:      {label: "titanium Ti-6Al-4V", G_MPa: 44000.0, E_MPa: 114000.0}
+  aluminium:     {label: "aluminium 7075-T6 (blade arms, not bars)", G_MPa: 26900.0, E_MPa: 71700.0}
+  cfrp_tube:     {label: "CFRP tube, ±45° layup (effective, varies widely)", G_MPa: 30000.0, E_MPa: 70000.0}
+types:
+  u_bar:  {label: "U-bar: torsion tube with two lever arms (twist in roll)"}
+  t_bar:  {label: "T-bar: a third spring/bar that acts in roll only through a rocker linkage"}
+  blade:  {label: "blade-adjustable lever arms (stiffness set by blade angle)"}

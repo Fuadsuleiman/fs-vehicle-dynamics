@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "suspkin"
-version = "0.7.0"
+version = "0.8.0"
 description = "Suspension kinematics in natural (point) coordinates: position, velocity, wheel outputs, sensitivities, tolerance stack-up, design from targets, clearance, CAD link, exports, quasi-static loads, full-vehicle kinematics and a GUI application layer"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -26,7 +26,7 @@ check = ["python-fcl>=0.7", "trimesh>=4"]   # optional extra cross-checks of the
 where = ["src"]
 
 [tool.setuptools.package-data]
-suspkin = ["py.typed"]
+suspkin = ["py.typed", "library/*.yaml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

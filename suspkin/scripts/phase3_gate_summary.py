@@ -78,7 +78,7 @@ def gate_clearance() -> None:
     print(f"(a2) tie rod in a cylinder (analytic R - max rho - r): checker min {r0.min_mm:.4f} mm at bump "
           f"{r0.bump_mm:+g}, rack {r0.rack_mm:+g}; analytic worst pose {max(rho, key=rho.get)}; max |error| {err:.2e} mm")
     ms = build_corner(with_coordinates(hp, {("TRO", 2): -60.0}))
-    env = envelope_from_dict({"schema": S, "rod_ends": None, "pairs": [["tie_rod", "rim"]]})
+    env = envelope_from_dict({"schema": S, "rod_ends": None, "rim": {"preset": "fs_13in"}, "pairs": [["tie_rod", "rim"]]})
     res = clearance_sweep(ms, env, bump=(-30, 30, 15), steer=(-25, 25, 5))
     dense = {}
     for k, q in states(ms, res.bumps, res.racks).items():
@@ -94,7 +94,8 @@ def gate_clearance() -> None:
     print(f"(a3) tie rod moved into the rim (F11 -60 mm z): checker min {r0.min_mm:.4f} mm at bump {r0.bump_mm:+g}, "
           f"rack {r0.rack_mm:+g}; dense min {min(dense.values()):.4f} at {min(dense, key=dense.get)}; max |error| "
           f"{err:.2e} mm")
-    res = clearance_sweep(m, None, bump=(-30, 30, 10), steer=(-15, 15, 5))
+    res = clearance_sweep(m, envelope_from_dict({"schema": S, "rim": {"preset": "fs_13in"}}), bump=(-30, 30, 10),
+                          steer=(-15, 15, 5))      # assumed generic 13 in rim (the team file has no wheel spec)
     print(f"(a4) clean ULM019 front, default envelope, bump +-30, rack +-15: {len(res.clashes)} clashes, smallest "
           f"clearance {min(r.min_mm for r in res.results):.2f} mm")
 

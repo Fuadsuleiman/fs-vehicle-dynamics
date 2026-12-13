@@ -1,0 +1,52 @@
+# Rim and tyre envelopes for the clearance check and the setup checker (suspkin.library/1).
+#
+# GENERIC ENVELOPES, NOT DRAWINGS. Each rim below is a typical shape for its bead-seat diameter: barrel and flange
+# radii, width and offset vary between makers. YOUR OWN MEASUREMENTS TAKE PRIORITY: copy a preset into your project
+# (python -m suspkin library show rims fs_13in) and replace every value with the rim drawing. The clearance check
+# names the preset it used in its assumptions.
+#
+# Rim parameters (mm, suspkin.clearance.scene.rim_profile): barrel_radius (inner radius of the drop centre),
+# flange_radius (inner radius under the bead seat / at the lip), width (between the bead seats), flange_width,
+# bead_seat_width, taper (bead seat to barrel), offset (rim centre plane from the wheel centre, + outboard).
+# Tyre: outer diameter, section width, typical loaded radius at static load, vertical stiffness (N/mm) – all
+# generic class values for a first pass.
+schema: suspkin.library/1
+library: rims
+presets:
+  fs_10in:
+    label: "10 in FS rim, 6-7 in wide (generic envelope)"
+    category: fs
+    rim: {barrel_radius: 112.0, flange_radius: 123.0, width: 165.0, flange_width: 11.0, bead_seat_width: 18.0,
+          taper: 9.0, offset: 0.0}
+    tyre: {outer_diameter_mm: 470.0, width_mm: 180.0, loaded_radius_mm: 225.0, vertical_stiffness_N_per_mm: 90.0}
+  fs_13in:
+    label: "13 in FS rim, 7 in wide (generic envelope)"
+    category: fs
+    # the values the clearance module shipped with since phase 3 (bead seat 13 in = 330.2 mm)
+    rim: {barrel_radius: 150.0, flange_radius: 161.0, width: 177.8, flange_width: 12.0, bead_seat_width: 20.0,
+          taper: 10.0, offset: 0.0}
+    tyre: {outer_diameter_mm: 520.0, width_mm: 200.0, loaded_radius_mm: 250.0, vertical_stiffness_N_per_mm: 95.0}
+  road_15in:
+    label: "15 in road / club rim, 6.5 in wide (generic envelope)"
+    category: road
+    rim: {barrel_radius: 172.0, flange_radius: 186.0, width: 165.1, flange_width: 13.0, bead_seat_width: 22.0,
+          taper: 12.0, offset: 0.0}
+    tyre: {outer_diameter_mm: 600.0, width_mm: 195.0, loaded_radius_mm: 285.0, vertical_stiffness_N_per_mm: 200.0}
+  road_16in:
+    label: "16 in road rim, 7 in wide (generic envelope)"
+    category: road
+    rim: {barrel_radius: 185.0, flange_radius: 199.0, width: 177.8, flange_width: 13.0, bead_seat_width: 22.0,
+          taper: 12.0, offset: 0.0}
+    tyre: {outer_diameter_mm: 630.0, width_mm: 205.0, loaded_radius_mm: 300.0, vertical_stiffness_N_per_mm: 220.0}
+  race_17in:
+    label: "17 in race / track-day rim, 8 in wide (generic envelope)"
+    category: club_race
+    rim: {barrel_radius: 198.0, flange_radius: 212.0, width: 203.2, flange_width: 13.0, bead_seat_width: 23.0,
+          taper: 12.0, offset: 0.0}
+    tyre: {outer_diameter_mm: 630.0, width_mm: 235.0, loaded_radius_mm: 300.0, vertical_stiffness_N_per_mm: 260.0}
+  race_18in:
+    label: "18 in race / road rim, 8.5 in wide (generic envelope)"
+    category: club_race
+    rim: {barrel_radius: 211.0, flange_radius: 225.0, width: 215.9, flange_width: 13.0, bead_seat_width: 23.0,
+          taper: 12.0, offset: 0.0}
+    tyre: {outer_diameter_mm: 660.0, width_mm: 245.0, loaded_radius_mm: 315.0, vertical_stiffness_N_per_mm: 280.0}

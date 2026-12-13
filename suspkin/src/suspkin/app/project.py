@@ -36,11 +36,20 @@ import yaml
 SCHEMA = "suspkin.project/1"
 SCHEMA_VERSION = 1
 SECTIONS = ("load_cases", "design_problems", "tolerance_specs", "clearance_envelopes", "arb_studies",
-            "compliance_studies")
+            "compliance_studies", "axles")
 VEHICLE_KEYS = {"mass_kg", "cg_height_mm", "front_weight_fraction", "wheelbase_mm", "unsprung_mass_front_kg",
                 "unsprung_mass_rear_kg", "unsprung_cg_front_mm", "unsprung_cg_rear_mm", "mu", "cla_m2",
                 "aero_balance_front", "air_density_kg_m3", "c_factor_mm_per_rev", "ref_point_mm", "spring_rate_front",
-                "spring_rate_rear", "brake_front_fraction", "drive_front_fraction", "tyre_vertical_stiffness_N_per_mm"}
+                "spring_rate_rear", "brake_front_fraction", "drive_front_fraction", "tyre_vertical_stiffness_N_per_mm",
+                # setup-checker keys (suspkin.diagnostics): numbers, a [bump, rebound] pair or text
+                "max_rack_travel_mm", "damper_travel_mm", "damper_stroke_mm", "ackermann_intent", "drive", "category"}
+#: vehicle keys that are not plain numbers: allowed values (a callable check) for the checker keys
+_SPECIAL = {"damper_travel_mm": lambda v: isinstance(v, list) and len(v) == 2 and all(
+                isinstance(x, (int, float)) and not isinstance(x, bool) for x in v),
+            "ackermann_intent": lambda v: v in ("pro", "parallel", "anti") or (
+                isinstance(v, (int, float)) and not isinstance(v, bool)),
+            "drive": lambda v: v in ("front", "rear", "awd", "4wd", "none"),
+            "category": lambda v: v in ("fs", "club_race", "road")}
 
 
 class ProjectError(ValueError):
@@ -94,6 +103,8 @@ class Project:
     clearance_envelopes: dict[str, Path] = field(default_factory=dict)
     arb_studies: dict[str, Path] = field(default_factory=dict)
     compliance_studies: dict[str, Path] = field(default_factory=dict)
+    #: axle-topology files (suspkin.axle/1: solid axle, twist beam) by name, for run_axle and the checker
+    axles: dict[str, Path] = field(default_factory=dict)
     results_dir: Path = Path("runs")
     schema_version: int = SCHEMA_VERSION
     migrations: list[str] = field(default_factory=list)
@@ -125,6 +136,7 @@ class Project:
                 **({"arb_studies": {k: rel(v) for k, v in self.arb_studies.items()}} if self.arb_studies else {}),
                 **({"compliance_studies": {k: rel(v) for k, v in self.compliance_studies.items()}}
                    if self.compliance_studies else {}),
+                **({"axles": {k: rel(v) for k, v in self.axles.items()}} if self.axles else {}),
                 "results_dir": rel(self.results_dir)}
 
     def save(self, path: str | Path | None = None) -> Path:
@@ -150,7 +162,8 @@ def validate_project(doc: Any, base_dir: Path, source: str = "<project>", check_
         issues.append(f"schema_version must be {SCHEMA_VERSION} after migration, got {doc.get('schema_version')!r}")
     if not isinstance(doc.get("name"), str) or not doc.get("name"):
         issues.append("name (text) is missing")
-    known = {"schema", "schema_version", "name", "corners", "vehicle", "results_dir", "notes"} | set(SECTIONS)
+    known = {"schema", "schema_version", "name", "corners", "vehicle", "results_dir", "notes",
+             "check_thresholds"} | set(SECTIONS)
     for k in doc:
         if k not in known:
             issues.append(f"unknown key '{k}'")
@@ -179,6 +192,11 @@ def validate_project(doc: Any, base_dir: Path, source: str = "<project>", check_
                     issues.append("vehicle.ref_point_mm must be [x, y, z] in mm")
             elif k == "brake_front_fraction" and v == "ideal":
                 pass
+            elif k in _SPECIAL:
+                if not _SPECIAL[k](v):
+                    issues.append(f"vehicle.{k} has an invalid value {v!r} (damper_travel_mm: [bump, rebound] mm; "
+                                  "ackermann_intent: pro | parallel | anti | a percentage; drive: front | rear | awd | "
+                                  "none; category: fs | club_race | road)")
             elif not isinstance(v, (int, float)) or isinstance(v, bool) or v != v:
                 issues.append(f"vehicle.{k} must be a finite number")
     for sec in SECTIONS:
@@ -238,6 +256,7 @@ def project_from_dict(doc: Any, base_dir: str | Path = ".", source: str = "<proj
         clearance_envelopes={k: ab(v) for k, v in (doc.get("clearance_envelopes") or {}).items()},
         arb_studies={k: ab(v) for k, v in (doc.get("arb_studies") or {}).items()},
         compliance_studies={k: ab(v) for k, v in (doc.get("compliance_studies") or {}).items()},
+        axles={k: ab(v) for k, v in (doc.get("axles") or {}).items()},
         results_dir=ab(doc.get("results_dir", "runs")), schema_version=int(doc["schema_version"]), migrations=done,
         raw=dict(doc))
 

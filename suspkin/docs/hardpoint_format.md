@@ -108,4 +108,12 @@ of drivers, basis condition numbers, and (check 7) a 0.1 mm move of every chassi
 the link lengths kept, after which the corner must still assemble.
 
 `CAD_AXES` builds R = [e_F; e_L; e_U] from the two axis codes, with e_L = e_U × e_F (a proper rotation for any
-right-handed CAD frame); `+Z` forward and `+Y` up equals `CREO_ULM019`.
+right-handed CAD frame); `+Z` forward and `+Y` up equals `Z_FORWARD_Y_UP` (the old name `CREO_ULM019` still loads).
+Any other convention: `suspkin.io.convert` and `python -m suspkin convert` (point tables), or the templates
+(`python -m suspkin template TOPOLOGY --forward ... --up ...`).
+
+## Other corner topologies
+
+`topology.suspension` may be `double_wishbone` (this page), `macpherson`, `multilink`, `trailing_arm` or
+`semi_trailing_arm`. Each topology has its own point keys, options and checks: see `docs/TOPOLOGIES.md`. Axle
+topologies (`solid_axle`, `twist_beam`) use the `suspkin.axle/1` file described there.

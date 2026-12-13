@@ -28,20 +28,21 @@ from numpy.typing import NDArray
 from suspkin.clearance.geometry import Box, Capsule, Mesh, Revolved, Sphere, read_stl
 from suspkin.model.corner import CornerModel
 
+from suspkin.library import default as _library_default, preset as _library_preset
+
 Arr = NDArray[np.float64]
 
 SCHEMA = "suspkin.envelope/1"
 
-#: ASSUMPTION: capsule diameters per link type (mm): wishbone tube 19, tie rod / toe link / push- and pullrod 16.
-DEFAULT_DIAMETERS: dict[str, float | None] = {"wishbone": 19.0, "tie_rod": 16.0, "toe_link": 16.0, "pushrod": 16.0,
-                                              "pullrod": 16.0, "damper": None}
-#: ASSUMPTION: rod-end body, a 22 mm sphere at each rod end.
-DEFAULT_ROD_END = {"diameter": 22.0, "points": ["TRO", "TRI", "PO", "PI"]}
-#: ASSUMPTION: 13 in rim (ULM019). Bead-seat diameter 13 in = 330.2 mm; inner radius under the bead seat 161 mm
-#: (about 4 mm wall), barrel inner radius 150 mm, 7 in (177.8 mm) between the bead seats, 12 mm flanges, 20 mm
-#: bead seats, 10 mm taper, rim centre plane through the wheel centre (offset 0). Replace with the rim drawing.
-DEFAULT_RIM = {"barrel_radius": 150.0, "flange_radius": 161.0, "width": 177.8, "flange_width": 12.0,
-               "bead_seat_width": 20.0, "taper": 10.0, "offset": 0.0}
+#: ASSUMPTIONS from the options library (suspkin/library/defaults.yaml ``clearance`` and rims.yaml): capsule
+#: diameters per link type (mm), the rod-end sphere, and the generic rim envelope named by ``clearance.rim_preset``
+#: (default: the generic 13 in FS envelope). Replace the rim with the drawing (``rim:`` in the envelope file).
+_CL = _library_default("clearance")
+DEFAULT_DIAMETERS: dict[str, float | None] = {k: (None if v is None else float(v))
+                                              for k, v in _CL["diameters_mm"].items()}
+DEFAULT_ROD_END = {"diameter": float(_CL["rod_end"]["diameter_mm"]), "points": list(_CL["rod_end"]["points"])}
+DEFAULT_RIM_PRESET = str(_CL["rim_preset"])
+DEFAULT_RIM = {k: float(v) for k, v in _library_preset("rims", DEFAULT_RIM_PRESET)["rim"].items()}
 
 #: Body of each point: which rigid body carries it (for adjacency rules).
 POINT_BODY = {"LF": "chassis", "LR": "chassis", "UF": "chassis", "UR": "chassis", "DC": "chassis", "RA1": "chassis",
@@ -81,6 +82,9 @@ class Envelope:
     sweep: dict[str, list[float]] = field(default_factory=dict)
     assumptions: list[str] = field(default_factory=list)
     source: str = "<defaults>"
+    #: where the rim comes from: 'default' (not given: resolved from the corner's wheel spec by ``resolve_rim``),
+    #: 'envelope' (the envelope file's rim), 'none' (rim: null), 'wheel spec: ...', or 'missing' (no wheel spec)
+    rim_source: str = "default"
 
     def required_for(self, pair: str, a: str, b: str) -> float:
         """Required clearance of a pair: exact pair name, then either member, then ``default`` (mm)."""
@@ -88,6 +92,56 @@ class Envelope:
             if k in self.required:
                 return float(self.required[k])
         return float(self.required.get("default", 0.0))
+
+
+def _rim_preset(rim: Mapping[str, Any]) -> dict[str, Any]:
+    """Rim parameters of a library preset ``{preset: name, ...overrides}`` (rims.yaml); EnvelopeError if unknown."""
+    try:
+        base = dict(_library_preset("rims", str(rim["preset"]))["rim"])
+    except Exception as exc:  # noqa: BLE001 - unknown preset name in a user file
+        raise EnvelopeError(f"rim preset {rim['preset']!r} is not in the rims library ({exc})") from None
+    base.update({k: v for k, v in rim.items() if k != "preset"})
+    return base
+
+
+def resolve_rim(env: Envelope, hp: Any) -> Envelope:
+    """The envelope with its rim taken from the car (docs/clearance_format.md, parity phase; review general #1):
+
+    * an envelope file that names a rim (``rim:`` parameters, profile or ``{preset: ...}``) or ``rim: null`` keeps it;
+    * otherwise the corner's own wheel spec (``wheel.rim_preset``: a rims.yaml preset, or ``wheel.rim``: parameters,
+      profile or preset) gives the rim;
+    * otherwise there is **no rim** in the scene (never a silent generic rim): ``rim_source`` is 'missing' and the
+      assumptions say that clearance to the rim cannot be checked. ``hp``: CornerHardpoints (or None)."""
+    import copy as _copy
+    if env.rim_source != "default":
+        return env
+    spec = dict(getattr(hp, "wheel_spec", None) or {})
+    out = _copy.copy(env)
+    out.assumptions = list(env.assumptions)
+    rim = spec.get("rim")
+    if rim is None and spec.get("rim_preset") is not None:
+        rim = {"preset": spec["rim_preset"]}
+    if rim is None:
+        out.rim_profile = None
+        out.rim_source = "missing"
+        out.assumptions = [a for a in out.assumptions if not a.startswith("rim inner envelope")]
+        out.assumptions.append("NO RIM: the corner has no wheel spec (wheel.rim_preset or wheel.rim in the hardpoint "
+                               "file) and the envelope names no rim, so clearance to the rim is NOT checked")
+        return out
+    sub = envelope_from_dict({"schema": SCHEMA, "rim": rim}, ".", "wheel spec")
+    out.rim_profile, out.rim_params = sub.rim_profile, sub.rim_params
+    if isinstance(rim, Mapping) and "preset" in rim:
+        label = f"preset {rim['preset']}: {_library_preset('rims', str(rim['preset'])).get('label', '')}"
+    else:
+        label = "rim parameters"
+    out.rim_source = f"wheel spec: {label}"
+    out.assumptions = [a for a in out.assumptions if not a.startswith("rim inner envelope")]
+    rp = out.rim_params
+    detail = (f": barrel r {rp['barrel_radius']:g}, bead seat/flange r {rp['flange_radius']:g}, width "
+              f"{rp['width']:g} between bead seats, offset {rp.get('offset', 0.0):+g} mm" if "barrel_radius" in rp
+              else ": explicit profile")
+    out.assumptions.append(f"rim inner envelope from the corner's wheel spec ({label}){detail}")
+    return out
 
 
 def rim_profile(p: Mapping[str, float]) -> Arr:
@@ -160,9 +214,15 @@ def envelope_from_dict(doc: Mapping[str, Any] | None, base_dir: str | Path = "."
                 raise EnvelopeError("rod_ends.diameter must be > 0 (or null to skip the rod ends)")
         env.rod_end_points = list(re_.get("points", env.rod_end_points))
     rim = doc.get("rim", {})
-    if rim is None:
+    if "rim" not in doc:
+        env.rim_profile = rim_profile(env.rim_params)   # replaced by the corner's wheel spec (resolve_rim)
+    elif rim is None:
         env.rim_profile = None
+        env.rim_source = "none"
     else:
+        env.rim_source = "envelope"
+        if isinstance(rim, Mapping) and "preset" in rim:
+            rim = _rim_preset(rim)
         if "profile" in rim:
             try:
                 prof = np.asarray(rim["profile"], float)
@@ -296,8 +356,54 @@ def upright_frame(X: Any, spin_sign: float) -> tuple[Arr, Arr]:
     return C, np.vstack([np.cross(a, z), a, z])
 
 
+def _generic_links(model: CornerModel) -> list[tuple[str, str, str, str, str]]:
+    """Capsules of any other corner topology from its own constraints (parity phase): every ball-ended link (tie rod,
+    toe link, multilink rod), the two legs of every arm on a chassis axis (an A-arm: 'wishbone'; a trailing arm, the
+    wheel carrier itself: 'arm'), the spring/damper ('damper') and the MacPherson strut SL → ST ('strut')."""
+    import re as _re
+    from suspkin.solver.constraints import Distance, FormL, MixedDistance, PlaneSphere
+    car = set(model.upright_keys)
+    out: list[tuple[str, str, str, str, str]] = []
+    formL = {c.point for c in model.system.constraints if isinstance(c, FormL)}
+    for c in model.system.constraints:
+        if isinstance(c, Distance) and c.label not in ("upright", "carrier", "knuckle"):
+            kind = "tie_rod" if "tie rod" in c.label else ("toe_link" if "toe link" in c.label else "link")
+            name = _re.sub(r"[^a-z0-9]+", "_", c.label.lower()).strip("_")
+            i, j = (c.j, c.i) if c.i in car else (c.i, c.j)
+            out.append((name, i, j, kind, kind if kind != "link" else name))
+        elif isinstance(c, PlaneSphere):
+            m = _re.search(r"(\S+) revolute \((\S+) about (\S+)-(\S+)\)", c.label)
+            if not m:
+                continue
+            tag, M, A, B = m.groups()
+            carrier_arm = M in car and any(k in car for k in formL)
+            kind, body = ("arm", "upright") if carrier_arm else ("wishbone", tag)
+            out += [(f"{tag}_front", A, M, kind, body), (f"{tag}_rear", B, M, kind, body)]
+        elif isinstance(c, MixedDistance):
+            if model.topology_name == "macpherson":
+                out.append(("strut", c.j, c.i, "strut", "upright"))
+            else:
+                out.append(("damper", c.j, c.i, "damper", "damper"))
+    return out
+
+
+def carrier_frame(X: Any, spin_sign: float) -> tuple[Arr, Arr]:
+    """Wheel-carrier frame of any topology: as ``upright_frame`` with ẑ_u from the wheel-plane radius WC − CP (both
+    carrier points, never parallel to the spin axis) instead of the steering axis, which not every topology has."""
+    C = X.pt("WC")
+    a = spin_sign * (X.pt("SP") - C)
+    a = a / np.linalg.norm(a)
+    u = C - X.pt("CP")
+    z = u - (u @ a) * a
+    z = z / np.linalg.norm(z)
+    return C, np.vstack([np.cross(a, z), a, z])
+
+
 def links_of(model: CornerModel) -> list[tuple[str, str, str, str, str]]:
-    """(name, end i, end j, link type, body) of every two-force link and wishbone leg of the corner."""
+    """(name, end i, end j, link type, body) of every two-force link and wishbone leg of the corner (any topology;
+    the double wishbone by its point names, the others from their constraints)."""
+    if getattr(model, "topology_name", "double_wishbone") != "double_wishbone":
+        return _generic_links(model)
     top = model.hardpoints.topology
     out = [("lower_front", "LF", "LBJ", "wishbone", "lower_wishbone"),
            ("lower_rear", "LR", "LBJ", "wishbone", "lower_wishbone"),
@@ -314,6 +420,17 @@ def links_of(model: CornerModel) -> list[tuple[str, str, str, str, str]]:
 
 def point_body(model: CornerModel, key: str) -> str:
     """The rigid body that carries point ``key`` (PO and RD follow the topology)."""
+    if getattr(model, "topology_name", "double_wishbone") != "double_wishbone":
+        if key in model.upright_keys:
+            return "upright"
+        if key in model.system.fixed:
+            return "chassis"
+        if key == "TRI":
+            return "rack"
+        for name, i, j, kind, body in _generic_links(model):
+            if key in (i, j) and kind == "wishbone":
+                return body
+        return "chassis"
     top = model.hardpoints.topology
     if key == "PO" and top.rod is not None:
         return top.rod.attach
@@ -325,7 +442,10 @@ def point_body(model: CornerModel, key: str) -> str:
 
 
 def build_scene(model: CornerModel, q: Arr, env: Envelope) -> list[Item]:
-    """Every primitive of the envelope at coordinates ``q`` (solved pose), in the reference frame."""
+    """Every primitive of the envelope at coordinates ``q`` (solved pose), in the reference frame. The rim is the
+    car's own (``resolve_rim``: the envelope's rim, else the corner's wheel spec, else no rim), never a silent generic
+    rim (review parity F7)."""
+    env = resolve_rim(env, getattr(model, "hardpoints", None))
     X = model.system.state(q)
     items: list[Item] = []
     for name, i, j, kind, body in links_of(model):
@@ -338,7 +458,10 @@ def build_scene(model: CornerModel, q: Arr, env: Envelope) -> list[Item]:
             if k in have:
                 items.append(Item(f"rod_end_{k}", Sphere(X.pt(k).copy(), 0.5 * env.rod_end_diameter),
                                   point_body(model, k), (k,), "rod_end"))
-    C, R = upright_frame(X, model.spin_sign)
+    if getattr(model, "topology_name", "double_wishbone") == "double_wishbone":
+        C, R = upright_frame(X, model.spin_sign)
+    else:
+        C, R = carrier_frame(X, model.spin_sign)
     if env.rim_profile is not None:
         items.append(Item("rim", Revolved(C, R[1], np.asarray(env.rim_profile, float)), "upright", (), "rim"))
     if env.caliper is not None:

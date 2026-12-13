@@ -19,6 +19,10 @@
     python -m suspkin project run project.yaml arb --set study=NAME [--set options=A,B] [--set loads=false]
     python -m suspkin project list project.yaml [--kind KIND]
     python -m suspkin project compare project.yaml RUN_A RUN_B [--out diff.md] [--tol T]
+    python -m suspkin project new DIR --wizard [--defaults]
+    python -m suspkin check PROJECT-OR-FILE [--preset fs|club_race|road] [--thresholds T.yaml] [--markdown R.md]
+    python -m suspkin topologies | template TOPOLOGY --out F | convert IN --out OUT | library list | axle A.yaml
+    (suspkin/cli_general.py)
 
 Exit codes: 0 success; 1 the input was rejected (hardpoint, import, problem or tolerance file; the problems are
 printed); 2 the sweep ran but at least one point did not solve (the CSV marks those rows with their status), or
@@ -33,6 +37,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import yaml
 from pathlib import Path
 
 from suspkin.model.hardpoints import HardpointError
@@ -72,7 +77,8 @@ def _parser() -> argparse.ArgumentParser:
     im.add_argument("path", help="FS_Car_Suspension_Input.xlsx")
     im.add_argument("--out-dir", default=str(Path(__file__).resolve().parents[2] / "data"),
                     help="output folder (default suspkin/data)")
-    im.add_argument("--stem", default="ulm019", help="file stem: <stem>_front.yaml, <stem>_rear.yaml")
+    im.add_argument("--stem", default=None, help="file stem: <stem>_front.yaml, <stem>_rear.yaml (default: the "
+                                                 "importer's own, suspkin.io.import_xlsx)")
     im.add_argument("--alignment", choices=("setup", "cad"), default="setup",
                     help="static camber/toe from the Setup sheet (default) or from the CAD spin-axis points")
     de = sub.add_parser("design", help="design hardpoints from target curves (s08)")
@@ -89,8 +95,9 @@ def _parser() -> argparse.ArgumentParser:
     to.add_argument("--mc", type=int, help="Monte Carlo samples (default from the file; 0 skips)")
     to.add_argument("--out", help="markdown report (default: print)")
     to.add_argument("--csv", help="long CSV of sensitivities and contributions")
-    cl = sub.add_parser("clearance", help="clearance of links, rod ends, rim, caliper and chassis over bump x steer")
-    cl.add_argument("file", help="hardpoint YAML file")
+    cl = sub.add_parser("clearance", help="clearance of links, rod ends, rim, caliper and chassis over bump x steer "
+                        "(an axle file: axle tube, locators and rims over heave x roll; --bump = heave, --steer = roll)")
+    cl.add_argument("file", help="hardpoint YAML file or axle file (suspkin.axle/1)")
     cl.add_argument("--env", help="envelope YAML (schema suspkin.envelope/1); default: built-in assumed envelope")
     cl.add_argument("--corner", help="corner id (default: first left corner)")
     cl.add_argument("--bump", nargs=2, type=float, metavar=("MIN", "MAX"), help="bump range, mm (default -30 30)")
@@ -144,15 +151,18 @@ def _parser() -> argparse.ArgumentParser:
     pn = ps.add_parser("new", help="create a project folder with project.yaml and runs/")
     pn.add_argument("folder")
     pn.add_argument("--name", default="")
-    pn.add_argument("--front", required=True, help="front axle hardpoint YAML")
-    pn.add_argument("--rear", required=True, help="rear axle hardpoint YAML")
+    pn.add_argument("--front", help="front axle hardpoint YAML (not with --wizard)")
+    pn.add_argument("--rear", help="rear axle hardpoint YAML (not with --wizard)")
+    pn.add_argument("--wizard", action="store_true", help="new vehicle: ask the topologies, units, CAD frame and axis "
+                                                          "directions and write the templates and the project")
+    pn.add_argument("--defaults", action="store_true", help="with --wizard: accept every default (non-interactive)")
     for sec, flag in PROJECT_SECTION_FLAGS:
         pn.add_argument(flag, action="append", default=[], metavar="NAME=PATH", help=f"add to {sec}")
     pn.add_argument("--tolerance", action="append", default=[], metavar="NAME=PATH[:AXLE]", help="add a tolerance spec")
     prn = ps.add_parser("run", help="run one kind and save the record")
     prn.add_argument("project")
     prn.add_argument("kind", choices=("sweep", "vehicle_motion", "loads", "design", "tolerance", "clearance", "arb",
-                                      "compliance"))
+                                      "compliance", "diagnostics", "axle"))
     prn.add_argument("--roll-gradient", action="store_true",
                      help="vehicle_motion: add the roll-stiffness split and the labelled roll gradients (suspension, "
                           "s05 series, body to ground with tyres) and print them")
@@ -169,6 +179,8 @@ def _parser() -> argparse.ArgumentParser:
     pc.add_argument("run_b")
     pc.add_argument("--out", help="write the markdown report here")
     pc.add_argument("--tol", type=float, default=0.0)
+    from suspkin.cli_general import add_parsers
+    add_parsers(sub)
     return ap
 
 
@@ -178,7 +190,12 @@ def _clearance(a: argparse.Namespace) -> int:
     env = load_envelope(a.env)
     bump = None if a.bump is None else (a.bump[0], a.bump[1], a.step)
     steer = None if a.steer is None else (a.steer[0], a.steer[1], a.steer_step)
-    res = clearance_sweep(a.file, env, bump=bump, steer=steer, corner_id=a.corner)
+    from suspkin.vehicle.model import is_axle_file
+    if is_axle_file(a.file):          # solid axle / twist beam: heave x roll (parity 2); --bump = heave, --steer = roll
+        from suspkin.clearance.axle import axle_clearance_sweep
+        res = axle_clearance_sweep(a.file, env, heave=bump, roll=steer)
+    else:
+        res = clearance_sweep(a.file, env, bump=bump, steer=steer, corner_id=a.corner)
     md = res.to_markdown(Path(a.file).name)
     if a.report:
         Path(a.report).write_text(md)
@@ -265,7 +282,18 @@ def _loads(a: argparse.Namespace) -> int:
 
 def _design(a: argparse.Namespace) -> int:
     from suspkin.design import load_problem, plot_result, run_design
+    from suspkin.design.axle import is_axle_problem, load_axle_problem, run_axle_design
 
+    doc = yaml.safe_load(Path(a.problem).read_text())
+    if isinstance(doc, dict) and is_axle_problem(doc, Path(a.problem).parent):     # an axle file (parity 2)
+        ares = run_axle_design(load_axle_problem(a.problem))
+        out = ares.write_hardpoints(a.out)
+        rep = Path(a.report) if a.report else out.with_suffix(".md")
+        rep.write_text(ares.to_markdown())
+        print(f"{ares.status.value}: {ares.message}\nhardpoints -> {out}\nreport -> {rep}")
+        for w in ares.warnings:
+            print(f"warning: {w}")
+        return 0 if (ares.status.ok and not ares.warnings) else 2
     res = run_design(load_problem(a.problem), multistart=a.multistart)
     out = res.write_hardpoints(a.out)
     rep = Path(a.report) if a.report else out.with_suffix(".md")
@@ -353,7 +381,7 @@ def _plot(t, png: str) -> None:  # noqa: ANN001
 def _import(a: argparse.Namespace) -> int:
     from suspkin.io.xlsx_import import import_xlsx
 
-    rep = import_xlsx(a.path, a.out_dir, stem=a.stem, alignment=a.alignment)
+    rep = import_xlsx(a.path, a.out_dir, alignment=a.alignment, **({"stem": a.stem} if a.stem else {}))
     for w in rep.warnings:
         print(f"warning: {w}")
     if not rep.ok:
@@ -507,6 +535,13 @@ def _compliance(a: argparse.Namespace) -> int:
 def _project(a: argparse.Namespace) -> int:
     from suspkin.app import ResultsStore, load_project, new_project
     from suspkin.app.runs import RUNNERS
+    if a.pcmd == "new" and a.wizard:
+        from suspkin.cli_general import wizard
+        pp = wizard(a.folder, a.defaults, a.name)
+        print(f"wrote {pp} and the front / rear templates; edit them, then: python -m suspkin check {pp}")
+        return 0
+    if a.pcmd == "new" and (not a.front or not a.rear):
+        raise ValueError("project new needs --front and --rear hardpoint files, or --wizard")
     if a.pcmd == "new":
         secs: dict = {}
         for sec, flag in PROJECT_SECTION_FLAGS:
@@ -564,6 +599,8 @@ def main(argv: list[str] | None = None) -> int:
             "clearance": _clearance, "cad-import": _cad_import, "cad-export": _cad_export,
             "export-tables": _export_tables, "loads": _loads, "arb": _arb, "compliance": _compliance,
             "project": _project}
+    from suspkin.cli_general import HANDLERS
+    cmds.update(HANDLERS)
     from suspkin.app.project import ProjectError
     try:
         return cmds[a.cmd](a)

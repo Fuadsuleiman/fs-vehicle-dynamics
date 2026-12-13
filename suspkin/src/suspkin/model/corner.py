@@ -53,6 +53,25 @@ def driver_param(name: str) -> str:
     return f"drv:{name}"
 
 
+class TopologyNotSupported(ValueError):
+    """An analysis that does not (yet) support the corner's suspension topology (review general #1): raised before
+    it would read a point the topology lacks, so the user gets the reason instead of a KeyError or a wrong result."""
+
+
+def require_topology(model_or_hp: object, analysis: str, supported: tuple[str, ...] = ("double_wishbone",),
+                     alternative: str = "") -> None:
+    """Raise ``TopologyNotSupported`` when the corner (a ``CornerModel`` or ``CornerHardpoints``) is not one of
+    ``supported`` topologies; the message names the analysis, the topology and ``alternative`` (what to use)."""
+    name = getattr(model_or_hp, "topology_name", None)
+    if name is None:
+        hp = getattr(model_or_hp, "hardpoints", model_or_hp)
+        name = getattr(getattr(hp, "topology", None), "suspension", "double_wishbone")
+    if name in supported:
+        return
+    msg = f"{analysis} is not supported for topology {name} (supported: {', '.join(supported)})"
+    raise TopologyNotSupported(msg + (f"; {alternative}" if alternative else ""))
+
+
 @dataclass
 class CornerModel:
     """A corner ready to solve: the constraint system, design coordinates and design parameters.
@@ -70,6 +89,16 @@ class CornerModel:
     loaded_radius: float
     spin_sign: float
     basis_cond: dict[str, float] = field(default_factory=dict)
+    #: steering-axis points (L, U) of s02 "Symbols": the ball joints (double wishbone), the lower ball joint and
+    #: the strut top mount (MacPherson), the design virtual kingpin carried by the upright (multilink); None for a
+    #: wheel carrier with no steering axis (trailing arms): caster, KPI, scrub and trail are then NaN
+    steer_axis_keys: tuple[str, str] | None = ("LBJ", "UBJ")
+    #: wheel-carrier points used for the rigid-body twist (first = WC); see ``ConstraintSystem.upright_keys``
+    upright_keys: tuple[str, ...] = ("WC", "LBJ", "UBJ", "TRO", "SP", "CP")
+    #: name of the corner topology (suspkin.topology) the model was built from
+    topology_name: str = "double_wishbone"
+    #: topology-specific build notes (virtual kingpin, basis choice, element list) for reports and diagnostics
+    notes: dict[str, object] = field(default_factory=dict)
 
     # ------------------------------------------------------------------ parameters and paths
     def params(self, overrides: Mapping[str, float] | None = None, **travel: float) -> dict[str, float]:
@@ -294,6 +323,9 @@ def build_corner(hp: CornerHardpoints, drivers: Sequence[str] | None = None) -> 
     Returns a ``CornerModel``. Raises ``ValueError`` for an unknown driver name or a driver that the
     topology lacks (a programming error, not a solver failure).
     """
+    if hp.topology.suspension != "double_wishbone":
+        from suspkin.topology import corner_topology   # local: the topology library imports this module
+        return corner_topology(hp.topology.suspension).build(hp, drivers)
     top, P = hp.topology, {k: np.asarray(v, float) for k, v in hp.points.items()}
     rack = top.steering == "rack"
     if drivers is None:

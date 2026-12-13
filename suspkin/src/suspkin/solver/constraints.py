@@ -25,6 +25,8 @@ import math
 from dataclasses import dataclass
 from typing import Callable, Protocol, Sequence
 
+from numpy.typing import ArrayLike
+
 import numpy as np
 from numpy.typing import NDArray
 
@@ -518,7 +520,243 @@ class GroundContact(_Base):
         return np.array([g])
 
 
-DRIVER_TYPES = (PointDriver, ScalarDriver, PointTarget, GroundContact)
+# ---------------------------------------------------------------------------- vector forms (s06 library)
+#
+# A body vector is either a key whose coordinates are the vector itself (a unit-vector unknown, or a fixed
+# vector stored with the fixed points) -> ``(k,)``, or a point difference r_j − r_i -> ``(j, i)`` (s06: "If a body
+# vector is a point difference, a = r_k − r_l, replace u by a and put ±vᵀ in the r_k and r_l columns").
+
+VecSpec = tuple[str, ...]
+
+
+def _vec(X: StateAccess, v: VecSpec) -> Arr:
+    return X.pt(v[0]) if len(v) == 1 else X.pt(v[0]) - X.pt(v[1])
+
+
+def _vec_blocks(v: VecSpec, block: Arr) -> list[tuple[str, Arr]]:
+    """Jacobian blocks of a row block ``block`` = ∂Φ/∂v distributed onto the keys of the vector ``v``."""
+    if len(v) == 1:
+        return [(v[0], block)]
+    return [(v[0], block), (v[1], -block)]
+
+
+@dataclass
+class UnitVector(_Base):
+    """Φ = uᵀu − 1 (s06 "Unit vector", García de Jalón eq 2.26): Φ_u = 2uᵀ, γ = −2u̇ᵀu̇. Row scale L_ref = 1000 mm
+    (s06 "Row scaling": unit-vector rows are multiplied by a reference length)."""
+
+    u: str
+    label: str = ""
+    L_ref: float = 1000.0
+
+    def __post_init__(self) -> None:
+        self.m = 1
+        self.label = self.label or f"unit vector {self.u}"
+
+    def residual(self, X: StateAccess, p: dict[str, float]) -> Arr:
+        u = X.pt(self.u)
+        return np.array([u @ u - 1.0])
+
+    def jacobian(self, X: StateAccess, p: dict[str, float]) -> list[tuple[str, Arr]]:
+        return [(self.u, 2.0 * X.pt(self.u)[None, :])]
+
+    def gamma_q(self, X: StateAccess, V: StateAccess) -> Arr:
+        v = V.pt(self.u)
+        return np.array([-2.0 * v @ v])
+
+    def scale(self, p: dict[str, float]) -> Arr:
+        return np.array([0.5 * self.L_ref])
+
+
+@dataclass
+class Dot(_Base):
+    """Dot-1 / dot-2 (s06; Haug eqs 9.4.3, 9.4.6): Φ = aᵀb − c, with a, b body vectors (``VecSpec``) and c the
+    parameter ``c_param`` (its design value). Φ_a = bᵀ, Φ_b = aᵀ, γ = −2ȧᵀḃ, ∂Φ/∂c = −1.
+
+    The universal joint (s06 "Universal", García de Jalón eq 2.59) is Dot with c = 0 between the two cross arms.
+    Row scale 1/(|a₀||b₀|) (``scale_len``), so DΦ is the cosine error; well conditioned near 90°, rank-poor near 0°
+    and 180° (s06 "Where each form loses rank")."""
+
+    a: VecSpec
+    b: VecSpec
+    c_param: str
+    scale_len: float = 1.0
+    label: str = ""
+
+    def __post_init__(self) -> None:
+        self.m = 1
+        self.a, self.b = tuple(self.a), tuple(self.b)
+        self.params = (self.c_param,)
+        self.label = self.label or f"dot {self.a}·{self.b}"
+
+    def residual(self, X: StateAccess, p: dict[str, float]) -> Arr:
+        return np.array([_vec(X, self.a) @ _vec(X, self.b) - p[self.c_param]])
+
+    def jacobian(self, X: StateAccess, p: dict[str, float]) -> list[tuple[str, Arr]]:
+        a, b = _vec(X, self.a), _vec(X, self.b)
+        return _vec_blocks(self.a, b[None, :].copy()) + _vec_blocks(self.b, a[None, :].copy())
+
+    def gamma_q(self, X: StateAccess, V: StateAccess) -> Arr:
+        return np.array([-2.0 * _vec(V, self.a) @ _vec(V, self.b)])
+
+    def dphi_dp(self, X: StateAccess, p: dict[str, float]) -> dict[str, Arr]:
+        return {self.c_param: np.array([-1.0])}
+
+    def scale(self, p: dict[str, float]) -> Arr:
+        return np.array([1.0 / self.scale_len])
+
+
+def cross_rows(u: ArrayLike) -> tuple[int, int]:
+    """The two rows of u × v = 0 to keep: drop k = argmax |u_k| (s06 "Keep two of the three cross-product rows",
+    Nikravesh §7.1.2; García de Jalón p.43)."""
+    k = int(np.argmax(np.abs(np.asarray(u, float))))
+    return tuple(i for i in range(3) if i != k)  # type: ignore[return-value]
+
+
+@dataclass
+class Parallel(_Base):
+    """Parallel-1 / parallel-2 (s06; Haug eqs 9.4.9–9.4.10): Φ = (a × b)[rows] = 0 for body vectors a, b.
+
+    Φ_a = −b̃, Φ_b = ã (rows kept), γ = −2(ȧ × ḃ)[rows]. ``rows`` are chosen once from the design direction by
+    ``cross_rows`` (two rows: s06's rule) or given explicitly (one row: a single cross component, used where the
+    second row is redundant by symmetry). Row scale 1/(|a₀||b₀|) when both are long, so DΦ ≈ sin of the angle,
+    or 1/|b₀| when ``a`` is a point offset from the line (cylindrical: DΦ = distance of the point from the axis, mm).
+
+    The **cylindrical** joint of a strut (s06 "Cylindrical", García de Jalón eq 2.51) is Parallel with a = r_T − r_A
+    (top-mount point T relative to a point A on the strut axis) and b = r_B − r_A (the axis, two upright points):
+    T stays on the line AB. ``length_error`` returns that distance."""
+
+    a: VecSpec
+    b: VecSpec
+    rows: tuple[int, ...]
+    scale_len: float = 1.0
+    label: str = ""
+
+    def __post_init__(self) -> None:
+        self.a, self.b, self.rows = tuple(self.a), tuple(self.b), tuple(self.rows)
+        self.m = len(self.rows)
+        self.label = self.label or f"parallel {self.a}x{self.b}"
+
+    def residual(self, X: StateAccess, p: dict[str, float]) -> Arr:
+        return np.cross(_vec(X, self.a), _vec(X, self.b))[list(self.rows)]
+
+    def jacobian(self, X: StateAccess, p: dict[str, float]) -> list[tuple[str, Arr]]:
+        a, b = _vec(X, self.a), _vec(X, self.b)
+        r = list(self.rows)
+        return _vec_blocks(self.a, -skew(b)[r, :]) + _vec_blocks(self.b, skew(a)[r, :])
+
+    def gamma_q(self, X: StateAccess, V: StateAccess) -> Arr:
+        return -2.0 * np.cross(_vec(V, self.a), _vec(V, self.b))[list(self.rows)]
+
+    def scale(self, p: dict[str, float]) -> Arr:
+        return np.full(self.m, 1.0 / self.scale_len)
+
+    def length_error(self, X: StateAccess, p: dict[str, float]) -> float:
+        a, b = _vec(X, self.a), _vec(X, self.b)
+        return float(np.linalg.norm(np.cross(a, b)[list(self.rows)])) / self.scale_len
+
+
+@dataclass
+class Spherical(_Base):
+    """Φ = r_i − r_j = 0 (s06 "Spherical", García de Jalón eqs 2.48–2.50): Φ_ri = I, Φ_rj = −I, γ = 0. Used only
+    where two bodies keep separate copies of a joint point; sharing the point needs no equation (s06 rule 2)."""
+
+    i: str
+    j: str
+    label: str = ""
+
+    def __post_init__(self) -> None:
+        self.m = 3
+        self.label = self.label or f"spherical {self.i}={self.j}"
+
+    def residual(self, X: StateAccess, p: dict[str, float]) -> Arr:
+        return X.pt(self.i) - X.pt(self.j)
+
+    def jacobian(self, X: StateAccess, p: dict[str, float]) -> list[tuple[str, Arr]]:
+        return [(self.i, _I3.copy()), (self.j, -_I3.copy())]
+
+    def gamma_q(self, X: StateAccess, V: StateAccess) -> Arr:
+        return np.zeros(3)
+
+    def length_error(self, X: StateAccess, p: dict[str, float]) -> float:
+        return float(np.linalg.norm(X.pt(self.i) - X.pt(self.j)))
+
+
+@dataclass
+class PointOnPlane(_Base):
+    """A point of a body sliding on a fixed chassis plane: Φ = (r_P − A)ᵀn̂ − h (the plane row of s06 "Revolute";
+    s06 "Zero-length links": use a point-on-plane constraint instead of a very long equivalent link). Linear:
+    Φ_r = n̂ᵀ, γ = 0, ∂Φ/∂h = −1. Used for the lateral location of a leaf-sprung axle."""
+
+    point: str
+    A: Arr
+    n: Arr
+    h_param: str
+    label: str = ""
+
+    def __post_init__(self) -> None:
+        self.m = 1
+        self.A = np.asarray(self.A, dtype=float)
+        self.n = np.asarray(self.n, dtype=float) / np.linalg.norm(self.n)
+        self.params = (self.h_param,)
+        self.label = self.label or f"point {self.point} on plane"
+
+    def residual(self, X: StateAccess, p: dict[str, float]) -> Arr:
+        return np.array([(X.pt(self.point) - self.A) @ self.n - p[self.h_param]])
+
+    def jacobian(self, X: StateAccess, p: dict[str, float]) -> list[tuple[str, Arr]]:
+        return [(self.point, self.n[None, :].copy())]
+
+    def gamma_q(self, X: StateAccess, V: StateAccess) -> Arr:
+        return np.zeros(1)
+
+    def dphi_dp(self, X: StateAccess, p: dict[str, float]) -> dict[str, Arr]:
+        return {self.h_param: np.array([-1.0])}
+
+
+def prismatic(a_point: str, b_point: str, line_point: str, f: VecSpec, g: VecSpec, c_param: str,
+              rows: tuple[int, int], scale_len: float, f_len: float, g_len: float, label: str = "") -> list[Constraint]:
+    """Prismatic joint = cylindrical pair (``Parallel``) + one anti-rotation dot (s06 "Prismatic", Haug eq 9.4.24):
+    ``line_point`` stays on the line a_point → b_point, and the body vectors f (on one body) and g (on the other),
+    chosen perpendicular at design, keep their dot product (c = 0 at design: Haug's dot at 90°)."""
+    return [Parallel((line_point, a_point), (b_point, a_point), rows, scale_len, label=f"{label} (cylindrical)"),
+            Dot(f, g, c_param, f_len * g_len, label=f"{label} (anti-rotation)")]
+
+
+@dataclass
+class LinearDriver(_Base):
+    """Driver on a linear combination of point coordinates: Φ = Σ_k c_kᵀ r_k − p (s06 driving coordinates,
+    generalised from one point to several: the mean wheel-centre height and the wheel-centre height difference of
+    an axle). Φ_rk = c_kᵀ, ν = 1, γ = 0."""
+
+    terms: tuple[tuple[str, Arr], ...]
+    target_param: str
+    label: str = ""
+
+    def __post_init__(self) -> None:
+        self.m = 1
+        self.terms = tuple((k, np.asarray(c, dtype=float)) for k, c in self.terms)
+        self.params = (self.target_param,)
+        self.label = self.label or f"driver {self.target_param}"
+
+    def residual(self, X: StateAccess, p: dict[str, float]) -> Arr:
+        return np.array([sum(float(c @ X.pt(k)) for k, c in self.terms) - p[self.target_param]])
+
+    def jacobian(self, X: StateAccess, p: dict[str, float]) -> list[tuple[str, Arr]]:
+        return [(k, c[None, :].copy()) for k, c in self.terms]
+
+    def gamma_q(self, X: StateAccess, V: StateAccess) -> Arr:
+        return np.zeros(1)
+
+    def dphi_dp(self, X: StateAccess, p: dict[str, float]) -> dict[str, Arr]:
+        return {self.target_param: np.array([-1.0])}
+
+    def value(self, X: StateAccess) -> float:
+        """Current value Σ c_kᵀ r_k (mm)."""
+        return float(sum(float(c @ X.pt(k)) for k, c in self.terms))
+
+
+DRIVER_TYPES = (PointDriver, ScalarDriver, PointTarget, GroundContact, LinearDriver)
 
 
 def is_driver(c: object) -> bool:

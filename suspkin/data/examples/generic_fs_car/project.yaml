@@ -1,0 +1,8 @@
+# Project file of the generic FS car (python -m suspkin check data/examples/generic_fs_car/project.yaml)
+schema: suspkin.project/1
+schema_version: 1
+name: generic FS car
+corners:
+  front: front.yaml
+  rear: rear.yaml
+vehicle: {}

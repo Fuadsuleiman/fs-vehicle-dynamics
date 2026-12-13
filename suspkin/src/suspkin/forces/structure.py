@@ -255,6 +255,10 @@ def build_structure(model: CornerModel, q: ArrayLike, arm_model: str = "truss", 
     and the ball joint, s09 / Blundell's strut mount; singular when the end lies in the arm's plane) or 'plate'
     (rigidly on the arm triangle by a Form B row, the arm acting as a plate: always regular, its share goes to the
     pickups directly and the legs carry the ball-joint path only). Raises ValueError for unknown names."""
+    from suspkin.model.corner import require_topology
+    require_topology(model, "the double-wishbone s09 structure (truss arms, brackets, rocker truss)",
+                     alternative="corner_loads solves any other topology on its own constraint system "
+                     "(suspkin.forces.generic)")
     if arm_model not in ("truss", "rigid"):
         raise ValueError("arm_model must be 'truss' or 'rigid'")
     if bracket not in ("truss", "plate"):
@@ -562,6 +566,7 @@ class CornerLoads:
     redundant_rows: list[str] = field(default_factory=list)
     transmission_deg: dict[str, float] = field(default_factory=dict)
     near_toggle: bool = False
+    extras: dict[str, float] = field(default_factory=dict)  # topology quantities (MacPherson strut side load, N)
 
     @property
     def transmission_min_deg(self) -> float:
@@ -676,6 +681,14 @@ def corner_loads(model: CornerModel, q: ArrayLike, load: PatchLoad, *, side: str
     if not np.all(np.isfinite(q)):
         return _failed(None, model, side, travel, Status.INPUT_OUT_OF_RANGE, "non-finite pose coordinates",
                        arm_model, idealisation)
+    if getattr(model, "topology_name", "double_wishbone") != "double_wishbone":
+        if arm_model != "truss" and arm_model != "rigid":
+            raise ValueError("arm_model must be 'truss' or 'rigid'")
+        from suspkin.forces.generic import generic_corner_loads   # any other topology: its own constraint system
+        return generic_corner_loads(model, q, load, side=side, reaction=reaction,
+                                    idealisation=idealisation if idealisation != "min_norm" else "truss", cad=cad,
+                                    travel=travel, kappa_design=kappa_design, transmission=transmission,
+                                    point_loads=point_loads)
     vals = [load.force, load.moment, load.body_force, (load.fx_brake, load.fx_drive)]
     if not all(np.all(np.isfinite(np.asarray(v, float))) for v in vals):
         return _failed(None, model, side, travel, Status.INPUT_OUT_OF_RANGE, "non-finite load", arm_model,
@@ -784,6 +797,9 @@ def _bracket_placard(res: CornerLoads) -> None:
 
 def design_condition(model: CornerModel, arm_model: str = "truss") -> float:
     """Scaled condition number of the structure at the design pose (for the s12 soft placard)."""
+    if getattr(model, "topology_name", "double_wishbone") != "double_wishbone":
+        from suspkin.forces.generic import design_condition_generic
+        return design_condition_generic(model)
     S = build_structure(model, model.q0, arm_model)
     J = S.system.jacobian(S.q, S.p) * S.system.row_scale(S.p)[:, None]
     sv = np.linalg.svd(J, compute_uv=False)

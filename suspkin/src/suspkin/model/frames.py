@@ -19,9 +19,12 @@ FRAMES: dict[str, Arr] = {
     "BLUNDELL_BOOK": np.diag([-1.0, -1.0, 1.0]),
     # SAE J670e / Gillespie / Milliken (X forward, Y right, Z down): 180° about X
     "SAE": np.diag([1.0, -1.0, -1.0]),
-    # Creo CAD frame of the team car (BUILD.md): +Z forward, +Y up, +X car left -> x = Z, y = X, z = Y
-    "CREO_ULM019": np.array([[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]),
+    # a CAD frame with +Z forward, +Y up, +X to the car's left -> x = Z, y = X, z = Y (any other CAD convention:
+    # frame CAD_AXES with cad_axes {forward, up}, or suspkin.io.convert)
+    "Z_FORWARD_Y_UP": np.array([[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]),
 }
+#: legacy name of the Z_FORWARD_Y_UP frame, kept so existing files load (the ULM019 example adapter writes it)
+FRAMES["CREO_ULM019"] = FRAMES["Z_FORWARD_Y_UP"]
 
 #: Length scale to mm (s01: 1000 for m, 25.4 for in, 304.8 for ft).
 UNITS: dict[str, float] = {"mm": 1.0, "m": 1000.0, "in": 25.4, "ft": 304.8}
@@ -57,7 +60,15 @@ def frame_rotation(frame: str | ArrayLike) -> Arr:
     """R for a named frame of ``FRAMES`` or an explicit 3x3 rotation (returned as an array)."""
     if isinstance(frame, str):
         return FRAMES[frame]
-    return np.asarray(frame, dtype=float)
+    R = np.asarray(frame, dtype=float)
+    # an explicit matrix must be a proper rotation (review general #3): a left-handed one would mirror the car
+    if R.shape != (3, 3) or not np.all(np.isfinite(R)) or np.max(np.abs(R @ R.T - np.eye(3))) > 1e-9:
+        raise ValueError("frame matrix must be a 3x3 rotation (orthonormal rows)")
+    if np.linalg.det(R) < 0.0:
+        raise ValueError("frame matrix is left-handed (det = -1): it would mirror the car left to right; give the "
+                         "right-handed rotation and mirror the lateral axis explicitly (suspkin.io.convert "
+                         "mirror_lateral / python -m suspkin convert --mirror)")
+    return R
 
 
 def to_reference(points: dict[str, ArrayLike], frame: str | ArrayLike, units: str,

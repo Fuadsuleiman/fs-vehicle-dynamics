@@ -13,7 +13,8 @@ Element types (``CompliantSpec``):
 * ``inboard_bearings``: the wishbone legs' chassis-side spherical bearings, radial / axial with the bore along the
   arm's mount axis (front → rear pickup), in series with the leg along its direction;
 * ``ball_joints``: the upright's spherical bearings at LBJ and UBJ as a 3 × 3 spring R diag(k_r, k_r, k_a) Rᵀ between
-  the arm's node and the upright's node (bore along LBJ → UBJ);
+  the arm's node and the upright's node (bore along LBJ → UBJ); in the generic assembly of the other topologies
+  (``compliance.generic``) ball joints are rigid unless ``ball_joints`` is given (``generic_ball_joint``);
 * ``brackets``: chassis pickup (tab / bracket) 3 × 3 stiffness, isotropic default, per-pickup override (diagonal in
   the vehicle axes, or a full 3 × 3);
 * ``bushings``: optional 3 × 3 bushes R diag(k) Rᵀ at a pickup, in series with its bracket (torsional rates do not
@@ -32,6 +33,8 @@ from typing import Any, Mapping
 import numpy as np
 from numpy.typing import NDArray
 
+from suspkin.library import default as _lib_default, preset as _lib_preset
+
 Arr = NDArray[np.float64]
 INF = math.inf
 SCHEMA = "suspkin.compliance/1"
@@ -47,7 +50,7 @@ class Tube:
 
     od_mm: float
     wall_mm: float
-    E_MPa: float = 205_000.0
+    E_MPa: float = float(_lib_default("compliance.link_tube.E_MPa"))
 
     @property
     def area_mm2(self) -> float:
@@ -76,25 +79,40 @@ class Bearing:
         return cr * (np.eye(3) - P) + ca * P
 
 
+def _default_tube() -> "Tube":
+    t = _lib_default("compliance.link_tube")
+    return Tube(float(t["od_mm"]), float(t["wall_mm"]), float(t["E_MPa"]))
+
+
+def _default_bearing(kind: str) -> "Bearing":
+    """A bearing class of the options library named by defaults.yaml ``compliance.<kind>`` (bearings.yaml)."""
+    b = _lib_preset("bearings", _lib_default(f"compliance.{kind}"))
+    return Bearing(float(b["radial_N_per_mm"]), float(b["axial_N_per_mm"]))
+
+
 @dataclass
 class CompliantSpec:
     """The compliant elements of one corner (module docstring). ``brackets`` maps a chassis point key (LF, LR, UF,
     UR, TRI, RA1, RA2, DC) to a 3 × 3 stiffness (N/mm); ``bushings`` a point key to a 3 × 3 stiffness in series."""
 
-    link_default: Tube | None = field(default_factory=lambda: Tube(15.88, 0.89))
+    link_default: Tube | None = field(default_factory=lambda: _default_tube())
     links: dict[str, Tube | float] = field(default_factory=dict)     # member name -> tube or rate (N/mm; inf rigid)
-    rod_end: Bearing | None = field(default_factory=lambda: Bearing(30_000.0, 5_000.0))
-    inboard_bearing: Bearing | None = field(default_factory=lambda: Bearing(40_000.0, 10_000.0))
-    ball_joint: Bearing | None = field(default_factory=lambda: Bearing(50_000.0, 10_000.0))
-    bracket_default: float = 10_000.0
+    rod_end: Bearing | None = field(default_factory=lambda: _default_bearing("rod_end"))
+    inboard_bearing: Bearing | None = field(default_factory=lambda: _default_bearing("inboard_bearing"))
+    ball_joint: Bearing | None = field(default_factory=lambda: _default_bearing("ball_joint"))
+    bracket_default: float = field(default_factory=lambda: float(_lib_preset(
+        "brackets", _lib_default("compliance.bracket"))["k_N_per_mm"]))
     brackets: dict[str, Arr] = field(default_factory=dict)
     bushings: dict[str, Arr] = field(default_factory=dict)
-    rack_N_per_mm: float = 10_000.0
+    rack_N_per_mm: float = field(default_factory=lambda: float(_lib_default("compliance.rack_N_per_mm")))
     spring_N_per_mm: float | None = None
     upright_N_per_mm: float = INF
     rocker_N_per_mm: float = INF
     arm_brackets_N_per_mm: float = INF
     assumptions: list[str] = field(default_factory=list)
+    #: ball joints of the generic assembly (``compliance.generic``, every topology but the double wishbone): None =
+    #: rigid (the default); set from the file's ``ball_joints`` when given
+    generic_ball_joint: Bearing | None = None
 
     def scaled(self, factor: float) -> "CompliantSpec":
         """Every finite stiffness multiplied by ``factor`` (the rigid limit as factor → ∞; the spring is kept)."""
@@ -109,7 +127,7 @@ class CompliantSpec:
                              {k: v * factor for k, v in self.brackets.items()},
                              {k: v * factor for k, v in self.bushings.items()}, self.rack_N_per_mm * factor,
                              self.spring_N_per_mm, self.upright_N_per_mm * factor, self.rocker_N_per_mm * factor,
-                             self.arm_brackets_N_per_mm * factor, list(self.assumptions))
+                             self.arm_brackets_N_per_mm * factor, list(self.assumptions), b(self.generic_ball_joint))
 
     def bracket(self, key: str) -> Arr:
         """3 × 3 stiffness at chassis point ``key`` (bracket in series with any bush), N/mm; inf → rigid (None-like)."""
@@ -140,7 +158,7 @@ def _num(v: Any, name: str, allow_inf: bool = True) -> float:
 def _tube(d: Any, name: str) -> Tube | float:
     if isinstance(d, Mapping):
         return Tube(_num(d.get("od_mm"), f"{name}.od_mm", False), _num(d.get("wall_mm"), f"{name}.wall_mm", False),
-                    _num(d.get("E_MPa", 205_000.0), f"{name}.E_MPa", False))
+                    _num(d.get("E_MPa", _lib_default("compliance.link_tube.E_MPa")), f"{name}.E_MPa", False))
     return _num(d, name)
 
 
@@ -193,6 +211,7 @@ def spec_from_dict(d: Mapping[str, Any] | None, source: str = "elements") -> Com
         sp.inboard_bearing = _bearing(d["inboard_bearings"], f"{source}.inboard_bearings")
     if "ball_joints" in d:
         sp.ball_joint = _bearing(d["ball_joints"], f"{source}.ball_joints")
+        sp.generic_ball_joint = sp.ball_joint          # given: also the generic assembly's ball joints
     br = d.get("brackets")
     if br is not None:
         if isinstance(br, Mapping):

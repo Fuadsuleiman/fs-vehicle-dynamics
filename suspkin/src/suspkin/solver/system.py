@@ -20,15 +20,17 @@ Arr = NDArray[np.float64]
 class _State:
     """Accessor over q (and fixed points) implementing ``StateAccess``."""
 
-    __slots__ = ("_q", "_fixed", "_pidx", "_sidx", "_zero")
+    __slots__ = ("_q", "_fixed", "_pidx", "_sidx", "_zero", "upright_keys")
 
     def __init__(self, q: Arr, fixed: Mapping[str, Arr], pidx: Mapping[str, int], sidx: Mapping[str, int],
-                 fixed_is_zero: bool = False) -> None:
+                 fixed_is_zero: bool = False, upright_keys: tuple[str, ...] = ()) -> None:
         self._q = q
         self._fixed = fixed
         self._pidx = pidx
         self._sidx = sidx
         self._zero = fixed_is_zero
+        #: points of the wheel carrier used for its twist (empty: the double-wishbone default, outputs.rigid)
+        self.upright_keys = upright_keys
 
     def pt(self, key: str) -> Arr:
         i = self._pidx.get(key)
@@ -62,6 +64,9 @@ class ConstraintSystem:
     constraints: list[Constraint]
     params: dict[str, float]
     signature: list[tuple[str, str, str, str]] = field(default_factory=list)
+    #: points of the wheel carrier (first = reference point) for the rigid-body twist; empty = the double-wishbone
+    #: upright ``outputs.rigid.UPRIGHT_KEYS``. Set by the topology builders (suspkin.topology)
+    upright_keys: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         self.points = tuple(self.points)
@@ -99,11 +104,12 @@ class ConstraintSystem:
 
     def state(self, q: ArrayLike) -> _State:
         """State accessor for coordinates q (fixed points included)."""
-        return _State(np.asarray(q, dtype=float), self.fixed, self._pidx, self._sidx)
+        return _State(np.asarray(q, dtype=float), self.fixed, self._pidx, self._sidx, upright_keys=self.upright_keys)
 
     def velocity_state(self, qd: ArrayLike) -> _State:
         """Accessor over a velocity (or any derivative) vector q′; fixed points have zero velocity."""
-        return _State(np.asarray(qd, dtype=float), self.fixed, self._pidx, self._sidx, fixed_is_zero=True)
+        return _State(np.asarray(qd, dtype=float), self.fixed, self._pidx, self._sidx, fixed_is_zero=True,
+                      upright_keys=self.upright_keys)
 
     def index(self, key: str) -> slice | int:
         """Slice of q for a moving point, or the integer index of a scalar coordinate."""

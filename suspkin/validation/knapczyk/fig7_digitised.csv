@@ -1,0 +1,8 @@
+# Knapczyk & Maniowski (2006) Fig. 7 (p.1043), digitised by scripts/validation_knapczyk_digitise.py fig7: mean regression line and +-2 sigma (CI) lines of the measured knuckle displacement against f_x at both wheels (3 repetitions); values read from a figure; x, y, z in mm, angles in deg
+quantity,slope_per_kN,regression_at_minus_1kN,band_lower,band_upper,half_width
+x_mm,0.3699,-0.3621,-1.3142,0.6164,0.9653
+y_mm,0.0649,-0.0607,-1.2644,1.1565,1.2104
+z_mm,-0.813,0.8056,-1.5346,3.2196,2.3771
+ex_deg,0.1623,-0.1605,-0.3008,-0.0123,0.1442
+ey_deg,-1.3147,1.2923,-0.1064,2.7197,1.413
+ez_deg,0.0005,-0.0003,-0.0268,0.0265,0.0266

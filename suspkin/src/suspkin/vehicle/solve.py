@@ -70,6 +70,8 @@ class VehiclePose:
     corners: dict[str, CornerSolution]
     status: Status
     placards: list[str] = field(default_factory=list)
+    #: axle-level ends at this motion ('front' | 'rear' -> ``vehicle.axle_end.AxleEndSolution``; parity 2)
+    axle_ends: dict[str, Any] = field(default_factory=dict)
 
     @property
     def ok(self) -> bool:
@@ -165,19 +167,29 @@ def solve_motion(vm: VehicleModel, motion: VehicleMotion, start: VehiclePose | N
             sols[name] = CornerSolution(name, q0, {}, st, warnings=warn)
             continue
         sols[name] = corner_solution(vm, name, motion, q, it, warn)
-    return _finish(vm, motion, sols, transmission)
+    ends: dict[str, Any] = {}
+    if vm.axle_ends:                                  # solid axles / twist beams as vehicle ends (parity 2)
+        from suspkin.vehicle.axle_end import solve_axle_end
+        for an, e in vm.axle_ends.items():
+            prev = start.axle_ends.get(an) if start is not None else None
+            ends[an] = solve_axle_end(vm, e, motion, prev, m0 if prev is not None else None)
+    return _finish(vm, motion, sols, transmission, ends)
 
 
 def _finish(vm: VehicleModel, motion: VehicleMotion, sols: dict[str, CornerSolution],
-            transmission: TransmissionConfig | None) -> VehiclePose:
+            transmission: TransmissionConfig | None, ends: Mapping[str, Any] | None = None) -> VehiclePose:
     plac: list[str] = []
     for name, s in sols.items():
         plac += [f"{name}: {w}" for w in s.warnings]
         if s.ok:
             rep = s.pose.transmission(transmission)
             plac += [f"{name}: D {m}" for m in rep.messages]
-    st = corner_status_worst([sols[k].status for k in CORNERS])
-    return VehiclePose(vm, motion, sols, st, plac)
+    ends = dict(ends or {})
+    for an, e in ends.items():
+        if not e.ok:
+            plac.append(f"{an} axle: {e.status.value}: {e.message}")
+    st = corner_status_worst([sols[k].status for k in CORNERS if k in sols] + [e.status for e in ends.values()])
+    return VehiclePose(vm, motion, sols, st, plac, ends)
 
 
 # ------------------------------------------------------------------------------------------------ grids

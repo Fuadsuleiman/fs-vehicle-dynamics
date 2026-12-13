@@ -1,0 +1,52 @@
+# Generic FS car, front axle: the CLEAN reference car of the setup checker (tests/unit/test_diagnostics.py).
+# Made-up geometry (not any team's car), tuned so every fs-preset check passes; every vehicle value is an
+# assumption. Each bad car of tests/unit/test_diagnostics.py is the smallest change that trips one check, run with
+# every check on: its check is the highest-severity finding, and any other finding is a declared physics coupling
+# (BAD_COFIRE, with its allowed severity; docs/review_general.md #10, docs/review_parity.md F5).
+schema: suspkin.hardpoints/1
+name: generic FS car front
+axle: front
+conventions: {frame: ISO8855, units: mm, origin: 'ground, centreline, front axle line'}
+corners:
+- id: FL
+  side: left
+  symmetric_partner: FR
+  topology:
+    suspension: double_wishbone
+    steering:
+      type: rack
+      axis: [0, 1, 0]
+    rod: {type: pushrod, attach: lower_wishbone}
+    damper: {attach: rocker}
+  points:
+    LF: [150.0, 250.0, 112.0]
+    LR: [-150.0, 250.0, 118.0]
+    UF: [120.0, 300.0, 285.0]
+    UR: [-120.0, 300.0, 280.0]
+    LBJ: [5.0, 570.0, 120.0]
+    UBJ: [-10.0, 545.0, 330.0]
+    TRO: [-70.0, 560.0, 150.0]
+    TRI: [-75.0, 240.0, 136.71]
+    WC: [0.0, 600.0, 230.0]
+    SP: [0.0, 550.0, 230.0]
+    PO: [-5.0, 525.0, 135.0]
+    PI: [-5.0, 285.0, 470.0]
+    RA1: [-30.0, 255.0, 430.0]
+    RA2: [25.0, 257.0, 437.0]
+    RD: [0.0, 235.0, 500.0]
+    DC: [0.0, 60.0, 470.0]
+  wheel: {loaded_radius: 230.0, rim_preset: fs_13in}   # the car's rim: the generic 13 in FS envelope (rims.yaml)
+vehicle:
+  wheelbase_mm: 1550.0
+  cg_height_mm: 280.0
+  max_rack_travel_mm: 25.0
+  damper_travel_mm: [30.0, 30.0]
+  ackermann_intent: pro
+  spring_rate_N_per_mm: 45.0
+  total_mass_kg: 280.0
+  tyre_vertical_stiffness_N_per_mm: 95.0
+  drive: rear
+  front_weight_fraction: 0.47
+  unsprung_mass_kg: [14.0, 14.0]
+  category: fs
+source: made-up example geometry for the setup checker (suspkin)

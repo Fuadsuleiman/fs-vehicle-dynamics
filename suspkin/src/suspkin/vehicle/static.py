@@ -204,8 +204,14 @@ def roll_stiffness(vm: VehicleModel, cases_vehicle: Mapping[str, Any] | None = N
     a load-case file's ``vehicle`` block (overrides the Setup sheet); ``spring_rates`` {'front', 'rear'} N/mm
     overrides the files' ``spring_rate_N_per_mm``; ``tyre_rate`` (N/mm per tyre) overrides the files'
     ``tyre_vertical_stiffness_N_per_mm`` for the with-tyres values (NaN fields when neither is known)."""
-    axles = {k: axle_from_file(vm.hardpoint_files[k], (spring_rates or {}).get(k)) for k in ("front", "rear")}
-    veh: Vehicle = vehicle_from(dict(cases_vehicle or {}), axles)
+    from suspkin.forces.axle_loads import axle_from_axle_file
+    axles = {k: (axle_from_axle_file(vm.axle_ends[k].model.hardpoints, (spring_rates or {}).get(k), name=k)
+                 if k in vm.axle_ends else axle_from_file(vm.hardpoint_files[k], (spring_rates or {}).get(k)))
+             for k in ("front", "rear")}
+    cv = dict(cases_vehicle or {})
+    if vm.axle_ends:                       # an axle file has no Setup sheet: the geometric wheelbase (parity 2)
+        cv.setdefault("wheelbase_mm", vm.wheelbase_mm)
+    veh: Vehicle = vehicle_from(cv, axles, require_mu=False)   # no friction check here
     vp0 = solve_motion(vm, VehicleMotion())
     warn: list[str] = []
     res: dict[str, dict[str, float]] = {}
@@ -215,6 +221,16 @@ def roll_stiffness(vm: VehicleModel, cases_vehicle: Mapping[str, Any] | None = N
     for ax in ("front", "rear"):
         a = axles[ax]
         T = vm.track_mm(ax)
+        if ax in vm.axle_ends:             # an axle-level end (parity 2): the s05 general form of its own model
+            ka = float(getattr(a, "arb_roll_stiffness_Nmm_per_rad", 0.0))
+            kgen = float(a.roll_stiffness_Nmm_per_rad) - ka
+            res[ax] = {"T": T, "kw": a.wheel_rate, "closed": kgen, "vel": kgen, "force": math.nan,
+                       "k": a.spring_rate, "mr": a.motion_ratio, "arb_closed": ka, "arb_vel": ka,
+                       "arb_twist_per_roll": math.nan, "arb_rate": math.nan, "arb_k": math.nan, "arb_wr_roll": math.nan}
+            wsum[ax] = kgen + ka
+            warn.append(f"{ax}: axle-level end ({vm.axle_ends[ax].model.topology_name}): K_phi by the s05 general "
+                        "form sum k (dx/dphi)^2 (+ beam, ARB) of the axle model; no second-order force term")
+            continue
         kw = a.spring_rate * a.motion_ratio ** 2
         L, R = vm.axle_corners(ax)
         dx = [_dx_dphi(vm, vp0, n) for n in (L, R)]
@@ -238,7 +254,11 @@ def roll_stiffness(vm: VehicleModel, cases_vehicle: Mapping[str, Any] | None = N
         wsum[ax] = res[ax]["closed"] + arb["arb_closed"]
     kf, kr = wsum["front"], wsum["rear"]
     ms, hs, ff = veh.sprung_mass_kg, veh.sprung_cg_height_mm, veh.sprung_front_fraction
-    fa, ra = axle_outputs(vp0, "front"), axle_outputs(vp0, "rear")
+    def _ax_out(ax: str) -> dict[str, float]:
+        if ax in vm.axle_ends:
+            return {"krc_z_mm": float(axles[ax].krc_height_mm)}
+        return axle_outputs(vp0, ax)
+    fa, ra = _ax_out("front"), _ax_out("rear")
     xf = 0.5 * (vm.design_contact("FL")[0] + vm.design_contact("FR")[0])
     xr = 0.5 * (vm.design_contact("RL")[0] + vm.design_contact("RR")[0])
     x_cg = xf - (1.0 - ff) * (xf - xr)
@@ -280,7 +300,8 @@ def roll_stiffness(vm: VehicleModel, cases_vehicle: Mapping[str, Any] | None = N
     kt = tyre_rate
     if kt is None:
         kt = next((hf.vehicle_value("tyre_vertical_stiffness_N_per_mm") for hf in vm.hardpoint_files.values()
-                   if hf.vehicle_value("tyre_vertical_stiffness_N_per_mm") is not None), None)
+                   if hasattr(hf, "vehicle_value") and hf.vehicle_value("tyre_vertical_stiffness_N_per_mm") is not None),
+                  None)
         src["tyre_rate"] = "hardpoint file vehicle block (Setup sheet)" if kt is not None else "none"
     else:
         src["tyre_rate"] = "argument"
