@@ -235,7 +235,11 @@ def _car_values(front: Path, rear: Path, project_vehicle: Mapping[str, Any]) -> 
             put(f"stops.{ax}.bump_gap_mm", float(av[0]) * 0.7)
         if av is not None:
             put(f"stops.{ax}.droop_gap_mm", float(av[1]))
-    put("steering.max_rack_mm", hf.vehicle_value("max_rack_travel_mm"))
+    rack = project_vehicle.get("max_rack_travel_mm")
+    put("steering.max_rack_mm", float(rack) if isinstance(rack, (int, float)) and not isinstance(rack, bool)
+        else hf.vehicle_value("max_rack_travel_mm"))
+    if isinstance(project_vehicle.get("c_factor_mm_per_rev"), (int, float)):
+        put("steering.c_factor_mm_per_rev", float(project_vehicle["c_factor_mm_per_rev"]))
     if project_vehicle.get("cla_m2") is not None:
         put("aero.ClA_m2", float(project_vehicle["cla_m2"]))
     if project_vehicle.get("aero_balance_front") is not None:

@@ -1,0 +1,63 @@
+/* Setup lab workspace (desktop/DESIGN.md tokens only). */
+.work.lab .labknobs { flex: 0 0 372px; }
+.work.lab .labkpi { flex: 0 0 348px; }
+.krow { display: grid; grid-template-columns: minmax(0, 1fr) 104px 104px; gap: 4px; padding: 3px 8px; border-bottom: 1px solid var(--border-faint); align-items: center; }
+.krow.khead { background: var(--section); padding: 2px 8px; }
+.krow.khead .kcell { display: flex; flex-direction: row; align-items: baseline; justify-content: space-between; }
+.krow.khead b { font-weight: 600; }
+.klabel { overflow: hidden; text-overflow: ellipsis; }
+.klabel .ku { color: var(--text-3); }
+.kcell { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.kcell .field { width: 100%; box-sizing: border-box; text-align: right; padding: 1px 4px; }
+.kcell input[type=range] { width: 100%; margin: 0; accent-color: var(--accent); }
+.kcell.changed .field { background: var(--accent-selected); border-color: var(--accent-selected-border); }
+.labacts { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--border-subtle); }
+.labtargets { display: flex; flex-direction: column; gap: 4px; padding: 0 0 6px; border-bottom: 1px solid var(--border-subtle); }
+.labtargets label, .labtargets .row2, .labtargets .small { padding: 0 8px; }
+.labtargets label { display: flex; align-items: center; gap: 4px; }
+.labtargets .field { width: 56px; text-align: right; }
+.labmsg { padding: 6px 8px; background: var(--section); border-bottom: 1px solid var(--border-subtle); }
+.labfoot { padding: 6px 8px; line-height: 1.35; }
+.labstage { flex: 1 1 58%; min-height: 250px; }
+.labbottom { flex: 0 0 176px; overflow: hidden; }
+.labbar { display: flex; align-items: center; gap: 12px; padding: 4px 8px; background: var(--ribbon); border-bottom: 1px solid var(--border-subtle); flex-wrap: wrap; }
+.labbar label { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+.labbar label.grow { flex: 1 1 260px; min-width: 220px; }
+.labbar label.grow input[type=range] { flex: 1; accent-color: var(--accent); min-width: 80px; }
+.labbar .ayv { min-width: 128px; }
+.labbar .btn { display: inline-flex; align-items: center; gap: 4px; }
+.labbar .btn svg { stroke: var(--run); }
+.labviews { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; overflow: auto; }
+.labside { min-width: 0; border-right: 1px solid var(--border-subtle); display: flex; flex-direction: column; background: linear-gradient(var(--viewport-top), var(--viewport-bottom) 70%); }
+.labside:last-child { border-right: 0; }
+.labhead { display: flex; gap: 12px; align-items: baseline; padding: 3px 8px; background: var(--surface-overlay); border-bottom: 1px solid var(--border-faint); flex-wrap: wrap; }
+.labhead > span:first-child { font-weight: 600; }
+.labhead b { font-weight: 600; }
+.labside.a .labhead > span:first-child { color: var(--accent); }
+.labside.b .labhead > span:first-child { color: var(--roll-centre); }
+.labhead .bal.front { color: var(--text-2); }
+.labhead .bal.rear { color: var(--warning-text); }
+.labslip { padding: 2px 8px; background: var(--surface-overlay); }
+.axleview { display: block; max-height: 46%; flex: 1 1 0; min-height: 0; }
+.axleview .ground { stroke: var(--ground-line); stroke-width: 1.2; }
+.axleview .tyre { fill: var(--tyre); stroke: var(--tyre-edge); stroke-width: 0.8; }
+.axleview .rim { fill: var(--rim); opacity: 0.55; }
+.axleview .chassis { fill: var(--chassis-fill); stroke: var(--chassis-edge); stroke-width: 1.2; }
+.axleview .arm { stroke: var(--link-lower); stroke-width: 1.6; }
+.axleview .arb { stroke: var(--link-tierod); stroke-linecap: round; }
+.axleview .arbt { font-size: 9.5px; fill: var(--text-2); }
+.axleview .cg { fill: var(--roll-centre); }
+.axleview .fzbar { fill: var(--accent); }
+.axleview .fzbar.near { fill: var(--warning); }
+.axleview .fzbar.sat { fill: var(--error); }
+.axleview .fzt { font-size: 10.5px; fill: var(--text); font-weight: 600; }
+.axleview .fzu { font-size: 9.5px; fill: var(--text-3); }
+.axleview .fzu.near { fill: var(--warning-text); }
+.axleview .fzu.sat { fill: var(--error-text); }
+.axleview .avt { font-size: 10.5px; fill: var(--text-2); }
+.labcharts { display: flex; gap: 0; padding: 2px 4px; overflow-x: auto; overflow-y: hidden; }
+table.findings.kpis td { white-space: normal; padding: 2px 6px; }
+table.findings.kpis td.val { white-space: nowrap; font-weight: 400; }
+table.findings.kpis td.dgood { color: var(--ok); font-weight: 600; }
+table.findings.kpis td.dbad { color: var(--error-text); font-weight: 600; }
+table.findings.kpis th { position: sticky; top: 0; }

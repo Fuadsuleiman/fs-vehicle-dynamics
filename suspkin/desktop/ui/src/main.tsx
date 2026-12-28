@@ -25,6 +25,8 @@ import { Workbook } from './components/WorkbookImport';
 import { AlignmentPanel, NameDialog, SetupSheetDialog } from './components/Alignment';
 import { CarDataDialog, CarDataOffer } from './components/CarData';
 import { GroundPanel } from './components/Ground';
+import { NumbersPanel, SteeringPanel } from './components/Numbers';
+import { SetupLab } from './components/Lab';
 import { offerTourOnce, refreshCadAvailable } from './welcome';
 
 function applyTheme() {
@@ -38,9 +40,13 @@ function Results() {
   const report = useStore((s) => s.report);
   const n = report ? report.counts.critical + report.counts.warning : null;
   const comparing = useCmp((s) => !!s.model);
-  return <section class="panel results" aria-label="Results">
+  // the tables of numbers need more room than the curves: these tabs take a taller results panel
+  const tall = bottom === 'numbers' || bottom === 'steering';
+  return <section class={'panel results' + (tall ? ' tall' : '')} aria-label="Results">
     <div class="ptabs" role="tablist" aria-label="Result panels">
       <button role="tab" aria-selected={(bottom === 'curves')} onClick={() => store.set({ bottom: 'curves' })}>Curves</button>
+      <button role="tab" aria-selected={(bottom === 'numbers')} onClick={() => store.set({ bottom: 'numbers' })} data-testid="bottom-numbers">Car numbers</button>
+      <button role="tab" aria-selected={(bottom === 'steering')} onClick={() => store.set({ bottom: 'steering' })} data-testid="bottom-steering">Steering</button>
       <button role="tab" aria-selected={(bottom === 'alignment')} onClick={() => store.set({ bottom: 'alignment' })} data-testid="bottom-alignment">Alignment</button>
       <button role="tab" aria-selected={(bottom === 'checks')} onClick={() => store.set({ bottom: 'checks' })} data-testid="bottom-checks">Checks{n !== null ? ` (${n})` : ''}</button>
       <button role="tab" aria-selected={(bottom === 'clearance')} onClick={() => store.set({ bottom: 'clearance' })} data-testid="bottom-clearance">Clearance</button>
@@ -50,6 +56,8 @@ function Results() {
       {comparing && <button role="tab" aria-selected={(bottom === 'compare')} onClick={() => store.set({ bottom: 'compare' })} data-testid="bottom-compare">Compare</button>}
     </div>
     <div style={{ flex: 1, minHeight: 0, display: bottom === 'curves' ? 'grid' : 'none' }}><Plots /></div>
+    {bottom === 'numbers' && <NumbersPanel />}
+    {bottom === 'steering' && <SteeringPanel />}
     {bottom === 'alignment' && <AlignmentPanel />}
     {bottom === 'checks' && <ChecksBottom />}
     {bottom === 'clearance' && <ClearancePanel />}
@@ -126,7 +134,7 @@ function App() {
     <Ribbon covered={covered} />
     <div class="covered" inert={covered} aria-hidden={covered || undefined}>
     <AsymBanner />
-    <div class="work" style={{ display: tab === 'checks' || tab === 'simulation' ? 'none' : 'flex' }}>
+    <div class="work" style={{ display: tab === 'checks' || tab === 'simulation' || tab === 'lab' ? 'none' : 'flex' }}>
       <ModelTree />
       <div class="center">
         <ViewportPanel />
@@ -135,6 +143,7 @@ function App() {
       <Properties />
     </div>
     {tab === 'checks' && <Checker />}
+    {tab === 'lab' && <SetupLab />}
     {tab === 'simulation' && <Simulation />}
     <StatusBar />
     </div>

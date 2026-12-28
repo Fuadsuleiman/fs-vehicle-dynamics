@@ -301,7 +301,8 @@ def car_numbers(s: Any) -> dict[str, Any]:
         rows.append(_row("steering", "Steering", None, "", 0, ls.get("reason", "")))
     else:
         full = ls["full"]
-        src = "assumed" if ls["rack_source"] == "assumed" else "hardpoint file"
+        in_proj = ((s.project.vehicle if s.project else {}) or {}).get("max_rack_travel_mm") is not None
+        src = "assumed" if ls["rack_source"] == "assumed" else ("Car data" if in_proj else "hardpoint file")
         at = f"at {full['rack_mm']:.1f} mm of rack"
         rows += [
             _row("rack_travel", "Rack travel each way", ls["rack_travel_mm"], "mm", 1, "", src),

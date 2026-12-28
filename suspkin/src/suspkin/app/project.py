@@ -109,7 +109,7 @@ FRACTIONS = ("front_weight_fraction", "brake_front_fraction", "drive_front_fract
 POSITIVE = ("mass_kg", "cg_height_mm", "wheelbase_mm", "spring_rate_front", "spring_rate_rear",
             "unsprung_mass_front_kg", "unsprung_mass_rear_kg", "tyre_vertical_stiffness_N_per_mm",
             "air_density_kg_m3", "c_factor_mm_per_rev", "max_braking_g", "max_lateral_g",
-            "driver_mass_kg")
+            "driver_mass_kg", "max_rack_travel_mm")
 
 
 def _range_issue(k: str, v: float) -> str:

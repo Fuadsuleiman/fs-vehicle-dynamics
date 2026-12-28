@@ -61,9 +61,9 @@ export type State = {
   theme: 'light' | 'dark' | 'system';
   nav: 'creo' | 'solidworks' | 'catia' | 'nx' | 'fusion';
   ortho: boolean;
-  tab: 'kinematics' | 'checks' | 'simulation' | 'view';
+  tab: 'kinematics' | 'checks' | 'lab' | 'simulation' | 'view';
   motion: 'bump' | 'roll' | 'steer';
-  bottom: 'curves' | 'checks' | 'clearance' | 'forces' | 'measure' | 'compare' | 'alignment' | 'ground';
+  bottom: 'curves' | 'checks' | 'clearance' | 'forces' | 'measure' | 'compare' | 'alignment' | 'ground' | 'numbers' | 'steering';
   selection: Selection;
   active: Corner;
   bump: Record<Corner, number>;

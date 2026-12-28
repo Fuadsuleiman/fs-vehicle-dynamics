@@ -54,6 +54,11 @@ FIELDS: list[tuple[str, str | None, str, str, str, str]] = [
      "Hub motors (outboard) or a diff and shafts on the body (inboard): it sets the anti-squat geometry."),
     ("drive_reaction", "front", "Front drive", "", "choice:outboard,inboard",
      "Front hub motors (outboard) or front shafts (inboard), for a car that drives the front."),
+    ("max_rack_travel_mm", None, "Front rack travel each way", "mm", "number",
+     "Centre to the end stop: the steer slider, the lock angles, the turning radius and the simulation's steering; "
+     "without it 30 mm is assumed."),
+    ("c_factor_mm_per_rev", None, "Rack travel per steering wheel turn", "mm/rev", "number",
+     "The steering ratio and the steering wheel turns lock to lock (the rack's C-factor)."),
     ("bump_stop_rate_N_per_mm", "front", "Front bump stop rate", "N/mm", "number",
      "At the damper, beyond the gap: the tyre's load at full bump in the ground clearance; without it the full-bump "
      "clearance is marked approximate."),

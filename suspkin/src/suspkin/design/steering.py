@@ -297,7 +297,8 @@ def design_ackermann(hf: Any, target_pct: float, rack_travel: float, wheelbase: 
     mirror = np.array([1.0, -1.0, 1.0])
     ax = hf.conventions.get("cad_axes") if isinstance(getattr(hf, "conventions", None), dict) else None
     cad_axes = (f"CAD axes: forward {ax.get('forward')}, up {ax.get('up')}" if isinstance(ax, dict)
-                else f"file frame {cf.name}")
+                else ("The file's frame is the car frame: x forward, y left, z up" if cf.name == "ISO8855"
+                      else f"File frame {cf.name}"))
     if ok:
         msg = (f"{round(a1, 1) + 0.0:.1f} % Ackermann at {rack_travel:g} mm of rack with the outer tie-rod point moved "
                f"{float(np.linalg.norm(tro1 - tro0)):.1f} mm.")

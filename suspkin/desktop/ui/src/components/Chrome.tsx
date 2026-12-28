@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { Icon } from '../icons';
 import { kin } from '../kin';
+import { lab } from '../lab/lab';
 import { persist, store, useStore, fmt, type State } from '../store';
 import { NAV_HELP, NAV_LABELS, type NavPreset } from '../viewport/nav';
 import { viewApi } from './ViewportPanel';
@@ -40,7 +41,7 @@ export function TitleBar() {
   </div>;
 }
 
-const TABS: { id: State['tab']; label: string }[] = [{ id: 'kinematics', label: 'Kinematics' }, { id: 'checks', label: 'Checks' }, { id: 'simulation', label: 'Simulation' }, { id: 'view', label: 'View' }];
+const TABS: { id: State['tab']; label: string }[] = [{ id: 'kinematics', label: 'Kinematics' }, { id: 'checks', label: 'Checks' }, { id: 'lab', label: 'Setup lab' }, { id: 'simulation', label: 'Simulation' }, { id: 'view', label: 'View' }];
 
 /** ``covered``: the start screen is over the ribbon (the tab strip stays usable; a tab closes the start screen). */
 export function Ribbon(p: { covered?: boolean } = {}) {
@@ -94,6 +95,10 @@ export function Ribbon(p: { covered?: boolean } = {}) {
         </Group>
         <Group cap="Results">
           <RB icon="chart-line" label="Curves" pressed={s.bottom === 'curves'} onClick={() => store.set({ bottom: 'curves' })} />
+          <RB icon="calculator" label="Car numbers" pressed={s.bottom === 'numbers'} disabled={!has} testid="rb-numbers" onClick={() => store.set({ bottom: 'numbers' })}
+            title="Every headline value of the car in one table: dimensions, rates, roll stiffness, load transfer, steering lock and turning radius" />
+          <RB icon="steering-wheel" label="Steering" pressed={s.bottom === 'steering'} disabled={!has || !s.model?.axles.front.has_rack} testid="rb-steering" onClick={() => store.set({ bottom: 'steering' })}
+            title="Inner and outer wheel angles over the rack travel, Ackermann, the turning radius, and the tie-rod point for an Ackermann target" />
           <RB icon="list-check" label={`Findings${counts ? ` (${counts.critical + counts.warning})` : ''}`} pressed={s.bottom === 'checks'} onClick={() => store.set({ bottom: 'checks' })} />
         </Group>
       </>}
@@ -109,6 +114,17 @@ export function Ribbon(p: { covered?: boolean } = {}) {
           <RB icon="circle-x" label={counts ? `${counts.critical} errors` : 'Errors'} cls="sev-critical" pressed={s.sevFilter.critical} onClick={() => store.set({ sevFilter: { ...s.sevFilter, critical: !s.sevFilter.critical } })} />
           <RB icon="alert-triangle" label={counts ? `${counts.warning} warnings` : 'Warnings'} cls="sev-warning" pressed={s.sevFilter.warning} onClick={() => store.set({ sevFilter: { ...s.sevFilter, warning: !s.sevFilter.warning } })} />
           <RB icon="circle-check" label={passed !== null ? `${passed} passed` : 'Passed'} cls="sev-ok" disabled testid="passed" />
+        </Group>
+      </>}
+      {s.tab === 'lab' && <>
+        <Group cap="Setups">
+          <RB icon="refresh" label="Reload car" disabled={!has} onClick={() => void lab.load()} title="Take the car and its Simulation setup again as the baseline" />
+          <RB icon="switch-horizontal" label="Copy A to B" disabled={!has} onClick={() => lab.copy('a', 'b')} />
+          <RB icon="forms" label="Car data" disabled={!has} onClick={() => store.set({ carData: {} })} />
+        </Group>
+        <Group cap="Go on">
+          <RB icon="route" label="Simulation" disabled={!has} onClick={() => store.set({ tab: 'simulation' })} title="Run a setup on a track or a rig" />
+          <RB icon="calculator" label="Car numbers" disabled={!has} onClick={() => store.set({ tab: 'kinematics', bottom: 'numbers' })} />
         </Group>
       </>}
       {s.tab === 'simulation' && <SimRibbon RB={RB} Group={Group} />}
