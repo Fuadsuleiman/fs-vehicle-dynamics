@@ -61,3 +61,17 @@ table.findings.kpis td.val { white-space: nowrap; font-weight: 400; }
 table.findings.kpis td.dgood { color: var(--ok); font-weight: 600; }
 table.findings.kpis td.dbad { color: var(--error-text); font-weight: 600; }
 table.findings.kpis th { position: sticky; top: 0; }
+/* Lap time workspace */
+.qform { display: flex; flex-direction: column; gap: 5px; padding: 6px 8px; border-bottom: 1px solid var(--border-subtle); }
+.qform label { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.qform label .field { flex: none; }
+.qform select.field { max-width: 190px; }
+.qform .shead { margin: 2px -8px 0; }
+.qform .btn { display: inline-flex; align-items: center; gap: 4px; }
+.qform .btn.primary svg { stroke: var(--on-accent); }
+.qtrack { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 6px; align-items: center; }
+.qtrack .qpath { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; }
+.quickcharts { display: flex; flex-wrap: wrap; gap: 0; padding: 4px; }
+.sbar { height: 9px; min-width: 1px; }
+.sbar.pos { background: var(--ok); }
+.sbar.neg { background: var(--error-bar); }

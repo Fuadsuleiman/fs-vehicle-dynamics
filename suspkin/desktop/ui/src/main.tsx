@@ -27,6 +27,7 @@ import { CarDataDialog, CarDataOffer } from './components/CarData';
 import { GroundPanel } from './components/Ground';
 import { NumbersPanel, SteeringPanel } from './components/Numbers';
 import { SetupLab } from './components/Lab';
+import { LapTime } from './components/LapTime';
 import { offerTourOnce, refreshCadAvailable } from './welcome';
 
 function applyTheme() {
@@ -134,7 +135,7 @@ function App() {
     <Ribbon covered={covered} />
     <div class="covered" inert={covered} aria-hidden={covered || undefined}>
     <AsymBanner />
-    <div class="work" style={{ display: tab === 'checks' || tab === 'simulation' || tab === 'lab' ? 'none' : 'flex' }}>
+    <div class="work" style={{ display: tab === 'checks' || tab === 'simulation' || tab === 'lab' || tab === 'laptime' ? 'none' : 'flex' }}>
       <ModelTree />
       <div class="center">
         <ViewportPanel />
@@ -144,6 +145,7 @@ function App() {
     </div>
     {tab === 'checks' && <Checker />}
     {tab === 'lab' && <SetupLab />}
+    {tab === 'laptime' && <LapTime />}
     {tab === 'simulation' && <Simulation />}
     <StatusBar />
     </div>

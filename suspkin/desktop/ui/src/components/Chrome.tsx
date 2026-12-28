@@ -41,7 +41,7 @@ export function TitleBar() {
   </div>;
 }
 
-const TABS: { id: State['tab']; label: string }[] = [{ id: 'kinematics', label: 'Kinematics' }, { id: 'checks', label: 'Checks' }, { id: 'lab', label: 'Setup lab' }, { id: 'simulation', label: 'Simulation' }, { id: 'view', label: 'View' }];
+const TABS: { id: State['tab']; label: string }[] = [{ id: 'kinematics', label: 'Kinematics' }, { id: 'checks', label: 'Checks' }, { id: 'lab', label: 'Setup lab' }, { id: 'laptime', label: 'Lap time' }, { id: 'simulation', label: 'Simulation' }, { id: 'view', label: 'View' }];
 
 /** ``covered``: the start screen is over the ribbon (the tab strip stays usable; a tab closes the start screen). */
 export function Ribbon(p: { covered?: boolean } = {}) {
@@ -125,6 +125,13 @@ export function Ribbon(p: { covered?: boolean } = {}) {
         <Group cap="Go on">
           <RB icon="route" label="Simulation" disabled={!has} onClick={() => store.set({ tab: 'simulation' })} title="Run a setup on a track or a rig" />
           <RB icon="calculator" label="Car numbers" disabled={!has} onClick={() => store.set({ tab: 'kinematics', bottom: 'numbers' })} />
+        </Group>
+      </>}
+      {s.tab === 'laptime' && <>
+        <Group cap="Go on">
+          <RB icon="adjustments" label="Setup lab" disabled={!has} onClick={() => store.set({ tab: 'lab' })} title="Change the setup and see the car answer" />
+          <RB icon="route" label="Simulation" disabled={!has} onClick={() => store.set({ tab: 'simulation' })} title="Drive the event with the driver model and replay it" />
+          <RB icon="forms" label="Car data" disabled={!has} onClick={() => store.set({ carData: {} })} />
         </Group>
       </>}
       {s.tab === 'simulation' && <SimRibbon RB={RB} Group={Group} />}

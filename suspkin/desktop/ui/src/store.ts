@@ -61,7 +61,7 @@ export type State = {
   theme: 'light' | 'dark' | 'system';
   nav: 'creo' | 'solidworks' | 'catia' | 'nx' | 'fusion';
   ortho: boolean;
-  tab: 'kinematics' | 'checks' | 'lab' | 'simulation' | 'view';
+  tab: 'kinematics' | 'checks' | 'lab' | 'laptime' | 'simulation' | 'view';
   motion: 'bump' | 'roll' | 'steer';
   bottom: 'curves' | 'checks' | 'clearance' | 'forces' | 'measure' | 'compare' | 'alignment' | 'ground' | 'numbers' | 'steering';
   selection: Selection;

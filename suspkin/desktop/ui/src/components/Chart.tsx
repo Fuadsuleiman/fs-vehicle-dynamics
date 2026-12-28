@@ -2,7 +2,7 @@
 // theme colours from the CSS variables, an optional cursor line. Deliberately plain: axes, ticks, lines, a legend.
 import type { JSX } from 'preact';
 
-export type Series = { name: string; color: string; xs: number[]; ys: (number | null)[]; dash?: boolean; width?: number };
+export type Series = { name: string; color: string; xs: number[]; ys: (number | null)[]; dash?: boolean; width?: number; dots?: boolean };
 
 function ticks(lo: number, hi: number, n: number): number[] {
   if (!(hi > lo)) return [lo];
@@ -59,7 +59,9 @@ export function Chart(p: { series: Series[]; width: number; height: number; xLab
     {yt.map((v) => <g><line x1={m.l} x2={W - m.r} y1={Y(v)} y2={Y(v)} class={v === 0 ? 'cz' : 'cg'} /><text x={m.l - 5} y={Y(v) + 3.5} class="cl" text-anchor="end">{tickText(v, ys)}</text></g>)}
     {xt.map((v) => <g><line x1={X(v)} x2={X(v)} y1={m.t} y2={m.t + ih} class={v === 0 && p.equal ? 'cz' : 'cg'} /><text x={X(v)} y={m.t + ih + 13} class="cl" text-anchor="middle">{tickText(v, xs)}</text></g>)}
     <rect x={m.l} y={m.t} width={iw} height={ih} class="cf" />
-    {p.series.map((s) => <path d={path(s)} fill="none" stroke={s.color} stroke-width={s.width ?? 1.8} stroke-dasharray={s.dash ? '5 4' : undefined} stroke-linejoin="round" />)}
+    {p.series.map((s) => s.dots
+      ? <g fill={s.color}>{s.xs.map((x, i) => { const y = s.ys[i]; return y === null || !isFinite(y) || !isFinite(x) ? null : <circle cx={X(x).toFixed(1)} cy={Y(y).toFixed(1)} r={s.width ?? 1.2} />; })}</g>
+      : <path d={path(s)} fill="none" stroke={s.color} stroke-width={s.width ?? 1.8} stroke-dasharray={s.dash ? '5 4' : undefined} stroke-linejoin="round" />)}
     {p.cursor !== undefined && p.cursor !== null && isFinite(p.cursor) && p.cursor >= x0 && p.cursor <= x1 &&
       <line x1={X(p.cursor)} x2={X(p.cursor)} y1={m.t} y2={m.t + ih} class="cc" />}
     <text x={m.l + iw / 2} y={H - 3} class="ca" text-anchor="middle">{p.xLabel}</text>
