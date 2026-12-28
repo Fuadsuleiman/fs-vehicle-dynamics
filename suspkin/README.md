@@ -58,6 +58,20 @@ against run (desktop Simulation tab, or
 assumptions and limits: [docs/dynamics.md](docs/dynamics.md); verification: [docs/dynamics_validation.md](docs/dynamics_validation.md).
 Tyre files are never committed: load your own `.tir`; the repository ships only invented synthetic tyres (MF 5.2 and MF 6.1).
 
+### The car's numbers, the Setup lab and lap time in points (0.9.0)
+
+- **Car numbers, steering lock, Ackermann from a target, what moves this** ([docs/numbers.md](docs/numbers.md)):
+  every headline value in one table (`python -m suspkin numbers PROJECT --csv numbers.csv`), the wheel angles and
+  turning radius over the rack travel, the tie-rod point for an Ackermann target in your CAD coordinates
+  (`python -m suspkin ackermann PROJECT --target 100`), and the single hardpoint moves that change one geometry number
+  by a wanted amount, with their side effects.
+- **Setup lab** ([docs/setup_lab.md](docs/setup_lab.md)): two setups side by side on the full vehicle model with
+  front and rear anti-roll bars, the cornering limit and which axle sets it, understeer gradient, load transfer
+  distribution, bars for a target and the yaw moment diagram.
+- **Lap time** ([docs/quicklap.md](docs/quicklap.md)): the four events on the measured g-g-V envelope, the Formula
+  Student points and what a step of each parameter is worth in seconds and points.
+- What other tools do and where suspkin stands: [docs/competitors.md](docs/competitors.md).
+
 ### Saving, comparing designs, design report
 
 The desktop app saves hardpoint edits back into the YAML files (comments and style kept), the CAD part assignment and

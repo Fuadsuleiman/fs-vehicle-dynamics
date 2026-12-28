@@ -2,6 +2,47 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
+## 0.4.0 (2026-12-28): the numbers without a hand calculation, the Setup lab, lap time in points
+
+Engine 0.9.0. What other tools do and where suspkin stands after this release: docs/competitors.md.
+
+- **Car numbers** (Kinematics, bottom tab; `python -m suspkin numbers`; docs/numbers.md): one table of every
+  headline value of the open car: dimensions, mass, static alignment and gains, springs and rates, roll stiffness
+  from springs and bars with and without the tyres, roll gradients, load transfer distribution, anti geometry, wheel
+  travel, steering lock. Search, click a row to copy it, copy all, save as CSV. A value that cannot be computed says
+  why; a value that rests on an assumed input says so.
+- **Steering** (bottom tab): inner and outer wheel angles, Ackermann and turning radius over the rack travel, the
+  steering rate on centre, steering ratio and turns lock to lock, and the rack travel left before the linkage goes
+  over centre. **Rack travel** and **rack travel per steering wheel turn** are now Car data fields.
+- **Ackermann from a target** (`design.steering`, `python -m suspkin ackermann`): type the Ackermann wanted at full
+  lock; the outer tie-rod point is solved holding the steering rate on centre, a chosen inner angle, the arm length
+  or the lateral position, with the bump steer kept. The new point is given in the hardpoint file's own CAD axes,
+  left and right, and can be applied as one undoable edit. A target that cannot be met is reported as such.
+- **What moves this** (bottom tab, `design.moves`): pick a number (roll centre height, camber gain, bump steer,
+  motion ratio, caster, kingpin inclination, scrub radius, trail, track change) and the change wanted. Every single
+  move of one hardpoint in one direction that does it is listed shortest first, re-solved on the moved geometry, with
+  everything else it changes and the new point in CAD coordinates.
+- **Setup lab** (new tab, `dynamics.lab`, docs/setup_lab.md): two setups side by side on the full vehicle model,
+  solved while a slider moves. Front and rear anti-roll bars (as roll stiffness added to the axle), springs, mass, CG
+  height, weight distribution, tyre grip, downforce and aero balance, brake bias. Drawn: both axles of both setups
+  rolling at the chosen lateral acceleration with wheel loads and grip used. Charts of roll, wheel loads, understeer
+  angle and grip used; a table of A, B and the difference: cornering limit and which axle sets it, understeer
+  gradient, roll gradient, load transfer distribution, roll stiffness, ride frequencies, braking and traction limits.
+  **Bars for a target** solves the two bars for a roll gradient and a load transfer split. **Yaw moment diagram** of
+  each setup with the static margin and the control moment. Send B to the Simulation tab with one button.
+- **Lap time** (new tab, `dynamics.quicklap`, docs/quicklap.md): acceleration, skidpad, autocross and endurance
+  timed in seconds of computing on the g-g-V envelope measured on the full model, including the boundary in combined
+  braking or driving and cornering (no assumed ellipse). Points by FS Rules 2027 D 9.1.1 with the fastest team's
+  times typed or assumed and said. Speed trace, track map coloured by speed, g-g diagram with the lap on it, energy.
+  **What each change is worth**: seconds and points for one step of mass, CG height, weight distribution, grip,
+  downforce, drag, power, bars, springs and brake bias.
+- **[output definition] Quasi-static solver** (`dynamics.qss`): the car's acceleration is horizontal. It was applied
+  along the rolled and pitched body's axes, which added M a sin(angle) to the tyre loads (3 to 4 % too much total
+  load at 1.9 g). The four loads now sum to weight plus downforce at any acceleration. Cornering limits from the
+  quasi-static solver, the GG-V envelope and the lap times built on it drop by about 1 to 2 %.
+- Tests: `test_numbers_steering.py`, `test_moves.py`, `test_lab_quicklap.py` (each result re-measured with the
+  outputs module or checked against a closed form, never against the solver's own residual).
+
 ## 0.3.2 (2026-11-18): ride height and ground clearance (docs/clearance.md)
 
 - **Clearance points** (`suspkin.ground`): named points of the sprung mass in the car's frame, stored in the project's

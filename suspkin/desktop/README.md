@@ -46,6 +46,18 @@ rebinding); request bodies are limited to 16 MB (413), and a bad `Content-Length
 - **Open a car**: File or the folder button. The bundled examples are ULM019 (`data/examples/ulm019/project.yaml`,
   the team's hardpoint pair) and the generic FS car. A project file or a front / rear hardpoint YAML pair can be
   opened by path.
+- **Car numbers, Steering, What moves this** (Kinematics, bottom tabs; `docs/numbers.md`): every headline value of
+  the car in one searchable table with copy and CSV; the wheel angles, Ackermann and turning radius over the rack
+  travel with the tie-rod point for an Ackermann target in your CAD coordinates; the single hardpoint moves that
+  change one geometry number by the amount you want, with their side effects. Each proposed move is applied with one
+  button and undone with Ctrl+Z.
+- **Setup lab** (tab; `docs/setup_lab.md`): setups A and B side by side on the full vehicle model. Sliders for
+  springs, front and rear anti-roll bars, mass, CG, weight distribution, grip, aero and brake bias; the lateral
+  acceleration slider rolls both drawings; charts, the A against B table, bars for a target and the yaw moment
+  diagram. "Send B to Simulation" makes B the Simulation tab's setup.
+- **Lap time** (tab; `docs/quicklap.md`): time the four events for the Simulation setup or lab A or B, see the
+  points, the speed trace, the track coloured by speed and the g-g diagram, and what a step of each parameter is
+  worth in seconds and points.
 - **Model tree**: axles, corners and hardpoints; squares are inboard (chassis-side) points, circles outboard ones,
   coloured by link family. Selecting a point shows its design position (at least 3 decimals, up to 6 when the value
   has them, so what is shown reads back as the value); type a new value and press Enter: the car is rebuilt and

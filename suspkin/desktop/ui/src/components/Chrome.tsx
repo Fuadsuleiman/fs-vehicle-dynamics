@@ -99,6 +99,8 @@ export function Ribbon(p: { covered?: boolean } = {}) {
             title="Every headline value of the car in one table: dimensions, rates, roll stiffness, load transfer, steering lock and turning radius" />
           <RB icon="steering-wheel" label="Steering" pressed={s.bottom === 'steering'} disabled={!has || !s.model?.axles.front.has_rack} testid="rb-steering" onClick={() => store.set({ bottom: 'steering' })}
             title="Inner and outer wheel angles over the rack travel, Ackermann, the turning radius, and the tie-rod point for an Ackermann target" />
+          <RB icon="target-arrow" label="What moves this" pressed={s.bottom === 'moves'} disabled={!has} testid="rb-moves" onClick={() => store.set({ bottom: 'moves' })}
+            title="Pick a geometry number and the change you want: the hardpoint moves that do it, shortest first, with their side effects" />
           <RB icon="list-check" label={`Findings${counts ? ` (${counts.critical + counts.warning})` : ''}`} pressed={s.bottom === 'checks'} onClick={() => store.set({ bottom: 'checks' })} />
         </Group>
       </>}

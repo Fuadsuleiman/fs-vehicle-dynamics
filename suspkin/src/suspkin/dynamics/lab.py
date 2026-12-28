@@ -42,6 +42,7 @@ import numpy as np
 
 from suspkin.dynamics.model import G, euler_from_R
 
+Arr = Any
 NAMES = ("FL", "FR", "RL", "RR")
 #: assumed bar lever when a setup has no ARB geometry: degrees of bar twist per mm of wheel travel
 NOMINAL_ARB_RATE = 0.5
@@ -269,6 +270,102 @@ def _point(q: Any, V: float, ax: float, ay: float, z0: float) -> dict[str, Any] 
             "understeer_deg": af - ar, "drive_ok": bool(r.get("drive_ok", True))}
 
 
+def yaw_moment_diagram(q: Any, pts: list[dict[str, Any]], V: float, beta_max_deg: float = 8.0,
+                       delta_max_deg: float = 12.0, n: int = 13) -> dict[str, Any]:
+    """Yaw moment diagram (Milliken's MMM, constant speed): the lateral acceleration and the yaw moment of the car
+    held at a body slip angle β and a front steer angle δ, over a grid of both.
+
+    Each tyre's lateral force is the MF pure-lateral force at its own slip angle, load and inclination. The slip
+    angle of wheel i at (x_i, y_i) from the CG is δ_i − atan((V sin β + x_i r) / (V cos β − y_i r)) with the yaw
+    rate of the steady path r = a_y / V. Loads and inclinations are the quasi-static sweep's (``pts``) at the
+    lateral acceleration the forces give, mirrored for a right turn, so load transfer, roll camber and aero are the
+    full model's; the acceleration is found by fixed-point iteration (the loads depend on it). Both front wheels
+    steer by δ (static toe and Ackermann left out, as in the handling diagram); the tyres' aligning moments and
+    longitudinal forces are left out.
+
+    Signs (ISO 8855): δ and a_y positive to the left, β positive when the car's velocity points left of its nose,
+    N positive when it turns the nose left. A stable car has dN/dβ > 0 (the moment turns the nose into the
+    velocity).
+
+    The diagram is drawn on the steady path (r = a_y / V), which at low speed is dominated by the yaw-rate term.
+    The two derivatives reported with it are the classical ones at straight running (r = 0): the control moment
+    dN/dδ (the front axle's cornering stiffness times its distance to the CG) and the static directional stability
+    dN/dβ (b C_r − a C_f: positive when the rear axle's stiffness moment is the larger)."""
+    p = q.p
+    tyre, m = p.tyre, np.asarray(p.tyre_mirror, float)
+    ayt = np.array([pt["ay_g"] for pt in pts]) * G
+    Fzt = np.array([pt["Fz"] for pt in pts], float)                                  # (k, 4)
+    gt = np.radians(np.array([pt["camber_deg"] for pt in pts], float)) * m[None, :]  # tyre-frame inclination
+    x_f, x_r = q.x_axle
+    xs = np.array([x_f, x_f, x_r, x_r], float) - q.x_cg
+    tf, tr = float(q.car.info["track_front_m"]), float(q.car.info["track_rear_m"])
+    ys = np.array([tf / 2, -tf / 2, tr / 2, -tr / 2])
+    swap = np.array([1, 0, 3, 2])
+
+    def lateral(i: int, fz: Arr, a: Arr, g: Arr) -> Arr:
+        return m[i] * np.asarray(tyre.fy0(fz, m[i] * a, g)["Fy0"], float)
+    one = np.array([float(Fzt[0, 0])])
+    sgn = 1.0 if float(lateral(0, one, np.array([0.02]), np.zeros(1))[0]) > 0 else -1.0
+
+    def evaluate(B: Arr, D: Arr, path: bool) -> tuple[Arr, Arr, float]:
+        """(a_y, N, last change of a_y) at slip angles B and steer D; ``path``: yaw rate of the steady path
+        r = a_y / V (the diagram), else r = 0 (the car pointed and steered on a straight: the derivatives)."""
+        steer = np.stack((D, D, np.zeros_like(D), np.zeros_like(D)))                 # (4, N)
+        ay = np.zeros_like(B)
+        Fy = np.zeros((4, B.size))
+        step = math.inf
+        for _ in range(60):
+            r = ay / V if path else np.zeros_like(ay)
+            left = ay >= 0
+            mag = np.clip(np.abs(ay), 0.0, float(ayt[-1]))
+            tot = np.zeros_like(B)
+            for i in range(4):
+                k = int(swap[i])
+                fz = np.where(left, np.interp(mag, ayt, Fzt[:, i]), np.interp(mag, ayt, Fzt[:, k]))
+                g = np.where(left, np.interp(mag, ayt, gt[:, i]), np.interp(mag, ayt, gt[:, k]))
+                slip = steer[i] - np.arctan2(V * np.sin(B) + xs[i] * r, V * np.cos(B) - ys[i] * r)
+                Fy[i] = lateral(i, np.maximum(fz, 0.0), sgn * slip, g)
+                tot += Fy[i] * np.cos(steer[i])
+            new = tot / q.M
+            step = float(np.max(np.abs(new - ay)))
+            ay = ay + 0.5 * (new - ay)
+            if step < 1e-3:
+                break
+        N = np.zeros_like(B)
+        for i in range(4):
+            N += xs[i] * Fy[i] * np.cos(steer[i]) + ys[i] * Fy[i] * np.sin(steer[i])
+        return ay, N, step
+    betas = np.radians(np.linspace(-beta_max_deg, beta_max_deg, n))
+    deltas = np.radians(np.linspace(-delta_max_deg, delta_max_deg, n))
+    B, D = (g.ravel() for g in np.meshgrid(betas, deltas, indexing="ij"))
+    ay, N, step = evaluate(B, D, True)
+    # the classical derivatives at straight running (r = 0), by central differences of 0.25 deg
+    h = math.radians(0.25)
+    ay0, N0, _ = evaluate(np.array([h, -h, 0.0, 0.0]), np.array([0.0, 0.0, h, -h]), False)
+    ayg = (ay / G).reshape(n, n)
+    Nn = N.reshape(n, n)
+    stab = float(N0[0] - N0[1]) / 0.5                    # N m per deg of body slip
+    ctrl = float(N0[2] - N0[3]) / 0.5                    # N m per deg of steer
+    c_axle = [float(q.M * (ay0[2] - ay0[3]) / 0.5), float(-q.M * (ay0[0] - ay0[1]) / 0.5)]   # Y_delta, -Y_beta (N/deg)
+    # the largest lateral acceleration the car holds in trim (N = 0), along the lines of constant steer
+    trim = 0.0
+    for jd in range(n):
+        col, acc = Nn[:, jd], ayg[:, jd]
+        for ib in range(n - 1):
+            if col[ib] == 0.0 or col[ib] * col[ib + 1] < 0:
+                t = 0.0 if col[ib] == col[ib + 1] else col[ib] / (col[ib] - col[ib + 1])
+                trim = max(trim, abs(float(acc[ib] + t * (acc[ib + 1] - acc[ib]))))
+    k = int(np.argmax(ayg))
+    L = float(x_f - x_r)
+    return {"beta_deg": [float(math.degrees(x)) for x in betas], "delta_deg": [float(math.degrees(x)) for x in deltas],
+            "ay_g": [[float(v) for v in row] for row in ayg], "N_Nm": [[float(v) for v in row] for row in Nn],
+            "stability_Nm_per_deg": stab, "control_Nm_per_deg": ctrl, "ay_trim_g": trim,
+            "front_cornering_stiffness_N_per_deg": c_axle[0], "total_cornering_stiffness_N_per_deg": c_axle[1],
+            "static_margin_pct": 100.0 * stab / (c_axle[1] * L) if c_axle[1] > 0 else math.nan,
+            "ay_peak_g": float(ayg.ravel()[k]), "N_at_peak_Nm": float(Nn.ravel()[k]),
+            "N_scale_Nm": q.M * G * L, "converged": bool(step < 1e-2), "speed_mps": V}
+
+
 def _limit(q: Any, V: float, f: Callable[[float], bool], hi: float) -> float:
     """Largest acceleration in [0, hi] with ``f`` true: 0.25 g steps up, then 7 bisections (about 0.004 g)."""
     return float(q._bisect(f, 0.0, hi, n=7))
@@ -369,7 +466,17 @@ def solve_setup(setup: Any, changes: Mapping[str, Any] | None = None, speed_kph:
         kpi.update({"brake_max_g": bmax / G, "drive_max_g": tmax / G,
                     "pitch_gradient_deg_per_g": None if pb is None or min(bmax, G) <= 0 else
                     (pb["pitch_deg"] - pts[0]["pitch_deg"]) / (min(bmax, G) / G)})
-    return {"speed_kph": speed_kph, "ax_g": ax / G, "points": pts, "kpi": kpi, "notes": notes,
+    ymd = None
+    if longitudinal and ax == 0.0:
+        try:
+            ymd = yaw_moment_diagram(q, pts, V)
+            kpi.update({"yaw_stability_Nm_per_deg": ymd["stability_Nm_per_deg"],
+                        "yaw_control_Nm_per_deg": ymd["control_Nm_per_deg"], "ymd_ay_trim_g": ymd["ay_trim_g"],
+                        "static_margin_pct": ymd["static_margin_pct"],
+                        "ymd_N_at_peak_Nm": ymd["N_at_peak_Nm"]})
+        except Exception as exc:  # noqa: BLE001 (a tyre model without the pure-lateral call: said, the rest stands)
+            notes.append(f"the yaw moment diagram could not be computed: {exc}")
+    return {"speed_kph": speed_kph, "ax_g": ax / G, "points": pts, "kpi": kpi, "notes": notes, "ymd": ymd,
             "names": list(NAMES), "wheelbase_m": float(info["wheelbase_m"]),
             "track_m": [float(info["track_front_m"]), float(info["track_rear_m"])],
             "cg_height_m": float(info["cg_total_m"][2]), "tyre": {k: info["tyre"].get(k) for k in ("model", "peak_mu_y")}}
@@ -448,4 +555,5 @@ def arb_for_targets(setup: Any, changes: Mapping[str, Any], roll_gradient: float
             "lltd_front_pct": float(lltd), "message": msg}
 
 
-__all__ = ["KNOBS", "LabError", "NOMINAL_ARB_RATE", "arb_for_targets", "knob_values", "lab_car", "resolve", "solve_setup"]
+__all__ = ["KNOBS", "LabError", "NOMINAL_ARB_RATE", "arb_for_targets", "knob_values", "lab_car", "resolve", "solve_setup",
+           "yaw_moment_diagram"]

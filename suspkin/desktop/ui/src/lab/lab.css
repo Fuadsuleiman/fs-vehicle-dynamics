@@ -75,3 +75,7 @@ table.findings.kpis th { position: sticky; top: 0; }
 .sbar { height: 9px; min-width: 1px; }
 .sbar.pos { background: var(--ok); }
 .sbar.neg { background: var(--error-bar); }
+
+.labviewtabs { border-top: 1px solid var(--border-subtle); }
+.labstage.folded { flex: 0 0 auto; min-height: 0; }
+.labbottom.grown { flex: 1 1 auto; overflow: auto; }

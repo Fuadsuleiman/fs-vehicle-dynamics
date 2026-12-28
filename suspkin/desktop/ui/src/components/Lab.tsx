@@ -125,6 +125,10 @@ const KPIS: Row[] = [
   { label: 'Maximum traction', unit: 'g', d: 3, get: (k) => k.drive_max_g, better: 'high' },
   { label: 'Pitch gradient under braking', unit: 'deg/g', d: 3, get: (k) => k.pitch_gradient_deg_per_g, better: 'low' },
   { label: 'Downforce at this speed', unit: 'N', d: 0, get: (k) => k.downforce_N },
+  { label: 'Static margin (+ understeer)', unit: '% of wheelbase', d: 2, get: (k) => k.static_margin_pct },
+  { label: 'Control moment per degree of steer', unit: 'N m/deg', d: 0, get: (k) => k.yaw_control_Nm_per_deg, better: 'high' },
+  { label: 'Largest lateral acceleration in trim', unit: 'g', d: 3, get: (k) => k.ymd_ay_trim_g, better: 'high' },
+  { label: 'Yaw moment left at the peak (- pushes)', unit: 'N m', d: 0, get: (k) => k.ymd_N_at_peak_Nm },
 ];
 
 function KpiTable() {
@@ -146,7 +150,8 @@ function KpiTable() {
   </table>;
 }
 
-function Charts() {
+function Charts(p: { view: 'sweep' | 'ymd'; setView: (v: 'sweep' | 'ymd') => void }) {
+  const { view, setView } = p;
   const a = useLab((s) => s.result.a);
   const b = useLab((s) => s.result.b);
   const ay = useLab((s) => Math.abs(s.ay));
@@ -160,7 +165,7 @@ function Charts() {
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  if (!a || !b) return <div class="labcharts" ref={host} />;
+  if (!a || !b) return <div><div class="labcharts" ref={host} /></div>;
   const cA = css('--accent'), cB = css('--roll-centre');
   const x = (r: LabResult) => r.points.map((p) => p.ay_g);
   const two = (f: (p: LabPoint) => number): Series[] => [
@@ -179,13 +184,37 @@ function Charts() {
     { name: 'A rear', color: cA, xs: x(a), ys: a.points.map((p) => 100 * Math.max(p.util[2], p.util[3])), dash: true },
     { name: 'B front', color: cB, xs: x(b), ys: b.points.map((p) => 100 * Math.max(p.util[0], p.util[1])) },
     { name: 'B rear', color: cB, xs: x(b), ys: b.points.map((p) => 100 * Math.max(p.util[2], p.util[3])), dash: true }];
+  // yaw moment diagram of one setup: lines of constant steer and lines of constant body slip
+  const ymd = (r: LabResult): Series[] => {
+    const y = r.ymd;
+    if (!y) return [];
+    const out: Series[] = [];
+    const cD = css('--accent'), cS = css('--link-tierod');
+    for (let j = 0; j < y.delta_deg.length; j += 2) out.push({ name: j === 0 ? 'constant steer' : '', color: cD, xs: y.ay_g.map((row) => row[j]), ys: y.N_Nm.map((row) => row[j]) });
+    for (let i = 0; i < y.beta_deg.length; i += 2) out.push({ name: i === 0 ? 'constant body slip' : '', color: cS, xs: y.ay_g[i], ys: y.N_Nm[i] });
+    return out;
+  };
+  const yA = ymd(a), yB = ymd(b);
+  const yMax = Math.max(1, ...[...yA, ...yB].flatMap((q) => q.ys.map((v) => Math.abs(v ?? 0)))) * 1.08;
+  const xMax = Math.max(0.5, ...[...yA, ...yB].flatMap((q) => q.xs.map((v) => Math.abs(v)))) * 1.05;
+  const range = (r: LabResult) => r.ymd ? `steer ±${fmt(r.ymd.delta_deg[r.ymd.delta_deg.length - 1], 0)}°, body slip ±${fmt(r.ymd.beta_deg[r.ymd.beta_deg.length - 1], 0)}°, lines every ${fmt(2 * (r.ymd.delta_deg[1] - r.ymd.delta_deg[0]), 0)}° and ${fmt(2 * (r.ymd.beta_deg[1] - r.ymd.beta_deg[0]), 1)}°` : '';
   const H = 168;
-  return <div class="labcharts" ref={host} data-testid="lab-charts">
+  const HY = Math.max(240, Math.min(2 * w - 40, window.innerHeight - 300));   // the diagram takes the drawings' place
+  const tabs = <div class="ptabs labviewtabs" role="tablist" aria-label="Charts">
+    <button role="tab" style={{ whiteSpace: 'nowrap' }} aria-selected={view === 'sweep'} onClick={() => setView('sweep')}>The car and its curves</button>
+    <button role="tab" style={{ whiteSpace: 'nowrap' }} aria-selected={view === 'ymd'} data-testid="lab-ymd-tab" onClick={() => setView('ymd')}>Yaw moment diagram</button>
+    {view === 'ymd' && <span class="small muted" style={{ marginLeft: '8px', alignSelf: 'center' }}>{a.ymd || b.ymd ? `${range(a.ymd ? a : b)}. The envelope's height is the yaw moment the car can make; where it meets zero on the right is the cornering limit in trim.` : 'Computed when the sliders rest.'}</span>}
+  </div>;
+  if (view === 'ymd') return <div><>{tabs}</><div class="labcharts" ref={host} data-testid="lab-charts">
+    <Chart width={2 * w} height={HY} title="Setup A: yaw moment (N m) against lateral acceleration (g)" xLabel="Lateral acceleration (g)" yLabel="N m" series={yA} zero xMin={-xMax} xMax={xMax} yMin={-yMax} yMax={yMax} testid="lab-ymd-a" />
+    <Chart width={2 * w} height={HY} title="Setup B: yaw moment (N m) against lateral acceleration (g)" xLabel="Lateral acceleration (g)" yLabel="N m" series={yB} zero xMin={-xMax} xMax={xMax} yMin={-yMax} yMax={yMax} testid="lab-ymd-b" />
+  </div></div>;
+  return <div><>{tabs}</><div class="labcharts" ref={host} data-testid="lab-charts">
     <Chart width={w} height={H} title="Body roll (deg)" xLabel="Lateral acceleration (g)" yLabel="deg" series={two((p) => p.roll_deg)} cursor={ay} zero />
     <Chart width={w} height={H} title="Wheel loads (N), B dashed" xLabel="Lateral acceleration (g)" yLabel="N" series={loads} cursor={ay} zero legend={false} />
     <Chart width={w} height={H} title="Understeer angle (deg)" xLabel="Lateral acceleration (g)" yLabel="deg" series={two((p) => p.understeer_deg)} cursor={ay} zero />
     <Chart width={w} height={H} title="Grip used (%), rear dashed" xLabel="Lateral acceleration (g)" yLabel="%" series={util} cursor={ay} zero yMax={105} legend={false} />
-  </div>;
+  </div></div>;
 }
 
 function Targets() {
@@ -206,6 +235,7 @@ function Targets() {
 
 export function SetupLab() {
   const s = useLab((x) => x);
+  const [view, setView] = useState<'sweep' | 'ymd'>('sweep');
   const model = useStore((x) => x.model);
   const raf = useRef(0);
   useEffect(() => { if (model) void lab.load(); }, [model?.generation, model?.name]);
@@ -248,7 +278,7 @@ export function SetupLab() {
       </div>
     </section>
     <div class="center">
-      <section class="panel labstage" aria-label="Live view">
+      <section class={'panel labstage' + (view === 'ymd' ? ' folded' : '')} aria-label="Live view">
         <div class="labbar">
           <button class="btn" data-testid="lab-play" aria-pressed={s.playing} onClick={() => lab.set({ playing: !s.playing })}><Icon name={s.playing ? 'player-pause' : 'player-play'} size={13} />{s.playing ? 'Stop' : 'Play a slalom'}</button>
           <label class="grow">Lateral acceleration
@@ -264,10 +294,10 @@ export function SetupLab() {
             <select class="field" value={String(s.exaggerate)} onChange={(e) => lab.set({ exaggerate: parseFloat((e.target as HTMLSelectElement).value) })}>
               {[1, 3, 6, 10].map((v) => <option value={String(v)}>{v}</option>)}</select></label>
         </div>
-        <div class="labviews"><SideView side="a" /><SideView side="b" /></div>
+        {view === 'sweep' && <div class="labviews"><SideView side="a" /><SideView side="b" /></div>}
       </section>
-      <section class="panel labbottom" aria-label="Charts">
-        <Charts />
+      <section class={'panel labbottom' + (view === 'ymd' ? ' grown' : '')} aria-label="Charts">
+        <Charts view={view} setView={setView} />
       </section>
     </div>
     <section class="panel labkpi" aria-label="Numbers">

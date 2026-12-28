@@ -384,8 +384,14 @@ class App:
         if method == "GET" and path == "/api/steering/lock":
             from suspkin.server.numbers import lock_state
             return lock_state(s)
+        if method == "GET" and path == "/api/moves/info":
+            from suspkin.server.moves import info as moves_info
+            return moves_info(s)
         if method != "POST":
             raise NoRoute(path)
+        if path == "/api/moves/find":
+            from suspkin.server.moves import find as moves_find
+            return moves_find(s, body)
         if path == "/api/new_from_template":
             from suspkin.server import welcome
             return self._task("Copying the template car", lambda p: welcome.new_from_template(

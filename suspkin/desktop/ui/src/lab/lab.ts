@@ -13,9 +13,11 @@ export type LabKpi = { ay_max_g: number; limiting_axle: 'front' | 'rear'; balanc
   roll_at_limit_deg: number; k_phi_springs_Nm_per_deg: number[]; k_phi_arb_Nm_per_deg: number[]; k_phi_front_share_pct: number | null;
   wheel_rate_N_per_mm: number[]; ride_frequency_Hz: number[]; wheel_lift_g: number | null; arb_bar_Nm_per_deg: number[];
   arb_lever_assumed: boolean[]; mass_kg: number; static_Fz_N: number[]; downforce_N: number; brake_max_g?: number; drive_max_g?: number;
-  pitch_gradient_deg_per_g?: number | null };
+  pitch_gradient_deg_per_g?: number | null; static_margin_pct?: number | null; yaw_control_Nm_per_deg?: number | null;
+  yaw_stability_Nm_per_deg?: number | null; ymd_ay_trim_g?: number | null; ymd_N_at_peak_Nm?: number | null };
+export type Ymd = { beta_deg: number[]; delta_deg: number[]; ay_g: number[][]; N_Nm: number[][]; ay_trim_g: number };
 export type LabResult = { speed_kph: number; ax_g: number; points: LabPoint[]; kpi: LabKpi; notes: string[]; wheelbase_m: number;
-  track_m: number[]; cg_height_m: number; full: boolean };
+  track_m: number[]; cg_height_m: number; full: boolean; ymd?: Ymd | null };
 export type SideId = 'a' | 'b';
 export type LabState = {
   loaded: boolean; loading: boolean; error: string; car: string; geometry: string; tyre: any; assumed: number;

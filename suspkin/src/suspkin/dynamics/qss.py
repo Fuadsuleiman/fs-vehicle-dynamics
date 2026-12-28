@@ -130,6 +130,12 @@ class QuasiStatic:
         gamma = np.zeros(4)
         x_start = self._x.get(round(V, 3))
         res: dict[str, Any] = {}
+        # the car's acceleration in a steady corner or a stop is horizontal. The model takes the d'Alembert
+        # acceleration in body axes, so it is turned into the rolled and pitched body with the attitude of the pass
+        # before (level on the first pass). Left along the body's own axes it has a vertical part M a sin(angle)
+        # that loads the tyres: 3 to 4 % too much total load at 1.9 g with 1.3 deg of roll.
+        a_world = np.array([ax, ay, 0.0])
+        a_body = a_world.copy()
         for _ in range(passes):
             fy = np.zeros(4)
             for (i, j), F in (((0, 1), Fy_f), ((2, 3), Fy_r)):
@@ -151,15 +157,15 @@ class QuasiStatic:
             for xs in ((x_start, None) if x_start is not None else (None,)):
                 try:
                     st, x, ev = static_equilibrium(self.model, st0, solve_preload=False, force_override=(fx, fy),
-                                                   inertial=np.array([ax, ay, 0.0]), x_start=xs, return_x=True)
+                                                   inertial=a_body, x_start=xs, return_x=True)
                     break
                 except RuntimeError:
                     continue
             if st is None:
                 return {"ok": False}
             x_start = x
-            ev2 = self.model.evaluate(st, self._inputs(), horizontal=False, force_override=(fx, fy),
-                                      inertial=np.array([ax, ay, 0.0]))
+            ev2 = self.model.evaluate(st, self._inputs(), horizontal=False, force_override=(fx, fy), inertial=a_body)
+            a_body = np.asarray(st.R, float).T @ a_world
             Fz, gamma = ev2["Fz"], ev2["gamma"]
             cap_x, cap_y = self.capacity(Fz, gamma, braking=Fx_tot < 0)
             res = {"ok": True, "Fz": Fz, "gamma": gamma, "fx": fx, "fy": fy, "cap_x": cap_x, "cap_y": cap_y,

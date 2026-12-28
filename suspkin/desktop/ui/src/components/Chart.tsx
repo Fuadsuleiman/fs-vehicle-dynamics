@@ -66,7 +66,7 @@ export function Chart(p: { series: Series[]; width: number; height: number; xLab
       <line x1={X(p.cursor)} x2={X(p.cursor)} y1={m.t} y2={m.t + ih} class="cc" />}
     <text x={m.l + iw / 2} y={H - 3} class="ca" text-anchor="middle">{p.xLabel}</text>
     <text x={11} y={m.t + ih / 2} class="ca" text-anchor="middle" transform={`rotate(-90 11 ${m.t + ih / 2})`}>{p.yLabel}</text>
-    {p.legend !== false && p.series.length > 1 && <g>{p.series.filter((s) => s.name).map((s, i) => <g transform={`translate(${m.l + 8 + i * Math.min(150, (iw - 10) / p.series.length)}, ${m.t + 9})`}>
+    {p.legend !== false && p.series.length > 1 && <g>{p.series.filter((s) => s.name).map((s, i) => <g transform={`translate(${m.l + 8 + i * Math.min(150, (iw - 10) / Math.max(1, p.series.filter((q) => q.name).length))}, ${m.t + 9})`}>
       <line x1={0} x2={16} y1={0} y2={0} stroke={s.color} stroke-width={2} stroke-dasharray={s.dash ? '5 4' : undefined} /><text x={20} y={3.5} class="cl">{s.name}</text></g>)}</g>}
   </svg>;
 }

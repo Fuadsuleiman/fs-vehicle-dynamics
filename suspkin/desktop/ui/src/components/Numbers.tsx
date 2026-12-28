@@ -17,7 +17,7 @@ const css = (v: string) => getComputedStyle(document.documentElement).getPropert
 const valueText = (r: NRow) => (r.value === null ? '' : typeof r.value === 'string' ? r.value : fmt(r.value, r.digits));
 const rowText = (r: NRow) => (r.value === null ? `${r.label}: not available (${r.note})` : `${r.label}: ${valueText(r)}${r.unit ? ' ' + r.unit : ''}`);
 
-async function copy(text: string): Promise<boolean> {
+export async function copy(text: string): Promise<boolean> {
   try { await navigator.clipboard.writeText(text); return true; } catch {
     // no clipboard permission (an embedded webview): the old selection path
     const ta = document.createElement('textarea');
@@ -31,7 +31,7 @@ async function copy(text: string): Promise<boolean> {
 }
 
 /** The data refetches when the car changes: its geometry generation (edits, alignment, car data all bump it). */
-function useEngine<T>(path: string): { data: T | null; error: string; busy: boolean; reload: () => void } {
+export function useEngine<T>(path: string): { data: T | null; error: string; busy: boolean; reload: () => void } {
   const gen = useStore((s) => s.model?.generation);
   const name = useStore((s) => s.model?.name);
   const [data, setData] = useState<T | null>(null);

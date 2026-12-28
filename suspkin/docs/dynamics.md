@@ -223,6 +223,9 @@ the design pose is static.
   the driver's share of the limit (default 85 %) is the speed target. The QSS envelope assumes every tyre can reach
   its own peak at once; the full model cannot quite (Ackermann, relaxation, the yaw balance), which is why the
   default share is below 100 %.
+  The acceleration is horizontal: it is turned into the rolled and pitched body before the equilibrium is solved
+  (engine 0.9.0), so the four wheel loads sum to the weight plus the downforce at any acceleration. The same
+  solver feeds the Setup lab (docs/setup_lab.md) and the Lap time tab's measured envelope (docs/quicklap.md).
 * **Path following**: steady-state feed-forward plus feedback at the front axle,
   δ = L κ̄ + K V² κ̄ − k_ψ e_ψ − atan(k_e e / V) − k_i ∫e, where κ̄ is the path curvature averaged over the next
   0.05–0.35 s of travel (preview), K the car's linear understeer gradient from the tyre's cornering stiffness at the
