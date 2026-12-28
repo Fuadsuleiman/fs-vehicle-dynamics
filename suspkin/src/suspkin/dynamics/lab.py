@@ -1,0 +1,451 @@
+"""Setup lab: how the car answers to a setup change, solved at once on the full model (docs/setup_lab.md).
+
+The lab takes a dynamics setup and a handful of changes (springs, front and rear anti-roll bars, mass, CG, grip,
+aero, brake bias) and solves the car quasi-statically over a sweep of lateral acceleration at one speed
+(``qss.QuasiStatic``: the simulation's own model with the exact corner kinematics, the MF tyre and the aero, in
+equilibrium under the d'Alembert loads). Two setups solved side by side are the app's A and B.
+
+Per setup it returns
+
+* the attitude over the sweep: roll, pitch, heave, wheel travel, damper travel, camber to ground, wheel loads, bar
+  twist and torque, each tyre's utilisation of its friction ellipse;
+* the handling diagram: the slip angle each axle needs for its share of the lateral force (both wheels of an axle at
+  one slip angle, static toe and Ackermann left out), found by bisection on the MF pure-lateral curve at each wheel's
+  load and inclination. Front minus rear slip angle is the understeer angle, its slope against a_y in the linear
+  range the understeer gradient (deg/g, + = understeer);
+* the limit: the largest a_y at which every tyre is inside its ellipse (``QuasiStatic.feasible``), the axle that
+  gets there first (front = the car pushes, rear = it is loose) and the utilisation of the other axle there;
+* the usual numbers: roll gradient (secant at ``ref_g``), lateral load transfer split (front share of the left to
+  right wheel-load difference at ``ref_g``), roll stiffness from springs and bars, ride frequencies, the wheel that
+  lifts first, and optionally the braking and traction limits at the same speed with the pitch per g.
+
+Anti-roll bars are given the way a setup engineer thinks of them: the roll stiffness each bar adds to its axle,
+N·m per degree of body roll (``lab.arb_front_Nm_per_deg``, ``lab.arb_rear_Nm_per_deg``). With bar geometry in the
+setup that becomes the bar's own rate through its exact lever kinematics; without geometry the lab takes a linear
+lever (``NOMINAL_ARB_RATE`` deg of bar twist per mm of wheel travel), which gives the same roll stiffness, load
+transfer and attitude: only the bar's own rate and twist then depend on the lever assumed, and are marked so.
+
+``arb_for_targets`` solves the two bars for a wanted roll gradient and load transfer split (Newton on the full
+model, the Jacobian by finite differences).
+
+Everything is quasi-steady: the attitude the car settles to at each acceleration. Transient overshoot, damping and
+the driver are the time-domain simulation's (``dynamics.simulate``); the lab says so.
+"""
+from __future__ import annotations
+
+import math
+import threading
+from collections import OrderedDict
+from typing import Any, Callable, Mapping
+
+import numpy as np
+
+from suspkin.dynamics.model import G, euler_from_R
+
+NAMES = ("FL", "FR", "RL", "RR")
+#: assumed bar lever when a setup has no ARB geometry: degrees of bar twist per mm of wheel travel
+NOMINAL_ARB_RATE = 0.5
+
+#: the knobs of the lab: id -> (setup key or lab key, label, unit, lower, upper, step)
+KNOBS: "OrderedDict[str, tuple[str, str, str, float, float, float]]" = OrderedDict([
+    ("spring_front", ("springs.front.rate_N_per_mm", "Front spring rate", "N/mm", 10.0, 150.0, 0.5)),
+    ("spring_rear", ("springs.rear.rate_N_per_mm", "Rear spring rate", "N/mm", 10.0, 150.0, 0.5)),
+    ("arb_front", ("lab.arb_front_Nm_per_deg", "Front anti-roll bar", "N m/deg", 0.0, 1500.0, 5.0)),
+    ("arb_rear", ("lab.arb_rear_Nm_per_deg", "Rear anti-roll bar", "N m/deg", 0.0, 1500.0, 5.0)),
+    ("mass", ("mass.total_kg", "Mass with driver", "kg", 150.0, 450.0, 1.0)),
+    ("cg_height", ("mass.cg_height_mm", "CG height", "mm", 150.0, 450.0, 1.0)),
+    ("front_weight", ("mass.front_weight_fraction", "Front weight share", "%", 35.0, 65.0, 0.1)),
+    ("grip", ("lab.grip", "Tyre grip scale", "", 0.5, 1.5, 0.01)),
+    ("cla", ("aero.ClA_m2", "Downforce, ClA", "m2", 0.0, 6.0, 0.05)),
+    ("aero_front", ("aero.front_split", "Aero balance, front share", "%", 20.0, 70.0, 0.5)),
+    ("brake_bias", ("brakes.bias_front", "Brake bias, front share", "%", 40.0, 85.0, 0.5)),
+])
+_PERCENT = {"front_weight", "aero_front", "brake_bias"}
+
+
+class LabError(ValueError):
+    """A lab request that cannot be solved (user-facing)."""
+
+
+# ----------------------------------------------------------------------------------------------- building the car
+
+_lock = threading.Lock()
+_probe_cache: "OrderedDict[tuple, tuple[list[float], list[bool]]]" = OrderedDict()
+_car_cache: "OrderedDict[tuple, Any]" = OrderedDict()
+
+
+def _freeze(x: Any) -> Any:
+    if isinstance(x, Mapping):
+        return tuple(sorted((str(k), _freeze(v)) for k, v in x.items()))
+    if isinstance(x, (list, tuple)):
+        return tuple(_freeze(v) for v in x)
+    return x
+
+
+def _geo_key(setup: Any) -> tuple:
+    """Identity of the geometry and bar levers of a setup (the files' paths and times, the ARB geometry and rate)."""
+    out: list[Any] = []
+    for f in (setup.front_file, setup.rear_file):
+        try:
+            st = f.stat()
+            out.append((str(f), st.st_mtime_ns, st.st_size))
+        except OSError:
+            out.append((str(f), 0, 0))
+    for ax in ("front", "rear"):
+        out.append((str(setup.get(f"arb.{ax}.geometry")), str(setup.get(f"arb.{ax}.rate_deg_per_mm"))))
+    return tuple(out)
+
+
+def _with_levers(setup: Any) -> tuple[Any, list[bool]]:
+    """The setup with a bar lever on both axles: its own geometry or rate, else the nominal linear lever. Returns the
+    setup and, per axle, whether the lever is the assumed one."""
+    ch: dict[str, Any] = {}
+    assumed = []
+    for ax in ("front", "rear"):
+        geo, rate = setup.get(f"arb.{ax}.geometry"), setup.get(f"arb.{ax}.rate_deg_per_mm")
+        nominal = geo in (None, "") and rate in (None, "")
+        assumed.append(bool(nominal))
+        if nominal:
+            ch[f"arb.{ax}.rate_deg_per_mm"] = NOMINAL_ARB_RATE
+    return (setup.with_values(ch) if ch else setup), assumed
+
+
+def _twist_per_roll(setup: Any) -> tuple[list[float], list[bool]]:
+    """Bar twist per unit of body roll (deg/deg) on each axle, from a probe build with a unit bar, cached."""
+    from suspkin.dynamics.build import build_car
+    s, assumed = _with_levers(setup)
+    key = _geo_key(s)
+    with _lock:
+        hit = _probe_cache.get(key)
+    if hit is not None:
+        return hit
+    probe = s.with_values({"arb.front.at_bar_Nm_per_deg": 1.0, "arb.rear.at_bar_Nm_per_deg": 1.0})
+    car = build_car(probe)
+    tpr = [float(x) for x in car.info["arb_twist_per_roll"]]
+    with _lock:
+        _probe_cache[key] = (tpr, assumed)
+        while len(_probe_cache) > 8:
+            _probe_cache.popitem(last=False)
+    return tpr, assumed
+
+
+def resolve(setup: Any, changes: Mapping[str, Any]) -> tuple[Any, dict[str, Any]]:
+    """Apply lab changes (knob ids or setup keys) to a setup. Returns the changed setup and what was resolved:
+    ``{bar_Nm_per_deg: [f, r], twist_per_roll: [f, r], lever_assumed: [f, r]}``."""
+    real: dict[str, Any] = {}
+    lab: dict[str, float] = {}
+    for k, v in changes.items():
+        key = KNOBS[k][0] if k in KNOBS else k
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(float(v)):
+            raise LabError(f"'{k}' must be a finite number")
+        v = float(v)
+        if k in KNOBS:
+            _key, label, unit, lo, hi, _step = KNOBS[k]
+            if not lo - 1e-9 <= v <= hi + 1e-9:
+                raise LabError(f"{label} must be between {lo:g} and {hi:g} {unit}".rstrip())
+            if k in _PERCENT:
+                v = v / 100.0
+        if key.startswith("lab."):
+            lab[key] = v
+        else:
+            real[key] = v
+    if "lab.grip" in lab:
+        real["tyre.LMUX"] = float(setup.get("tyre.LMUX")) * lab["lab.grip"]
+        real["tyre.LMUY"] = float(setup.get("tyre.LMUY")) * lab["lab.grip"]
+    s = setup.with_values(real) if real else setup
+    info: dict[str, Any] = {}
+    bars = {ax: lab.get(f"lab.arb_{ax}_Nm_per_deg") for ax in ("front", "rear")}
+    if any(v is not None for v in bars.values()):
+        s, assumed = _with_levers(s)
+        tpr, _ = _twist_per_roll(s)
+        ch = {}
+        for i, ax in enumerate(("front", "rear")):
+            if bars[ax] is None:
+                continue
+            if tpr[i] <= 1e-9:
+                raise LabError(f"the {ax} bar's lever does not move with roll: check its geometry")
+            ch[f"arb.{ax}.at_bar_Nm_per_deg"] = bars[ax] / tpr[i] ** 2
+        s = s.with_values(ch)
+        info = {"twist_per_roll": tpr, "lever_assumed": assumed}
+    return s, info
+
+
+def lab_car(setup: Any, changes: Mapping[str, Any]) -> tuple[Any, dict[str, Any]]:
+    """The built car of a setup with lab changes (a small cache of recent builds)."""
+    from suspkin.dynamics.build import build_car
+    s, info = resolve(setup, changes)
+    key = (_geo_key(s), _freeze(s.values))
+    with _lock:
+        car = _car_cache.get(key)
+        if car is not None:
+            _car_cache.move_to_end(key)
+    if car is None:
+        car = build_car(s)
+        with _lock:
+            _car_cache[key] = car
+            while len(_car_cache) > 12:
+                _car_cache.popitem(last=False)
+    return car, info
+
+
+def knob_values(setup: Any) -> dict[str, Any]:
+    """The knobs with the setup's own values: ``[{id, label, unit, min, max, step, value}]`` and the base car's
+    summary. A bar value is the roll stiffness the setup's bar adds (0 without a bar)."""
+    car, _ = lab_car(setup, {})
+    out = []
+    kphi_arb = [float(x) for x in car.info["k_phi_arb_Nm_per_deg"]]
+    for kid, (key, label, unit, lo, hi, step) in KNOBS.items():
+        if key == "lab.arb_front_Nm_per_deg":
+            v = kphi_arb[0]
+        elif key == "lab.arb_rear_Nm_per_deg":
+            v = kphi_arb[1]
+        elif key == "lab.grip":
+            v = 1.0
+        else:
+            v = float(setup.get(key))
+            if kid in _PERCENT:
+                v *= 100.0
+        out.append({"id": kid, "label": label, "unit": unit, "min": lo, "max": max(hi, v), "step": step,
+                    "value": round(v, 4)})
+    return {"knobs": out}
+
+
+# ----------------------------------------------------------------------------------------------- the solve
+
+def _axle_slip(tyre: Any, mirror: Any, Fz: Any, gamma: Any, idx: tuple[int, int], F_req: float) -> tuple[float, bool]:
+    """Slip angle magnitude (deg) at which the two wheels ``idx`` of an axle give the lateral force ``F_req`` (N,
+    model frame) together, both at one slip angle; (angle, saturated)."""
+    if abs(F_req) < 1e-6:
+        return 0.0, False
+    fz = np.array([max(float(Fz[i]), 0.0) for i in idx])
+    g = np.array([float(mirror[i] * gamma[i]) for i in idx])
+    m = np.array([float(mirror[i]) for i in idx])
+
+    def force(a: float) -> float:
+        y = tyre.fy0(fz, m * a, g)["Fy0"]
+        return float(np.sum(m * y))
+    # which sign of the slip angle gives a force of the wanted sign (the tyre's own convention decides)
+    sgn = 1.0 if (force(0.02) - force(-0.02)) * F_req > 0 else -1.0
+    grid = np.linspace(0.0, 0.35, 36)
+    vals = np.array([force(sgn * a) for a in grid]) * math.copysign(1.0, F_req)
+    need = abs(F_req)
+    k = int(np.argmax(vals))
+    if vals[k] < need:
+        return math.degrees(float(grid[k])), True
+    j = int(np.argmax(vals[: k + 1] >= need))
+    lo, hi = (float(grid[j - 1]) if j > 0 else 0.0), float(grid[j])
+    for _ in range(18):
+        mid = 0.5 * (lo + hi)
+        if force(sgn * mid) * math.copysign(1.0, F_req) >= need:
+            hi = mid
+        else:
+            lo = mid
+    return math.degrees(0.5 * (lo + hi)), False
+
+
+def _point(q: Any, V: float, ax: float, ay: float, z0: float) -> dict[str, Any] | None:
+    r = q.solve(V, ax, ay)
+    if not r.get("ok"):
+        return None
+    st, ev = r["state"], r["ev"]
+    phi, th, _psi = euler_from_R(st.R)
+    p = q.p
+    x_f, x_r = q.x_axle
+    L = x_f - x_r
+    Fy_f = q.M * ay * (q.x_cg - x_r) / L
+    Fy_r = q.M * ay - Fy_f
+    af, sat_f = _axle_slip(p.tyre, p.tyre_mirror, r["Fz"], r["gamma"], (0, 1), Fy_f)
+    ar, sat_r = _axle_slip(p.tyre, p.tyre_mirror, r["Fz"], r["gamma"], (2, 3), Fy_r)
+    u = np.asarray(r["utilisation"], float)
+    u = np.where(np.isfinite(u), u, 9.99)
+    return {"ay_g": ay / G, "ax_g": ax / G, "roll_deg": math.degrees(phi), "pitch_deg": math.degrees(th),
+            "heave_mm": (float(st.X[2]) - z0) * 1e3,
+            "Fz": [float(x) for x in r["Fz"]], "travel_mm": [float(x) * 1e3 for x in st.s],
+            "damper_mm": [float(x) * 1e3 for x in ev["comp"]],
+            "camber_deg": [math.degrees(float(x)) for x in r["gamma"]],
+            "util": [float(x) for x in u], "arb_torque_Nm": [float(x) for x in np.atleast_1d(ev["T_arb"])],
+            "arb_twist_deg": [math.degrees(float(x)) for x in np.atleast_1d(ev["tw"])],
+            "slip_front_deg": af, "slip_rear_deg": ar, "sat_front": sat_f, "sat_rear": sat_r,
+            "understeer_deg": af - ar, "drive_ok": bool(r.get("drive_ok", True))}
+
+
+def _limit(q: Any, V: float, f: Callable[[float], bool], hi: float) -> float:
+    """Largest acceleration in [0, hi] with ``f`` true: 0.25 g steps up, then 7 bisections (about 0.004 g)."""
+    return float(q._bisect(f, 0.0, hi, n=7))
+
+
+def solve_setup(setup: Any, changes: Mapping[str, Any] | None = None, speed_kph: float = 50.0, ax_g: float = 0.0,
+                n: int = 13, ref_g: float = 0.5, longitudinal: bool = False) -> dict[str, Any]:
+    """Solve one setup (module docstring). ``speed_kph`` the speed of the sweep, ``ax_g`` a longitudinal
+    acceleration held through it (0 = pure cornering, negative = braking), ``n`` sweep points from 0 to the limit."""
+    from suspkin.dynamics.qss import QuasiStatic
+    if not (math.isfinite(speed_kph) and 5.0 <= speed_kph <= 200.0):
+        raise LabError("the speed must be between 5 and 200 km/h")
+    if not (math.isfinite(ax_g) and -3.0 <= ax_g <= 2.0):
+        raise LabError("the longitudinal acceleration must be between -3 and 2 g")
+    n = int(min(max(n, 5), 41))
+    car, rinfo = lab_car(setup, changes or {})
+    q = QuasiStatic(car)
+    V = speed_kph / 3.6
+    ax = ax_g * G
+    notes: list[str] = []
+    r0 = q.solve(V, 0.0, 0.0)
+    if not r0.get("ok"):
+        raise LabError("the car does not reach static equilibrium with this setup")
+    z0 = float(r0["state"].X[2])
+    if not q.feasible(V, ax, 0.0):
+        notes.append(f"the car cannot hold {ax_g:+.2f} g in a straight line at {speed_kph:g} km/h: the sweep is at 0 g")
+        ax = 0.0
+    ay_max = _limit(q, V, lambda a: q.feasible(V, ax, a), 4.0 * G)
+    ays = np.linspace(0.0, ay_max, n) if ay_max > 0 else np.array([0.0])
+    pts = [p for p in (_point(q, V, ax, float(a), z0) for a in ays) if p is not None]
+    if len(pts) < 2:
+        raise LabError("the car has no lateral grip left at this speed and longitudinal acceleration")
+    last = pts[-1]
+    uf, ur = max(last["util"][0], last["util"][1]), max(last["util"][2], last["util"][3])
+    limiting = "front" if uf >= ur else "rear"
+
+    def at(g: float, key: str) -> Any:
+        xs = [p["ay_g"] for p in pts]
+        if isinstance(pts[0][key], list):
+            return [float(np.interp(g, xs, [p[key][i] for p in pts])) for i in range(len(pts[0][key]))]
+        return float(np.interp(g, xs, [p[key] for p in pts]))
+    gref = min(ref_g, 0.8 * last["ay_g"])
+    fz0, fzr = pts[0]["Fz"], at(gref, "Fz")
+    dF = [(fzr[1] - fzr[0]) - (fz0[1] - fz0[0]), (fzr[3] - fzr[2]) - (fz0[3] - fz0[2])]
+    lltd = 100.0 * dF[0] / (dF[0] + dF[1]) if abs(dF[0] + dF[1]) > 1e-6 else math.nan
+    roll_grad = (at(gref, "roll_deg") - pts[0]["roll_deg"]) / gref if gref > 1e-6 else math.nan
+    # understeer gradient: least squares slope of (front - rear slip) against a_y over the first 40 % of the range
+    lin = [p for p in pts if p["ay_g"] <= 0.4 * last["ay_g"] + 1e-9]
+    if len(lin) >= 3:
+        A = np.array([[p["ay_g"]] for p in lin])
+        us = float(np.linalg.lstsq(A, np.array([p["understeer_deg"] for p in lin]), rcond=None)[0][0])
+    else:
+        us = math.nan
+    lift_g = None
+    for a, b in zip(pts[:-1], pts[1:]):
+        fa, fb = min(a["Fz"]), min(b["Fz"])
+        if fa > 20.0 >= fb:
+            lift_g = a["ay_g"] + (fa - 20.0) / max(fa - fb, 1e-9) * (b["ay_g"] - a["ay_g"])
+            break
+    info = car.info
+    kphi_s = [float(x) for x in info["k_phi_springs_Nm_per_deg"]]
+    kphi_a = [float(x) for x in info["k_phi_arb_Nm_per_deg"]]
+    kw = [float(info["wheel_rate_N_per_mm"][0]), float(info["wheel_rate_N_per_mm"][2])]
+    kt = float(info["tyre"]["vertical_stiffness_N_per_m"]) / 1e3
+    ms = float(info["mass_sprung_kg"])
+    xs_cg = float(info["cg_sprung_m"][0])
+    xf, xr = q.x_axle
+    fs_share = (xs_cg - xr) / (xf - xr)
+    freq = []
+    for i, share in enumerate((fs_share, 1.0 - fs_share)):
+        ride = kw[i] * kt / (kw[i] + kt)
+        freq.append(math.sqrt(ride * 1e3 / max(ms * share / 2.0, 1e-9)) / (2.0 * math.pi))
+    tot = sum(kphi_s) + sum(kphi_a)
+    kpi: dict[str, Any] = {
+        "ay_max_g": last["ay_g"], "limiting_axle": limiting,
+        "balance": "understeer at the limit: the front tyres run out first" if limiting == "front"
+        else "oversteer at the limit: the rear tyres run out first",
+        "util_front_at_limit": uf, "util_rear_at_limit": ur,
+        "understeer_gradient_deg_per_g": us, "roll_gradient_deg_per_g": roll_grad, "lltd_front_pct": lltd,
+        "ref_g": gref, "roll_at_limit_deg": last["roll_deg"],
+        "k_phi_springs_Nm_per_deg": kphi_s, "k_phi_arb_Nm_per_deg": kphi_a,
+        "k_phi_front_share_pct": 100.0 * (kphi_s[0] + kphi_a[0]) / tot if tot > 0 else math.nan,
+        "wheel_rate_N_per_mm": kw, "ride_frequency_Hz": freq, "wheel_lift_g": lift_g,
+        "arb_bar_Nm_per_deg": [float(x) for x in info["arb_bar_Nm_per_deg"]],
+        "arb_lever_assumed": rinfo.get("lever_assumed", [False, False]),
+        "mass_kg": float(info["mass_total_kg"]), "static_Fz_N": pts[0]["Fz"],
+        "downforce_N": float(sum(pts[0]["Fz"]) - float(info["mass_total_kg"]) * G),
+    }
+    if lift_g is not None:
+        notes.append(f"an inside wheel is unloaded from {lift_g:.2f} g")
+    if any(kpi["arb_lever_assumed"][i] and kphi_a[i] > 0 for i in range(2)):
+        notes.append("no anti-roll bar geometry in this setup: the bar acts through an assumed lever, so its roll "
+                     "stiffness is exact and its own rate and twist are indicative")
+    if longitudinal:
+        bmax = _limit(q, V, lambda a: q.feasible(V, -a, 0.0), 4.0 * G)
+        tmax = _limit(q, V, lambda a: q.feasible(V, a, 0.0), 3.0 * G)
+        pb = _point(q, V, -min(bmax, G), 0.0, z0)
+        kpi.update({"brake_max_g": bmax / G, "drive_max_g": tmax / G,
+                    "pitch_gradient_deg_per_g": None if pb is None or min(bmax, G) <= 0 else
+                    (pb["pitch_deg"] - pts[0]["pitch_deg"]) / (min(bmax, G) / G)})
+    return {"speed_kph": speed_kph, "ax_g": ax / G, "points": pts, "kpi": kpi, "notes": notes,
+            "names": list(NAMES), "wheelbase_m": float(info["wheelbase_m"]),
+            "track_m": [float(info["track_front_m"]), float(info["track_rear_m"])],
+            "cg_height_m": float(info["cg_total_m"][2]), "tyre": {k: info["tyre"].get(k) for k in ("model", "peak_mu_y")}}
+
+
+def arb_for_targets(setup: Any, changes: Mapping[str, Any], roll_gradient: float | None, lltd_pct: float | None,
+                    speed_kph: float = 50.0, ref_g: float = 0.5, max_bar: float = 3000.0) -> dict[str, Any]:
+    """Front and rear bar roll stiffness (N·m/deg) for a wanted roll gradient (deg/g) and lateral load transfer
+    split (front %) on the full model, the other changes kept. With one target only the other bar stays where
+    ``changes`` has it. Returns ``{ok, arb_front, arb_rear, roll_gradient_deg_per_g, lltd_front_pct, message}``."""
+    from suspkin.dynamics.qss import QuasiStatic
+    if roll_gradient is None and lltd_pct is None:
+        raise LabError("give a roll gradient, a load transfer split, or both")
+    if roll_gradient is not None and not 0.05 <= roll_gradient <= 5.0:
+        raise LabError("the roll gradient target must be between 0.05 and 5 deg/g")
+    if lltd_pct is not None and not 20.0 <= lltd_pct <= 80.0:
+        raise LabError("the load transfer split target must be between 20 and 80 % front")
+    base = {k: v for k, v in changes.items()}
+    V = speed_kph / 3.6
+    cur = knob_values(setup)["knobs"]
+    start = {k["id"]: k["value"] for k in cur}
+    x = np.array([float(base.get("arb_front", start["arb_front"])), float(base.get("arb_rear", start["arb_rear"]))])
+
+    def measure(v: np.ndarray) -> tuple[float, float]:
+        ch = {**base, "arb_front": float(min(max(v[0], 0.0), max_bar)), "arb_rear": float(min(max(v[1], 0.0), max_bar))}
+        # the knob range does not bind the solver
+        car, _ = lab_car(setup, {**{k: w for k, w in ch.items() if k not in ("arb_front", "arb_rear")},
+                                 "lab.arb_front_Nm_per_deg": ch["arb_front"], "lab.arb_rear_Nm_per_deg": ch["arb_rear"]})
+        q = QuasiStatic(car)
+        a0, a1 = q.solve(V, 0.0, 0.0), q.solve(V, 0.0, ref_g * G)
+        if not (a0.get("ok") and a1.get("ok")):
+            return math.nan, math.nan
+        roll = math.degrees(euler_from_R(a1["state"].R)[0] - euler_from_R(a0["state"].R)[0]) / ref_g
+        d = [(a1["Fz"][1] - a1["Fz"][0]) - (a0["Fz"][1] - a0["Fz"][0]), (a1["Fz"][3] - a1["Fz"][2]) - (a0["Fz"][3] - a0["Fz"][2])]
+        return roll, 100.0 * d[0] / (d[0] + d[1])
+
+    def res(v: np.ndarray) -> np.ndarray:
+        roll, lltd = measure(v)
+        out = []
+        if roll_gradient is not None:
+            out.append((roll - roll_gradient) / max(roll_gradient, 1e-6) * 100.0)
+        if lltd_pct is not None:
+            out.append(lltd - lltd_pct)
+        return np.array(out)
+
+    free = [0, 1] if (roll_gradient is not None and lltd_pct is not None) else \
+        ([0, 1] if roll_gradient is not None else [0, 1])
+    r = res(x)
+    for _ in range(12):
+        if not np.all(np.isfinite(r)) or float(np.max(np.abs(r))) < 0.05:
+            break
+        J = np.zeros((len(r), len(free)))
+        for j, i in enumerate(free):
+            e = np.zeros(2)
+            e[i] = 10.0
+            J[:, j] = (res(np.clip(x + e, 0.0, max_bar)) - r) / 10.0
+        step = np.linalg.lstsq(J, -r, rcond=None)[0]     # one target: the minimum-norm change of the two bars
+        xn = x.copy()
+        for j, i in enumerate(free):
+            xn[i] = min(max(x[i] + float(np.clip(step[j], -400.0, 400.0)), 0.0), max_bar)
+        rn = res(xn)
+        if not np.all(np.isfinite(rn)):
+            break
+        if float(np.max(np.abs(rn))) >= float(np.max(np.abs(r))) - 1e-9 and np.allclose(xn, x):
+            break
+        x, r = xn, rn
+    roll, lltd = measure(x)
+    ok = bool(np.all(np.isfinite(r)) and float(np.max(np.abs(r))) < 0.5)
+    msg = ""
+    if not ok:
+        hit = [n for n, v in (("front", x[0]), ("rear", x[1])) if v <= 1e-6 or v >= max_bar - 1e-6]
+        msg = ("The targets cannot be met with anti-roll bars alone"
+               + (f": the {' and '.join(hit)} bar is at its limit" if hit else "")
+               + ". The values shown are the closest found: change the springs, the roll centre heights or the targets.")
+    return {"ok": ok, "arb_front": float(x[0]), "arb_rear": float(x[1]), "roll_gradient_deg_per_g": float(roll),
+            "lltd_front_pct": float(lltd), "message": msg}
+
+
+__all__ = ["KNOBS", "LabError", "NOMINAL_ARB_RATE", "arb_for_targets", "knob_values", "lab_car", "resolve", "solve_setup"]

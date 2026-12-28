@@ -323,6 +323,9 @@ class App:
         if path.startswith("/api/sim/"):
             from suspkin.server.sim import route as sim_route
             return sim_route(self.sim, method, path, body)
+        if path.startswith("/api/lab/"):
+            from suspkin.server.lab import route as lab_route
+            return lab_route(self, method, path, body)
         if path.startswith("/api/step/"):
             from suspkin.server.step_import import route as step_route
             return step_route(self, method, path, body)
