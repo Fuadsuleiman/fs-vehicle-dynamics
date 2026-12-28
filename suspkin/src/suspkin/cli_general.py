@@ -68,6 +68,20 @@ def add_parsers(sub: Any) -> None:
     ax.add_argument("--heave", nargs=3, type=float, default=(-30.0, 30.0, 10.0), metavar=("A", "B", "STEP"))
     ax.add_argument("--roll", nargs=3, type=float, default=None, metavar=("A", "B", "STEP"), help="body roll, deg")
     ax.add_argument("--out", required=True)
+    nb = sub.add_parser("numbers", help="car numbers: dimensions, rates, roll stiffness, steering lock, turning radius")
+    nb.add_argument("path", help="a project file")
+    nb.add_argument("--csv", help="write the table as CSV")
+    nb.add_argument("--json", help="write the table as JSON")
+    ak = sub.add_parser("ackermann", help="where the outer tie-rod point must be for a target Ackermann at full lock")
+    ak.add_argument("path", help="a project file")
+    ak.add_argument("--target", type=float, required=True, help="Ackermann at full lock, %% (100 = geometric ideal)")
+    ak.add_argument("--rack", type=float, help="rack travel each way, mm (default: the car's)")
+    ak.add_argument("--keep", choices=("ratio", "inner", "arm", "lateral"), default="ratio",
+                    help="what stays as it is: the steering rate on centre (default), the inner wheel angle at lock "
+                         "(--inner), the steering-arm length, or a sideways move only")
+    ak.add_argument("--inner", type=float, help="inner wheel angle at full lock, deg (with --keep inner)")
+    ak.add_argument("--free-bump-steer", action="store_true", help="do not trim the point's height to keep the bump steer")
+    ak.add_argument("--json", help="write the result as JSON")
     from suspkin.io.workbook.cli import add_parsers as add_workbook
     add_workbook(sub)
 
@@ -197,9 +211,63 @@ def wizard(folder: str | Path, use_defaults: bool = False, name: str = "") -> Pa
     return pp
 
 
+def _open_session(path: str) -> Any:
+    from suspkin.server.session import Session
+    s = Session()
+    s.open(path=path)
+    return s
+
+
+def _numbers(a: argparse.Namespace) -> int:
+    from suspkin.server.numbers import car_numbers, numbers_csv, numbers_text
+    data = car_numbers(_open_session(a.path))
+    print(numbers_text(data))
+    if a.csv:
+        Path(a.csv).write_text(numbers_csv(data), encoding="utf-8")
+        print(f"\ncsv -> {a.csv}")
+    if a.json:
+        Path(a.json).write_text(json.dumps(data, indent=1, allow_nan=False, default=str), encoding="utf-8")
+        print(f"json -> {a.json}")
+    return 0
+
+
+def _ackermann(a: argparse.Namespace) -> int:
+    from suspkin.server.steering import design
+    s = _open_session(a.path)
+    body: dict[str, Any] = {"target_pct": a.target, "keep": a.keep, "keep_bump_steer": not a.free_bump_steer}
+    if a.rack is not None:
+        body["rack_travel_mm"] = a.rack
+    if a.inner is not None:
+        body["inner_deg"] = a.inner
+    r = design(s, body)
+    print(r["message"])
+    f3 = lambda v: ", ".join(f"{x:.2f}" for x in v)  # noqa: E731
+    print(f"Outer tie-rod point (TRO), {r['cad_axes']}:")
+    print(f"  now          {f3(r['tro_before_cad'])}")
+    print(f"  new, left    {f3(r['tro_after_cad'])}")
+    print(f"  new, right   {f3(r['tro_after_cad_right'])}")
+    print(f"  move {r['move_length_mm']:.1f} mm (car frame: forward {r['move_mm'][0]:+.1f}, left {r['move_mm'][1]:+.1f}, "
+          f"up {r['move_mm'][2]:+.1f})")
+    for tag in ("before", "after"):
+        t = r[tag]
+        if not t:
+            continue
+        oc = t.get("over_centre_margin_mm")
+        print(f"{tag:<6} at {t['rack_mm']:.1f} mm: inner {t['inner_deg']:.2f} deg, outer {t['outer_deg']:.2f} deg, "
+              f"Ackermann {t['ackermann_pct']:.1f} %, turning radius {t['radius_outer_m']:.2f} m, margin to over "
+              f"centre {'more than the search' if oc is None else f'{oc:.1f} mm'}")
+    print(f"bump steer {r['bump_steer_before_deg_per_m']:.2f} -> {r['bump_steer_after_deg_per_m']:.2f} deg/m; steering "
+          f"arm {r['arm_length_before_mm']:.1f} -> {r['arm_length_after_mm']:.1f} mm")
+    for n in r["notes"]:
+        print(f"note: {n}")
+    if a.json:
+        Path(a.json).write_text(json.dumps(r, indent=1, allow_nan=False, default=str), encoding="utf-8")
+    return 0 if r["ok"] else 2
+
+
 HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "check": _check, "topologies": _topologies, "template": _template, "convert": _convert, "library": _library,
-    "axle": _axle}
+    "axle": _axle, "numbers": _numbers, "ackermann": _ackermann}
 from suspkin.io.workbook.cli import HANDLERS as _WORKBOOK  # noqa: E402 - the workbook commands live with the workbook
 
 HANDLERS.update(_WORKBOOK)

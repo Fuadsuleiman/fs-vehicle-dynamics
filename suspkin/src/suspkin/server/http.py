@@ -372,6 +372,12 @@ class App:
             return ground_state(s)
         if method == "GET" and path == "/api/forces/cases":
             return {"cases": visuals.force_cases()}
+        if method == "GET" and path == "/api/numbers":
+            from suspkin.server.numbers import car_numbers
+            return car_numbers(s)
+        if method == "GET" and path == "/api/steering/lock":
+            from suspkin.server.numbers import lock_state
+            return lock_state(s)
         if method != "POST":
             raise NoRoute(path)
         if path == "/api/new_from_template":
@@ -456,6 +462,18 @@ class App:
             sp = body.get("path")
             return self.save(None if sp is None else _full_path(sp, "the project file's path"),
                              bool(body.get("overwrite", False)))
+        if path == "/api/numbers/save":
+            from suspkin.server.numbers import car_numbers, numbers_csv
+            out_path = Path(_full_path(body.get("path"), "the CSV file's path"))
+            if out_path.exists() and not body.get("overwrite", False):
+                raise SessionError(f"{out_path} exists already")
+            if not out_path.parent.is_dir():
+                raise SessionError(f"the folder {out_path.parent} does not exist")
+            out_path.write_text(numbers_csv(car_numbers(s)), encoding="utf-8")
+            return {"path": str(out_path)}
+        if path == "/api/steering/design":
+            from suspkin.server.steering import design as steering_design
+            return self._task("Solving the tie-rod point", lambda p: steering_design(s, body, p))
         if path == "/api/solve":
             return s.solve(str(body.get("corner", "")), _num(body, "bump", 0.0), _num(body, "rack", 0.0))
         if path == "/api/table":
