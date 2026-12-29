@@ -1,12 +1,12 @@
 /* Tokens: see ../../DESIGN.md (copied from the approved mockups). */
 :root, [data-theme="light"] {
   --compare: #B0158F;
-  --bg-app: #E9EBEE; --surface: #FFFFFF; --surface-overlay: #FFFFFFE6; --ribbon: #F6F7F8; --panel-header: #EEF0F2;
-  --section: #F3F5F7; --border: #C9CED4; --border-titlebar: #D3D8DD; --border-group: #D7DBE0; --border-subtle: #E3E6E9;
-  --border-faint: #EEF0F2; --border-strong: #AEB6BE; --border-menu: #8C959E;
-  --text: #1C2126; --text-2: #33393F; --text-3: #4E5862; --text-muted: #5A646E; --text-disabled: #9AA3AC; --icon: #24303C;
-  --accent: #1F5FAF; --accent-strong: #174A8A; --accent-hover: #DCE6F2; --accent-hover-border: #9DB8DA;
-  --accent-selected: #CFE0F5; --accent-selected-border: #8EB2E0; --accent-wash: #1F5FAF33; --text-selection: #B9D1EE;
+  --bg-app: #E7EBF1; --surface: #FFFFFF; --surface-overlay: #FFFFFFE6; --ribbon: #F7F9FC; --panel-header: #F2F5F9;
+  --section: #F5F7FA; --border: #D3D9E1; --border-titlebar: #DCE1E8; --border-group: #DFE4EA; --border-subtle: #E7EBF0;
+  --border-faint: #F0F3F6; --border-strong: #B3BCC8; --border-menu: #98A2AE;
+  --text: #151B23; --text-2: #2D3540; --text-3: #4A5563; --text-muted: #596473; --text-disabled: #9AA5B1; --icon: #27313D;
+  --accent: #2B59D9; --accent-strong: #1E42A8; --accent-hover: #E8EEFC; --accent-hover-border: #B4C5F3;
+  --accent-selected: #D8E2FB; --accent-selected-border: #9CB2EE; --accent-wash: #2B59D933; --text-selection: #C6D4F8;
   --viewport-top: #C9D3DE; --viewport-bottom: #F2F4F6; --cube-top: #E9EDF1; --cube-side: #DDE2E7; --cube-edge: #7C8690;
   --cube-front-edge: #5B83B8; --ground-line: #4E5862; --ground-hatch: #8C959E; --chassis-fill: #E4E8EC;
   --chassis-edge: #AEB6BE; --tyre: #3A4249; --tyre-edge: #1C2126; --rim: #BFC6CD; --upright: #5A6470;
@@ -16,27 +16,27 @@
   --link-lower: #2B6CB0; --link-upper: #1F8A70; --link-tierod: #B7791F; --link-rod: #3D4650; --roll-centre: #C0392B;
   --force-c2: #2E1166; --force-c1: #54439A; --force-0: #6E747B; --force-t1: #B35F0E; --force-t2: #7A3500; --force-none: #4A5057;
   --cad-fixed: #B9C1C9; --cad-moving: #8E99A5; --cad-upright: #7C8792; --section-cap: #6B7682;
-  --clr-bad: #C62828; --clr-near: #B26A00; --clr-ok: #4E5862; --measure: #1F5FAF;
+  --clr-bad: #C62828; --clr-near: #B26A00; --clr-ok: #4E5862; --measure: #2B59D9;
   color-scheme: light;
 }
 [data-theme="dark"] {
   --compare: #E879CF;
-  --bg-app: #1F2226; --surface: #2A2E33; --surface-overlay: #2A2E33E6; --ribbon: #2C3035; --panel-header: #353A40;
-  --section: #31363B; --border: #474D54; --border-titlebar: #40464D; --border-group: #40464D; --border-subtle: #3C4248;
-  --border-faint: #353A40; --border-strong: #5C646C; --border-menu: #7F8891;
-  --text: #E4E7EA; --text-2: #C9CED4; --text-3: #AEB6BE; --text-muted: #A3ABB3; --text-disabled: #6E7780; --icon: #D5DADF;
-  --accent: #4C8BE0; --accent-strong: #9CC3F5; --accent-hover: #34465C; --accent-hover-border: #4F6F99;
-  --accent-selected: #2F4A6E; --accent-selected-border: #5A7FB0; --accent-wash: #4C8BE055; --text-selection: #3A5A85;
+  --bg-app: #1C1F24; --surface: #272B31; --surface-overlay: #272B31E6; --ribbon: #2A2F36; --panel-header: #30353D;
+  --section: #2D3239; --border: #424953; --border-titlebar: #3B424B; --border-group: #3B424B; --border-subtle: #373D46;
+  --border-faint: #31363E; --border-strong: #5A6470; --border-menu: #7F8891;
+  --text: #E6E9ED; --text-2: #C9CFD7; --text-3: #ABB4BF; --text-muted: #A0AAB6; --text-disabled: #6B7581; --icon: #D4DAE1;
+  --accent: #5B84F0; --accent-strong: #A6BDFA; --accent-hover: #2F3A56; --accent-hover-border: #4B62A0;
+  --accent-selected: #2F406D; --accent-selected-border: #5C79C6; --accent-wash: #5B84F055; --text-selection: #3B4F88;
   --viewport-top: #3B424A; --viewport-bottom: #24282C; --cube-top: #565E66; --cube-side: #4A5158; --cube-edge: #8A939C;
   --cube-front-edge: #6F9BD6; --ground-line: #AEB6BE; --ground-hatch: #7F8891; --chassis-fill: #31363C;
   --chassis-edge: #5C646C; --tyre: #15181B; --tyre-edge: #E4E7EA; --rim: #5E666F; --upright: #8E98A2;
-  --rocker-fill: #454C53; --point-fill: #2A2E33;
+  --rocker-fill: #454C53; --point-fill: #272B31;
   --error: #FF6B6B; --error-text: #FF8A80; --error-bar: #C94F4F; --warning: #F2B24C; --warning-text: #F2C46B;
   --warning-wash: #4A3A14; --ok: #5CC26A; --run: #3DBE9A; --shadow: #00000080; --on-accent: #FFFFFF;
   --link-lower: #5B9BE0; --link-upper: #3DBE9A; --link-tierod: #E0A84A; --link-rod: #C3CAD1; --roll-centre: #F06A5A;
   --force-c2: #E4DEFF; --force-c1: #B6A9F2; --force-0: #8E979F; --force-t1: #E8932E; --force-t2: #FFB25E; --force-none: #C3CAD1;
   --cad-fixed: #5E666F; --cad-moving: #7C8690; --cad-upright: #8E98A2; --section-cap: #AEB6BE;
-  --clr-bad: #FF6B6B; --clr-near: #F2B24C; --clr-ok: #AEB6BE; --measure: #4C8BE0;
+  --clr-bad: #FF6B6B; --clr-near: #F2B24C; --clr-ok: #AEB6BE; --measure: #5B84F0;
   color-scheme: dark;
 }
 

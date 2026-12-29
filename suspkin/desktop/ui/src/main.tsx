@@ -30,6 +30,7 @@ import { MovesPanel } from './components/Moves';
 import { SetupLab } from './components/Lab';
 import { LapTime } from './components/LapTime';
 import { offerTourOnce, refreshCadAvailable } from './welcome';
+import './polish.css';   // shape, depth and motion: after every other stylesheet
 
 function applyTheme() {
   const s = store.get();

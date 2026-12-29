@@ -1,18 +1,25 @@
 # suspkin desktop: design reference
 
-The approved mockups (Main, Picking, Checker, light and dark) are the source of truth. This file copies their
-tokens into semantic names; `ui/src/styles.css` defines exactly these variables, and the 3D viewport and plots read
+The layout comes from the approved mockups (Main, Picking, Checker, light and dark); the colours, corners and
+motion were refreshed in 0.4.0 ("Shape, depth and motion" below). This file names the tokens; `ui/src/styles.css` defines exactly these variables, and the 3D viewport and plots read
 the same variables at runtime, so a theme switch recolours everything.
 
 ## Principles
 
-- Light CAD-style chrome: white title bar and tab strip, a grey Office-style ribbon with labelled groups, panels
-  with a grey header strip and 1 px borders, 3 px gutters between panels.
+- A calm instrument: cool, quiet surfaces so that colour is free to mean something. Panels are rounded sheets on a
+  tinted workspace with 6 px gutters; the title bar and tab strip are white; the ribbon is a pale band with labelled
+  groups.
+- One accent, ultramarine (`--accent`), for what is selected, focused or primary. Link families, severities and the
+  force ramp keep their own colours and are never used for chrome.
+- Corners say what a thing is: 6 px for what you press or type in, 8 px for what holds other things, 10 px for what
+  floats above the page. Only floating things (menus, dialogs, tips, legends) cast a shadow.
+- Every control answers the pointer the same way: colour within 110 ms, a small press on click, an accent ring on
+  keyboard focus. What the user opens arrives with a short fade; nothing moves on its own. `prefers-reduced-motion`
+  turns all of it off.
 - Sentence case everywhere ("Run checks", "Corner at design pose"). No all-caps labels, no letter-spacing, no
-  middle-dot separators, no coloured left stripes, no decorative monospace (numbers use tabular figures of the
-  text font).
-- The dark theme is mid-grey (panels `#2A2E33`, workspace `#1F2226`), never near-black with neon.
-- Colour carries meaning only for link families, severities and the accent.
+  middle-dot separators, no coloured left stripes, no pill tabs, no decorative monospace (numbers use tabular
+  figures of the text font).
+- The dark theme is mid-grey (panels `#272B31`, workspace `#1C1F24`), never near-black with neon.
 
 ## Type
 
@@ -31,13 +38,39 @@ the same variables at runtime, so a theme switch recolours everything.
 | Title bar | 30 px, icon buttons 26 x 24 |
 | Ribbon tab strip | 28 px; tabs padding 4 x 14 px; the active tab joins the ribbon (ribbon background, 1 px border, no bottom border) |
 | Ribbon | 86 px; large buttons 64 px wide, 24 px icon, 1.5 px stroke; group caption under the buttons; 1 px group divider |
-| Panel header | 26 px, padding 0 8 px, weight 600 |
+| Panel header and panel tabs | 28 px, padding 0 10 px, weight 600; the selected tab has a 2 px accent line on top |
 | Tree row | 22 px; indent 12 px per level; 12 px chevron, 16 px glyph |
 | Grid row (properties) | padding 3 x 8 px; label column 110 px |
 | Bottom results panel | 214 px |
 | Side panels | Model 268 px, Properties 300 px, Areas 240 px |
 | Status bar | 22 px, items separated by 1 px rules |
-| Radius | 2 px on inputs and buttons; panels square |
+| Radius | 6 px on inputs, buttons and rows; 8 px on panels; 10 px on menus, dialogs and cards (`polish.css`) |
+| Gutters | 6 px between panels and around the workspace |
+
+## Shape, depth and motion
+
+`ui/src/polish.css` is loaded after every other stylesheet. `styles.css` and the tab stylesheets give the structure;
+`polish.css` gives every control its corners, its answer to the pointer and its focus ring, so a new component gets
+them by using the existing classes (`.btn`, `.btn.primary`, `.btn.link`, `.field`, `.iconbtn`, `.rb`, `.panel`,
+`.ptabs`, `.findings`, `.dialog`, `.empty`).
+
+| Token | Value | Use |
+|---|---|---|
+| `--r-ctl` | 6 px | buttons, fields, tree and list rows |
+| `--r-card` | 8 px | panels |
+| `--r-float` | 10 px | menus, dialogs, toasts, start-screen cards |
+| `--dur-1` | 110 ms | colour answering the pointer |
+| `--dur-2` | 180 ms | something opening, a press settling |
+| `--ease` | `cubic-bezier(0.2, 0.7, 0.2, 1)` | every transition |
+| `--elev-float` | two soft layers | the only shadow: things above the page |
+| `--ring` | 3 px of `--accent-wash` | focus of a field |
+
+- Buttons: hover tints (`--accent-hover`), press scales to 0.96, `.btn.primary` is the one accent-filled button of
+  a dialog or form.
+- Sliders: a 4 px track and a 14 px ringed thumb that grows under the pointer and fills while dragged.
+- Scrollbars: 11 px, a rounded thumb, no track.
+- Tabs: text tabs with an accent line on top of the selected one. Never pills.
+- Arrival: a panel the user switches to fades in over `--dur-2`; menus and dialogs also rise 6 px.
 
 ## Colour tokens
 
@@ -45,33 +78,33 @@ Light and dark values are from the mockups' `--kXXXXXX` map (the name was the li
 
 | Token | Light | Dark | Mockup key | Use |
 |---|---|---|---|---|
-| `--bg-app` | `#E9EBEE` | `#1F2226` | kE9EBEE | workspace behind panels |
-| `--surface` | `#FFFFFF` | `#2A2E33` | kFFFFFF | panels, title bar, tab strip, inputs |
-| `--surface-overlay` | `#FFFFFFE6` | `#2A2E33E6` | kFFFFFFE6 | legend over the viewport |
-| `--ribbon` | `#F6F7F8` | `#2C3035` | kF6F7F8 | ribbon, motion bar, search field |
-| `--panel-header` | `#EEF0F2` | `#353A40` | kEEF0F2 | panel and tab headers |
-| `--section` | `#F3F5F7` | `#31363B` | kF3F5F7 | group rows inside grids |
-| `--border` | `#C9CED4` | `#474D54` | kC9CED4 | panel and input borders |
-| `--border-titlebar` | `#D3D8DD` | `#40464D` | kD3D8DD | title bar rule |
-| `--border-group` | `#D7DBE0` | `#40464D` | kD7DBE0 | ribbon group dividers, inactive tabs |
-| `--border-subtle` | `#E3E6E9` | `#3C4248` | kE3E6E9 | rules inside panels, plot grid |
-| `--border-faint` | `#EEF0F2` | `#353A40` | kEEF0F2 | grid cell rules |
-| `--border-strong` | `#AEB6BE` | `#5C646C` | kAEB6BE | small buttons |
-| `--border-menu` | `#8C959E` | `#7F8891` | k8C959E | menus, tooltips |
-| `--text` | `#1C2126` | `#E4E7EA` | k1C2126 | body text |
-| `--text-2` | `#33393F` | `#C9CED4` | k33393F | title, secondary text, icons |
-| `--text-3` | `#4E5862` | `#AEB6BE` | k4E5862 | units, inactive tabs |
-| `--text-muted` | `#5A646E` | `#A3ABB3` | k5A646E | captions, meta columns |
-| `--text-disabled` | `#9AA3AC` | `#6E7780` | k9AA3AC | disabled icons |
-| `--icon` | `#24303C` | `#D5DADF` | k24303C | ribbon icons |
-| `--accent` | `#1F5FAF` | `#4C8BE0` | k1F5FAF | File tab, focus, slider, plot cursor |
-| `--accent-strong` | `#174A8A` | `#9CC3F5` | k174A8A | link hover, selected label |
-| `--accent-hover` | `#DCE6F2` | `#34465C` | kDCE6F2 | ribbon hover, pressed ribbon button |
-| `--accent-hover-border` | `#9DB8DA` | `#4F6F99` | k9DB8DA | pressed ribbon button border |
-| `--accent-selected` | `#CFE0F5` | `#2F4A6E` | kCFE0F5 | selected tree / table row, view-cube face |
-| `--accent-selected-border` | `#8EB2E0` | `#5A7FB0` | k8EB2E0 | selected row outline |
-| `--accent-wash` | `#1F5FAF33` | `#4C8BE055` | k1F5FAF33 | selection halo |
-| `--text-selection` | `#B9D1EE` | `#3A5A85` | kB9D1EE | `::selection` |
+| `--bg-app` | `#E7EBF1` | `#1C1F24` | kE9EBEE | workspace behind panels |
+| `--surface` | `#FFFFFF` | `#272B31` | kFFFFFF | panels, title bar, tab strip, inputs |
+| `--surface-overlay` | `#FFFFFFE6` | `#272B31E6` | kFFFFFFE6 | legend over the viewport |
+| `--ribbon` | `#F7F9FC` | `#2A2F36` | kF6F7F8 | ribbon, motion bar, search field |
+| `--panel-header` | `#F2F5F9` | `#30353D` | kEEF0F2 | panel and tab headers |
+| `--section` | `#F5F7FA` | `#2D3239` | kF3F5F7 | group rows inside grids |
+| `--border` | `#D3D9E1` | `#424953` | kC9CED4 | panel and input borders |
+| `--border-titlebar` | `#DCE1E8` | `#3B424B` | kD3D8DD | title bar rule |
+| `--border-group` | `#DFE4EA` | `#3B424B` | kD7DBE0 | ribbon group dividers, inactive tabs |
+| `--border-subtle` | `#E7EBF0` | `#373D46` | kE3E6E9 | rules inside panels, plot grid |
+| `--border-faint` | `#F0F3F6` | `#31363E` | kEEF0F2 | grid cell rules |
+| `--border-strong` | `#B3BCC8` | `#5A6470` | kAEB6BE | small buttons |
+| `--border-menu` | `#98A2AE` | `#7F8891` | k8C959E | menus, tooltips |
+| `--text` | `#151B23` | `#E6E9ED` | k1C2126 | body text |
+| `--text-2` | `#2D3540` | `#C9CFD7` | k33393F | title, secondary text, icons |
+| `--text-3` | `#4A5563` | `#ABB4BF` | k4E5862 | units, inactive tabs |
+| `--text-muted` | `#596473` | `#A0AAB6` | k5A646E | captions, meta columns |
+| `--text-disabled` | `#9AA5B1` | `#6B7581` | k9AA3AC | disabled icons |
+| `--icon` | `#27313D` | `#D4DAE1` | k24303C | ribbon icons |
+| `--accent` | `#2B59D9` | `#5B84F0` | k1F5FAF | File tab, focus, slider, plot cursor |
+| `--accent-strong` | `#1E42A8` | `#A6BDFA` | k174A8A | link hover, selected label |
+| `--accent-hover` | `#E8EEFC` | `#2F3A56` | kDCE6F2 | ribbon hover, pressed ribbon button |
+| `--accent-hover-border` | `#B4C5F3` | `#4B62A0` | k9DB8DA | pressed ribbon button border |
+| `--accent-selected` | `#D8E2FB` | `#2F406D` | kCFE0F5 | selected tree / table row, view-cube face |
+| `--accent-selected-border` | `#9CB2EE` | `#5C79C6` | k8EB2E0 | selected row outline |
+| `--accent-wash` | `#2B59D933` | `#5B84F055` | k1F5FAF33 | selection halo |
+| `--text-selection` | `#C6D4F8` | `#3B4F88` | kB9D1EE | `::selection` |
 | `--viewport-top` | `#C9D3DE` | `#3B424A` | kC9D3DE | viewport gradient, top |
 | `--viewport-bottom` | `#F2F4F6` | `#24282C` | kF2F4F6 | viewport gradient, 70 % down |
 | `--cube-top` | `#E9EDF1` | `#565E66` | kE9EDF1 | view cube top face |
@@ -87,7 +120,7 @@ Light and dark values are from the mockups' `--kXXXXXX` map (the name was the li
 | `--rim` | `#BFC6CD` | `#5E666F` | kBFC6CD | rim face |
 | `--upright` | `#5A6470` | `#8E98A2` | k5A6470 | upright and spindle |
 | `--rocker-fill` | `#D5DADF` | `#454C53` | kD5DADF | rocker plate |
-| `--point-fill` | `#FFFFFF` | `#2A2E33` | kFFFFFF | point glyph fill |
+| `--point-fill` | `#FFFFFF` | `#272B31` | kFFFFFF | point glyph fill |
 | `--error` | `#C62828` | `#FF6B6B` | kC62828 | error icon |
 | `--error-text` | `#B71C1C` | `#FF8A80` | kB71C1C | error value |
 | `--error-bar` | `#E57373` | `#C94F4F` | kE57373 | error part of a bar |
@@ -128,7 +161,7 @@ Axis triad: x `--link-lower`, y `--roll-centre`, z `--link-upper` (as in the moc
 | `--clr-bad` | `#C62828` | `#FF6B6B` | clearance below the threshold (as `--error`) |
 | `--clr-near` | `#B26A00` | `#F2B24C` | clearance within twice the threshold (as `--warning`) |
 | `--clr-ok` | `#4E5862` | `#AEB6BE` | clearance dimension otherwise |
-| `--measure` | `#1F5FAF` | `#4C8BE0` | measurement lines (as `--accent`) |
+| `--measure` | `#2B59D9` | `#5B84F0` | measurement lines (as `--accent`) |
 
 - The force ramp is diverging purple (compression) to orange (tension) after ColorBrewer PuOr. Every stop has at
   least 3:1 contrast against both ends of the viewport gradient in its theme (light: 3.0 to 10.0; dark: 3.4 to 7.8),

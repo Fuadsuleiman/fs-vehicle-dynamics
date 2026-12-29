@@ -36,6 +36,11 @@ Engine 0.9.0. What other tools do and where suspkin stands after this release: d
   times typed or assumed and said. Speed trace, track map coloured by speed, g-g diagram with the lap on it, energy.
   **What each change is worth**: seconds and points for one step of mass, CG height, weight distribution, grip,
   downforce, drag, power, bars, springs and brake bias.
+- **A refreshed look and feel** (`desktop/DESIGN.md`, `ui/src/polish.css`): panels are rounded sheets on a cooler
+  workspace, one ultramarine accent, menus and dialogs float with a soft shadow, and every button, tab, row, field
+  and slider answers the pointer the same way (a colour change, a small press, an accent focus ring). Sliders have a
+  thumb you can aim at, scrollbars are quiet, the panel you switch to fades in. Light and dark themes; all motion is
+  off under the system's reduced-motion setting. The bottom tabs wrap on a narrow window.
 - **Safety factors of the links** (Forces tab, `suspkin.strength`, docs/strength.md): every wishbone leg, tie rod,
   toe link, push and pull rod with its worst tension and compression over the four load cases, checked as a
   pin-ended tube against yield and against buckling (Euler, or Johnson's parabola below the transition slenderness).
