@@ -192,9 +192,11 @@ def test_heave_spring_acts_in_heave_and_not_in_roll(setup):
     c0, _ = lab.lab_car(setup, {})
     c1, _ = lab.lab_car(setup, {"heave_front": 60.0, "heave_rear": 60.0})
     assert c1.info["static_s_mm"] == pytest.approx(c0.info["static_s_mm"], abs=1e-9)
-    assert c1.info["static_Fz_N"] == pytest.approx(c0.info["static_Fz_N"], rel=1e-9)
-    # energy: both front wheels 1 mm into bump store k z² (U = ½ (2 k) z²); one up and one down store nothing
     from suspkin.dynamics.model import Model
+    fz0 = np.asarray(Model(c0.params).evaluate(c0.static, Inputs())["Fz"], float)
+    fz1 = np.asarray(Model(c1.params).evaluate(c1.static, Inputs())["Fz"], float)
+    assert np.all(fz0 > 100.0) and fz1 == pytest.approx(fz0, rel=1e-9)        # the same wheel loads at rest
+    # energy: both front wheels 1 mm into bump store k z² (U = ½ (2 k) z²); one up and one down store nothing
     m = Model(c1.params)
     import copy
     st = copy.deepcopy(c1.static)
