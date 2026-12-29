@@ -22,7 +22,7 @@
 .labbottom { flex: 0 0 176px; overflow: hidden; }
 .labbar { display: flex; align-items: center; gap: 12px; padding: 4px 8px; background: var(--ribbon); border-bottom: 1px solid var(--border-subtle); flex-wrap: wrap; }
 .labbar label { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
-.labbar label.grow { flex: 1 1 260px; min-width: 220px; }
+.labbar label.grow { flex: 1 1 340px; min-width: 340px; }
 .labbar label.grow input[type=range] { flex: 1; accent-color: var(--accent); min-width: 80px; }
 .labbar .ayv { min-width: 128px; }
 .labbar .btn { display: inline-flex; align-items: center; gap: 4px; }
