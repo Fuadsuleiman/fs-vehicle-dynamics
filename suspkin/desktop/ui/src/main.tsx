@@ -43,7 +43,8 @@ function Results() {
   const n = report ? report.counts.critical + report.counts.warning : null;
   const comparing = useCmp((s) => !!s.model);
   // the tables of numbers need more room than the curves: these tabs take a taller results panel
-  const tall = bottom === 'numbers' || bottom === 'steering' || bottom === 'moves';
+  const strengthView = useStore((s) => s.strengthView);
+  const tall = bottom === 'numbers' || bottom === 'steering' || bottom === 'moves' || (bottom === 'forces' && strengthView);
   return <section class={'panel results' + (tall ? ' tall' : '')} aria-label="Results">
     <div class="ptabs" role="tablist" aria-label="Result panels">
       <button role="tab" aria-selected={(bottom === 'curves')} onClick={() => store.set({ bottom: 'curves' })}>Curves</button>

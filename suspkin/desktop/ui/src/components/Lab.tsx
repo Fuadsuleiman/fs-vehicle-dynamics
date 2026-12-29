@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { Icon } from '../icons';
 import { fmt, store, useStore } from '../store';
+import { BarSizer } from './Strength';
 import { at, lab, useLab, type Knob, type LabKpi, type LabPoint, type LabResult, type SideId } from '../lab/lab';
 import { Chart, type Series } from './Chart';
 import '../lab/lab.css';
@@ -125,6 +126,8 @@ const KPIS: Row[] = [
   { label: 'Maximum traction', unit: 'g', d: 3, get: (k) => k.drive_max_g, better: 'high' },
   { label: 'Pitch gradient under braking', unit: 'deg/g', d: 3, get: (k) => k.pitch_gradient_deg_per_g, better: 'low' },
   { label: 'Downforce at this speed', unit: 'N', d: 0, get: (k) => k.downforce_N },
+  { label: 'Ride height lost to downforce, front', unit: 'mm', d: 2, get: (k) => k.aero_sink_mm?.[0], better: 'low' },
+  { label: 'Ride height lost to downforce, rear', unit: 'mm', d: 2, get: (k) => k.aero_sink_mm?.[1], better: 'low' },
   { label: 'Static margin (+ understeer)', unit: '% of wheelbase', d: 2, get: (k) => k.static_margin_pct },
   { label: 'Control moment per degree of steer', unit: 'N m/deg', d: 0, get: (k) => k.yaw_control_Nm_per_deg, better: 'high' },
   { label: 'Largest lateral acceleration in trim', unit: 'g', d: 3, get: (k) => k.ymd_ay_trim_g, better: 'high' },
@@ -194,6 +197,7 @@ function Charts(p: { view: 'sweep' | 'ymd'; setView: (v: 'sweep' | 'ymd') => voi
     for (let i = 0; i < y.beta_deg.length; i += 2) out.push({ name: i === 0 ? 'constant body slip' : '', color: cS, xs: y.ay_g[i], ys: y.N_Nm[i] });
     return out;
   };
+  const held = (r: LabResult) => (r.ymd && Math.abs(r.ymd.ax_g ?? 0) > 0.005 ? `, ${(r.ymd.ax_g ?? 0) < 0 ? 'braking' : 'driving'} at ${fmt(Math.abs(r.ymd.ax_g ?? 0), 2)} g` : '');
   const yA = ymd(a), yB = ymd(b);
   const yMax = Math.max(1, ...[...yA, ...yB].flatMap((q) => q.ys.map((v) => Math.abs(v ?? 0)))) * 1.08;
   const xMax = Math.max(0.5, ...[...yA, ...yB].flatMap((q) => q.xs.map((v) => Math.abs(v)))) * 1.05;
@@ -206,8 +210,8 @@ function Charts(p: { view: 'sweep' | 'ymd'; setView: (v: 'sweep' | 'ymd') => voi
     {view === 'ymd' && <span class="small muted" style={{ marginLeft: '8px', alignSelf: 'center' }}>{a.ymd || b.ymd ? `${range(a.ymd ? a : b)}. The envelope's height is the yaw moment the car can make; where it meets zero on the right is the cornering limit in trim.` : 'Computed when the sliders rest.'}</span>}
   </div>;
   if (view === 'ymd') return <div><>{tabs}</><div class="labcharts" ref={host} data-testid="lab-charts">
-    <Chart width={2 * w} height={HY} title="Setup A: yaw moment (N m) against lateral acceleration (g)" xLabel="Lateral acceleration (g)" yLabel="N m" series={yA} zero xMin={-xMax} xMax={xMax} yMin={-yMax} yMax={yMax} testid="lab-ymd-a" />
-    <Chart width={2 * w} height={HY} title="Setup B: yaw moment (N m) against lateral acceleration (g)" xLabel="Lateral acceleration (g)" yLabel="N m" series={yB} zero xMin={-xMax} xMax={xMax} yMin={-yMax} yMax={yMax} testid="lab-ymd-b" />
+    <Chart width={2 * w} height={HY} title={`Setup A: yaw moment (N m) against lateral acceleration (g)${held(a)}`} xLabel="Lateral acceleration (g)" yLabel="N m" series={yA} zero xMin={-xMax} xMax={xMax} yMin={-yMax} yMax={yMax} testid="lab-ymd-a" />
+    <Chart width={2 * w} height={HY} title={`Setup B: yaw moment (N m) against lateral acceleration (g)${held(b)}`} xLabel="Lateral acceleration (g)" yLabel="N m" series={yB} zero xMin={-xMax} xMax={xMax} yMin={-yMax} yMax={yMax} testid="lab-ymd-b" />
   </div></div>;
   return <div><>{tabs}</><div class="labcharts" ref={host} data-testid="lab-charts">
     <Chart width={w} height={H} title="Body roll (deg)" xLabel="Lateral acceleration (g)" yLabel="deg" series={two((p) => p.roll_deg)} cursor={ay} zero />
@@ -269,6 +273,7 @@ export function SetupLab() {
             <button class="btn" data-testid="lab-send-b" title="Make setup B the Simulation tab's setup, to run it on a track" onClick={() => void lab.sendToSimulation('b')}>Send B to Simulation</button>
           </div>
           <Targets />
+          <BarSizer />
           {s.message && <div class="small labmsg" role="status" data-testid="lab-message">{s.message}</div>}
           <div class="small muted labfoot">
             An anti-roll bar is the roll stiffness it adds to its axle. Geometry: {s.geometry}. Tyre: {String(s.tyre?.file ?? 'the setup tyre').split(/[\\/]/).pop()}{s.tyre?.synthetic ? ' (synthetic: load your own .tir in the Simulation tab)' : ''}.

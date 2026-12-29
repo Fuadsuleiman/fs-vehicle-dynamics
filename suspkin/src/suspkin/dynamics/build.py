@@ -191,7 +191,16 @@ def build_car(s: Setup, progress: Callable[[float, str], None] | None = None, us
     model = Model(params)
     st = static_equilibrium(model, initial_state(model, 0.0))
     params.ride_height_mode = np.zeros(4, bool)
+    # third (heave) springs: unloaded at the static position just solved, so they do not move the ride height
+    k_heave = []
+    for a in ("front", "rear"):
+        v = (s.values.get("springs", {}).get(a, {}) or {}).get("heave_rate_N_per_mm")
+        k_heave.append(float(v) * 1e3 if v not in (None, "") else 0.0)
+    if any(k > 0 for k in k_heave):
+        params.heave_s0 = np.asarray(st.s, float).copy()
+        params.k_heave = np.array(k_heave)
     info = car_info(s, params, maps, st, inert, track, L, r_tot)
+    info["heave_rate_N_per_mm"] = [k / 1e3 for k in k_heave]
     info.update(ext_info)
     if rack_note:
         info["notes"] = list(info.get("notes", [])) + [rack_note]

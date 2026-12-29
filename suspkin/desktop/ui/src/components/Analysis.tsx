@@ -1,6 +1,7 @@
 // Bottom-panel tabs for the visual analyses: clearance of nominated pairs, axial forces under a load case and
 // the measurements. Values are the engine's (server/visuals.py) except the measurements (drawn geometry).
 import { useEffect, useState } from 'preact/hooks';
+import { LinkStrength } from './Strength';
 import { Icon } from '../icons';
 import { kin } from '../kin';
 import { CORNER_NAME, CORNERS, store, useStore, fmt, type Corner } from '../store';
@@ -75,6 +76,8 @@ const VEHICLE_LABEL: Record<string, string> = { mass_kg: 'Mass (kg)', cg_height_
   wheelbase_mm: 'Wheelbase (mm)', unsprung_mass_front_kg: 'Unsprung mass front (kg)', unsprung_mass_rear_kg: 'Unsprung mass rear (kg)' };
 
 export function ForcesPanel() {
+  const strength = useStore((s) => s.strengthView);
+  const setStrength = (v: boolean) => store.set({ strengthView: v });
   const cases = useStore((s) => s.forceCases);
   const fc = useStore((s) => s.forceCase);
   const f = useStore((s) => s.forces);
@@ -99,13 +102,16 @@ export function ForcesPanel() {
       </>}
       <button class="btn" aria-pressed={colourBy === 'force'} data-testid="colour-force" onClick={() => visuals.setColourBy(colourBy === 'force' ? 'family' : 'force')}>
         {colourBy === 'force' ? 'Colour by link family' : 'Colour links by force'}</button>
+      <button class="btn" aria-pressed={strength} data-testid="forces-strength" title="Every link's worst tension and compression over the four load cases against its tube: yield and buckling"
+        onClick={() => setStrength(!strength)}>Safety factors</button>
     </div>
     {f && !f.ok && <div class="atools" data-testid="forces-missing">
       <span class="err">{f.message}</span>
       {(f.missing ?? []).map((k) => <label>{VEHICLE_LABEL[k] ?? k}<input class="field num" style={{ width: '70px' }} value={veh[k] ?? ''}
         onChange={(e) => { const x = parseFloat((e.target as HTMLInputElement).value); if (isFinite(x)) { store.set({ forceVehicle: { ...veh, [k]: x } }); void visuals.fetchForces(); } }} /></label>)}
     </div>}
-    <div class="ascroll">
+    {strength && f?.ok !== false && <LinkStrength />}
+    <div class="ascroll" style={{ display: strength && f?.ok !== false ? 'none' : undefined }}>
       <table class="findings" data-testid="forces-table">
         <thead><tr><th>{CORNER_NAME[active]}: member</th><th style={{ textAlign: 'right' }}>Axial force (N)</th><th /></tr></thead>
         <tbody>{members.map((m) => <tr data-member={m.name}><td>{m.label || m.name}</td><td class="val">{m.axial_N == null ? '-' : (m.axial_N > 0 ? '+' : '') + m.axial_N.toFixed(0)}</td>

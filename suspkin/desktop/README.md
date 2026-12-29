@@ -55,6 +55,8 @@ rebinding); request bodies are limited to 16 MB (413), and a bad `Content-Length
   springs, front and rear anti-roll bars, mass, CG, weight distribution, grip, aero and brake bias; the lateral
   acceleration slider rolls both drawings; charts, the A against B table, bars for a target and the yaw moment
   diagram. "Send B to Simulation" makes B the Simulation tab's setup.
+- **Safety factors** (Forces tab, `docs/strength.md`): press Safety factors, type each link's tube (outer diameter,
+  wall, material) and read the factor against yield and buckling over the four load cases.
 - **Lap time** (tab; `docs/quicklap.md`): time the four events for the Simulation setup or lab A or B, see the
   points, the speed trace, the track coloured by speed and the g-g diagram, and what a step of each parameter is
   worth in seconds and points.

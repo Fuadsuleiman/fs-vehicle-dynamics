@@ -70,6 +70,9 @@ Tyre files are never committed: load your own `.tir`; the repository ships only 
   distribution, bars for a target and the yaw moment diagram.
 - **Lap time** ([docs/quicklap.md](docs/quicklap.md)): the four events on the measured g-g-V envelope, the Formula
   Student points and what a step of each parameter is worth in seconds and points.
+- **Link safety factors and bar sizing** ([docs/strength.md](docs/strength.md)): yield and buckling factors of every
+  link over the load cases with your tubes, and the solid or hollow section of an anti-roll bar for a rate. Heave
+  springs and the yaw moment diagram under braking are in the Setup lab.
 - What other tools do and where suspkin stands: [docs/competitors.md](docs/competitors.md).
 
 ### Saving, comparing designs, design report

@@ -82,3 +82,38 @@ test('setup lab: a rear bar on B loosens the car, the yaw moment diagram draws, 
   for (const ev of ['Acceleration', 'Skidpad', 'Autocross', 'Endurance']) await expect(table.getByText(ev, { exact: false }).first()).toBeVisible();
   await expect(page.getByTestId('quick-total')).toHaveText(/\d+(\.\d)? of 450/);
 });
+
+test('safety factors of the links, heave springs and bar sizing', async ({ page }) => {
+  test.setTimeout(300_000);
+  await openExample(page);
+  await page.getByTestId('bottom-forces').click();
+  await page.getByTestId('forces-strength').click();
+  const table = page.getByTestId('strength-table');
+  await expect(table).toBeVisible();
+  await expect(table.locator('tbody tr')).toHaveCount(12);
+  const row = table.locator('tr[data-member="front-pushrod"]');
+  await expect(row).toContainText('example tube');
+  const before = parseFloat((await row.getByTestId('sf-min').locator('b').textContent()) ?? '0');
+  expect(before).toBeGreaterThan(1);
+  // the car's own, thinner tube: no longer an example, and a lower factor that buckling governs
+  await row.getByTestId('tube-od').fill('10');
+  await row.getByTestId('tube-od').press('Tab');
+  await expect(row).not.toContainText('example tube');
+  await expect.poll(async () => parseFloat((await row.getByTestId('sf-min').locator('b').textContent()) ?? '99'), { timeout: 30_000 }).toBeLessThan(before);
+  await expect(row.getByTestId('sf-min')).toContainText('buckling');
+
+  await page.getByTestId('tab-lab').click();
+  const kpis = page.getByTestId('lab-kpis');
+  await expect(kpis).toBeVisible({ timeout: 180_000 });
+  const cell = (label: string) => kpis.locator('tr', { hasText: label }).locator('td').nth(3);
+  await page.evaluate(() => { (window as any).__lab.setKnob('b', 'heave_front', 60); (window as any).__lab.setKnob('b', 'arb_rear', 300); });
+  // a heave spring: stiffer in heave (less sink under the wing), the same in roll stiffness
+  await expect.poll(async () => parseFloat((await cell('Ride height lost to downforce, front').textContent()) ?? '0'), { timeout: 90_000 }).toBeLessThan(-0.2);
+  await expect(cell('Front roll stiffness')).toHaveText('0');
+  await page.getByTestId('bar-size').click();
+  const bars = page.getByTestId('bar-table');
+  await expect(bars).toBeVisible({ timeout: 30_000 });
+  await expect(bars.locator('tbody tr').first()).toContainText('Solid');
+  expect(await bars.locator('tbody tr').count()).toBeGreaterThan(3);
+});
+

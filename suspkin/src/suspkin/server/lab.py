@@ -71,11 +71,18 @@ def route(app: Any, method: str, path: str, body: dict[str, Any]) -> Any:
             keys = ["springs.front.rate_N_per_mm", "springs.rear.rate_N_per_mm", "mass.total_kg", "mass.cg_height_mm",
                     "mass.front_weight_fraction", "tyre.LMUX", "tyre.LMUY", "aero.ClA_m2", "aero.front_split",
                     "brakes.bias_front", "arb.front.at_bar_Nm_per_deg", "arb.rear.at_bar_Nm_per_deg",
-                    "arb.front.rate_deg_per_mm", "arb.rear.rate_deg_per_mm"]
+                    "arb.front.rate_deg_per_mm", "arb.rear.rate_deg_per_mm",
+                    "springs.front.heave_rate_N_per_mm", "springs.rear.heave_rate_N_per_mm"]
+
+            def val(st: Any, k: str) -> Any:
+                try:
+                    return st.get(k)
+                except KeyError:                           # a key this setup does not have yet (the heave springs)
+                    return None
             changed = {}
             for k in keys:
-                new, old = s2.get(k), setup.get(k)
-                if new != old and new not in (None, ""):
+                new, old = val(s2, k), val(setup, k)
+                if new != old and new not in (None, "") and not (old is None and new == 0):
                     changed[k] = new
             if changed:
                 app.sim.change(changed)

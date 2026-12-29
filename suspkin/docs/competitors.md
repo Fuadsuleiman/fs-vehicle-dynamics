@@ -38,12 +38,12 @@ not that it was run and compared here. Prices and feature lists change; check th
 | ARB rates for a roll gradient and balance target | Sunfish Labs | **0.4.0**: Bars for a target, solved on the full nonlinear model |
 | Two setups side by side, changed live | (not found as such) | **0.4.0**: Setup lab, front and rear ARB, springs, mass, CG, grip, aero, brake bias |
 | Understeer gradient and handling diagram | LABSUS, Dynatune-XL | **0.4.0**: Setup lab |
-| Yaw moment diagram | Applied Racing Dynamics | **0.4.0**: Setup lab, with the loads and cambers of the full model. Pure cornering only: no longitudinal acceleration on the diagram yet |
+| Yaw moment diagram, also under braking and power | Applied Racing Dynamics | **0.4.0**: Setup lab, with the loads and cambers of the full model and the held braking or driving force in each tyre's friction ellipse |
 | ARB geometry, bar twist and torque | Applied Racing Dynamics, LABSUS | Before (`suspkin.arb`: U-bar, T-bar, blade); the Setup lab shows twist and torque |
 | Link loads from tyre forces | OptimumKinematics (module), Sunfish Labs, LABSUS | Before (Forces tab, load cases, loads CSV) |
-| Buckling and yield safety factors of the links | Sunfish Labs | **Not done.** The link forces are there; tube sizes and materials are not an input yet |
-| Third (heave) spring | Applied Racing Dynamics, LABSUS | **Not done** |
-| Hollow bar sizing from a rate | LABSUS | **Not done** as a sizing tool (the bar rate is an input or a result) |
+| Buckling and yield safety factors of the links | Sunfish Labs | **0.4.0**: Forces tab, Safety factors: every link over the four load cases, Euler or Johnson buckling, tube and material per link (docs/strength.md) |
+| Third (heave) spring | Applied Racing Dynamics, LABSUS | **0.4.0**: a heave spring per axle in the vehicle model, the Setup lab and the Simulation (a rate at the wheel; no geometry or damper of its own) |
+| Hollow bar sizing from a rate | LABSUS | **0.4.0**: Setup lab, Size a bar: solid and hollow sections for the lab's bar rate, mass and safety factor in shear |
 | Virtual K&C rig with compliance | RACE Software, Adams Car | Before (`suspkin.compliance`: bushing, rod-end and bracket stiffness, compliance steer and camber); no single K&C report page |
 | Rules checks | Sunfish Labs | Before (Checks tab, FS Rules 2026 numbers, ground clearance) |
 | Tolerance stack-up | (not found) | Before (`suspkin.tolerance`) |
@@ -58,9 +58,10 @@ not that it was run and compared here. Prices and feature lists change; check th
 
 Stated plainly so nobody plans around a feature that is not there:
 
-- no buckling or yield safety factors for wishbones and rods;
-- no third spring or heave damper, no hollow-bar sizing calculator;
-- the yaw moment diagram has no longitudinal acceleration and leaves out the tyres' aligning moments;
+- the strength checks cover the tubes only: no rod ends, inserts, welds, brackets, bending or fatigue;
+- the heave spring is a rate at the wheel: it has no hardpoints, rocker geometry or damper of its own;
+- the bar sizing is the torsion section: the arms' bending and the bearings are not in it;
+- the yaw moment diagram leaves out the tyres' aligning moments, static toe and Ackermann;
 - the lap-time tab is quasi-steady: tyre temperature and wear over an endurance are not modelled there;
 - the hardpoint optimiser has no page in the desktop app;
 - no flexible bodies: compliance is by lumped stiffness, not finite elements.

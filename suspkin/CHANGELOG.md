@@ -36,6 +36,19 @@ Engine 0.9.0. What other tools do and where suspkin stands after this release: d
   times typed or assumed and said. Speed trace, track map coloured by speed, g-g diagram with the lap on it, energy.
   **What each change is worth**: seconds and points for one step of mass, CG height, weight distribution, grip,
   downforce, drag, power, bars, springs and brake bias.
+- **Safety factors of the links** (Forces tab, `suspkin.strength`, docs/strength.md): every wishbone leg, tie rod,
+  toe link, push and pull rod with its worst tension and compression over the four load cases, checked as a
+  pin-ended tube against yield and against buckling (Euler, or Johnson's parabola below the transition slenderness).
+  Tube diameter, wall and material are typed per link and kept per car; a link without a tube is computed with an
+  example tube and marked.
+- **Heave (third) springs** (`springs.front.heave_rate_N_per_mm`, `springs.rear.heave_rate_N_per_mm`): a spring per
+  axle on the mean travel of its two wheels, in the vehicle model (quasi-static and time-domain), as knobs of the
+  Setup lab and carried to the Simulation setup. Unloaded at the static ride height. The lab shows the ride height
+  lost to downforce per axle.
+- **Size a bar** (Setup lab): the solid diameter and the hollow sections that give a lab bar's rate over an active
+  length, with mass and the safety factor in shear at the twist of the cornering limit.
+- **Yaw moment diagram under braking and power**: with a longitudinal acceleration held, each wheel carries its
+  braking or driving force and its lateral force is scaled by the room left in the friction ellipse.
 - **[output definition] Quasi-static solver** (`dynamics.qss`): the car's acceleration is horizontal. It was applied
   along the rolled and pitched body's axes, which added M a sin(angle) to the tyre loads (3 to 4 % too much total
   load at 1.9 g). The four loads now sum to weight plus downforce at any acceleration. Cornering limits from the
@@ -45,7 +58,7 @@ Engine 0.9.0. What other tools do and where suspkin stands after this release: d
   slip 26 deg ... with a corner's forces already past a car's; RL went first ..."), as the yaw and roll rate limits
   already were. Which limit a blowing-up model reached first (5 g, or 25 deg of body slip) changed with the last
   digit of the arithmetic, so the same wrong spring rate could be reported either way on two machines.
-- Tests: `test_numbers_steering.py`, `test_moves.py`, `test_lab_quicklap.py` (each result re-measured with the
+- Tests: `test_numbers_steering.py`, `test_moves.py`, `test_lab_quicklap.py`, `test_strength.py` (each result re-measured with the
   outputs module or checked against a closed form, never against the solver's own residual).
 
 ## 0.3.2 (2026-11-18): ride height and ground clearance (docs/clearance.md)

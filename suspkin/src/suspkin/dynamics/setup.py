@@ -429,6 +429,8 @@ def validate(s: Setup) -> None:
             _pos(s, f"mass.inertia.{k}")
     for ax in AXLES:
         _pos(s, f"springs.{ax}.rate_N_per_mm")
+        if (s.values.get("springs", {}).get(ax, {}) or {}).get("heave_rate_N_per_mm") not in (None, ""):
+            _pos(s, f"springs.{ax}.heave_rate_N_per_mm", allow_zero=True)      # the third spring, at the wheel
         _pos(s, f"arb.{ax}.at_bar_Nm_per_deg", allow_zero=True)
         for side in ("bump", "rebound"):
             tab = s.get(f"dampers.{ax}.{side}")

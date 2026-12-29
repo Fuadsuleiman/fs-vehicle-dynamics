@@ -53,6 +53,8 @@ KNOBS: "OrderedDict[str, tuple[str, str, str, float, float, float]]" = OrderedDi
     ("spring_rear", ("springs.rear.rate_N_per_mm", "Rear spring rate", "N/mm", 10.0, 150.0, 0.5)),
     ("arb_front", ("lab.arb_front_Nm_per_deg", "Front anti-roll bar", "N m/deg", 0.0, 1500.0, 5.0)),
     ("arb_rear", ("lab.arb_rear_Nm_per_deg", "Rear anti-roll bar", "N m/deg", 0.0, 1500.0, 5.0)),
+    ("heave_front", ("springs.front.heave_rate_N_per_mm", "Front heave spring, at the wheel", "N/mm", 0.0, 300.0, 1.0)),
+    ("heave_rear", ("springs.rear.heave_rate_N_per_mm", "Rear heave spring, at the wheel", "N/mm", 0.0, 300.0, 1.0)),
     ("mass", ("mass.total_kg", "Mass with driver", "kg", 150.0, 450.0, 1.0)),
     ("cg_height", ("mass.cg_height_mm", "CG height", "mm", 150.0, 450.0, 1.0)),
     ("front_weight", ("mass.front_weight_fraction", "Front weight share", "%", 35.0, 65.0, 0.1)),
@@ -203,7 +205,10 @@ def knob_values(setup: Any) -> dict[str, Any]:
         elif key == "lab.grip":
             v = 1.0
         else:
-            v = float(setup.get(key))
+            try:
+                v = float(setup.get(key) or 0.0)
+            except KeyError:                               # a key older setups do not have: the heave springs
+                v = 0.0
             if kid in _PERCENT:
                 v *= 100.0
         out.append({"id": kid, "label": label, "unit": unit, "min": lo, "max": max(hi, v), "step": step,
@@ -267,7 +272,8 @@ def _point(q: Any, V: float, ax: float, ay: float, z0: float) -> dict[str, Any] 
             "util": [float(x) for x in u], "arb_torque_Nm": [float(x) for x in np.atleast_1d(ev["T_arb"])],
             "arb_twist_deg": [math.degrees(float(x)) for x in np.atleast_1d(ev["tw"])],
             "slip_front_deg": af, "slip_rear_deg": ar, "sat_front": sat_f, "sat_rear": sat_r,
-            "understeer_deg": af - ar, "drive_ok": bool(r.get("drive_ok", True))}
+            "understeer_deg": af - ar, "drive_ok": bool(r.get("drive_ok", True)),
+            "fx_N": [float(x) for x in r["fx"]], "cap_x_N": [float(x) for x in r["cap_x"]]}
 
 
 def yaw_moment_diagram(q: Any, pts: list[dict[str, Any]], V: float, beta_max_deg: float = 8.0,
@@ -281,7 +287,9 @@ def yaw_moment_diagram(q: Any, pts: list[dict[str, Any]], V: float, beta_max_deg
     lateral acceleration the forces give, mirrored for a right turn, so load transfer, roll camber and aero are the
     full model's; the acceleration is found by fixed-point iteration (the loads depend on it). Both front wheels
     steer by δ (static toe and Ackermann left out, as in the handling diagram); the tyres' aligning moments and
-    longitudinal forces are left out.
+    aligning moments are left out. With a braking or driving acceleration held through the sweep, each wheel
+    carries the longitudinal force of the quasi-static solve (brake bias, driven wheels) and its lateral force is
+    scaled by the room that force leaves in the friction ellipse, sqrt(1 − (F_x / F_x,max)²).
 
     Signs (ISO 8855): δ and a_y positive to the left, β positive when the car's velocity points left of its nose,
     N positive when it turns the nose left. A stable car has dN/dβ > 0 (the moment turns the nose into the
@@ -293,6 +301,12 @@ def yaw_moment_diagram(q: Any, pts: list[dict[str, Any]], V: float, beta_max_deg
     dN/dβ (b C_r − a C_f: positive when the rear axle's stiffness moment is the larger)."""
     p = q.p
     tyre, m = p.tyre, np.asarray(p.tyre_mirror, float)
+    fxt = np.array([pt.get("fx_N", [0.0] * 4) for pt in pts], float)                 # held braking or driving force
+    # an axle's longitudinal force is shared equally by its two wheels (brakes, a differential, hub motors without
+    # torque vectoring): a left to right difference would be a yaw moment of the controller's, not the chassis's
+    fxt[:, 0:2] = fxt[:, 0:2].mean(axis=1, keepdims=True)
+    fxt[:, 2:4] = fxt[:, 2:4].mean(axis=1, keepdims=True)
+    cxt = np.maximum(np.array([pt.get("cap_x_N", [1.0] * 4) for pt in pts], float), 1e-9)
     ayt = np.array([pt["ay_g"] for pt in pts]) * G
     Fzt = np.array([pt["Fz"] for pt in pts], float)                                  # (k, 4)
     gt = np.radians(np.array([pt["camber_deg"] for pt in pts], float)) * m[None, :]  # tyre-frame inclination
@@ -313,6 +327,7 @@ def yaw_moment_diagram(q: Any, pts: list[dict[str, Any]], V: float, beta_max_deg
         steer = np.stack((D, D, np.zeros_like(D), np.zeros_like(D)))                 # (4, N)
         ay = np.zeros_like(B)
         Fy = np.zeros((4, B.size))
+        Fx = np.zeros((4, B.size))
         step = math.inf
         for _ in range(60):
             r = ay / V if path else np.zeros_like(ay)
@@ -324,16 +339,21 @@ def yaw_moment_diagram(q: Any, pts: list[dict[str, Any]], V: float, beta_max_deg
                 fz = np.where(left, np.interp(mag, ayt, Fzt[:, i]), np.interp(mag, ayt, Fzt[:, k]))
                 g = np.where(left, np.interp(mag, ayt, gt[:, i]), np.interp(mag, ayt, gt[:, k]))
                 slip = steer[i] - np.arctan2(V * np.sin(B) + xs[i] * r, V * np.cos(B) - ys[i] * r)
-                Fy[i] = lateral(i, np.maximum(fz, 0.0), sgn * slip, g)
-                tot += Fy[i] * np.cos(steer[i])
+                # the braking or driving force the wheel already carries takes its share of the friction ellipse
+                Fx[i] = np.where(left, np.interp(mag, ayt, fxt[:, i]), np.interp(mag, ayt, fxt[:, k]))
+                cap = np.where(left, np.interp(mag, ayt, cxt[:, i]), np.interp(mag, ayt, cxt[:, k]))
+                room = np.sqrt(np.clip(1.0 - (Fx[i] / cap) ** 2, 0.0, 1.0))
+                Fy[i] = lateral(i, np.maximum(fz, 0.0), sgn * slip, g) * room
+                tot += Fy[i] * np.cos(steer[i]) + Fx[i] * np.sin(steer[i])
             new = tot / q.M
             step = float(np.max(np.abs(new - ay)))
             ay = ay + 0.5 * (new - ay)
             if step < 1e-3:
                 break
         N = np.zeros_like(B)
-        for i in range(4):
-            N += xs[i] * Fy[i] * np.cos(steer[i]) + ys[i] * Fy[i] * np.sin(steer[i])
+        for i in range(4):                               # N = x F_y,body - y F_x,body of each wheel
+            N += xs[i] * (Fy[i] * np.cos(steer[i]) + Fx[i] * np.sin(steer[i])) \
+                - ys[i] * (Fx[i] * np.cos(steer[i]) - Fy[i] * np.sin(steer[i]))
         return ay, N, step
     betas = np.radians(np.linspace(-beta_max_deg, beta_max_deg, n))
     deltas = np.radians(np.linspace(-delta_max_deg, delta_max_deg, n))
@@ -435,8 +455,9 @@ def solve_setup(setup: Any, changes: Mapping[str, Any] | None = None, speed_kph:
     xf, xr = q.x_axle
     fs_share = (xs_cg - xr) / (xf - xr)
     freq = []
+    kh = [float(x) for x in info.get("heave_rate_N_per_mm", [0.0, 0.0])]
     for i, share in enumerate((fs_share, 1.0 - fs_share)):
-        ride = kw[i] * kt / (kw[i] + kt)
+        ride = (kw[i] + kh[i]) * kt / (kw[i] + kh[i] + kt)
         freq.append(math.sqrt(ride * 1e3 / max(ms * share / 2.0, 1e-9)) / (2.0 * math.pi))
     tot = sum(kphi_s) + sum(kphi_a)
     kpi: dict[str, Any] = {
@@ -453,7 +474,13 @@ def solve_setup(setup: Any, changes: Mapping[str, Any] | None = None, speed_kph:
         "arb_lever_assumed": rinfo.get("lever_assumed", [False, False]),
         "mass_kg": float(info["mass_total_kg"]), "static_Fz_N": pts[0]["Fz"],
         "downforce_N": float(sum(pts[0]["Fz"]) - float(info["mass_total_kg"]) * G),
+        "heave_rate_N_per_mm": kh,
     }
+    if longitudinal:
+        rest = q.solve(1.0, 0.0, 0.0)                    # at a walking pace: no downforce
+        if rest.get("ok"):
+            d = (np.asarray(r0["state"].s, float) - np.asarray(rest["state"].s, float)) * 1e3
+            kpi["aero_sink_mm"] = [float(0.5 * (d[0] + d[1])), float(0.5 * (d[2] + d[3]))]
     if lift_g is not None:
         notes.append(f"an inside wheel is unloaded from {lift_g:.2f} g")
     if any(kpi["arb_lever_assumed"][i] and kphi_a[i] > 0 for i in range(2)):
@@ -467,9 +494,10 @@ def solve_setup(setup: Any, changes: Mapping[str, Any] | None = None, speed_kph:
                     "pitch_gradient_deg_per_g": None if pb is None or min(bmax, G) <= 0 else
                     (pb["pitch_deg"] - pts[0]["pitch_deg"]) / (min(bmax, G) / G)})
     ymd = None
-    if longitudinal and ax == 0.0:
+    if longitudinal:
         try:
             ymd = yaw_moment_diagram(q, pts, V)
+            ymd["ax_g"] = ax / G
             kpi.update({"yaw_stability_Nm_per_deg": ymd["stability_Nm_per_deg"],
                         "yaw_control_Nm_per_deg": ymd["control_Nm_per_deg"], "ymd_ay_trim_g": ymd["ay_trim_g"],
                         "static_margin_pct": ymd["static_margin_pct"],

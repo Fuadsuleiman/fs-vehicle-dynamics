@@ -384,11 +384,20 @@ class App:
         if method == "GET" and path == "/api/steering/lock":
             from suspkin.server.numbers import lock_state
             return lock_state(s)
+        if method == "GET" and path == "/api/strength/info":
+            from suspkin.server.strength import info as strength_info
+            return strength_info()
         if method == "GET" and path == "/api/moves/info":
             from suspkin.server.moves import info as moves_info
             return moves_info(s)
         if method != "POST":
             raise NoRoute(path)
+        if path == "/api/strength/links":
+            from suspkin.server.strength import links as strength_links
+            return strength_links(s, body)
+        if path == "/api/strength/bar":
+            from suspkin.server.strength import bar as strength_bar
+            return strength_bar(body)
         if path == "/api/moves/find":
             from suspkin.server.moves import find as moves_find
             return moves_find(s, body)

@@ -182,6 +182,10 @@ class Params:
     #: reflected inertia of motors on the body (inboard motors, a diff), per wheel at the wheel (kg m²): spin
     #: equation only, no gyroscopic momentum on the upright (None = none)
     J_body: Any = None
+    #: third (heave) spring per axle: the rate it adds to each wheel in pure heave (N/m, front and rear), acting on
+    #: the mean travel of the axle's two wheels from ``heave_s0`` (m, per corner) and not at all in roll (None = none)
+    k_heave: Any = None
+    heave_s0: Any = None
 
     @property
     def M_total(self) -> float:
@@ -336,6 +340,11 @@ class Model:
         tw = np.array([th[0] - th[1], th[2] - th[3]])
         T_arb = p.K_arb * tw
         Q_arb = np.array([-T_arb[0] * ths[0], T_arb[0] * ths[1], -T_arb[1] * ths[2], T_arb[1] * ths[3]])
+        if p.k_heave is not None:
+            # heave spring: U = k z², z = the axle's mean wheel travel from its static value; dU/ds = k z per wheel
+            ds_h = st.s - p.heave_s0
+            z_h = np.array([0.5 * (ds_h[0] + ds_h[1]), 0.5 * (ds_h[2] + ds_h[3])])
+            Q_arb = Q_arb - np.repeat(p.k_heave * z_h, 2)
         # wheel torques
         T_drive = inp.drive
         # brakes: Coulomb friction while the wheel turns relative to the upright; below STICK_SPEED the wheel is a
@@ -539,6 +548,9 @@ class Model:
         Vs = float(np.sum(Fpre * cc + 0.5 * k * cc ** 2))
         Vst = float(np.sum(p.stops.energy(comp)))
         Varb = float(0.5 * np.sum(p.K_arb * ev["tw"] ** 2))
+        if p.k_heave is not None:                     # the heave springs' energy is kept with the bars'
+            ds_h = st.s - p.heave_s0
+            Varb += float(p.k_heave[0] * (0.5 * (ds_h[0] + ds_h[1])) ** 2 + p.k_heave[1] * (0.5 * (ds_h[2] + ds_h[3])) ** 2)
         pen = np.maximum(ev["pen"], 0.0)
         Vt = float(0.5 * p.tyre.Cz * np.sum(pen ** 2))
         return {"kinetic": T, "gravity": Vg, "springs": Vs, "stops": Vst, "arb": Varb, "tyre": Vt,

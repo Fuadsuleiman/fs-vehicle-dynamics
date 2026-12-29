@@ -15,6 +15,7 @@ Each of these has an A value and a B value (type it or drag the slider):
 |---|---|---|
 | Front and rear spring rate | N/mm | at the spring |
 | **Front and rear anti-roll bar** | N m/deg | the roll stiffness the bar adds to its axle, per degree of body roll. 0 = no bar |
+| **Front and rear heave spring** | N/mm at the wheel | a third spring: the rate it adds to each wheel when both wheels of the axle move together, nothing in roll. 0 = none |
 | Mass with driver, CG height, front weight share | kg, mm, % | |
 | Tyre grip scale | - | scales the tyre's friction (a damp track, a softer compound) |
 | Downforce (ClA) and aero balance | m2, % front | |
@@ -44,6 +45,20 @@ part: the bar's own torsional rate (N m per degree of bar twist) and, in the cha
 the lab solves the two bars on the full model (Newton with a finite-difference Jacobian) and puts them in B. A target
 that needs a negative bar (softer than the springs alone) is reported as not reachable.
 
+## The heave springs
+
+A third spring per axle that works only when the two wheels move together: it holds the car up against downforce
+and against dive and squat without stiffening it in roll. It is entered as the rate it adds at each wheel in pure
+heave (its own rate times its motion ratio squared, halved if one spring serves both wheels). It is unloaded at the
+static ride height, so adding one does not move the car. In the table: the ride frequencies rise, the pitch gradient
+under braking and the ride height lost to downforce fall, and the roll gradient and the load transfer split stay
+where they were. The time-domain Simulation carries it too (setup keys `springs.front.heave_rate_N_per_mm`,
+`springs.rear.heave_rate_N_per_mm`). It has no damper of its own, and the linear ride model of the validation
+reports does not include it.
+
+**Size a bar** (below Bars for a target) turns a lab bar into a solid diameter and a list of hollow sections with
+their mass and safety factor in shear: docs/strength.md.
+
 ## What is solved
 
 At each lateral acceleration of the sweep the car is put in equilibrium under the inertial loads: the simulation's
@@ -66,6 +81,22 @@ From the solved states:
   an inside wheel unloads, and the braking and traction limits with the pitch per g.
 
 The table lists A, B and B - A for each of these.
+
+## The yaw moment diagram
+
+The second chart view. For each setup: the yaw moment and the lateral acceleration of the car held at a body slip
+angle (±8°) and a front steer angle (±12°), with the wheel loads and cambers of the full model's sweep. The height of
+the envelope is the yaw moment the car can make, and where it meets zero on the right is the cornering limit in
+trim. The table gives the static margin (positive = understeer), the control moment per degree of steer, and the yaw
+moment left at the largest lateral acceleration (negative = the car pushes).
+
+**Under braking or power**: set "Braking or power" and the diagram is drawn with that acceleration held. Each wheel
+carries the longitudinal force of the quasi-static solve (the brake bias, the driven wheels), shared equally left and
+right on an axle, and its lateral force is scaled by the room that leaves in the friction ellipse. Braking moves the
+static margin toward oversteer and shrinks the diagram; that is what trail braking feels like. The diagram's trim
+limit lets an unloaded inside wheel saturate, while "Maximum lateral acceleration" in the table stops when the first
+tyre reaches its ellipse, so under hard braking the diagram's limit is the higher of the two. Aligning moments, static
+toe and Ackermann are left out.
 
 ## What it is not
 

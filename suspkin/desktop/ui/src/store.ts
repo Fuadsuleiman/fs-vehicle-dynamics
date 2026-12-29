@@ -63,6 +63,8 @@ export type State = {
   ortho: boolean;
   tab: 'kinematics' | 'checks' | 'lab' | 'laptime' | 'simulation' | 'view';
   motion: 'bump' | 'roll' | 'steer';
+  /** Forces tab: the safety-factor table instead of one corner's member forces */
+  strengthView: boolean;
   bottom: 'curves' | 'checks' | 'clearance' | 'forces' | 'measure' | 'compare' | 'alignment' | 'ground' | 'numbers' | 'steering' | 'moves';
   selection: Selection;
   active: Corner;
@@ -139,7 +141,7 @@ export function persist(k: string, v: unknown) { try { localStorage.setItem('sus
 const zero = { FL: 0, FR: 0, RL: 0, RR: 0 };
 export const initial: State = {
   model: null, examples: {}, theme: load('theme', 'light'), nav: load('nav', 'creo'), ortho: load('ortho', false),
-  tab: 'kinematics', motion: 'bump', bottom: 'curves', selection: null, active: 'FL', bump: { ...zero }, rack: 0, roll: 0,
+  tab: 'kinematics', motion: 'bump', bottom: 'curves', strengthView: false, selection: null, active: 'FL', bump: { ...zero }, rack: 0, roll: 0,
   readouts: {}, readoutSource: {}, dragging: false, playing: false, limit: null, message: 'Ready', progress: null,
   lastSolve: null, preset: load('preset', 'fs'), report: null, checking: false, findingIndex: -1, areaFilter: null,
   sevFilter: { critical: true, warning: true }, undo: [], redo: [], openDialog: false, error: null, highlight: [],
