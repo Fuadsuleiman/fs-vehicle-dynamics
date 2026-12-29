@@ -140,13 +140,18 @@ HOT_FACTOR = 10.0
 HOT_WINDOW_S = 0.5
 
 
-def _blow_up(st: State, acc: Arr, ev: dict[str, Any], hot: dict[str, Any]) -> str:
+def _blow_up(st: State, acc: Arr, ev: dict[str, Any], hot: dict[str, Any], leaving: str = "") -> str:
     """'' or, when the state is not a car's any more (``dynamics.precheck`` limits: |a_x| or |a_y| over 5 g, a tyre or
     suspension force over 100 kN, body rates beyond a spinning car's), the words: what went, the corner that went
     first (``hot``: the first corner past ``HOT_FACTOR`` times its static load, within the last ``HOT_WINDOW_S``,
     else the largest force now) and the
     inputs to check. A numerical blow-up, almost always of an input (a typed hardpoint, a spring rate in the wrong
-    unit), never a spin."""
+    unit), never a spin.
+
+    ``leaving``: the words of a spin detected at this step (body slip, heading error). With a corner already hot the
+    spin is the blown-up model's, not a car's, and is reported as the model failure it follows: which of the two
+    limits a blowing-up model reaches first (5 g, or 25 deg of body slip) is a matter of the last digit, and the
+    answer must not depend on it."""
     from suspkin.dynamics import precheck as PC
     tyre, susp = _corner_forces(ev)
     score = np.maximum(tyre, susp)
@@ -174,6 +179,8 @@ def _blow_up(st: State, acc: Arr, ev: dict[str, Any], hot: dict[str, Any]) -> st
         what = f"yaw rate {r:.0f} deg/s (over {PC.YAW_RATE_MAX_DEG_S:g} deg/s)"
     elif abs(p_) > PC.ROLL_RATE_MAX_DEG_S and ("corner" in hot or abs(p_) > PC.BODY_RATE_ABSURD_DEG_S):
         what = f"roll rate {p_:.0f} deg/s (over {PC.ROLL_RATE_MAX_DEG_S:g} deg/s)"
+    if not what and leaving and "corner" in hot:
+        what = leaving
     if not what:
         return ""
     if "corner" in hot:
@@ -424,7 +431,12 @@ def simulate(car: Any, track: Any, driver: Any = None, t_max: float = 120.0, dt:
         sp = float(np.hypot(st.V[0], st.V[1]))
         _, _, psi_t, kap_t = track.at(s_f)
         head_err = (psi - psi_t + math.pi) % (2 * math.pi) - math.pi
-        bad = _blow_up(st, acc, ev, hot)                # before the spin: a blown-up model is not a spin
+        follows_path = track.kind != "rig"
+        spinning = sp > 3.0 and (abs(beta) > 25.0 or (follows_path and abs(math.degrees(head_err)) > 70.0))
+        # before the spin: a blown-up model is not a spin, and a spin with a corner's forces already past a car's
+        # is the blown-up model's
+        bad = _blow_up(st, acc, ev, hot, f"body slip {beta:.0f}°, heading error {math.degrees(head_err):.0f}° with "
+                                         "a corner's forces already past a car's" if spinning else "")
         if bad:
             events.append(Event(st.t, MODEL_FAILED, bad, "error"))
             status = MODEL_FAILED
@@ -434,8 +446,7 @@ def simulate(car: Any, track: Any, driver: Any = None, t_max: float = 120.0, dt:
                                                   f"{math.degrees(th):.0f}° at {s_f:.1f} m", "error"))
             status = "rollover"
             break
-        follows_path = track.kind != "rig"
-        if sp > 3.0 and (abs(beta) > 25.0 or (follows_path and abs(math.degrees(head_err)) > 70.0)):
+        if spinning:
             events.append(Event(st.t, "spin", f"the car spun: body slip {beta:.0f}°, heading error "
                                               f"{math.degrees(head_err):.0f}° at {s_f:.1f} m", "error"))
             if "spin" in stop_on:

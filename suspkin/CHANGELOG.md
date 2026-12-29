@@ -40,6 +40,11 @@ Engine 0.9.0. What other tools do and where suspkin stands after this release: d
   along the rolled and pitched body's axes, which added M a sin(angle) to the tyre loads (3 to 4 % too much total
   load at 1.9 g). The four loads now sum to weight plus downforce at any acceleration. Cornering limits from the
   quasi-static solver, the GG-V envelope and the lap times built on it drop by about 1 to 2 %.
+- **Simulation, model failure against spin** (`dynamics.simulate`): a spin detected while a corner's forces are
+  already past ten times its static load is reported as the model failure it follows ("the model failed ...: body
+  slip 26 deg ... with a corner's forces already past a car's; RL went first ..."), as the yaw and roll rate limits
+  already were. Which limit a blowing-up model reached first (5 g, or 25 deg of body slip) changed with the last
+  digit of the arithmetic, so the same wrong spring rate could be reported either way on two machines.
 - Tests: `test_numbers_steering.py`, `test_moves.py`, `test_lab_quicklap.py` (each result re-measured with the
   outputs module or checked against a closed form, never against the solver's own residual).
 
