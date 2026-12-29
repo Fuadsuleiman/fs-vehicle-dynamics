@@ -123,6 +123,22 @@ try {
   log.push(`sim run area: ${ui.replace(/\s+/g, ' ').slice(0, 200)}`);
   if (!jobs?.length || jobs.some((j) => j.state !== 'done')) failures.push(`the simulation run did not finish: ${JSON.stringify(jobs).slice(0, 400)}`);
 } catch (e) { failures.push(`could not start a simulation run: ${String(e).split('\n')[0]}`); }
+// 0.4.0 in the frozen app: the Car numbers table and the Setup lab solved on the full model
+try {
+  await page.locator('[role="tab"]:has-text("Kinematics")').first().click({ timeout: 5000 });
+  await page.waitForTimeout(1000);
+  await page.getByTestId('bottom-numbers').click({ timeout: 10000 });
+  await page.getByTestId('numbers-panel').waitFor({ timeout: 120000 });
+  const numbers = (await page.getByTestId('numbers-panel').innerText()).replace(/\s+/g, ' ');
+  log.push('NEW car numbers: ' + numbers.slice(0, 160));
+  if (!/Roll gradient/.test(numbers) || !/Turning radius/.test(numbers)) failures.push('Car numbers: the roll gradient or the turning radius row is missing');
+  await page.getByTestId('tab-lab').click({ timeout: 5000 });
+  await page.getByTestId('lab-kpis').waitFor({ timeout: 300000 });
+  const kpis = (await page.getByTestId('lab-kpis').innerText()).replace(/\s+/g, ' ');
+  log.push('NEW setup lab: ' + kpis.slice(0, 220));
+  if (!/Maximum lateral acceleration \(g\) \d\.\d+/.test(kpis)) failures.push(`Setup lab: no cornering limit in the table: "${kpis.slice(0, 200)}"`);
+} catch (e) { failures.push(`0.4.0 tabs (Car numbers, Setup lab): ${String(e).split('\n')[0]}`); }
+note('notice', 'UI smoke 0.4.0 tabs', log.filter((l) => l.startsWith('NEW')).join('\n') || 'no log');
 // Import STEP from the ribbon on the synthetic unnamed STEP (written by the engine smoke step): the wizard reads it and
 // recognises every hardpoint
 const stepFile = process.env.SUSPKIN_SMOKE_STEP;
