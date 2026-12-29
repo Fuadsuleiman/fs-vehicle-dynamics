@@ -99,8 +99,9 @@ select, .field { border: 1px solid var(--border); padding: 2px 4px; background: 
 .panel { background: var(--surface); border: 1px solid var(--border); display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .phead { height: 26px; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 0 8px;
   background: var(--panel-header); border-bottom: 1px solid var(--border); font-weight: 600; }
-.ptabs { height: 26px; flex: none; display: flex; background: var(--panel-header); border-bottom: 1px solid var(--border); }
-.ptabs button { padding: 0 12px; display: flex; align-items: center; color: var(--text-3); border: 0; border-right: 1px solid var(--border-group); background: none; }
+.ptabs { min-height: 26px; flex: none; display: flex; flex-wrap: wrap; background: var(--panel-header); border-bottom: 1px solid var(--border); }
+/* a narrow window: the tabs wrap to a second row instead of running out of the panel where they cannot be reached */
+.ptabs button { height: 26px; white-space: nowrap; padding: 0 12px; display: flex; align-items: center; color: var(--text-3); border: 0; border-right: 1px solid var(--border-group); background: none; }
 .ptabs button[aria-selected="true"] { background: var(--surface); color: var(--text); border-right-color: var(--border); margin-bottom: -1px;
   border-top: 2px solid var(--accent); }
 .center { flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
