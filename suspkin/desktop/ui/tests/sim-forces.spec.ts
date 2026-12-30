@@ -152,10 +152,11 @@ test('skidpad: every wheel carries a load arrow, a tyre force arrow toward the t
   await page.getByTestId('sim-forces').click();
   await expect(hud).toHaveCount(0);
   await expect(page.getByTestId('sim-rb-forces')).toHaveAttribute('aria-pressed', 'false');
-  expect((await arrows(page)).every((x: any) => x.load === 0 && x.force === 0 && x.ring === null)).toBe(true);
+  // the 3D view follows the page a frame later: wait for it, do not read it in the same instant
+  await expect.poll(async () => (await arrows(page)).every((x: any) => x.load === 0 && x.force === 0 && x.ring === null)).toBe(true);
   await page.getByTestId('sim-rb-forces').click();
   await expect(hud).toBeVisible();
-  expect((await arrows(page))[outer[0]].load).toBeGreaterThan(0);
+  await expect.poll(async () => (await arrows(page))[outer[0]].load).toBeGreaterThan(0);
 
   // the arrows move with the car: another frame, other forces
   const l0 = (await arrows(page))[0].load;

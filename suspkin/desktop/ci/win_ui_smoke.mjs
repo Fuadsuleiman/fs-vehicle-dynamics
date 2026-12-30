@@ -182,6 +182,8 @@ try {
   await page.getByTestId('palette-input').press('Enter');
   await page.getByTestId('about-dialog').waitFor({ timeout: 20000 });
   const appV = (await page.getByTestId('about-app-version').innerText()).trim();
+  // the engine's version is asked of the engine when the box opens: wait for the answer
+  await page.waitForFunction(() => /^\d+\.\d+\.\d+$/.test((document.querySelector('[data-testid="about-engine-version"]')?.textContent ?? '').trim()), null, { timeout: 20000 }).catch(() => null);
   const engV = (await page.getByTestId('about-engine-version').innerText()).trim();
   log.push(`V5 about: desktop app ${appV}, engine ${engV}`);
   if (!/^\d+\.\d+\.\d+$/.test(appV) || !/^\d+\.\d+\.\d+$/.test(engV)) failures.push(`About: versions not shown: app "${appV}", engine "${engV}"`);

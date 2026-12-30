@@ -204,10 +204,14 @@ const nameAsk = { s: null as NameAsk, ls: new Set<() => void>(), set(v: NameAsk)
 export function NameDialog() {
   const [, force] = useState(0);
   useEffect(() => { const l = () => force((x) => x + 1); nameAsk.ls.add(l); return () => { nameAsk.ls.delete(l); }; }, []);
-  const [v, setV] = useState('');
   const a = nameAsk.s;
-  useEffect(() => { if (a) setV(a.value); }, [a]);
-  if (!a) return null;
+  return a ? <NameForm a={a} /> : null;
+}
+
+/** The form of one question. It is made when the question is asked, so the field starts from the proposed name
+ *  at once: setting it a frame later (in an effect) wiped what was typed in that frame. */
+function NameForm({ a }: { a: NonNullable<NameAsk> }) {
+  const [v, setV] = useState(a.value);
   const done = (x: string | null) => { nameAsk.set(null); a.resolve(x); };
   return <div class="backdrop" onClick={(e) => { if (e.target === e.currentTarget) done(null); }}>
     <div class="dialog" role="dialog" aria-label={a.title} style={{ width: '380px' }}>

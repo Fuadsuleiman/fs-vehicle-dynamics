@@ -88,6 +88,18 @@ jobs:
         env:
           CI: "1"
         run: npx playwright test --reporter=list,github
+      # what a failed test saw (the page as text, the screenshots): without it a failure that only happens on the
+      # runner cannot be told from a fault
+      - name: Keep what the failed tests saw
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-test-failures
+          path: |
+            suspkin/desktop/ui/test-results/**/error-context.md
+            suspkin/desktop/ui/test-results/**/test-failed-*.png
+          if-no-files-found: ignore
+          retention-days: 7
 
   installer:
     name: Windows installer

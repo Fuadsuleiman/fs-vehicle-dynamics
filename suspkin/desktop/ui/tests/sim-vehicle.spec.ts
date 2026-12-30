@@ -60,7 +60,8 @@ test('compliance, sweep, road features and the 4-post rig', async ({ page }) => 
   await page.getByTestId('sim-road-add-iso8608').click();
   await expect(page.getByTestId('sim-road-feature')).toHaveCount(2);
   await expect(page.getByTestId('sim-road-info')).toContainText('mm along the track');
-  expect(await page.evaluate(() => (window as any).__replayView.roadG.children.length)).toBe(1);
+  // the 3D view follows the page a frame later: wait for it, do not read it in the same instant
+  await expect.poll(() => page.evaluate(() => (window as any).__replayView.roadG.children.length)).toBe(1);
   await page.getByTestId('sim-road-feature').nth(1).getByRole('button', { name: 'Remove iso8608' }).click();
   await expect(page.getByTestId('sim-road-feature')).toHaveCount(1);
 

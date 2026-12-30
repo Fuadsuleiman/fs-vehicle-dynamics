@@ -42,9 +42,15 @@ export function AboutDialog() {
   const open = useStore((s) => s.aboutDialog);
   const upd = useStore((s) => s.update);
   const [info, setInfo] = useState<AboutInfo | null>(null);
+  // the engine is asked when the box opens: "not answering" is said only once it did not answer
+  const [asked, setAsked] = useState(false);
   const [busy, setBusy] = useState(false);
   const [auto, setAuto] = useState(autoOn());
-  useEffect(() => { if (open) void api<AboutInfo>('/api/about').then(setInfo).catch(() => setInfo(null)); }, [open]);
+  useEffect(() => {
+    if (!open) return;
+    setAsked(false);
+    void api<AboutInfo>('/api/about').then(setInfo).catch(() => setInfo(null)).finally(() => setAsked(true));
+  }, [open]);
   if (!open) return null;
   const close = () => store.set({ aboutDialog: false });
   const v = info?.versions ?? {};
@@ -58,7 +64,7 @@ export function AboutDialog() {
             <div class="muted">Suspension kinematics, setup checks and vehicle dynamics from your car's hardpoints.</div></div>
         </div>
         <div class="ab-row"><span class="ab-k">Desktop app</span><span class="ab-v num" data-testid="about-app-version">{APP_VERSION}</span></div>
-        <div class="ab-row"><span class="ab-k">Engine</span><span class="ab-v num" data-testid="about-engine-version">{v.engine ?? 'not answering'}</span></div>
+        <div class="ab-row"><span class="ab-k">Engine</span><span class="ab-v num" data-testid="about-engine-version">{v.engine ?? (asked ? 'not answering' : '')}</span></div>
         <div class="ab-row"><span class="ab-k">Runs on</span><span class="ab-v">{v.platform ? `${v.platform}, Python ${v.python}` : ''}</span></div>
         <div class="ab-sep" />
         <div class="ab-row"><span class="ab-k">Newer version</span>

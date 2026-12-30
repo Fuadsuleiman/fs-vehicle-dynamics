@@ -141,7 +141,7 @@ def test_typing_a_known_car_in_gives_that_car_back(app, tmp_path):
     assert not store_path().exists()
 
 
-def test_a_wrong_point_is_warned_about_beside_its_step(app):
+def test_a_wrong_point_is_warned_about_beside_its_step(app, tmp_path):
     opts, pts = example_points()
     start(app)
     app.route("POST", "/api/guided/set", {"id": "origin", "value": ORIGIN_CAD})
@@ -183,7 +183,7 @@ def test_a_wrong_point_is_warned_about_beside_its_step(app):
     with pytest.raises(SessionError, match="one of"):
         app.route("POST", "/api/guided/set", {"id": "setup:category", "value": "rally"})
     with pytest.raises(SessionError, match="needs a name"):
-        app.route("POST", "/api/guided/finish", {"path": "/tmp/never.xlsx"})
+        app.route("POST", "/api/guided/finish", {"path": str(tmp_path / "never.xlsx")})
 
 
 def test_an_entry_survives_a_restart_and_can_be_discarded(app, tmp_path):
