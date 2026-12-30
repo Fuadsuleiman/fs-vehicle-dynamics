@@ -46,7 +46,10 @@ export function CarDataDialog() {
   // fields typed in since the form opened: the values that arrive from the engine a moment later must not wipe them
   // (on a slow drive the form is on screen, and being typed into, before its values have loaded)
   const typed = useRef(new Set<string>());
-  useEffect(() => { typed.current.clear(); }, [open]);
+  // forgotten when the form is opened anew, and at once: done a frame later (in an effect) it also forgot what was
+  // typed in that first frame, and the values arriving from the engine then wiped it
+  const openedFor = useRef<unknown>(null);
+  if (openedFor.current !== open) { openedFor.current = open; typed.current.clear(); }
   const edit = (id: string, v: string) => { typed.current.add(id); setVals((cur) => ({ ...cur, [id]: v })); };
   useEffect(() => {
     if (!open || !model) return;

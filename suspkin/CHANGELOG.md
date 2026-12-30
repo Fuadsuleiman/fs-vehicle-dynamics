@@ -64,7 +64,8 @@ Fixed:
   screen; only the track asked for last is shown. Before, a value just typed could snap back to the old one while
   the engine had the new one, and the track of four clicked points could replace the track of five.
 - The draw pad of a drawn track no longer moves down under the pointer once the track is known.
-- The name prompt (New setup, Rename setup) no longer wipes what is typed in its first instant.
+- The name prompt (New setup, Rename setup) and the Car data form no longer wipe what is typed in their first
+  instant.
 - A panel that opened in the same instant as its data arrived could keep showing its "loading" state until
   something else changed: every panel now reads its data once more when it starts listening.
 
