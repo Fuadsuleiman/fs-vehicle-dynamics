@@ -1,5 +1,5 @@
 # Builds the suspkin desktop app for Windows (NSIS .exe installer and .msi) on a GitHub Windows runner.
-# A push to suspkin/dyn-integration builds and smoke-tests it; a tag suspkin-desktop-v* publishes the installers as a
+# A push to suspkin/dyn-integration runs the engine tests and the UI suites, builds and smoke-tests the app; a tag suspkin-desktop-v* publishes the installers as a
 # GitHub Release (the download page). No run artifacts: the account's artifact storage is limited, Release assets are not. The full multi-platform template is suspkin/desktop/.github-workflow-template.yml.
 name: suspkin Windows installer
 
@@ -52,6 +52,42 @@ jobs:
           PY
           fi
           exit ${rc:-0}
+
+  ui-tests:
+    # The click-through suites (Playwright, desktop/ui/tests) against the production build served by the real engine
+    # server. A Linux runner: the page is the same one the Windows app shows, and the built Windows app itself is
+    # smoke-tested in the installer job. A failure here does not stop the installer, it is reported beside it.
+    name: UI tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    defaults:
+      run:
+        working-directory: suspkin
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: suspkin/desktop/ui/package-lock.json
+      - name: Install the engine
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[test,report,cad]" "cadquery-ocp==8.0.1.1.0"
+      - name: Build the page and install the browser
+        working-directory: suspkin/desktop/ui
+        run: |
+          npm ci
+          npm run build
+          npx playwright install --with-deps chromium
+      - name: UI suites (a failed test is annotated; one retry tells a flake from a fault)
+        working-directory: suspkin/desktop/ui
+        env:
+          CI: "1"
+        run: npx playwright test --reporter=list,github
 
   installer:
     name: Windows installer
