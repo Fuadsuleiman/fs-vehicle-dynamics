@@ -140,8 +140,15 @@ export function LapTime() {
       </div>
     </section>
     <div class="center" ref={host}>
-      <section class="panel" style={{ flex: '0 0 auto', overflow: 'auto', maxHeight: '45%' }} aria-label="Event times">
-        {!res && <div class="empty" data-testid="quick-empty">{Q.busy || 'Press Time the events.'}</div>}
+      {!res && <section class="panel invite-panel" aria-label="Event times">
+        <div class="invite" data-testid="quick-empty">
+          <span class={'invite-icon' + (Q.busy ? ' busy' : '')}><Icon name={Q.busy ? 'loader-2' : 'stopwatch'} size={26} stroke={1.5} /></span>
+          <h2>{Q.busy ? 'Timing the events' : 'Time the four events'}</h2>
+          <p>{Q.busy || 'Acceleration, skidpad, autocross and endurance, driven at the edge of this car\'s grip, with the points each one scores.'}</p>
+          {!Q.busy && <button class="btn primary" data-testid="quick-run-invite" onClick={run}><Icon name="stopwatch" size={13} />Time the events</button>}
+        </div>
+      </section>}
+      {res && <section class="panel" style={{ flex: '0 0 auto', overflow: 'auto', maxHeight: '45%' }} aria-label="Event times">
         {res && <table class="findings" data-testid="quick-table">
           <thead><tr><th>Event</th><th style={{ textAlign: 'right' }}>Time (s)</th><th style={{ textAlign: 'right' }}>Points</th><th style={{ textAlign: 'right' }}>Top speed (km/h)</th>
             <th style={{ textAlign: 'right' }}>Mean speed (km/h)</th><th style={{ textAlign: 'right' }}>Peak lateral (g)</th><th style={{ textAlign: 'right' }}>Energy (kWh)</th><th>Track</th></tr></thead>
@@ -159,8 +166,8 @@ export function LapTime() {
         {res && <div class="small muted" style={{ padding: '3px 8px' }}>{res.assumed_t_min.length ? '* scored against an assumed fastest team (5 % quicker than this car). ' : ''}At {fmt(res.pct_of_limit * 100, 0)} % of the limit.
           Energy at the accumulator, no recuperation. Car: {res.car}, {res.geometry}.</div>}
         {res && Object.values(res.events).flatMap((e) => e.warnings).map((x) => <div class="small warnnote" style={{ padding: '2px 8px' }}>{x}</div>)}
-      </section>
-      <section class="panel" style={{ flex: 1, minHeight: 0, overflow: 'auto' }} aria-label="Lap traces">
+      </section>}
+      {res && <section class="panel" style={{ flex: 1, minHeight: 0, overflow: 'auto' }} aria-label="Lap traces">
         {tr && ev && <div class="quickcharts">
           <Chart width={cw} height={230} title={`${NAMES[Q.sel]}: speed (km/h)`} xLabel="Distance (m)" yLabel="km/h" series={speed} zero testid="quick-speed" />
           <TrackMap tr={tr} width={cw} height={230} />
@@ -168,12 +175,16 @@ export function LapTime() {
             series={[...gg, { name: '', color: css('--text'), xs: tr.ay_g, ys: tr.ax_g, width: 1.1, dots: true }]} />
         </div>}
         {!tr && res && <div class="empty">Select an event above for its traces.</div>}
-      </section>
+      </section>}
     </div>
     <section class="panel labkpi" style={{ flex: '0 0 420px' }} aria-label="Sensitivity">
       <div class="phead"><span>What each change is worth</span></div>
       <div class="simscroll">
-        {!Q.sens && <div class="empty">Press "What is each change worth": each parameter is stepped once, the car rebuilt and every event timed again.</div>}
+        {!Q.sens && <div class="invite small-invite">
+          <span class={'invite-icon' + (Q.busy ? ' busy' : '')}><Icon name={Q.busy ? 'loader-2' : 'chart-dots'} size={22} stroke={1.5} /></span>
+          <p>Which change buys the most points? Each parameter is stepped once, the car rebuilt and every event timed again.</p>
+          <button class="btn" data-testid="quick-sens-invite" disabled={!!Q.busy} onClick={study}><Icon name="chart-dots" size={13} />What is each change worth</button>
+        </div>}
         {Q.sens && <table class="findings kpis" data-testid="quick-sens-table">
           <thead><tr><th>Change</th><th style={{ textAlign: 'right' }}>Autocross (s)</th><th style={{ textAlign: 'right' }}>Endurance lap (s)</th><th style={{ textAlign: 'right' }}>Points</th><th /></tr></thead>
           <tbody>{Q.sens.rows.map((r) => r.error ? <tr><td>{r.label}</td><td colSpan={4} class="muted">{r.error}</td></tr> : <tr data-testid={`sens-${r.id}`}>

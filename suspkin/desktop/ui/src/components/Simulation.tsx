@@ -2,7 +2,7 @@
 // suspension moving, channel plots synced to the replay cursor, run comparison overlays and the delta table.
 import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { Icon } from '../icons';
 import { fmt, useStore } from '../store';
 import { ReplayView } from '../sim/replay3d';
@@ -396,6 +396,9 @@ function ReplayPanel() {
   const playing = useSim((s) => s.playing);
   const speed = useSim((s) => s.speed);
   const camera = useSim((s) => s.camera);
+  const forces = useSim((s) => s.forces);
+  const forceScale = useSim((s) => s.forceScale);
+  const big = useSim((s) => s.bigView);
   const data = useSim((s) => s.data);
   const theme = useStore((s) => s.theme);
   const sysDark = useStore((s) => s.systemDark);
@@ -413,7 +416,32 @@ function ReplayPanel() {
   useEffect(() => { replayApi.view?.setTrack(geo); }, [geo]);
   useEffect(() => { const v = replayApi.view; if (!v) return; v.setReplay(replay); v.show(sim.get().t); }, [replay]);
   useEffect(() => { const v = replayApi.view; if (v) { v.setMode(camera); v.show(sim.get().t); } }, [camera]);
+  useEffect(() => { const v = replayApi.view; if (v) { v.setForces(forces, forceScale); v.show(sim.get().t); } }, [forces, forceScale, replay]);
   useEffect(() => { replayApi.view?.setLine(lineFor(replay, geo)); }, [replay, geo]);
+  // the replay's keys, while nothing that takes typing has the focus: Space plays, the arrows step a frame (Shift: ten),
+  // Home rewinds, F shows the wheel forces, 1 to 4 pick the camera
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+      const el = e.target as HTMLElement | null;
+      if (el && (el.isContentEditable || /^(INPUT|SELECT|TEXTAREA|BUTTON|A)$/.test(el.tagName) || el.getAttribute?.('role') === 'tab')) return;
+      if (document.querySelector('.dialog, [role="dialog"], .filemenu, [data-testid="start-screen"], [data-testid="boot-screen"]')) return;
+      const s = sim.get(), T = s.replay?.t;
+      if (!T?.length) return;
+      const step = (n: number) => { sim.set({ playing: false }); const dt = T.length > 1 ? T[1] - T[0] : 0.02; replayApi.setT(Math.min(T[T.length - 1], Math.max(T[0], s.t + n * dt))); };
+      const cams = ['track', 'follow', 'chase', 'top'] as const;
+      if (e.key === ' ') replayApi.play();
+      else if (e.key === 'ArrowRight') step(e.shiftKey ? 10 : 1);
+      else if (e.key === 'ArrowLeft') step(e.shiftKey ? -10 : -1);
+      else if (e.key === 'Home') { sim.set({ playing: false }); replayApi.setT(T[0]); }
+      else if (e.key.toLowerCase() === 'f' && s.replay?.forces) sim.set({ forces: !s.forces });
+      else if (/^[1-4]$/.test(e.key)) sim.set({ camera: cams[parseInt(e.key, 10) - 1] });
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
   const T = replay?.t ?? [];
   const t0 = T.length ? T[0] : 0, t1 = T.length ? T[T.length - 1] : 0;
   const ch = data?.channels;
@@ -428,9 +456,13 @@ function ReplayPanel() {
       {replay && <div class="legend"><div><span class="sw" style={{ background: 'var(--link-lower)' }} />Lower wishbone</div><div><span class="sw" style={{ background: 'var(--link-upper)' }} />Upper wishbone</div>
         <div><span class="sw" style={{ background: 'var(--link-tierod)' }} />Tie rod</div><div><span class="sw" style={{ background: 'var(--link-rod)' }} />Pushrod, rocker, damper</div></div>}
       <LoadsLegend />
+      {replay?.forces && forces && <WheelForces t={t} />}
+      {replay?.forces && forces && <GG t={t} />}
+      <button class="iconbtn vp-expand" aria-pressed={big} aria-label={big ? 'Show the plots again' : 'Larger view'} title={big ? 'Show the plots again' : 'Larger view: hide the plots'}
+        data-testid="sim-expand" onClick={() => sim.set({ bigView: !big })}><Icon name={big ? 'layout-columns' : 'maximize'} size={15} /></button>
     </div>
     <div class="motionbar">
-      <button class="play" aria-label={playing ? 'Pause' : 'Play'} data-testid="sim-play" disabled={!T.length} onClick={() => replayApi.play()}>
+      <button class="play" aria-label={playing ? 'Pause' : 'Play'} title={(playing ? 'Pause' : 'Play') + ' (Space). Arrow keys step a frame, Home rewinds, 1 to 4 pick the camera'} data-testid="sim-play" disabled={!T.length} onClick={() => replayApi.play()}>
         <Icon name={playing ? 'player-pause' : 'player-play'} size={15} style={{ stroke: 'var(--run)' }} /></button>
       <label>Time</label>
       <input type="range" min={t0} max={t1} step="0.01" value={t} disabled={!T.length} aria-label="Replay time" data-testid="sim-scrub"
@@ -439,9 +471,82 @@ function ReplayPanel() {
       <label>Speed<select value={String(speed)} aria-label="Playback speed" onChange={(e) => sim.set({ speed: parseFloat((e.target as HTMLSelectElement).value) })}>
         {[0.1, 0.25, 0.5, 1, 2, 4].map((x) => <option value={String(x)}>{x}×</option>)}</select></label>
       <label>Camera<select value={camera} aria-label="Camera" data-testid="sim-camera" onChange={(e) => sim.set({ camera: (e.target as HTMLSelectElement).value as any })}>
-        <option value="track">Whole track</option><option value="follow">Follow (north up)</option><option value="chase">Chase</option></select></label>
+        <option value="track">Whole track</option><option value="follow">Follow (north up)</option><option value="chase">Chase</option><option value="top">From above</option></select></label>
+      <button class="btn" aria-pressed={forces} data-testid="sim-forces" disabled={!replay?.forces}
+        title={replay && !replay.forces ? 'This run kept no tyre forces: run it again' : 'Arrows on each wheel: its load, the force its tyre makes, and the grip it has (F)'}
+        onClick={() => sim.set({ forces: !forces })}><Icon name="target-arrow" size={14} />Wheel forces</button>
     </div>
   </section>;
+}
+
+/** The car's acceleration over the run with the frame shown as a dot: what the four tyre forces add up to.
+ *  Up is accelerating, down braking; a left turn is on the left. */
+function GG(p: { t: number }) {
+  const data = useSim((s) => s.data);
+  const ch = data?.channels;
+  const ok = !!ch?.ax?.length && !!ch?.ay?.length && !!ch?.time?.length && data?.meta?.track_kind !== 'rig4';
+  const S = 118, c = S / 2;
+  const { lim, pts } = useMemo(() => {
+    if (!ok) return { lim: 1, pts: '' };
+    let m = 0.5;
+    for (let i = 0; i < ch!.ax.length; i++) m = Math.max(m, Math.abs(ch!.ax[i] ?? 0), Math.abs(ch!.ay[i] ?? 0));
+    const lim = Math.ceil(m * 2) / 2;
+    const k = (c - 9) / lim, step = Math.max(1, Math.floor(ch!.ax.length / 500));
+    const out: string[] = [];
+    for (let i = 0; i < ch!.ax.length; i += step) out.push(`${(c - (ch!.ay[i] ?? 0) * k).toFixed(1)},${(c - (ch!.ax[i] ?? 0) * k).toFixed(1)}`);
+    return { lim, pts: out.join(' ') };
+  }, [ch?.ax, ch?.ay, ok]);
+  if (!ok) return null;
+  const i = Math.min(ch!.time.length - 1, Math.max(0, Math.round((p.t - ch!.time[0]) / ((ch!.time[1] - ch!.time[0]) || 0.01))));
+  const ax = ch!.ax[i] ?? 0, ay = ch!.ay[i] ?? 0, k = (c - 9) / lim;
+  const rings = lim <= 2.5 ? Array.from({ length: Math.round(lim / 0.5) }, (_, n) => 0.5 * (n + 1)) : [lim / 2, lim];
+  return <div class="ggcard" data-testid="sim-gg" role="img" aria-label={`Acceleration ${fmt(Math.hypot(ax, ay), 2)} g. Up is accelerating, down is braking, a left turn is on the left.`}>
+    <div class="wf-head"><span>Acceleration</span><span class="num" data-testid="sim-gg-value">{fmt(Math.hypot(ax, ay), 2)} g</span></div>
+    <svg width={S} height={S} viewBox={`0 0 ${S} ${S}`} aria-hidden="true">
+      {rings.map((g) => <circle cx={c} cy={c} r={g * k} class={'ring' + (g === lim ? ' outer' : '')} />)}
+      <path d={`M${c} 6V${S - 6}M6 ${c}H${S - 6}`} class="axis" />
+      <polyline points={pts} class="trace" />
+      <line x1={c} y1={c} x2={c - ay * k} y2={c - ax * k} class="vec" />
+      <circle cx={c - ay * k} cy={c - ax * k} r="4" class="dot" data-testid="sim-gg-dot" />
+      <text x={c + 3} y="13" class="lbl">{fmt(lim, 1)} g</text>
+    </svg>
+  </div>;
+}
+
+/** The numbers behind the arrows at the frame shown, and what the arrows mean. */
+function WheelForces(p: { t: number }) {
+  void p.t;                                              // redrawn with the replay time
+  const [, tick] = useState(0);
+  useEffect(() => {                                      // and when the zoom or the camera changes the arrows' scale
+    const v = replayApi.view;
+    if (!v) return;
+    v.onScale = () => tick((x) => x + 1);
+    return () => { v.onScale = null; };
+  }, []);
+  const camera = useSim((s) => s.camera);
+  const scale = useSim((s) => s.forceScale);
+  const SIZES = [0.5, 0.75, 1, 1.5, 2, 3];
+  const si = SIZES.reduce((best, x, k) => (Math.abs(x - scale) < Math.abs(SIZES[best] - scale) ? k : best), 0);
+  const w = replayApi.view?.wheelForces ?? [];
+  const grip = w.some((x) => x.used !== null);           // none on the 4-post rig: the tyres only carry load there
+  const tone = (u: number) => (u >= 0.98 ? 'var(--error)' : u >= 0.75 ? 'var(--warning)' : 'var(--ok)');
+  const text = (u: number) => (u >= 0.98 ? 'var(--error-text)' : u >= 0.75 ? 'var(--warning-text)' : 'var(--text)');
+  return <div class="wforces" data-testid="sim-wheel-forces">
+    <div class="wf-head"><span>Wheel forces</span>
+      <span class="wf-scale">
+        <button class="iconbtn tiny" aria-label="Shorter arrows" title="Shorter arrows" data-testid="sim-force-smaller" disabled={si <= 0} onClick={() => sim.set({ forceScale: SIZES[si - 1] })}><Icon name="minus" size={12} /></button>
+        <span class="num muted" data-testid="sim-force-scale-note">1 kN = {fmt(replayApi.view?.metresPerKN() ?? null, 2)} m</span>
+        <button class="iconbtn tiny" aria-label="Longer arrows" title="Longer arrows" data-testid="sim-force-bigger" disabled={si >= SIZES.length - 1} onClick={() => sim.set({ forceScale: SIZES[si + 1] })}><Icon name="plus" size={12} /></button>
+      </span></div>
+    <table><thead><tr><th /><th>Load</th>{grip && <><th>Tyre force</th><th class="wf-grip">Grip used</th></>}</tr></thead>
+      <tbody>{['FL', 'FR', 'RL', 'RR'].map((n, k) => { const u = w[k]?.used ?? null; return <tr data-wheel={n}><th>{n}</th>
+        <td class="num">{fmt(w[k]?.Fz ?? null, 0)} N</td>
+        {grip && <><td class="num">{fmt(w[k]?.Fh ?? null, 0)} N</td>
+          <td class="wf-grip">{u !== null && <><span class="meter" aria-hidden="true"><i style={{ width: `${Math.min(100, 100 * u)}%`, background: tone(u) }} /></span>
+            <span class="num pct" style={{ color: text(u) }}>{fmt(100 * u, 0)} %</span></>}</td></>}</tr>; })}</tbody></table>
+    <div class="key"><span class="sw" style={{ background: 'var(--text-2)' }} />Load{grip && <><span class="sw" style={{ background: 'var(--ok)' }} />Tyre force, green to red as its grip is used</>}</div>
+    {grip && camera !== 'track' && <div class="key"><span class="sw ring" />Grip at this load. An arrow that reaches it is at the limit.</div>}
+  </div>;
 }
 
 // ------------------------------------------------------------------ plots
@@ -628,9 +733,10 @@ export function Simulation() {
     if (!sim.get().trackGeo) void simApi.track(sim.get().track);
   }, []);
   const cmp = useSim((s) => s.compare);
+  const big = useSim((s) => s.bigView);
   return <div class="work sim" data-testid="sim-workspace">
     <SetupPanel />
-    <div class="center">
+    <div class={'center' + (big ? ' big' : '')}>
       <ReplayPanel />
       <div class="simbottom">
         <BottomViews plots={<RigOrPlots />} />

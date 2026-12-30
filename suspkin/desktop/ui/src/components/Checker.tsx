@@ -24,7 +24,15 @@ export function FindingsTable(p: { compact?: boolean; onPick: (f: Finding, i: nu
   const area = useStore((s) => s.areaFilter);
   const sev = useStore((s) => s.sevFilter);
   const checking = useStore((s) => s.checking);
-  if (!report) return <div class="empty">{checking ? 'Running the setup checker…' : 'Checks have not been run. Use Run checks.'}</div>;
+  const model = useStore((s) => !!s.model);
+  if (!report && p.compact) return <div class="empty">{checking ? 'Running the setup checker…' : 'Checks have not been run. Use Run checks.'}</div>;
+  if (!report) return <div class="invite" data-testid="checks-empty">
+    <span class={'invite-icon' + (checking ? ' busy' : '')}><Icon name={checking ? 'loader-2' : 'list-check'} size={26} stroke={1.5} /></span>
+    <h2>{checking ? 'Running the setup checker' : 'Check this car against the limits'}</h2>
+    <p>{checking ? 'Every check that applies to this car is being worked out.'
+      : 'Checks have not been run. Each one compares a number of this car with the chosen limits and says why it matters and how to fix it.'}</p>
+    {!checking && <button class="btn primary" data-testid="run-checks-invite" disabled={!model} onClick={() => void kin.check()}><Icon name="refresh" size={13} />Run checks</button>}
+  </div>;
   const rows = report.findings.map((f, i) => ({ f, i })).filter(({ f }) =>
     (!area || f.area === area) && (f.severity !== 'critical' || sev.critical) && (f.severity !== 'warning' || sev.warning));
   return <div style={{ flex: 1, overflow: 'auto' }}>

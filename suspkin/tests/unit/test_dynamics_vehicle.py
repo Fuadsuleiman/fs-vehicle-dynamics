@@ -299,6 +299,8 @@ def test_server_describe_track_and_replay(tmp_path, monkeypatch):
     res = run_one(s.raw, str(s.base_dir), {"kind": "rig4", "input": "step", "duration_s": 1.0}, store=str(tmp_path))
     rp = s.replay(res["id"])
     assert len(rp["posts_mm"]) == len(rp["t"]) and len(rp["posts_mm"][0]) == 4
+    # on the rig the wheels still get their load arrows
+    assert len(rp["forces"]["Fz"]) == len(rp["t"]) and max(rp["forces"]["Fz"][0]) > 300
 
 
 def test_features_together_compliance_powertrain_loads_rig_and_road(setup, tmp_path):

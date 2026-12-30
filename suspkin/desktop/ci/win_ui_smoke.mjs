@@ -123,8 +123,27 @@ try {
   log.push(`sim run area: ${ui.replace(/\s+/g, ' ').slice(0, 200)}`);
   if (!jobs?.length || jobs.some((j) => j.state !== 'done')) failures.push(`the simulation run did not finish: ${JSON.stringify(jobs).slice(0, 400)}`);
 } catch (e) { failures.push(`could not start a simulation run: ${String(e).split('\n')[0]}`); }
+// the replay of that run carries the wheel forces: the card's numbers and the arrows drawn on the car
+try {
+  await page.getByTestId('sim-wheel-forces').waitFor({ timeout: 60000 });
+  await page.evaluate(() => { const s = window.__sim.get(); const T = s.replay.t; window.__replay.setT(T[Math.floor(T.length / 2)]); });
+  await page.waitForTimeout(1500);
+  const card = (await page.getByTestId('sim-wheel-forces').innerText()).replace(/\s+/g, ' ');
+  const drawn = await page.evaluate(() => window.__replayView.forceArrows().map((a) => +a.load.toFixed(3)));
+  log.push('NEW wheel forces: ' + card.slice(0, 170) + ' | load arrows (m): ' + JSON.stringify(drawn));
+  if (!/FL \d+ N/.test(card) || !/RR \d+ N/.test(card)) failures.push(`Wheel forces: no loads in the card: "${card.slice(0, 160)}"`);
+  if (drawn.length !== 4 || drawn.some((x) => !(x > 0))) failures.push(`Wheel forces: a wheel has no load arrow: ${JSON.stringify(drawn)}`);
+} catch (e) { failures.push(`Wheel forces on the replay: ${String(e).split('\n')[0]}`); }
 // 0.4.0 in the frozen app: the Car numbers table, the links' safety factors and the Setup lab on the full model
 try {
+  // Find anything takes the words for a value to the panel that holds it
+  await page.getByTestId('find-anything').click({ timeout: 10000 });
+  await page.getByTestId('palette-input').fill('roll stiffness');
+  const hit = (await page.getByTestId('palette-item').first().innerText({ timeout: 5000 })).replace(/\s+/g, ' ');
+  await page.getByTestId('palette-input').press('Enter');
+  await page.getByTestId('numbers-panel').waitFor({ timeout: 120000 });
+  log.push('NEW find anything: "roll stiffness" gives ' + hit);
+  if (!/Car numbers/.test(hit)) failures.push(`Find anything: "roll stiffness" gave "${hit}"`);
   await page.locator('[role="tab"]:has-text("Kinematics")').first().click({ timeout: 5000 });
   await page.waitForTimeout(1000);
   await page.getByTestId('bottom-numbers').click({ timeout: 10000 });

@@ -17,6 +17,8 @@ not that it was run and compared here. Prices and feature lists change; check th
 | Adams Car, Altair MotionSolve, Simscape Multibody | commercial, general multibody | full flexible multibody models, the industry tools; heavy to set up for a student team |
 | LABSUS | open source | force overlays, a third (heave) element, hollow bar sizing, a hardpoint optimiser, quasi-static load transfer and steer sweeps, a four-post rig, straight-line and brake-bias sweeps, a transient model, K&C data overlay |
 | KinematiK | open source | inverse synthesis of hardpoints from targets, with a blind-test validation |
+| bellcrank.io | commercial, browser | a newer browser tool: joint reactions and member loads drawn in the 3D view, shared links to a design |
+| Vehicle Physics Pro | commercial, simulation kit for Unity | real-time vehicle simulation; its 2026 posts animate a new wheel dynamics model as plots of the tyre force, coloured by its size |
 | VSusp, Racing Aspirations | free, browser | two-dimensional front-view geometry for learning |
 | OptimumLap (OptimumG) | free | point-mass quasi-steady lap time with batch runs |
 | TUM laptime-simulation | open source | quasi-steady lap time on a racing line with a sensitivity analysis |
@@ -53,6 +55,8 @@ not that it was run and compared here. Prices and feature lists change; check th
 | Points for the events | student theses, team spreadsheets | **0.4.0**: FS Rules 2027 D 9.1.1 |
 | Parameter impact on lap time | Applied Racing Dynamics, TUM | **0.4.0**: seconds and points per step of twelve parameters |
 | Track map coloured by speed | Applied Racing Dynamics | **0.4.0** |
+| Forces on each wheel as arrows while the car moves | Altair MotionView and HyperView (arrows for the vertical, lateral and longitudinal force at each tyre's contact patch, one colour, a scale in force per length, an offset so the wheel does not hide them); bellcrank.io (static loads and joint reactions drawn in 3D) | **0.4.0**: Simulation replay: on every wheel a load arrow, a tyre force arrow coloured by the grip it uses and the grip ellipse it lives in, drawn over the car and scaled with the zoom, with the numbers, a g-g trace and a camera from above (docs/dynamics.md) |
+| Find a panel or a number by typing | general desktop software (command palettes) | **0.4.0**: Find anything, Ctrl+K: "roll stiffness", "ackermann" or "buckling" opens the panel that holds it |
 
 ## What suspkin still does not do
 
@@ -80,6 +84,15 @@ Read in December 2026.
 - LABSUS: https://github.com/ZZzyy714227/Labsus
 - KinematiK: https://github.com/frederikexd/kinematik
 - TUM laptime-simulation: https://github.com/TUMFTM/laptime-simulation
+- Altair MotionView, Force Graphics tab (arrows for the vertical, lateral and longitudinal tyre force at each contact
+  patch, with a scale in force per length and an offset so the wheel does not hide them):
+  https://help.altair.com/2021/hwdesktop/mv/topics/motionview/autotire_force_graphics_tab_r.htm
+- bellcrank.io (static loads and joint reactions drawn in 3D): https://bellcrank.io and https://bellcrank.io/feature/forces
+- Vehicle Physics Pro, posts on its wheel dynamics model (read as search excerpts, not the full posts):
+  https://instagram.com/reel/DZ4-K_8tWyw and https://x.com/VehiclePhysics/status/2058903310485073942
+- A search of Instagram and X for suspension and lap-time tools found little beyond these: team accounts, student
+  projects and the tools' own profiles (Applied Racing Dynamics, RACE Software). What they show of their products is
+  on their own sites, listed above.
 - Quasi-steady-state lap simulation with g-g-g-v diagrams: https://arxiv.org/abs/2504.10225
 - Formula Student Rules 2026 v1.1: https://www.formulastudent.de/fileadmin/user_upload/all/2026/rules/FS-Rules_2026_v1.1.pdf
 - Formula Student Rules 2027 v1.0: https://www.formulastudent.de/fileadmin/user_upload/all/2027/rules/FS_Rules_2027_v1.0.pdf

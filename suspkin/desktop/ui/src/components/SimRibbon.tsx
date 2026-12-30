@@ -9,6 +9,7 @@ export function SimRibbon(p: { RB: any; Group: any }) {
   const replay = useSim((s) => s.replay);
   const playing = useSim((s) => s.playing);
   const camera = useSim((s) => s.camera);
+  const forces = useSim((s) => s.forces);
   const cmp = useSim((s) => s.compareIds);
   const track = useSim((s) => s.track);
   const ev = (k: string) => () => { const spec: any = { kind: k }; void simApi.track(spec); };
@@ -35,6 +36,12 @@ export function SimRibbon(p: { RB: any; Group: any }) {
         title="Follow the car, north up" />
       <RB icon="video" label="Chase" pressed={camera === 'chase'} onClick={() => sim.set({ camera: 'chase' })} testid="sim-rb-cam-chase"
         title="Behind the car, turning with it after a short lag" />
+      <RB icon="drone" label="Above" pressed={camera === 'top'} onClick={() => sim.set({ camera: 'top' })} testid="sim-rb-cam-top"
+        title="Straight down on the car, nose up the screen: the view to read the wheel forces in" />
+    </Group>
+    <Group cap="Show">
+      <RB icon="target-arrow" label="Forces" pressed={forces && !!replay?.forces} disabled={!replay?.forces} onClick={() => sim.set({ forces: !forces })} testid="sim-rb-forces"
+        title="Arrows on each wheel while the car moves: its load, the force its tyre makes and the grip it has" />
     </Group>
     <Group cap="Compare">
       <RB icon="git-compare" label={cmp.length >= 2 ? `${cmp.length} runs` : 'Compare'} pressed={cmp.length >= 2} disabled={cmp.length < 2}

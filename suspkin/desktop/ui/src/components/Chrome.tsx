@@ -8,6 +8,7 @@ import { viewApi } from './ViewportPanel';
 import { SimRibbon } from './SimRibbon';
 import { visuals } from '../visuals';
 import { runTour } from './Tour';
+import { palette } from './Palette';
 import { confirmDiscard, files, openPath, save, saveAs, useFiles } from '../files';
 import { openStepImport } from './StepImport';
 
@@ -37,7 +38,9 @@ export function TitleBar() {
       <button class="iconbtn" aria-label="Redo (Ctrl+Y)" title="Redo (Ctrl+Y)" disabled={!redo} onClick={() => kin.redo()} data-testid="redo"><Icon name="arrow-forward-up" size={15} /></button>
     </div>
     <span class="title" data-testid="window-title" title={dirty ? 'Unsaved changes' : ''}>{model ? `${model.name}${dirty ? '*' : ''} - suspkin` : 'suspkin'}</span>
-    <span class="right"><button class="iconbtn" aria-label="Guided tour (F1)" title="Guided tour (F1)" data-testid="help-tour" onClick={runTour}><Icon name="help-circle" size={15} /></button></span>
+    <span class="right"><button class="findbtn" title="Find a number, a panel or a command (Ctrl+K)" data-testid="find-anything" onClick={() => palette.open()}>
+      <Icon name="search" size={14} /><span>Find anything</span><kbd>Ctrl K</kbd></button>
+      <button class="iconbtn" aria-label="Guided tour (F1)" title="Guided tour (F1)" data-testid="help-tour" onClick={runTour}><Icon name="help-circle" size={15} /></button></span>
   </div>;
 }
 

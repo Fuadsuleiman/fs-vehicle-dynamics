@@ -981,9 +981,52 @@ class SimSession:
                 extra["surface"] = tt.surface.grid()
             except Exception:  # noqa: BLE001 - the replay works without the drawn road
                 pass
+        forces = self._replay_forces(run, car, np.asarray(t[sl], float))
+        if forces:
+            extra["forces"] = forces
         return _clean({"id": run_id, "name": run.name, "t": t[sl], "X": fr["X"][sl], "q": fr["q"][sl],
                        "s_mm": fr["s"][sl], "rack_mm": fr["rack"][sl], "spin": fr["spin"][sl], "tables": tables,
                        "links": links, "families": FAMILY, "geometry": geo, "meta": run.meta, **extra}, 5)
+
+    @staticmethod
+    def _replay_forces(run: Any, car: Any, tf: Any) -> dict[str, Any]:
+        """Each tyre's force at each replay frame, for the arrows drawn on the moving car: ``Fx`` along the wheel's
+        heading, ``Fy`` to its left, ``Fz`` up (N, FL FR RL RR per frame, the run's channels at the frame times), and
+        the tyre's grip at that load, ``cap_x`` and ``cap_y`` (N): the pure-slip peaks of its tyre model, driving or
+        braking by the sign of ``Fx``. The app draws ``cap_x`` and ``cap_y`` as the grip ellipse the force arrow
+        lives in. A run that kept the loads only (the 4-post rig) gets the loads with no horizontal force and no
+        ellipse. Empty when the run kept no tyre loads."""
+        ch = getattr(run, "channels", None) or {}
+        tc = ch.get("t", ch.get("time"))
+        names = ("FL", "FR", "RL", "RR")
+
+        def has(key: str) -> bool:
+            return all(f"{key}_{n}" in ch for n in names)
+        if tc is None or len(tc) < 2 or len(tf) == 0 or not has("Fz"):
+            return {}
+        tc = np.asarray(tc, float)
+
+        def at(key: str) -> Any:
+            return np.column_stack([np.interp(tf, tc, np.asarray(ch[f"{key}_{n}"], float)) for n in names])
+        Fz = np.maximum(at("Fz"), 0.0)
+        horizontal = has("Fx") and has("Fy")
+        Fx, Fy = (at("Fx"), at("Fy")) if horizontal else (np.zeros_like(Fz), np.zeros_like(Fz))
+        out = {"Fx": np.round(Fx, 1), "Fy": np.round(Fy, 1), "Fz": np.round(Fz, 1)}
+        if car is not None and horizontal:
+            try:
+                from suspkin.dynamics.qss import QuasiStatic
+                q = QuasiStatic(car)
+                grid = np.linspace(0.0, max(float(Fz.max()), 500.0) * 1.05, 16)
+                drive, brake, lat = np.zeros(16), np.zeros(16), np.zeros(16)
+                for i, f in enumerate(grid[1:], start=1):
+                    cx, cy = q.capacity(np.full(4, f), np.zeros(4))
+                    cb, _ = q.capacity(np.full(4, f), np.zeros(4), braking=True)
+                    drive[i], brake[i], lat[i] = float(cx[0]), float(cb[0]), float(cy[0])
+                out["cap_y"] = np.round(np.interp(Fz, grid, lat), 1)
+                out["cap_x"] = np.round(np.where(Fx >= 0, np.interp(Fz, grid, drive), np.interp(Fz, grid, brake)), 1)
+            except Exception:  # noqa: BLE001 - the arrows are drawn without the grip ellipse
+                pass
+        return out
 
     def compare(self, ids: list[str], channels: list[str] | None = None, x: str = "distance") -> dict[str, Any]:
         from suspkin.dynamics.runs import compare

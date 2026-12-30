@@ -2,7 +2,7 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
-## 0.4.0 (2026-12-28): the numbers without a hand calculation, the Setup lab, lap time in points
+## 0.4.0 (2026-12-30): the numbers without a hand calculation, the Setup lab, lap time in points, wheel forces on the moving car
 
 Engine 0.9.0. What other tools do and where suspkin stands after this release: docs/competitors.md.
 
@@ -54,6 +54,23 @@ Engine 0.9.0. What other tools do and where suspkin stands after this release: d
 - **Car data keeps what you type.** A value typed into the form before its values had arrived from the engine was
   wiped when they did (Apply then said "Nothing changed"); typed fields are now kept. A wheel drawn in a mirrored 2D
   view no longer logs an SVG error.
+- **Wheel forces on the moving car** (Simulation replay, on by default; the **Forces** button or F;
+  docs/dynamics.md): every wheel carries a standing arrow for its load, an arrow on the ground for the force its tyre
+  makes (green, amber from three quarters of its grip, red at the limit) and a ring for the grip it has at that
+  load, so an arrow that reaches its ring is at the limit. A card gives load, tyre force and grip used per wheel for
+  the frame shown, another the car's acceleration over the run with the frame as a dot. The arrows are drawn over
+  the car and keep their size on the screen at any zoom; minus and plus on the card make them shorter or longer. On
+  the 4-post rig the wheels
+  show their load. The replay sends `forces` (`Fx`, `Fy`, `Fz`, `cap_x`, `cap_y` per frame and wheel).
+- **Replay: a camera from above, a larger view and keys.** **Above** looks straight down with the car's nose up the
+  screen. The button in the corner of the view hides the plots. Space plays, the arrow keys step a frame (ten with
+  Shift), Home rewinds, 1 to 4 pick the camera. The bar under the view wraps on a narrow window and the cards over
+  it shrink or step aside instead of covering the car.
+- **Find anything** (Ctrl+K, or the field in the title bar): one list of every panel and command that filters as you
+  type. The words for a value lead to the panel that holds it: "roll stiffness" to Car numbers, "ackermann" to
+  Steering, "buckling" to Safety factors, "anti roll bar" to the Setup lab.
+- **Empty screens say what to do.** Lap time and Checks used to open on a blank sheet with one grey line; they now
+  say what the screen works out and carry the button that does it.
 - **Safety factors of the links** (Forces tab, `suspkin.strength`, docs/strength.md): every wishbone leg, tie rod,
   toe link, push and pull rod with its worst tension and compression over the four load cases, checked as a
   pin-ended tube against yield and against buckling (Euler, or Johnson's parabola below the transition slenderness).
@@ -76,7 +93,7 @@ Engine 0.9.0. What other tools do and where suspkin stands after this release: d
   slip 26 deg ... with a corner's forces already past a car's; RL went first ..."), as the yaw and roll rate limits
   already were. Which limit a blowing-up model reached first (5 g, or 25 deg of body slip) changed with the last
   digit of the arithmetic, so the same wrong spring rate could be reported either way on two machines.
-- Tests: `test_numbers_steering.py`, `test_moves.py`, `test_lab_quicklap.py`, `test_strength.py` (each result re-measured with the
+- Tests: `test_numbers_steering.py`, `test_moves.py`, `test_lab_quicklap.py`, `test_strength.py`, `test_replay_forces.py` (each result re-measured with the
   outputs module or checked against a closed form, never against the solver's own residual).
 
 ## 0.3.2 (2026-11-18): ride height and ground clearance (docs/clearance.md)

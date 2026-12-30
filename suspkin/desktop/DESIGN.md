@@ -73,6 +73,29 @@ them by using the existing classes (`.btn`, `.btn.primary`, `.btn.link`, `.field
 - Scrollbars: 11 px, a rounded thumb, no track.
 - Tabs: text tabs with an accent line on top of the selected one. Never pills.
 - Arrival: a panel the user switches to fades in over `--dur-2`; menus and dialogs also rise 6 px.
+- Empty screens: a screen that has nothing to show yet says what it works out and carries the button that does it
+  (`.invite`: an icon on an accent tint, a heading, one line, the button). Lap time and Checks use it. A one-line
+  `.empty` is for a panel that waits on a selection, not on work.
+- Find anything (`components/Palette.tsx`, Ctrl+K): a floating field under the ribbon and a list that filters as it
+  is typed in. One row per place or command: icon, name, its key if it has one, its group on the right in
+  `--text-3`. The selected row is filled with `--accent-selected`. Keys are shown as `kbd` chips (4 px corners).
+  A new panel or command gets a row there, with the words a user would type for what it holds.
+- Over a 3D view: cards on `--surface-overlay` with `--r-card` corners and the float shadow, never touching the
+  edge (8 px). They do not take the pointer. They are sized by the view, not the window (`container-type: size` on
+  the view): a narrow view keeps the numbers and drops their key, a short one drops the second card.
+
+### Forces drawn on the car (Simulation replay)
+
+| What | Drawn as | Colour |
+|---|---|---|
+| Load on a wheel | a standing arrow beside the tyre, outboard | `--text-2` |
+| Force a tyre makes | an arrow on the ground from the contact patch | `--ok`, to `--warning` from 75 % of the grip, to `--error` at 100 % |
+| Grip at that load | a ring on the ground around the contact patch | `--text-3` |
+
+The same three colours mean the same in the card's bars. Forces are drawn over the car (no depth test): an arrow a
+wheel hides cannot be read. Their length is in metres per kN and grows with the camera's distance, so a force keeps
+its size on the screen; the card always quotes the scale in use. Colour is never the only carrier: the card gives
+the percentage next to every bar.
 
 ## Colour tokens
 

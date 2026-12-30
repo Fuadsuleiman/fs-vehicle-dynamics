@@ -304,6 +304,40 @@ other tracks every 3 to 5 m along both edges. "Follow" keeps the car centred, no
 the car and turns with it after a 0.6 s lag. Each wheel is drawn from the engine's corner points at its bump and the
 frame's rack, so the drawn steer equals the engine's toe channel within 0.1° (Playwright test).
 
+### Wheel forces on the replay
+
+While the car moves, each wheel carries what its tyre is doing (the **Forces** button of the ribbon, or F):
+
+- a **standing arrow** beside the tyre: the load on the wheel;
+- an **arrow on the ground** from the contact patch: the force the tyre makes on the car, the sum of its
+  longitudinal and lateral force, in the direction it acts. It is green while the tyre has grip in hand, turns amber
+  from three quarters of its grip and red at the limit;
+- a **ring on the ground**: the grip the tyre has at that load. An arrow that reaches the ring is at the limit.
+
+The card over the view gives the same three things as numbers for the frame shown (load, tyre force, grip used with
+a bar per wheel), and the length of arrow that stands for 1 kN. A second card draws the car's acceleration over the
+whole run, with the frame shown as a dot: up is accelerating, down is braking, a left turn is on the left. The
+arrows are drawn over the car so a wheel never hides one, and they grow with the camera's distance, so 1 kN is about
+the same length on the screen from behind the car and from the whole-track view (where the rings are left out: four
+of them are a blot around a car that small). The minus and plus beside the scale make them shorter or longer, from
+0.5 to 3 times.
+
+What is drawn is the run's own channels, `Fx_*`, `Fy_*` and `Fz_*` (the tyre model's forces in the wheel's own
+axes, the contact load), at the replay's frame times. The ring is the tyre model's pure-slip peaks at the frame's
+load and zero camber, the longitudinal one on the side of the slip the force has (driving or braking), drawn as an
+ellipse; "grip used" is the force measured in that ellipse, `hypot(Fx / Fx_max, Fy / Fy_max)`. A real tyre's
+combined-slip boundary is not exactly an ellipse and camber moves the peaks, so the figure can pass 100 % by a few
+points at the limit: read it as how close the tyre is, not as a pass or fail. On the 4-post rig the tyres make no
+horizontal force: the wheels show their load only.
+
+Screenshots (the generic car on the synthetic tyre, at the hardest cornering of a skidpad run):
+[from above](../desktop/docs/screenshots/wheel-forces.png), [from behind](../desktop/docs/screenshots/wheel-forces-chase.png).
+
+**From above** (camera 4) looks straight down with the car's nose up the screen, the view the arrows and rings are
+read in. **Larger view** (the button in the corner of the view) hides the plots. Keys, while no field has the
+focus: Space plays and pauses, the left and right arrows step one frame (ten with Shift), Home rewinds, F shows and
+hides the forces, 1 to 4 pick the camera (whole track, follow, chase, from above).
+
 In the app the setup panel has a powertrain section (the total wheel force against speed: peak, at the power
 limit and continuous; the pack) and the battery and control fields; the run panel offers the driving line
 (centreline or optimised) for drawn, CSV and endurance tracks, and the replay draws the optimised line on the track

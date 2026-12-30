@@ -15,6 +15,7 @@ import { ModelTree, Properties } from './components/Panels';
 import { Plots } from './components/Plots';
 import { Checker, ChecksBottom } from './components/Checker';
 import { Simulation } from './components/Simulation';
+import { Palette } from './components/Palette';
 import { ClearancePanel, ForcesPanel, MeasurePanel } from './components/Analysis';
 import { CompareDialog, ComparePanel, ReportDialog } from './components/Compare';
 import { useCmp } from './compare';
@@ -188,6 +189,7 @@ function App() {
     <PathDialog />
     <TourOffer />
     <Tour />
+    <Palette />
     <EngineBanner />
   </div>;
 }

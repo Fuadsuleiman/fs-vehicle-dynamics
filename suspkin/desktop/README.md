@@ -12,7 +12,7 @@ desktop/
   .github-workflow-template.yml   CI that builds Windows, macOS and Linux installers
   DESIGN.md               design tokens (both themes), type, spacing, icons, link colours
   docs/screenshots/       light, dark, drag in progress, checker, 2D views, clearance, forces, measure, CAD parts,
-                          the STEP import checklist and part bodies
+                          the STEP import checklist and part bodies, the wheel forces on the replay, Find anything
                           (deviceScaleFactor 2; generic examples only for the visuals)
 src/suspkin/server/       the engine server: session.py (engine calls), http.py (routes, token, events)
 ```
@@ -60,6 +60,14 @@ rebinding); request bodies are limited to 16 MB (413), and a bad `Content-Length
 - **Lap time** (tab; `docs/quicklap.md`): time the four events for the Simulation setup or lab A or B, see the
   points, the speed trace, the track coloured by speed and the g-g diagram, and what a step of each parameter is
   worth in seconds and points.
+- **Wheel forces on the replay** (Simulation tab; `docs/dynamics.md`): run an event and watch each wheel's load, the
+  force its tyre makes and the grip it has as arrows and a ring on the moving car, with the numbers and the car's
+  acceleration in two cards. Forces (or F) shows and hides them; Above (or 4) looks straight down on the car; the
+  button in the corner of the view hides the plots. Space plays, the arrow keys step a frame
+  ([wheel-forces.png](docs/screenshots/wheel-forces.png)).
+- **Find anything** (Ctrl+K, or the field in the title bar): type what you are after ("roll stiffness",
+  "ackermann", "buckling", "dark") and press Enter to go to the panel that holds it or run the command
+  ([find-anything.png](docs/screenshots/find-anything.png)).
 - **Model tree**: axles, corners and hardpoints; squares are inboard (chassis-side) points, circles outboard ones,
   coloured by link family. Selecting a point shows its design position (at least 3 decimals, up to 6 when the value
   has them, so what is shown reads back as the value); type a new value and press Enter: the car is rebuilt and

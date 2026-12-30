@@ -54,7 +54,8 @@ It is made for the user who brings a car, picks options, and wants to be told wh
 kinematics with an MF 5.2 or MF 6.1 tyre (pressure terms, optional thermal model), computes the link and pickup
 loads over every run (peak table, FEA load cases of the peak instants, rainflow histograms), and compares setups run
 against run (desktop Simulation tab, or
-`python -m suspkin dynamics run data/examples/generic_fs_car/dynamics/baseline.yaml --track skidpad`). Equations,
+`python -m suspkin dynamics run data/examples/generic_fs_car/dynamics/baseline.yaml --track skidpad`). The replay
+draws each wheel's load, tyre force and grip as arrows on the moving car. Equations,
 assumptions and limits: [docs/dynamics.md](docs/dynamics.md); verification: [docs/dynamics_validation.md](docs/dynamics_validation.md).
 Tyre files are never committed: load your own `.tir`; the repository ships only invented synthetic tyres (MF 5.2 and MF 6.1).
 

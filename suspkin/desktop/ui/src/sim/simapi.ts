@@ -14,7 +14,9 @@ export type RunData = { id: string; name: string; status: string; units: Record<
 export type Replay = { id: string; t: number[]; X: number[][]; q: number[][]; s_mm: number[][]; rack_mm: number[]; spin: number[][];
   tables: Record<'front' | 'rear', { s_mm: number[]; rack_mm: number[]; names: string[]; points_mm: number[][][][]; loaded_radius_mm: number }>;
   links: { a: string; b: string; family: string }[]; geometry: any; meta: any;
-  posts_mm?: number[][]; surface?: RoadSurface };
+  posts_mm?: number[][]; surface?: RoadSurface;
+  /** each tyre's force per frame (N; FL FR RL RR): Fx along the wheel, Fy to its left, Fz up, and its grip at that load */
+  forces?: { Fx: number[][]; Fy: number[][]; Fz: number[][]; cap_x?: number[][]; cap_y?: number[][] } };
 /** A road surface sampled along the track (dynamics/road.py RoadSurface.grid): heights in mm at world x, y. */
 export type RoadSurface = { s_m: number[]; l_m: number[]; z_mm: number[][]; x: number[][]; y: number[][]; features: any[] };
 export type TrackGeo = { name: string; kind: string; closed: boolean; length_m: number; x: number[]; y: number[];
@@ -40,7 +42,11 @@ export type SimState = {
   t: number;
   playing: boolean;
   speed: number;
-  camera: 'track' | 'follow' | 'chase';
+  camera: 'track' | 'follow' | 'chase' | 'top';
+  /** the wheel force arrows on the replayed car, and their size (1 = 0.4 m per kN) */
+  forces: boolean; forceScale: number;
+  /** the replay takes the whole centre column (the plots are hidden) */
+  bigView: boolean;
   drawing: number[][];
   plotX: 'time' | 'distance';
   /** the last finished sweep: the swept value per run and each run's KPIs (SweepPanel plots a KPI against it) */
@@ -51,7 +57,7 @@ export type SimState = {
 
 export const simInitial: SimState = {
   setup: null, error: '', track: { kind: 'skidpad' }, trackGeo: null, pct: 0.85, job: null, runs: [], selected: null, data: null,
-  replay: null, compareIds: [], compare: null, compareData: {}, t: 0, playing: false, speed: 1, camera: 'track', drawing: [], plotX: 'time',
+  replay: null, compareIds: [], compare: null, compareData: {}, t: 0, playing: false, speed: 1, camera: 'track', forces: true, forceScale: 1, bigView: false, drawing: [], plotX: 'time',
   sweepResult: null, refused: null,
 };
 
