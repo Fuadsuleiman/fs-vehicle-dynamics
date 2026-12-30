@@ -69,7 +69,7 @@ from urllib.parse import parse_qs, urlparse
 
 from suspkin import __version__
 from suspkin.server import visuals
-from suspkin.server.session import NoRoute, Session, SessionError, examples
+from suspkin.server.session import NoRoute, Session, SessionError, Superseded, examples
 
 #: origins of the desktop shell and the Vite dev server (the token still guards every call)
 #: largest accepted request body (bytes)
@@ -792,6 +792,8 @@ def make_handler(app: App) -> type[BaseHTTPRequestHandler]:
                 msg = str(exc.args[0]) if exc.args else type(exc).__name__
                 logs.request(method, path, 400, time.perf_counter() - t0, f"missing or unknown value: {msg}")
                 return self._send(400, {"error": f"missing or unknown value: {msg}", "kind": type(exc).__name__})
+            except Superseded as exc:               # stopped on purpose: nobody waits for this answer any more
+                return self._send(409, {"error": str(exc), "kind": "Superseded"})
             except (SessionError, ProjectError, HardpointError, ValueError, OSError, ImportError) as exc:
                 logs.request(method, path, 400, time.perf_counter() - t0, str(exc))
                 return self._send(400, {"error": str(exc), "kind": type(exc).__name__})

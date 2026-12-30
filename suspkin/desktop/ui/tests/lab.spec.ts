@@ -4,7 +4,7 @@ import { expect, test, type Page } from '@playwright/test';
 
 async function openExample(page: Page, example = 'generic_fs_car') {
   await page.goto('/#token=e2e');
-  await page.waitForFunction(() => { const s = (window as any).__store.get(); return s.openDialog || s.start || s.model; }, null, { timeout: 120_000 });
+  await page.waitForFunction(() => { const s = (window as any).__store.get(); return !s.booting && (s.openDialog || s.start || s.model); }, null, { timeout: 120_000 });
   const discard = (d: any) => void d.accept();
   page.on('dialog', discard);
   await page.evaluate(async (ex) => { await (window as any).__kin.open({ example: ex }); }, example);

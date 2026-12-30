@@ -89,7 +89,7 @@ export const wizState = (page: Page) => page.evaluate(() => (window as any).__wi
 /** Open the wizard from the start screen's card, or from the ribbon when a car is open. */
 export async function openWizard(page: Page) {
   await page.goto('/#token=' + TOKEN);
-  await page.waitForFunction(() => { const s = (window as any).__store?.get(); return s && (s.start || s.model) && s.cadAvailable !== null; }, null, { timeout: 120_000 });
+  await page.waitForFunction(() => { const s = (window as any).__store?.get(); return s && !s.booting && (s.start || s.model) && s.cadAvailable !== null; }, null, { timeout: 120_000 });
   if (await page.getByTestId('start-screen').isVisible()) await page.getByTestId('card-step').click();
   else await page.getByTestId('rb-import-step').click();
   await expect(page.getByTestId('step-wizard')).toBeVisible();

@@ -134,6 +134,11 @@ class SessionError(ValueError):
     """A request the session cannot serve (no car open, unknown corner, bad value); the message is for the user."""
 
 
+class Superseded(SessionError):
+    """Work stopped because what it was for has been replaced (a table of an earlier geometry). Not a fault: the
+    server answers 409 and writes no warning."""
+
+
 class NoRoute(LookupError):
     """No handler for this method and path (the server answers 404). Any other ``LookupError`` (a ``KeyError`` or an
     ``IndexError`` from a handler) is a bad request (400) with its message, never a missing route."""
@@ -627,6 +632,13 @@ class Session:
             return f"Cannot reach {var} {at:+.2f} {unit}: {status}, {why}."
         return f"Stopped at {var} {at:+.2f} {unit}: {status}, {why}."
 
+    def _still_wanted(self, gen: int) -> None:
+        """Stop a table that is being computed for a geometry the car no longer has (another car was opened, a
+        point was moved). Nobody will read it: the page drops a table of an older generation, and finishing it only
+        takes the processor from the table of the geometry that is on screen."""
+        if gen != self.generation:
+            raise Superseded("this table was for an earlier geometry of the car and is no longer needed")
+
     def table(self, kind: str, axle: str, at: float = 0.0, lo: float = -30.0, hi: float = 30.0, step: float = 0.25,
               progress: ProgressFn | None = None) -> dict[str, Any]:
         """Precomputed fine table for the drag fast path.
@@ -655,11 +667,10 @@ class Session:
                 return self._tables[key]
             import time
             t0 = time.perf_counter()
-            hook = None
-            if progress is not None:
-                def hook(i: int, n: int, label: str) -> None:
-                    if i % 8 == 0:
-                        progress(0.1 + 0.9 * i / max(n, 1), label)
+            def hook(i: int, n: int, label: str) -> None:
+                self._still_wanted(gen)
+                if progress is not None and i % 8 == 0:
+                    progress(0.1 + 0.9 * i / max(n, 1), label)
             if kind == "bump":
                 has_rack = "rack_travel" in self.models[axle].drivers
                 t = self._sweep(axle, (lo, hi, step), (at, at, 1.0) if has_rack else None, hook)
@@ -767,6 +778,7 @@ class Session:
             rolls = [round(lo + i * step, 9) for i in range(n + 1)]
 
             def hook(i: int, n: int, label: str) -> None:
+                self._still_wanted(gen)
                 if progress is not None and i % 4 == 0:
                     progress(i / max(n, 1), f"roll {label}")
             grid = motion_sweep(vm, {"roll": rolls}, base=VehicleMotion(rack_mm=float(rack)), progress=hook)

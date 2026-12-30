@@ -27,7 +27,7 @@ async function openCar(page: Page, example = 'ulm019') {
   const ex = page.getByTestId(`example-${example}`);
   // a car already open on the server is reopened by the app (fresh pose, no edits); otherwise the dialog shows
   await page.waitForFunction(() => { const s = (window as any).__store.get();
-    return s.openDialog || s.start || (s.model && s.readoutSource[s.active] === 'exact' && s.message.startsWith('Opened')); }, null, { timeout: 120_000 });
+    return !s.booting && (s.openDialog || s.start || (s.model && s.readoutSource[s.active] === 'exact' && s.message.startsWith('Opened'))); }, null, { timeout: 120_000 });
   const fresh = await page.evaluate(() => { const s = (window as any).__store.get(); return s.openDialog || s.start; });
   // a clean state whatever ran before: another spec may have left another car open (alignment.spec's bare car)
   const other = !fresh && await page.evaluate((n) => (window as any).__store.get().model?.name !== n, example === 'ulm019' ? 'ULM019' : example);

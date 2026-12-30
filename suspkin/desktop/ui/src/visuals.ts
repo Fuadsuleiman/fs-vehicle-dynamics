@@ -7,7 +7,7 @@ import { kin } from './kin';
 import { CORNERS, SIDE_OF, store, type CadState, type Corner, type ForceCase, type MeasureRef, type Measurement, type Vec3 } from './store';
 import { LOD_TRIANGLES, cadOptions, parseMesh } from './viewport/cad';
 import { forceColor, forceText, niceMax } from './viewport/forces';
-import { fixedRateRecorder } from './viewport/capture';
+import { fixedRateRecorder, webm } from './viewport/capture';
 import type { PickHit, Viewport } from './viewport/scene';
 import { sectionRange, type SectionAxis } from './viewport/section';
 
@@ -576,6 +576,7 @@ class Visuals {
 
 export const visuals = new Visuals();
 (window as any).__visuals = visuals;
+(window as any).__webm = webm;                 // the WebM writer, for tests
 export { Visuals };
 export type { Vec3 };
 (window as any).__THREE = THREE;

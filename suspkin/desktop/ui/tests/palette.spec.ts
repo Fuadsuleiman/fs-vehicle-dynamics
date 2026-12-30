@@ -3,7 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 
 async function openCar(page: Page) {
   await page.goto('/#token=e2e');
-  await page.waitForFunction(() => { const s = (window as any).__store.get(); return s.openDialog || s.start || s.model; }, null, { timeout: 120_000 });
+  await page.waitForFunction(() => { const s = (window as any).__store.get(); return !s.booting && (s.openDialog || s.start || s.model); }, null, { timeout: 120_000 });
   page.on('dialog', (d) => void d.accept());
   if (await page.evaluate(() => (window as any).__store.get().model?.name !== 'generic FS car')) {
     if (!(await page.evaluate(() => (window as any).__store.get().openDialog))) await page.evaluate(() => (window as any).__store.set({ openDialog: true }));
@@ -87,7 +87,7 @@ test('keyboard and mouse: arrows move, Escape closes and gives the focus back, a
 
 test('with no car open only the commands that work without one are offered', async ({ page }) => {
   await page.goto('/#token=e2e');
-  await page.waitForFunction(() => { const s = (window as any).__store.get(); return s.openDialog || s.start || s.model; }, null, { timeout: 120_000 });
+  await page.waitForFunction(() => { const s = (window as any).__store.get(); return !s.booting && (s.openDialog || s.start || s.model); }, null, { timeout: 120_000 });
   // the unit under test: the filter on the open car
   const n = await page.evaluate(async () => {
     const st = (window as any).__store;

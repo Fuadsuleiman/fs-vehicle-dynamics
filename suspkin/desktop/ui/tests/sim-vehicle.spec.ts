@@ -6,7 +6,7 @@ import { report, watch } from './diag';
 
 async function openSim(page: Page) {
   await page.goto('/#token=e2e');
-  await page.waitForFunction(() => { const s = (window as any).__store.get(); return s.openDialog || s.start || s.model; }, null, { timeout: 120_000 });
+  await page.waitForFunction(() => { const s = (window as any).__store.get(); return !s.booting && (s.openDialog || s.start || s.model); }, null, { timeout: 120_000 });
   page.on('dialog', (d) => void d.accept());
   if (await page.evaluate(() => (window as any).__store.get().model?.name !== 'generic FS car')) {
     if (!(await page.evaluate(() => (window as any).__store.get().openDialog))) await page.evaluate(() => (window as any).__store.set({ openDialog: true }));

@@ -13,7 +13,7 @@ const DOCS = process.env.SUSPKIN_DOCS ? path.resolve(__dirname, '../../docs/scre
 
 async function openSim(page: Page) {
   await page.goto('/#token=e2e');
-  await page.waitForFunction(() => { const s = (window as any).__store.get(); return s.openDialog || s.start || s.model; }, null, { timeout: 120_000 });
+  await page.waitForFunction(() => { const s = (window as any).__store.get(); return !s.booting && (s.openDialog || s.start || s.model); }, null, { timeout: 120_000 });
   page.on('dialog', (d) => void d.accept());
   await page.evaluate(async () => { await (window as any).__kin.open({ example: 'generic_fs_car' }); });
   await page.waitForFunction(() => (window as any).__store.get().model?.name === 'generic FS car', null, { timeout: 120_000 });

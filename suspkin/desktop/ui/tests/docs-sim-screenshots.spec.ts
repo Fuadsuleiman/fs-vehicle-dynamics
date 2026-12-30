@@ -16,7 +16,7 @@ async function runAndWait(page: Page) {
 test('simulation docs screenshots', async ({ page }) => {
   test.setTimeout(900_000);
   await page.goto('/#token=e2e');
-  await page.waitForFunction(() => { const s = (window as any).__store.get(); return s.openDialog || s.start || s.model; }, null, { timeout: 120_000 });
+  await page.waitForFunction(() => { const s = (window as any).__store.get(); return !s.booting && (s.openDialog || s.start || s.model); }, null, { timeout: 120_000 });
   page.on('dialog', (d) => void d.accept());
   if (await page.evaluate(() => { const s = (window as any).__store.get(); return s.openDialog || s.start; })) await page.getByTestId('example-generic_fs_car').click();
   await page.waitForFunction(() => !!(window as any).__store.get().model, null, { timeout: 120_000 });

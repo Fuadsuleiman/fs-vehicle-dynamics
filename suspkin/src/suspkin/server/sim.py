@@ -150,13 +150,31 @@ COURSES = {
 }
 
 
+_COURSE_HEADS: dict[tuple[str, int], list[str]] = {}
+
+
+def _course_head(p: Path) -> list[str]:
+    """The comment lines at the top of a course file (read once per version of the file: the list of courses is
+    part of every description of the setup)."""
+    key = (str(p), p.stat().st_mtime_ns)
+    if key not in _COURSE_HEADS:
+        head: list[str] = []
+        with p.open(encoding="utf-8", errors="replace") as fh:
+            for i, ln in enumerate(fh):
+                if i >= 12:
+                    break
+                if ln.startswith("#"):
+                    head.append(ln[1:].strip())
+        _COURSE_HEADS[key] = head
+    return _COURSE_HEADS[key]
+
+
 def bundled_courses() -> list[dict[str, Any]]:
     out = []
     for p in sorted((data_dir() / "examples" / "tracks").glob("*.csv")):
         label, real, width, note = COURSES.get(p.stem, (p.stem.replace("_", " "), False, None, ""))
         try:
-            head = [ln[1:].strip() for ln in p.read_text(encoding="utf-8", errors="replace").splitlines()[:12]
-                    if ln.startswith("#")]
+            head = _course_head(p)
         except OSError:
             continue
         out.append({"name": p.stem, "label": label, "path": str(p), "real": real, "width_m": width, "note": note,
@@ -763,13 +781,19 @@ class SimSession:
         body sits lower or higher than the hardpoints say, and the ground clearance and the CG height go with it."""
         try:
             from suspkin.model.hardpoints import load_hardpoints
-            hs = []
-            for f in (s.front_file, s.rear_file):
-                for c in load_hardpoints(f).corners.values():
-                    wc = float(np.asarray(c.points["WC"]).ravel()[2])
-                    cp = c.points.get("CP") if hasattr(c.points, "get") else None
-                    hs.append(wc - (float(np.asarray(cp).ravel()[2]) if cp is not None else 0.0))
-            drawn = float(np.mean(hs))                          # wheel centre above the ground, as drawn (mm)
+            # the drawn height is read from the hardpoint files once per version of them: this runs with every
+            # description of the setup, and reading two YAML files each time was most of its cost
+            key = tuple((str(f), Path(f).stat().st_mtime_ns) for f in (s.front_file, s.rear_file))
+            cache = getattr(self, "_drawn_wc", None)
+            if cache is None or cache[0] != key:
+                hs = []
+                for f in (s.front_file, s.rear_file):
+                    for c in load_hardpoints(f).corners.values():
+                        wc = float(np.asarray(c.points["WC"]).ravel()[2])
+                        cp = c.points.get("CP") if hasattr(c.points, "get") else None
+                        hs.append(wc - (float(np.asarray(cp).ravel()[2]) if cp is not None else 0.0))
+                cache = self._drawn_wc = (key, float(np.mean(hs)))
+            drawn = cache[1]                                    # wheel centre above the ground, as drawn (mm)
             loaded = (r0 - float(s.get("mass.total_kg")) * 9.81 / 4.0 / max(cz, 1.0)) * 1e3
         except Exception:  # noqa: BLE001 - no warning without the hardpoints
             return []

@@ -13,8 +13,10 @@ async function answersHover(page: Page, loc: Locator): Promise<boolean> {
       await page.waitForTimeout(170);
       const before = await styleOf(loc);
       await loc.hover({ timeout: 4000 });
-      await page.waitForTimeout(260);
-      return before !== (await styleOf(loc));
+      // the change is looked for over a second, not at one instant: a page that is drawing a heavy frame answers
+      // the pointer a little later, and that is not a button without a hover state
+      for (let k = 0; k < 8; k++) { await page.waitForTimeout(130); if (before !== (await styleOf(loc))) return true; }
+      return false;
     } catch (e) {                                    // a table that was still filling: once more when it has settled
       if (attempt) throw e;
       await page.waitForTimeout(1200);
@@ -117,6 +119,11 @@ test('every tab and ribbon button answers the pointer and clicks without an erro
       await rb.click({ timeout: 4000 }).catch((e) => problems.push(`${at}: click failed, ${String(e).split('\n')[0].slice(0, 100)}`));
       clicked++;
       await page.waitForTimeout(350);
+      // a sweep video that the click started is left to finish: the audit is of the buttons, not of the page while
+      // it draws and encodes a few hundred frames
+      // (Record view runs until it is stopped: the same button stops it)
+      if (await page.evaluate(() => (window as any).__store.get().recording === 'animation')) await rb.click({ timeout: 4000 }).catch(() => null);
+      await page.waitForFunction(() => !(window as any).__store.get().recording, null, { timeout: 240_000 }).catch(() => problems.push(`${at}: the recording did not end`));
       await tidy(page);
       if (await page.locator('[role="dialog"]:visible, .dialog:visible').count()) problems.push(`${at}: Escape did not close what opened`);
       await go();

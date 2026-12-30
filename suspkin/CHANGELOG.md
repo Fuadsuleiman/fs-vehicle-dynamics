@@ -51,6 +51,23 @@ Engine 0.10.0.
   value. A ride height sweep run before this release will differ slightly.
 - The 3D track view draws a coarser ground grid under a circuit of kilometres, so the track can be seen.
 
+Fixed:
+
+- **Sweep videos are saved again.** The WebM writer failed with "Video not saved: Maximum call stack size exceeded"
+  on any video larger than about 100 kB, which is every video of a real window. It now writes the same bytes from
+  typed arrays, at any size, without holding the page.
+- **The engine stops work nobody waits for.** A sweep table being computed for a geometry the car no longer has
+  (another car was opened, a point was moved) is stopped at once. Opening cars or moving points in quick succession
+  used to leave minutes of such work running, and everything else waited behind it.
+- **The Simulation tab shows the engine's newest state.** Answers can arrive in another order than they were asked
+  for. Every description of the setup now carries a revision, and an older one never replaces a newer one on
+  screen; only the track asked for last is shown. Before, a value just typed could snap back to the old one while
+  the engine had the new one, and the track of four clicked points could replace the track of five.
+- The draw pad of a drawn track no longer moves down under the pointer once the track is known.
+- The name prompt (New setup, Rename setup) no longer wipes what is typed in its first instant.
+- A panel that opened in the same instant as its data arrived could keep showing its "loading" state until
+  something else changed: every panel now reads its data once more when it starts listening.
+
 ## 0.4.0 (2026-12-30): the numbers without a hand calculation, the Setup lab, lap time in points, wheel forces on the moving car
 
 Engine 0.9.0. What other tools do and where suspkin stands after this release: docs/competitors.md.

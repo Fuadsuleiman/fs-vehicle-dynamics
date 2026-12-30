@@ -14,7 +14,7 @@ const GENERIC = path.resolve(__dirname, '../../../data/examples/generic_fs_car')
 
 async function openExample(page: Page, example = 'generic_fs_car') {
   await page.goto('/#token=e2e');
-  await page.waitForFunction(() => { const s = (window as any).__store.get(); return s.openDialog || s.start || s.model; }, null, { timeout: 120_000 });
+  await page.waitForFunction(() => { const s = (window as any).__store.get(); return !s.booting && (s.openDialog || s.start || s.model); }, null, { timeout: 120_000 });
   const discard = (d: any) => void d.accept();
   page.on('dialog', discard);
   await page.evaluate(async (ex) => { await (window as any).__kin.open({ example: ex }); }, example);
@@ -135,7 +135,7 @@ test('car data: missing lines, the form, and the bump slider following the dampe
   }
   fs.writeFileSync(path.join(dir, 'project.yaml'), 'schema: suspkin.project/1\nschema_version: 1\nname: bare car\ncorners: {front: front.yaml, rear: rear.yaml}\n');
   await page.goto('/#token=e2e');
-  await page.waitForFunction(() => { const s = (window as any).__store.get(); return s.openDialog || s.start || s.model; }, null, { timeout: 120_000 });
+  await page.waitForFunction(() => { const s = (window as any).__store.get(); return !s.booting && (s.openDialog || s.start || s.model); }, null, { timeout: 120_000 });
   page.on('dialog', (d) => void d.accept());
   await page.evaluate(async (p) => { await (window as any).__kin.open({ path: p }); }, path.join(dir, 'project.yaml'));
   await page.waitForFunction(() => { const s = (window as any).__store.get(); return s.model?.name === 'bare car' && s.readoutSource.FL === 'exact'; }, null, { timeout: 120_000 });

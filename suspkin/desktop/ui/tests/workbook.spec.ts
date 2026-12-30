@@ -40,7 +40,7 @@ fill_workbook(${JSON.stringify(FILLED)}, ${JSON.stringify(BAD)}, {'FL': {'TRO': 
 
 async function start(page: Page) {
   await page.goto('/#token=e2e');
-  await page.waitForFunction(() => { const s = (window as any).__store.get(); return s.openDialog || s.start || s.model; }, null, { timeout: 120_000 });
+  await page.waitForFunction(() => { const s = (window as any).__store.get(); return !s.booting && (s.openDialog || s.start || s.model); }, null, { timeout: 120_000 });
   await page.evaluate(() => (window as any).__store.set({ openDialog: false }));
 }
 

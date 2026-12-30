@@ -469,6 +469,19 @@ test.describe('export at device scale 1', () => {
       return v.duration;
     }, bytes.toString('base64'));
     expect(Math.abs(dur - 25 / 30)).toBeLessThan(0.05);
+    // a key frame of a large window is hundreds of kilobytes: the writer takes it. It once failed with "Maximum call
+    // stack size exceeded" on any video of more than about 100 kB, which is every real one
+    const big = await page.evaluate(async () => {
+      const frames = [{ data: new Uint8Array(400_000).fill(7), key: true, timestampUs: 0 }, { data: new Uint8Array(250_000).fill(9), key: false, timestampUs: 33_333 },
+        ...Array.from({ length: 200 }, (_, i) => ({ data: new Uint8Array(40_000).fill(i & 255), key: false, timestampUs: (i + 2) * 33_333 }))];
+      const t0 = performance.now();
+      const b: Blob = (window as any).__webm(frames, 'V_VP8', 1920, 1080, 202 * 1000 / 30);
+      const ms = performance.now() - t0;
+      return { size: b.size, head: [...new Uint8Array(await b.slice(0, 4).arrayBuffer())], ms };
+    });
+    expect(big.head).toEqual([0x1a, 0x45, 0xdf, 0xa3]);
+    expect(big.size).toBeGreaterThan(8_650_000);                                      // every byte of every frame is in it
+    expect(big.ms).toBeLessThan(2000);                                                // and the page is not held
     const dl2 = page.waitForEvent('download');
     await page.getByTestId('snapshot').click();
     const png = fs.readFileSync((await (await dl2).path())!);
