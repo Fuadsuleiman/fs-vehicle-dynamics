@@ -44,7 +44,8 @@ def envelope(setup):
 
 def test_knobs_carry_the_setup_values(setup):
     k = {x["id"]: x for x in lab.knob_values(setup)["knobs"]}
-    assert list(k) == list(lab.KNOBS)
+    # every knob but the tyre pressure: this setup's tyre file is MF 5.2, which has no pressure terms
+    assert list(k) == [i for i in lab.KNOBS if i != "pressure"]
     assert k["spring_front"]["value"] == pytest.approx(float(setup.get("springs.front.rate_N_per_mm")))
     assert k["front_weight"]["value"] == pytest.approx(100 * float(setup.get("mass.front_weight_fraction")))
     assert k["arb_front"]["value"] == 0.0 and k["grip"]["value"] == 1.0
@@ -362,7 +363,8 @@ def test_routes(server, tmp_path):
     assert call(base, "/api/steering/lock")[1]["full"]["ackermann_pct"] == pytest.approx(80.0, abs=0.5)
     assert call(base, "/api/edit", {"axle": "front", "key": "TRO", "xyz": None})[0] == 200
     st, ls = call(base, "/api/lab/state")
-    assert st == 200 and len(ls["knobs"]) == len(lab.KNOBS) and ls["car"]
+    # the setup knobs (no pressure with an MF 5.2 tyre) and the open car's camber and ride height
+    assert st == 200 and len(ls["knobs"]) == len(lab.KNOBS) - 1 + len(lab.GEO_KNOBS) and ls["car"]
     st, a = call(base, "/api/lab/solve", {"changes": {"arb_rear": 300.0}, "n": 7})
     assert st == 200 and a["kpi"]["k_phi_arb_Nm_per_deg"][1] == pytest.approx(300.0, abs=0.01) and len(a["points"]) == 7
     assert call(base, "/api/lab/solve", {"changes": {"wings": 1}})[0] == 400
@@ -377,7 +379,7 @@ def test_routes(server, tmp_path):
     knobs = {k["id"]: k["value"] for k in call(base, "/api/lab/state")[1]["knobs"]}
     assert knobs["spring_front"] == pytest.approx(55.0) and knobs["arb_rear"] == pytest.approx(200.0, abs=0.01)
     st, info = call(base, "/api/quick/info")
-    assert st == 200 and info["rules"]["endurance"]["points"] == 250.0 and len(info["steps"]) == len(ql.STEPS)
+    assert st == 200 and info["rules"]["endurance"]["points"] == 250.0 and len(info["steps"]) == len(ql.STEPS) + len(ql.GEO_STEPS)
     st, ev = call(base, "/api/quick/events", {"pct": 95, "t_min": {"skidpad": 4.0}})
     assert st == 200 and "skidpad" not in ev["assumed_t_min"] and ev["events"]["skidpad"]["t_min_s"] == 4.0
     assert len(ev["gg"]) == 3 and ev["events"]["autocross"]["trace"]["s_m"]

@@ -1,0 +1,120 @@
+!:FILE_TYPE: TIR
+!:FILE_VERSION: 3
+!:TIRE_VERSION: MF-Tyre 6.1
+!:COMMENT: PUBLISHED TYRE: the Formula Student tyre of Harsh and Shyrokau (2019), Appendix A.
+!:COMMENT: Source: D. Harsh and B. Shyrokau, "Tire Model with Temperature Effects for Formula SAE Vehicle",
+!:COMMENT: Applied Sciences 9(24), 5328, 2019, https://doi.org/10.3390/app9245328. Open access under the Creative
+!:COMMENT: Commons Attribution 4.0 licence (CC BY 4.0, https://creativecommons.org/licenses/by/4.0/). The values
+!:COMMENT: below are those of the paper's Appendix A ("Tire Property File"), a tyre developed by Formula Student
+!:COMMENT: Team Delft with Apollo Vredestein and measured on a flat-track tyre test rig at 600 N and 1000 N.
+!:COMMENT: What was changed for suspkin: (1) the paper states FITTYP = 62; every coefficient it gives belongs to the
+!:COMMENT: MF 6.1 set and suspkin evaluates MF 6.1, so this copy states 61. (2) The blocks a .tir file must have and
+!:COMMENT: the paper does not print (units, tyre side, use mode, reference speed) were added and are marked
+!:COMMENT: "added". No coefficient was changed. The paper notes that the coefficients it does not list are zero.
+!:COMMENT: What the fit does not hold: camber (no camber coefficient), inflation pressure (no pressure
+!:COMMENT: coefficient), relaxation lengths, and loads far from 600 to 1000 N. The combined-slip terms are few
+!:COMMENT: (RBX1, RBX2, RCX1, RBY1, RCY1); the paper names combined slip as future work.
+!:COMMENT: The temperature block is the paper's own extension of the Magic Formula: suspkin reads TY3, TY4 and
+!:COMMENT: TREF as grip against tread temperature (Simulation, Tyre thermal model) and does not use the others.
+$-----------------------------------------------------------------------------------------------------------------
+[MDI_HEADER]
+FILE_TYPE                 = 'tir'
+FILE_VERSION              = 3.0
+FILE_FORMAT               = 'ASCII'
+$-----------------------------------------------------------------------------------------------------------------
+[UNITS]
+$ added: the paper's values are SI (m, N, rad, kg, s)
+LENGTH                    = 'meter'
+FORCE                     = 'newton'
+ANGLE                     = 'radians'
+MASS                      = 'kg'
+TIME                      = 'second'
+PRESSURE                  = 'pascal'
+$-----------------------------------------------------------------------------------------------------------------
+[MODEL]
+TYRESIDE                  = 'LEFT'      $ added
+PROPERTY_FILE_FORMAT      = 'MF_61'     $ added (the paper: FITTYP 62, see the comments above)
+TYPE                      = 'TIR'       $ added
+FITTYP                    = 61          $ the paper: 62
+USE_MODE                  = 14          $ added: combined Fx, Fy, Mz with relaxation
+VXLOW                     = 1.0         $ added
+LONGVL                    = 16.7        $ added: reference speed; no coefficient of this file depends on it
+$-----------------------------------------------------------------------------------------------------------------
+[DIMENSION]
+UNLOADED_RADIUS           = 0.17        $ Free tyre radius
+WIDTH                     = 0.2165      $ Nominal section width of the tyre
+RIM_RADIUS                = 0.127       $ Nominal rim radius
+RIM_WIDTH                 = 0.225       $ Rim width
+ASPECT_RATIO              = 0.1986      $ Nominal aspect ratio
+$-----------------------------------------------------------------------------------------------------------------
+[INERTIA]
+MASS                      = 2.825       $ Tyre mass
+IXX                       = 0.0538      $ Tyre diametral moment of inertia
+IYY                       = 0.1         $ Tyre polar moment of inertia
+BELT_MASS                 = 2.2         $ Belt mass
+BELT_IXX                  = 0.05        $ Belt diametral moment of inertia
+BELT_IYY                  = 0.08        $ Belt polar moment of inertia
+GRAVITY                   = -9.81       $ Gravity acting on belt in Z direction
+$-----------------------------------------------------------------------------------------------------------------
+[VERTICAL]
+FNOMIN                    = 600         $ Nominal wheel load
+VERTICAL_STIFFNESS        = 95000       $ Tyre vertical stiffness
+VERTICAL_DAMPING          = 50          $ Tyre vertical damping
+BREFF                     = 8.4         $ Low load stiffness e.r.r.
+DREFF                     = 0.27        $ Peak value of e.r.r.
+FREFF                     = 0.07        $ High load stiffness e.r.r.
+Q_RE0                     = 0.9974      $ Ratio of free tyre radius with nominal tyre radius
+$-----------------------------------------------------------------------------------------------------------------
+[LONGITUDINAL_COEFFICIENTS]
+PCX1                      = 1.391       $ Shape factor Cfx for longitudinal force
+PDX1                      = 1.5314      $ Longitudinal friction Mux at Fznom
+PDX2                      = -0.04906    $ Variation of friction Mux with load
+PEX1                      = 0.4454      $ Longitudinal curvature Efx at Fznom
+PEX2                      = 0.2192      $ Variation of curvature Efx with load
+PEX4                      = 0.1665      $ Factor in curvature Efx while driving
+PKX1                      = 43.63       $ Longitudinal slip stiffness Kfx/Fz at Fznom
+PKX2                      = 4.4735      $ Variation of slip stiffness Kfx/Fz with load
+PKX3                      = 0.023027    $ Exponent in slip stiffness Kfx/Fz with load
+PHX1                      = -0.003839   $ Horizontal shift Shx at Fznom
+PHX2                      = 0.0044605   $ Variation of shift Shx with load
+PVX1                      = 0.04359     $ Vertical shift Svx/Fz at Fznom
+PVX2                      = 0.007515    $ Variation of shift Svx/Fz with load
+RBX1                      = 10          $ Slope factor for combined slip Fx reduction
+RBX2                      = 6           $ Variation of slope Fx reduction with kappa
+RCX1                      = 1           $ Shape factor for combined slip Fx reduction
+$-----------------------------------------------------------------------------------------------------------------
+[LATERAL_COEFFICIENTS]
+PCY1                      = 1.3318      $ Shape factor Cfy for lateral forces
+PDY1                      = 1.6502      $ Lateral friction Muy
+PDY2                      = -0.14737    $ Variation of friction Muy with load
+PEY1                      = 0.5         $ Lateral curvature Efy at Fznom
+PEY2                      = -9.1214E-7  $ Variation of curvature Efy with load
+PKY1                      = -85         $ Maximum value of stiffness Kfy/Fznom
+PKY2                      = 5           $ Load at which Kfy reaches maximum value
+PKY4                      = 1.7923      $ Curvature of stiffness Kfy
+PHY1                      = 0.008       $ Horizontal shift Shy at Fznom
+PVY1                      = 0.1         $ Vertical shift in Svy/Fz at Fznom
+PVY2                      = -0.001143   $ Variation of shift Svy/Fz with load
+RBY1                      = 16          $ Slope factor for combined Fy reduction
+RCY1                      = 1           $ Shape factor for combined Fy reduction
+$-----------------------------------------------------------------------------------------------------------------
+[ALIGNING_COEFFICIENTS]
+QBZ1                      = 7           $ Trail slope factor for trail Bpt at Fznom
+QBZ2                      = 2           $ Variation of slope Bpt with load
+QCZ1                      = 1.2         $ Shape factor Cpt for pneumatic trail
+QDZ1                      = 0.12        $ Peak trail Dpt = Dpt*(Fz/Fznom*R0)
+QDZ2                      = -0.02       $ Variation of peak Dpt with load
+QEZ1                      = -2.8        $ Trail curvature Ept at Fznom
+QEZ2                      = 3           $ Variation of curvature Ept with load
+$-----------------------------------------------------------------------------------------------------------------
+[TEMPERATURE_COEFFICIENTS]
+$ the paper's extension: dT = (T - TREF) / TREF; friction x (1 + T?3 dT + T?4 dT^2)
+TY1                       = -0.25       $ Temperature effect on cornering stiffness magnitude
+TY2                       = 0.15        $ Temperature effect on location of cornering stiffness peak
+TY3                       = 0.25        $ Linear temperature effect on lateral friction
+TY4                       = -0.1        $ Quadratic temperature effect on lateral friction
+TX1                       = -0.25       $ Linear temperature effect on slip stiffness
+TX2                       = 0.15        $ Quadratic temperature effect on slip stiffness
+TX3                       = 0.25        $ Linear temperature effect on longitudinal friction
+TX4                       = -0.1        $ Quadratic temperature effect on longitudinal friction
+TREF                      = 50          $ Reference temperature

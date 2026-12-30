@@ -79,8 +79,21 @@ One parameter is stepped at a time, the car is rebuilt, its envelope measured ag
 mass +10 kg, CG height +10 mm, front weight +1 %, tyre grip x1.05, ClA +0.25 m2, CdA +0.1 m2, power +5 kW, front
 and rear anti-roll bar +100 N m/deg, front and rear spring +10 N/mm, brake bias +2 %.
 
+With a tyre file that has inflation pressure terms, tyre pressure +10 kPa is stepped too.
+
+**Camber and ride height** ("Also camber and ride height", off by default because each one re-solves the suspension):
+front and rear static camber -0.5 deg, front and rear ride height -5 mm. Each is set on the car's own adjusters and
+the kinematic maps rebuilt, exactly as in the Setup lab; the step sizes can be typed. A step the adjusters cannot
+reach is listed with its reason, not left out.
+
 The table gives seconds per event and points per event for each step, sorted by total points, with a bar. This is
 the number to bring to a design review: "10 kg is 9 points; 0.25 of ClA is 10".
+
+### 6. The tracks
+
+Acceleration and skidpad are the rules' own. Autocross and endurance use the track you choose beside them: a course
+that comes with suspkin (two invented ones and three real ones, `docs/real_data.md`), your own centreline CSV, or
+a course traced from a picture of the event's map.
 
 ## Reading the tab
 

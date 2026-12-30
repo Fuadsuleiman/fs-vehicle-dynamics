@@ -26,6 +26,7 @@ export type CameraMode = 'track' | 'follow' | 'chase' | 'top';
 export function conePositions(t: TrackGeo): number[][] {
   const out: number[][] = [];
   const info = t.info ?? {};
+  if (Array.isArray(info.cones)) return info.cones as number[][];     // a manoeuvre's own cones (lanes, slalom)
   if (t.kind === 'skidpad' && Array.isArray(info.centres_m)) {
     const ri = (info.inner_d_m ?? 15.25) / 2, ro = (info.outer_d_m ?? 21.25) / 2;
     const C: number[][] = info.centres_m;
@@ -68,6 +69,12 @@ export function conePositions(t: TrackGeo): number[][] {
     }
   }
   return out.slice(0, 4000);
+}
+
+/** The ground grid's small cell (m) for a track of this size (m): 1 m for a Formula Student course, coarser for a
+ *  circuit, so the grid never has more than about 400 lines each way. */
+export function gridCell(size: number): number {
+  return size <= 400 ? 1 : size <= 2000 ? 5 : size <= 4000 ? 10 : 20;
 }
 
 export class ReplayView {
@@ -322,16 +329,20 @@ export class ReplayView {
     t.x.forEach((x, i) => { xmin = Math.min(xmin, x); xmax = Math.max(xmax, x); ymin = Math.min(ymin, t.y[i]); ymax = Math.max(ymax, t.y[i]); });
     const size = Math.max(xmax - xmin, ymax - ymin) + 40;
     this.bounds = { cx: (xmin + xmax) / 2, cy: (ymin + ymax) / 2, size: Math.max(xmax - xmin, ymax - ymin, 10) };
-    // ground: a 1 m grid with a 5 m major grid, so motion and turning read in every camera
-    const n5 = Math.ceil(size / 5);
-    for (const [cell, v] of [[1, '--border-subtle'], [5, '--ground-hatch']] as [number, string][]) {
-      const div = Math.ceil((n5 * 5) / cell);
+    // ground: a 1 m grid with a 5 m major grid, so motion and turning read in every camera. A circuit of
+    // kilometres gets a coarser one (5 and 25 m, then 10 and 50 m): a 1 m grid over it is a million lines that
+    // hide the track
+    const minor = gridCell(size);
+    const major = 5 * minor;
+    const nM = Math.ceil(size / major);
+    for (const [cell, v] of [[minor, '--border-subtle'], [major, '--ground-hatch']] as [number, string][]) {
+      const div = Math.ceil((nM * major) / cell);
       const grid = new THREE.GridHelper(div * cell, div, css(v), css(v));
       grid.rotation.x = Math.PI / 2;
-      grid.position.set(Math.round((xmin + xmax) / 10) * 5, Math.round((ymin + ymax) / 10) * 5, cell === 1 ? -0.003 : -0.002);
+      grid.position.set(Math.round((xmin + xmax) / (2 * major)) * major, Math.round((ymin + ymax) / (2 * major)) * major, cell === minor ? -0.003 : -0.002);
       const gm = grid.material as THREE.LineBasicMaterial;
       gm.userData = { v };
-      if (cell === 5) { gm.transparent = true; gm.opacity = 0.45; }
+      if (cell === major) { gm.transparent = true; gm.opacity = 0.45; }
       this.trackG.add(grid);
     }
     // cones

@@ -3,9 +3,10 @@ load dependence and first-order relaxation (``suspkin.tyre.mf52``), MF 6.1 with 
 terms (``suspkin.tyre.mf61``), a lumped tyre thermal model (``suspkin.tyre.thermal``) and the ``.tir`` reader
 (``suspkin.tyre.tir``). ``load_tyre`` picks the model from the file's FITTYP / PROPERTY_FILE_FORMAT.
 
-The repository ships only invented, clearly labelled synthetic tyres (``data/tyres/synthetic_generic_fs.tir``, MF 5.2,
-and ``data/tyres/synthetic_generic_fs_mf61.tir``, MF 6.1); a real tyre fit is read from the user's own disk and never
-committed (``suspkin/.gitignore``)."""
+The repository ships invented, clearly labelled synthetic tyres (``data/tyres/synthetic_generic_fs.tir``, MF 5.2,
+and ``data/tyres/synthetic_generic_fs_mf61.tir``, MF 6.1) and one tyre from the open literature, published under
+CC BY 4.0 with its source in its header (``data/tyres/fs_tyre_harsh_shyrokau_2019.tir``, ``data/tyres/README.md``).
+A team's own tyre fit is read from the user's own disk and never committed (``suspkin/.gitignore``)."""
 import os
 from pathlib import Path
 from typing import Any, Mapping

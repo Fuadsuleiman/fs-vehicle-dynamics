@@ -63,7 +63,12 @@ export function commands(): Cmd[] {
     { label: 'Light theme', group: 'Appearance', icon: 'sun', run: theme('light'), words: 'colour color bright' },
     { label: 'Dark theme', group: 'Appearance', icon: 'moon', run: theme('dark'), words: 'colour color night' },
     { label: 'Follow the system theme', group: 'Appearance', icon: 'device-desktop', run: theme('system'), words: 'colour color automatic' },
+    { label: 'Trace a track from a picture', group: 'Simulation', icon: 'photo', run: () => store.set({ traceDialog: true }), words: 'course map image endurance sprint autocross centreline csv silverstone event handbook' },
+    { label: 'New car, step by step', group: 'File', icon: 'forms', run: () => void import('../guided').then((m) => m.guidedApi.open()), words: 'guided entry hardpoints type coordinates one by one wizard interactive spreadsheet new car points' },
     { label: 'Guided tour', group: 'Help', icon: 'compass', keys: 'F1', run: runTour, words: 'help tutorial how to learn' },
+    { label: 'Keys', group: 'Help', icon: 'keyboard', run: () => store.set({ keysDialog: true }), words: 'keyboard shortcuts hotkeys list' },
+    { label: 'Report a problem', group: 'Help', icon: 'bug', run: () => store.set({ problemDialog: true }), words: 'bug error crash log file support send' },
+    { label: 'About suspkin', group: 'Help', icon: 'info-circle', run: () => store.set({ aboutDialog: true }), words: 'version update newer release check log folder' },
   ];
 }
 

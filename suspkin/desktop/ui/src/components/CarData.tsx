@@ -5,7 +5,7 @@ import { useEffect, useState, useRef } from 'preact/hooks';
 import { api, EngineDown } from '../api';
 import { adoptModel } from '../align';
 import { Icon } from '../icons';
-import { store, useStore } from '../store';
+import { pushUndo, store, useStore } from '../store';
 
 type Field = { id: string; key: string; axle: string | null; label: string; unit: string; kind: 'number' | 'pair' | 'choice';
   options: string[]; value: any; source: string; why: string };
@@ -82,7 +82,13 @@ export function CarDataDialog() {
         if ((vals[f.id] ?? '') !== before) values[f.id] = parse(f, vals[f.id] ?? '');
       }
       if (!Object.keys(values).length) { setDone('Nothing changed.'); return; }
+      // what the project itself held in each changed field (null = not set there): the way back for Ctrl+Z
+      const before: Record<string, any> = {};
+      for (const f of fields) if (f.id in values) before[f.id] = f.source === 'project' ? f.value : null;
       const r = await api<any>('/api/car_data', { values });
+      const ids = Object.keys(values);
+      const one = ids.length === 1 ? fields.find((f) => f.id === ids[0]) : null;
+      pushUndo({ kind: 'cardata', before, after: values, label: one ? `${one.label.toLowerCase()} in the car data` : `${ids.length} car data values` });
       setFields(r.car_data.fields);
       typed.current.clear();                           // applied: the form shows the car's values again
       await adoptModel(r.model);

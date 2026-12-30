@@ -43,6 +43,10 @@ rebinding); request bodies are limited to 16 MB (413), and a bad `Content-Length
   hardpoint files or from a copy of the generic FS car template, Open project, Import from STEP, recent projects
   (kept in the app's local storage; moved files are flagged) and the examples. **Guided tour**: F1, the help button in
   the title bar or File, Help; offered once after the first car opens.
+- **New car, step by step** (File, the start screen; `docs/guided_entry.md`): a sheet that asks for one hardpoint
+  or one car value at a time, with a drawing of where the point sits, Next, Skip and Back, paste of three numbers,
+  and checks as you type. At the end it writes a real hardpoint workbook and opens the car. An unfinished entry is
+  kept and offered at the next start.
 - **Open a car**: File or the folder button. The bundled examples are ULM019 (`data/examples/ulm019/project.yaml`,
   the team's hardpoint pair) and the generic FS car. A project file or a front / rear hardpoint YAML pair can be
   opened by path.
@@ -55,6 +59,17 @@ rebinding); request bodies are limited to 16 MB (413), and a bad `Content-Length
   springs, front and rear anti-roll bars, mass, CG, weight distribution, grip, aero and brake bias; the lateral
   acceleration slider rolls both drawings; charts, the A against B table, bars for a target and the yaw moment
   diagram. "Send B to Simulation" makes B the Simulation tab's setup.
+- **Typed setup knobs** (Setup lab and Lap time): tyre pressure (with a tyre file that has pressure terms), front
+  and rear static camber, front and rear ride height. Each is solved on the car's own adjusters with the kinematic
+  maps rebuilt.
+- **Handling manoeuvres** (Simulation, Track; `docs/manoeuvres.md`): steering frequency response, braking in a
+  turn, lifting off in a turn, double lane change (ISO 3888-2) and slalom, each answered with its numbers.
+- **Real data** (`docs/real_data.md`): one published Formula Student tyre (CC BY 4.0) in the tyre card, two real
+  FS driverless courses and the Silverstone Grand Prix outline in the course lists, and **Trace a track from a
+  picture** for an event's course published only as a map.
+- **Undo everywhere, recovery, logs** (`docs/recovery_and_reports.md`): Ctrl+Z and Ctrl+Y across hardpoints, Car
+  data, the Simulation's setup and the Setup lab; a recovery copy of unsaved work offered after a crash; a log file;
+  File, Help, Report a problem (one zip, the car only if ticked); About with a check for a newer version.
 - **Safety factors** (Forces tab, `docs/strength.md`): press Safety factors, type each link's tube (outer diameter,
   wall, material) and read the factor against yield and buckling over the four load cases.
 - **Lap time** (tab; `docs/quicklap.md`): time the four events for the Simulation setup or lab A or B, see the
@@ -219,6 +234,11 @@ cd suspkin && python -m pytest tests/unit/test_server.py         # server API (p
 cd desktop/ui && npm run build && npx playwright test             # starts the server on 8777 itself
 cd desktop/ui && npm run screenshots                              # regenerates docs/screenshots on purpose
 ```
+
+New in 0.5.0: `tests/unit/test_recovery.py`, `test_logs_update.py`, `test_sim_undo.py`, `test_lab_alignment.py`,
+`test_manoeuvres.py`, `test_guided.py`, `test_published_tyre.py`, `test_real_courses.py`; `ui/tests/recovery.spec.ts`,
+`about.spec.ts`, `undo.spec.ts`, `manoeuvres.spec.ts`, `guided.spec.ts`, `realdata.spec.ts` (and a typed knobs test
+in `lab.spec.ts`). The UI suites run in CI on every push (`.github/workflows/suspkin-windows.yml`, job "UI tests").
 
 `tests/unit/test_step_import.py` covers the STEP import (recognition on synthetic assemblies in several CAD frames,
 units and namings, missing members, a revised file, part bodies, the routes end to end with the opened car's

@@ -20,14 +20,23 @@ Each of these has an A value and a B value (type it or drag the slider):
 | Tyre grip scale | - | scales the tyre's friction (a damp track, a softer compound) |
 | Downforce (ClA) and aero balance | m2, % front | |
 | Brake bias | % front | used by the braking limit |
+| **Front and rear static camber** | deg | typed. The alignment is solved on the car's own adjusters for this camber, and the kinematic maps (camber, toe, roll centre, motion ratio over travel) are rebuilt on the adjusted geometry |
+| **Front and rear ride height** | mm from the drawn height | typed. Both corners of the axle are moved by their adjusters; the body moves with them, so the CG height follows and the maps are rebuilt |
+| **Tyre pressure** | kPa | typed. Shown only when the tyre file has inflation pressure terms (an MF 6.1 file with a nominal pressure and a pressure coefficient) |
+
+The last three are typed fields without a slider: each change re-solves the suspension, which takes a second or
+two, not a slider's twentieth of a second. Under them the tab says what the alignment solve did (the adjuster
+turns it took, the CG shift). The handling diagram takes both wheels of an axle at one slip angle, so static toe and
+Ackermann are not in it; camber is. A camber or ride height the adjusters cannot reach is refused with the reason.
 
 Above the drawings: the lateral acceleration slider (the car is drawn at that g, left turn positive), the speed (it
 sets the downforce), a braking or driving acceleration held during the sweep (to look at corner entry and exit), and
 the exaggeration of the drawn motion. **Play a slalom** runs the slider left and right.
 
 **Copy A to B / B to A** to start a comparison from a known setup. **Send B to Simulation** writes B's values into
-the Simulation tab's setup (the springs, the bars as bar rates, the mass and aero values), so the lap or manoeuvre
-you run next uses it.
+the Simulation tab's setup (the springs, the bars as bar rates, the mass and aero values, the pressure) and sets
+B's camber and ride height as the car's alignment, so the lap or manoeuvre you run next uses it. Every knob change,
+copy, reset and send is one step of Ctrl+Z.
 
 ## The anti-roll bars
 

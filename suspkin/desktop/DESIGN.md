@@ -97,6 +97,17 @@ wheel hides cannot be read. Their length is in metres per kN and grows with the 
 its size on the screen; the card always quotes the scale in use. Colour is never the only carrier: the card gives
 the percentage next to every bar.
 
+### Full-screen sheets (STEP import, New car step by step, Trace a track)
+
+A job with steps that needs the whole window uses the `.stepwiz` sheet: a head row with the title, what is open and
+Close; panels side by side under it. The steps and their fields are on the left in cards (`--r-card`, the card of
+the step in hand on `--accent-selected`); what is being worked on (the 3D view, the sheet's row with its drawing,
+the picture) fills the right. One primary button at a time. Guided entry (`guided.css`) and the track tracer
+(`trace.css`) add no colours of their own: links and points in drawings use the link family tokens.
+
+A setup value that cannot follow a slider (it re-solves the suspension) is a typed field without a slider, under a
+small head that says so (`lab-typed-head`); it never looks like a slider that is slow.
+
 ## Colour tokens
 
 Light and dark values are from the mockups' `--kXXXXXX` map (the name was the light hex).

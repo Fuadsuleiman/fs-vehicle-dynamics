@@ -137,8 +137,6 @@ export function ViewportPanel() {
       if (e.key === 'f' || e.key === 'F') { vp.view('fit'); e.preventDefault(); }
       if (e.key === 'Escape' && store.get().playing) kin.stop();
       if (e.key === 'Escape' && store.get().measureMode) visuals.setMeasureMode(null);
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); void kin.undo(); }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); void kin.redo(); }
     };
     window.addEventListener('keydown', onKey);
     return () => { offGhost(); window.removeEventListener('keydown', onKey); vp.dispose(); };

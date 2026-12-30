@@ -13,5 +13,8 @@ results/
 *.TIR
 !data/tyres/synthetic_generic_fs.tir
 !data/tyres/synthetic_generic_fs_mf61.tir
+# and one tyre from the open literature, published under CC BY 4.0, with its source and licence in its header
+# (data/tyres/README.md). Any other tyre file stays out: a team's own tyre data is confidential.
+!data/tyres/fs_tyre_harsh_shyrokau_2019.tir
 # simulation run stores written by the examples and tests
 sim_runs/

@@ -16,6 +16,10 @@ import { Plots } from './components/Plots';
 import { Checker, ChecksBottom } from './components/Checker';
 import { Simulation } from './components/Simulation';
 import { Palette } from './components/Palette';
+import { Guided } from './components/Guided';
+import { TraceTrack } from './components/TraceTrack';
+import { RecoveryDialog } from './components/Recovery';
+import { AboutDialog, KeysDialog, ProblemDialog, checkUpdateAtStart, installPageErrorLog } from './components/About';
 import { ClearancePanel, ForcesPanel, MeasurePanel } from './components/Analysis';
 import { CompareDialog, ComparePanel, ReportDialog } from './components/Compare';
 import { useCmp } from './compare';
@@ -140,6 +144,8 @@ function App() {
         return;
       }
       kin.connect();
+      installPageErrorLog();
+      checkUpdateAtStart();
       watchEngine((why) => { if (!store.get().engineDown) store.set({ engineDown: true, message: why }); });
       api<any>('/api/examples').then((r) => store.set({ examples: r.examples, examplesError: null }))
         .catch((e) => store.set({ examplesError: `The example cars could not be listed: ${e.message}` }));
@@ -186,10 +192,17 @@ function App() {
     <CarDataOffer />
     <SetupSheetDialog />
     <NameDialog />
-    <PathDialog />
     <TourOffer />
     <Tour />
     <Palette />
+    <Guided />
+    <TraceTrack />
+    <RecoveryDialog />
+    <AboutDialog />
+    <ProblemDialog />
+    <KeysDialog />
+    {/* asked for by other dialogs (Report a problem, Save as), so it is drawn last and lies on top of them */}
+    <PathDialog />
     <EngineBanner />
   </div>;
 }
@@ -197,4 +210,17 @@ function App() {
 installFileKeys();
 // F1: the guided tour, from anywhere
 window.addEventListener('keydown', (e) => { if (e.key === 'F1') { e.preventDefault(); runTour(); } });
+// Ctrl+Z and Ctrl+Y (Ctrl+Shift+Z too): undo and redo on every tab. A text field keeps its own typing undo; a
+// slider or a tick box has none, so the app's undo answers there.
+window.addEventListener('keydown', (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || e.isComposing) return;
+  const k = e.key.toLowerCase();
+  if (k !== 'z' && k !== 'y') return;
+  const t = e.target as HTMLElement | null;
+  const typing = !!t && (t.tagName === 'TEXTAREA' || t.isContentEditable
+    || (t.tagName === 'INPUT' && !/^(range|checkbox|radio|button|submit|color)$/.test((t as HTMLInputElement).type)));
+  if (typing) return;
+  e.preventDefault();
+  if (k === 'y' || e.shiftKey) void kin.redo(); else void kin.undo();
+});
 render(<App />, document.getElementById('app')!);

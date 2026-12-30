@@ -44,8 +44,10 @@ def endurance_track_path() -> Path:
 
 
 def _base_track(spec: dict[str, Any]) -> Any:
-    from suspkin.dynamics import tracks
+    from suspkin.dynamics import manoeuvres, tracks
     k = spec.get("kind", "skidpad")
+    if k in manoeuvres.KINDS:                             # handling manoeuvres (dynamics.manoeuvres)
+        return manoeuvres.track(spec)
     if k == "endurance":
         t = tracks.from_csv(spec.get("path") or endurance_track_path(), float(spec.get("width_m", 4.0)),
                             laps=int(spec.get("laps", 3)))
@@ -166,12 +168,24 @@ def run_one(raw: dict[str, Any], base_dir: str, track_spec: dict[str, Any], driv
         _link_failure(run, ld, store, rid, s)
         return {"id": rid, "name": run.name, "status": run.status, "summary": run.summary, "timing": run.timing,
                 "perf": run.perf, "events": [e.to_dict() for e in run.events], "loads": ld}
+    from suspkin.dynamics import manoeuvres
+    man = None
+    if track_spec.get("kind") in manoeuvres.KINDS and "car_width_m" not in track_spec:
+        # the cone lanes are sized from the car's width (the same width the app's preview of the course uses)
+        from suspkin.dynamics.racing_line import setup_half_width
+        track_spec = {**track_spec, "car_width_m": 2.0 * setup_half_width(s)}
     tr = track_from_spec(track_spec)
     if track_spec.get("kind") == "endurance":
         t_max = max(t_max, min(600.0, tr.timing.get("laps", 1) * tr.length / 7.0 + 20.0))
     drv = driver_for(car, track_spec)
     opts = DriverOptions(**(driver or {}))
     t = float(track_spec.get("t_max", t_max)) if drv is not None else t_max
+    if track_spec.get("kind") in manoeuvres.KINDS:
+        man = manoeuvres.plan(car, track_spec, tr)
+        drv, t = man.driver, man.t_max
+        opts = DriverOptions(**{**man.options, **(driver or {})})
+        if man.v_target is not None:
+            opts.v_target = man.v_target
     if drv is not None and track_spec.get("kind") in ("step_steer", "ramp_steer", "bump", "kerb", "sine", "straight"):
         t = float(track_spec.get("duration_s", 4.0 if track_spec.get("kind") != "ramp_steer" else 12.0))
     from suspkin.dynamics.linkloads import LoadRecorder, run_and_store_loads
@@ -179,7 +193,9 @@ def run_one(raw: dict[str, Any], base_dir: str, track_spec: dict[str, Any], driv
     gs = _ground_sampler(meta, raw, base_dir, car, tr)
     samp = ([rec] if rec is not None else []) + ([gs] if gs is not None else [])
     run = simulate(car, tr, drv, t_max=t, driver_options=opts, name=name or f"{tr.name}, {s.name}", progress=progress,
-                   cancel=cancel, samplers=samp)
+                   cancel=cancel, samplers=samp, **({"stop_on": man.stop_on} if man is not None else {}))
+    if man is not None:
+        manoeuvres.finish(run, man, car, tr)                  # its numbers: run.summary['manoeuvre']
     if gs is not None:
         from suspkin.ground.simrun import finish as _ground_finish
         _ground_finish(run, gs)

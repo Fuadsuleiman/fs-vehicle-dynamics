@@ -3,8 +3,13 @@
 // coming back keeps both setups.
 import { useEffect, useState } from 'preact/hooks';
 import { api } from '../api';
+import { pushUndo, store } from '../store';
+import { recordSetupChange } from '../sim/simapi';
 
-export type Knob = { id: string; label: string; unit: string; min: number; max: number; step: number; value: number };
+/** A knob. ``typed`` knobs (camber, ride height, tyre pressure) are fields without a slider: a new value costs
+ * seconds (the corner maps of a new alignment), so it is applied when typed, not while dragging. */
+export type Knob = { id: string; label: string; unit: string; min: number; max: number; step: number; value: number;
+  typed?: boolean; group?: 'alignment' | 'tyre'; note?: string };
 export type LabPoint = { ay_g: number; ax_g: number; roll_deg: number; pitch_deg: number; heave_mm: number; Fz: number[]; travel_mm: number[];
   damper_mm: number[]; camber_deg: number[]; util: number[]; arb_torque_Nm: number[]; arb_twist_deg: number[]; slip_front_deg: number;
   slip_rear_deg: number; sat_front: boolean; sat_rear: boolean; understeer_deg: number };
@@ -18,11 +23,13 @@ export type LabKpi = { ay_max_g: number; limiting_axle: 'front' | 'rear'; balanc
   yaw_stability_Nm_per_deg?: number | null; ymd_ay_trim_g?: number | null; ymd_N_at_peak_Nm?: number | null };
 export type Ymd = { beta_deg: number[]; delta_deg: number[]; ay_g: number[][]; N_Nm: number[][]; ay_trim_g: number; ax_g?: number };
 export type LabResult = { speed_kph: number; ax_g: number; points: LabPoint[]; kpi: LabKpi; notes: string[]; wheelbase_m: number;
-  track_m: number[]; cg_height_m: number; full: boolean; ymd?: Ymd | null };
+  track_m: number[]; cg_height_m: number; full: boolean; ymd?: Ymd | null;
+  /** with a camber or ride height knob changed: what the adjusters were set to for it */
+  alignment?: string };
 export type SideId = 'a' | 'b';
 export type LabState = {
   loaded: boolean; loading: boolean; error: string; car: string; geometry: string; tyre: any; assumed: number;
-  knobs: Knob[]; base: Record<string, number>;
+  knobs: Knob[]; base: Record<string, number>; typedNotes: string[];
   values: Record<SideId, Record<string, number>>;
   result: Record<SideId, LabResult | null>;
   busy: Record<SideId, boolean>;
@@ -33,7 +40,7 @@ export type LabState = {
 
 type L = () => void;
 class LabStore {
-  s: LabState = { loaded: false, loading: false, error: '', car: '', geometry: '', tyre: null, assumed: 0, knobs: [], base: {},
+  s: LabState = { loaded: false, loading: false, error: '', car: '', geometry: '', tyre: null, assumed: 0, knobs: [], base: {}, typedNotes: [],
     values: { a: {}, b: {} }, result: { a: null, b: null }, busy: { a: false, b: false }, sideError: { a: '', b: '' },
     speed: 50, ax: 0, ay: 0, playing: false, exaggerate: 6, message: '' };
   private ls = new Set<L>();
@@ -59,7 +66,7 @@ class LabStore {
         }
         return out;
       };
-      this.set({ loaded: true, loading: false, car: st.car, geometry: st.geometry, tyre: st.tyre, assumed: st.assumed_count, knobs: st.knobs, base,
+      this.set({ loaded: true, loading: false, car: st.car, geometry: st.geometry, tyre: st.tyre, assumed: st.assumed_count, knobs: st.knobs, base, typedNotes: st.typed_notes ?? [],
         values: { a: keep('a'), b: keep('b') } });
       this.solve('a', true); this.solve('b', true);
     } catch (e: any) { this.set({ loading: false, error: e.message }); }
@@ -72,8 +79,46 @@ class LabStore {
   }
 
   setKnob(side: SideId, id: string, v: number) {
-    this.set({ values: { ...this.s.values, [side]: { ...this.s.values[side], [id]: v } } });
-    this.schedule(side);
+    const before = this.s.values[side];
+    if (before[id] === v) return;
+    const after = { ...before, [id]: v };
+    this.set({ values: { ...this.s.values, [side]: after } });
+    this.record(side, before, after, id);
+    // a typed knob is a new alignment (seconds of work): one full solve, no quick one first
+    if (this.s.knobs.find((k) => k.id === id)?.typed) { clearTimeout(this.timers[side + 'q']); clearTimeout(this.timers[side + 'f']); void this.solve(side, true); }
+    else this.schedule(side);
+  }
+
+  /** The camber and ride height knobs of a setup that differ from the car's: ``{front: {target: value}, rear: …}``. */
+  alignmentChanges(side: SideId): Record<'front' | 'rear', Record<string, number>> {
+    const out: Record<'front' | 'rear', Record<string, number>> = { front: {}, rear: {} };
+    const map: Record<string, ['front' | 'rear', string]> = { camber_front: ['front', 'camber_deg'], camber_rear: ['rear', 'camber_deg'],
+      ride_front: ['front', 'ride_height_mm'], ride_rear: ['rear', 'ride_height_mm'] };
+    for (const [k, v] of Object.entries(this.changes(side))) if (map[k]) out[map[k][0]][map[k][1]] = v;
+    return out;
+  }
+
+  /** A lab change on the app's undo stack (Ctrl+Z). A slider dragged, or a value stepped several times within a
+   * second, is one step: the entry keeps the first "before" and the last "after". */
+  private record(side: SideId, before: Record<string, number>, after: Record<string, number>, knob?: string, label?: string) {
+    const st = store.get();
+    const last = st.undo[st.undo.length - 1];
+    const now = Date.now();
+    if (knob && last?.kind === 'lab' && last.side === side && last.knob === knob && now - (last.at ?? 0) < 1000 && !st.redo.length) {
+      store.set({ undo: [...st.undo.slice(0, -1), { ...last, after, at: now }] });
+      return;
+    }
+    const k = knob ? this.s.knobs.find((x) => x.id === knob) : null;
+    pushUndo({ kind: 'lab', side, knob, at: now, before, after, label: label ?? `${k ? k.label.toLowerCase() : 'values'} of setup ${side.toUpperCase()}` });
+  }
+
+  /** One setup's values put back (undo, redo). */
+  restore(side: SideId, values: Record<string, number>) {
+    // only the knobs this car has: a value of a knob that is gone is dropped, a new knob keeps the car's value
+    const v = { ...this.s.base };
+    for (const k of Object.keys(v)) if (values[k] !== undefined) v[k] = values[k];
+    this.set({ values: { ...this.s.values, [side]: v } });
+    this.solve(side, true);
   }
 
   setCondition(p: { speed?: number; ax?: number }) {
@@ -103,12 +148,16 @@ class LabStore {
   }
 
   copy(from: SideId, to: SideId) {
-    this.set({ values: { ...this.s.values, [to]: { ...this.s.values[from] } } });
+    const before = this.s.values[to], after = { ...this.s.values[from] };
+    this.set({ values: { ...this.s.values, [to]: after } });
+    this.record(to, before, after, undefined, `setup ${from.toUpperCase()} copied to ${to.toUpperCase()}`);
     this.solve(to, true);
   }
 
   reset(side: SideId) {
-    this.set({ values: { ...this.s.values, [side]: { ...this.s.base } } });
+    const before = this.s.values[side], after = { ...this.s.base };
+    this.set({ values: { ...this.s.values, [side]: after } });
+    this.record(side, before, after, undefined, `setup ${side.toUpperCase()} reset to the car`);
     this.solve(side, true);
   }
 
@@ -118,17 +167,35 @@ class LabStore {
       const ch = this.changes(side);
       const r = await api<any>('/api/lab/arb_targets', { changes: ch, roll_gradient: roll, lltd_pct: lltd, speed_kph: this.s.speed });
       const kn = (id: string, v: number) => { const k = this.s.knobs.find((x) => x.id === id)!; return Math.min(Math.max(Math.round(v / k.step) * k.step, k.min), k.max); };
-      this.set({ values: { ...this.s.values, [side]: { ...this.s.values[side], arb_front: kn('arb_front', r.arb_front), arb_rear: kn('arb_rear', r.arb_rear) } },
+      const before = this.s.values[side], after = { ...before, arb_front: kn('arb_front', r.arb_front), arb_rear: kn('arb_rear', r.arb_rear) };
+      this.record(side, before, after, undefined, `bars of setup ${side.toUpperCase()} solved for the targets`);
+      this.set({ values: { ...this.s.values, [side]: after },
         message: r.ok ? `Setup ${side.toUpperCase()}: front bar ${r.arb_front.toFixed(0)} and rear bar ${r.arb_rear.toFixed(0)} N m/deg give ${r.roll_gradient_deg_per_g.toFixed(2)} deg/g and ${r.lltd_front_pct.toFixed(1)} % front.`
           : r.message });
       this.solve(side, true);
     } catch (e: any) { this.set({ message: e.message }); }
   }
 
+  /** Setup values go into the Simulation tab's setup; camber and ride height are the car's alignment, so they are
+   * set there (Kinematics, Alignment: the shims and rod turns), which is the geometry the simulation runs. Each
+   * part is one undo step. */
   async sendToSimulation(side: SideId) {
     try {
+      const S = side.toUpperCase();
       const r = await api<any>('/api/lab/apply', { changes: this.changes(side) });
-      this.set({ message: r.changed.length ? `Setup ${side.toUpperCase()} is now the Simulation tab's setup (${r.changed.length} values). It is the lab's baseline from here on.` : 'Nothing to send: this setup is the Simulation setup already.' });
+      recordSetupChange(r.undo, `setup ${S} sent to the Simulation tab`);
+      const al = this.alignmentChanges(side);
+      let aligned = 0;
+      const { alignApi } = await import('../align');
+      for (const [axle, corner] of [['front', 'FL'], ['rear', 'RL']] as const) {
+        if (!Object.keys(al[axle]).length) continue;
+        if (await alignApi.act({ action: 'solve', corner, targets: al[axle] }, true, `Setup ${S}: ${axle} alignment set`)) aligned += Object.keys(al[axle]).length;
+        else { this.set({ message: `Setup ${S}: the ${axle} alignment was refused. ${(await import('../align')).align.get().error ?? ''}` }); await this.load(); return; }
+      }
+      const n = r.changed.length;
+      this.set({ message: n || aligned
+        ? `Setup ${S} is now what the Simulation tab runs${n ? ` (${n} setup value${n > 1 ? 's' : ''}` : ' ('}${n && aligned ? ', ' : ''}${aligned ? `${aligned} alignment value${aligned > 1 ? 's' : ''} set on the car` : ''}). It is the lab's baseline from here on.`
+        : 'Nothing to send: this setup is the Simulation setup already.' });
       await this.load();
     } catch (e: any) { this.set({ message: e.message }); }
   }

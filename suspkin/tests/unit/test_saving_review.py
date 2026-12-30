@@ -258,7 +258,9 @@ def test_the_sidecar_bundles_the_tyre_and_the_dynamics_examples():
     assert "examples/generic_fs_car/dynamics/baseline.yaml" in files
     assert "examples/tracks/autocross_example.csv" in files
     assert files["tyres/synthetic_generic_fs_mf61.tir"] == "data/tyres"
-    assert not [k for k in files if k.endswith(".tir") and not k.split("/")[-1].startswith("synthetic_generic_fs")]
+    # the published tyre (CC BY 4.0) goes with the app; no other tyre file does
+    assert files["tyres/fs_tyre_harsh_shyrokau_2019.tir"] == "data/tyres" and "tyres/README.md" in files
+    assert sorted(k.split("/")[-1] for k in files if k.endswith(".tir")) == sorted(mod.PUBLIC_TYRES)
 
 
 # 11 -----------------------------------------------------------------------------------------------------------------

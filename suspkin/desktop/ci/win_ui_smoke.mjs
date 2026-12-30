@@ -164,6 +164,31 @@ try {
   if (!/Maximum lateral acceleration \(g\) \d\.\d+/.test(kpis)) failures.push(`Setup lab: no cornering limit in the table: "${kpis.slice(0, 200)}"`);
 } catch (e) { failures.push(`0.4.0 tabs (Car numbers, Setup lab): ${String(e).split('\n')[0]}`); }
 note('notice', 'UI smoke 0.4.0 tabs', log.filter((l) => l.startsWith('NEW')).join('\n') || 'no log');
+// 0.5.0 in the frozen app: the versions in About, and that the bundle carries the published tyre, the real courses
+// and the handling manoeuvres (a file left out of the frozen engine shows here and nowhere else)
+try {
+  const have = await page.evaluate(() => {
+    const s = window.__sim.get().setup;
+    return { tyres: (s?.tyres ?? []).map((t) => t.name + (t.published ? ' (published)' : '')),
+      courses: (s?.courses ?? []).map((c) => c.name + (c.real ? ' (real)' : '')),
+      manoeuvres: (s?.tracks ?? []).filter((t) => t.group).map((t) => t.kind) };
+  });
+  log.push('V5 bundle: ' + JSON.stringify(have));
+  if (!have.tyres.some((t) => /harsh_shyrokau.*published/.test(t))) failures.push(`0.5.0: the published tyre is not in the bundle: ${JSON.stringify(have.tyres)}`);
+  if (have.courses.filter((c) => /real/.test(c)).length !== 3) failures.push(`0.5.0: three real courses expected in the bundle: ${JSON.stringify(have.courses)}`);
+  if (have.manoeuvres.length !== 5) failures.push(`0.5.0: five handling manoeuvres expected in the track list: ${JSON.stringify(have.manoeuvres)}`);
+  await page.getByTestId('find-anything').click({ timeout: 10000 });
+  await page.getByTestId('palette-input').fill('About suspkin');
+  await page.getByTestId('palette-input').press('Enter');
+  await page.getByTestId('about-dialog').waitFor({ timeout: 20000 });
+  const appV = (await page.getByTestId('about-app-version').innerText()).trim();
+  const engV = (await page.getByTestId('about-engine-version').innerText()).trim();
+  log.push(`V5 about: desktop app ${appV}, engine ${engV}`);
+  if (!/^\d+\.\d+\.\d+$/.test(appV) || !/^\d+\.\d+\.\d+$/.test(engV)) failures.push(`About: versions not shown: app "${appV}", engine "${engV}"`);
+  await page.keyboard.press('Escape');
+  await page.getByTestId('about-dialog').waitFor({ state: 'detached', timeout: 10000 });
+} catch (e) { failures.push(`0.5.0 (About, bundled data): ${String(e).split('\n')[0]}`); }
+note('notice', 'UI smoke 0.5.0', log.filter((l) => l.startsWith('V5')).join('\n') || 'no log');
 // Import STEP from the ribbon on the synthetic unnamed STEP (written by the engine smoke step): the wizard reads it and
 // recognises every hardpoint
 const stepFile = process.env.SUSPKIN_SMOKE_STEP;

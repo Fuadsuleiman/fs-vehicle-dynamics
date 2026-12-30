@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { Icon } from '../icons';
 import { kin } from '../kin';
 import { lab } from '../lab/lab';
-import { persist, store, useStore, fmt, type State } from '../store';
+import { editLabel, persist, store, useStore, fmt, type State } from '../store';
 import { NAV_HELP, NAV_LABELS, type NavPreset } from '../viewport/nav';
 import { viewApi } from './ViewportPanel';
 import { SimRibbon } from './SimRibbon';
@@ -28,18 +28,24 @@ export function TitleBar() {
   const model = useStore((s) => s.model);
   const undo = useStore((s) => s.undo.length);
   const redo = useStore((s) => s.redo.length);
+  // what the next step would undo or redo, for the tooltips
+  const undoWhat = useStore((s) => editLabel(s.undo[s.undo.length - 1]));
+  const redoWhat = useStore((s) => editLabel(s.redo[s.redo.length - 1]));
   const dirty = useFiles((f) => f.dirty.any);
+  const update = useStore((s) => s.update);
   return <div class="titlebar">
     <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="1" y="1" width="14" height="14" rx="2" fill="var(--icon)" /><path d="M4 11.5L8 4.5L12 11.5" fill="none" stroke="var(--surface)" stroke-width="1.5" /><circle cx="8" cy="4.5" r="1.6" fill="#E07B00" /></svg>
     <div class="qa">
       <button class="iconbtn" aria-label="Open a car" title="Open a car" onClick={() => store.set({ openDialog: true })}><Icon name="folder-open" size={15} /></button>
       <button class="iconbtn" aria-label="Save (Ctrl+S)" title="Save (Ctrl+S)" disabled={!model} onClick={() => void save()} data-testid="qa-save"><Icon name="device-floppy" size={15} /></button>
-      <button class="iconbtn" aria-label="Undo (Ctrl+Z)" title="Undo (Ctrl+Z)" disabled={!undo} onClick={() => kin.undo()} data-testid="undo"><Icon name="arrow-back-up" size={15} /></button>
-      <button class="iconbtn" aria-label="Redo (Ctrl+Y)" title="Redo (Ctrl+Y)" disabled={!redo} onClick={() => kin.redo()} data-testid="redo"><Icon name="arrow-forward-up" size={15} /></button>
+      <button class="iconbtn" aria-label="Undo (Ctrl+Z)" title={undo ? `Undo ${undoWhat} (Ctrl+Z)` : 'Undo (Ctrl+Z)'} disabled={!undo} onClick={() => kin.undo()} data-testid="undo"><Icon name="arrow-back-up" size={15} /></button>
+      <button class="iconbtn" aria-label="Redo (Ctrl+Y)" title={redo ? `Redo ${redoWhat} (Ctrl+Y)` : 'Redo (Ctrl+Y)'} disabled={!redo} onClick={() => kin.redo()} data-testid="redo"><Icon name="arrow-forward-up" size={15} /></button>
     </div>
     <span class="title" data-testid="window-title" title={dirty ? 'Unsaved changes' : ''}>{model ? `${model.name}${dirty ? '*' : ''} - suspkin` : 'suspkin'}</span>
     <span class="right"><button class="findbtn" title="Find a number, a panel or a command (Ctrl+K)" data-testid="find-anything" onClick={() => palette.open()}>
       <Icon name="search" size={14} /><span>Find anything</span><kbd>Ctrl K</kbd></button>
+      {update?.checked && update.newer && <button class="updbtn" data-testid="update-note" title={`suspkin ${update.latest} is released. You have ${update.current}.`}
+        onClick={() => store.set({ aboutDialog: true })}><Icon name="download" size={14} /><span>Version {update.latest}</span></button>}
       <button class="iconbtn" aria-label="Guided tour (F1)" title="Guided tour (F1)" data-testid="help-tour" onClick={runTour}><Icon name="help-circle" size={15} /></button></span>
   </div>;
 }
@@ -257,6 +263,7 @@ export function FileMenu() {
     <div class="filemenu" role="menu" aria-label="File" ref={ref} onKeyDown={onKey}>
       {item('home', 'Start screen', '', () => store.set({ start: true, openDialog: false }), 'fm-start')}
       {item('folder-open', 'Open car…', '', () => store.set({ openDialog: true }), 'fm-open')}
+      {item('forms', 'New car, step by step…', '', () => void import('../guided').then((m) => m.guidedApi.open()), 'fm-guided')}
       {item('table-plus', 'New hardpoint workbook…', '', () => void import('../workbook').then((m) => m.wb.set({ newOpen: true })), 'fm-wb-new')}
       {item('table-import', 'Import hardpoint workbook…', '', () => void import('../workbook').then((m) => m.wbApi.open()), 'fm-wb-import')}
       {item('device-floppy', 'Save', 'Ctrl+S', () => void save(), 'fm-save', !has)}
@@ -273,6 +280,9 @@ export function FileMenu() {
       <div class="msep" />
       <div class="mhead"><Icon name="help-circle" size={14} />Help</div>
       {item('compass', 'Guided tour', 'F1', runTour, 'fm-tour')}
+      {item('keyboard', 'Keys', '', () => store.set({ keysDialog: true }), 'fm-keys')}
+      {item('bug', 'Report a problem…', '', () => store.set({ problemDialog: true }), 'fm-problem')}
+      {item('info-circle', 'About suspkin', '', () => store.set({ aboutDialog: true }), 'fm-about')}
     </div>
   </div>;
 }

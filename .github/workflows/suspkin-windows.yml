@@ -59,7 +59,7 @@ jobs:
     # smoke-tested in the installer job. A failure here does not stop the installer, it is reported beside it.
     name: UI tests
     runs-on: ubuntu-latest
-    timeout-minutes: 100
+    timeout-minutes: 150
     defaults:
       run:
         working-directory: suspkin

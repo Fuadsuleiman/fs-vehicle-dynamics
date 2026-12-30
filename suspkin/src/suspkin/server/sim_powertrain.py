@@ -69,10 +69,18 @@ def track_view(sim: Any, spec: dict[str, Any]) -> dict[str, Any]:
             spec["car_half_width_m"] = setup_half_width(sim.setup())
         except Exception:  # noqa: BLE001 - a typical half width
             pass
+    from suspkin.dynamics.manoeuvres import KINDS as _MAN
+    if spec.get("kind") in _MAN and "car_width_m" not in spec:
+        # the cone lanes of a manoeuvre are sized from the car's width, as the run sizes them
+        from suspkin.dynamics.racing_line import setup_half_width
+        try:
+            spec["car_width_m"] = 2.0 * setup_half_width(sim.setup())
+        except Exception:  # noqa: BLE001 - a typical width
+            pass
     try:
         t = track_from_spec(spec)
     except (KeyError, ValueError, OSError) as exc:
-        raise SessionError(f"track: {exc}") from exc
+        raise SessionError(f"track: {exc}" if spec.get("kind") not in _MAN else str(exc)) from exc
     step = max(1, len(t.x) // 1500)
     d = t.to_dict(step)
     info = dict(d.get("info") or {})

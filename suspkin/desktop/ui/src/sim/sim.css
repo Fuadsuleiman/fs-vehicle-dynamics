@@ -194,3 +194,7 @@
   .wforces td.wf-grip { width: 92px; }
 }
 @container (max-width: 500px) { .simvp:has(.wforces) > .legend { display: none; } }
+/* a published tyre's source, and a tyre file's temperature fit */
+.tyresource { color: var(--text-2); line-height: 1.4; margin: 4px 0; }
+.tyrefit { display: grid; gap: 6px; margin: 6px 0; padding: 6px 8px; border: 1px solid var(--border-subtle); border-radius: var(--r-ctl); line-height: 1.4; }
+.tyrefit .btn { justify-self: start; }

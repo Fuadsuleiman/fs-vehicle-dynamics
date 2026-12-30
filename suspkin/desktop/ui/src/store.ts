@@ -51,9 +51,27 @@ export type Report = { subject: string; worst: string; counts: { critical: numbe
   findings: Finding[]; evaluated: string[]; skipped: Record<string, string>; meta: any; preset: string;
   preset_label: string; areas_passed: string[]; passed: number };
 export type Selection = { type: 'point'; corner: Corner; key: string } | { type: 'corner'; corner: Corner } | null;
-/** One undoable change: a hardpoint move, or an alignment change (the whole alignment block before and after). */
-export type Edit = { kind?: 'point'; axle: 'front' | 'rear'; key: string; before: Vec3 | null; after: Vec3 | null }
-  | { kind: 'alignment'; axle?: undefined; key?: undefined; before: any; after: any };
+/** One undoable change. A hardpoint move; an alignment change (the whole alignment block before and after); Car data
+ * values (the project's own value of each changed field, null = not set); a Simulation setup change (the engine keeps
+ * the state it replaced: ``before`` and ``after`` are its ids); a Setup lab change (one setup's values before and
+ * after). ``label`` says what it was, for the Undo button's tooltip. */
+export type Edit = ({ kind?: 'point'; axle: 'front' | 'rear'; key: string; before: Vec3 | null; after: Vec3 | null }
+  | { kind: 'alignment'; axle?: undefined; key?: undefined; before: any; after: any }
+  | { kind: 'cardata'; before: Record<string, any>; after: Record<string, any> }
+  | { kind: 'sim'; before: number | null; after: number | null }
+  | { kind: 'lab'; side: 'a' | 'b'; knob?: string; at?: number; before: Record<string, number>; after: Record<string, number> })
+  & { label?: string };
+
+/** What an undo step was, in words. */
+export function editLabel(e: Edit | undefined): string {
+  if (!e) return '';
+  if (e.label) return e.label;
+  if (e.kind === 'alignment') return 'alignment change';
+  if (e.kind === 'cardata') return 'car data';
+  if (e.kind === 'sim') return 'simulation setup change';
+  if (e.kind === 'lab') return `Setup ${e.side.toUpperCase()} change`;
+  return `move of ${e.key}`;
+}
 
 export type State = {
   model: Model | null;
@@ -124,6 +142,12 @@ export type State = {
   // start screen and guided tour (components/Start.tsx, components/Tour.tsx)
   /** true from launch until the engine has answered its first question: the start screen shows, with nothing to press yet */
   booting: boolean;
+  aboutDialog: boolean; problemDialog: boolean; keysDialog: boolean; traceDialog: boolean;
+  /** the answer of the check for a newer version (About; a note in the title bar when there is one) */
+  update: import('./components/About').Update | null;
+  /** unsaved work of an earlier session waiting for the open car (asked about at once), and all that wait */
+  recovery: import('./components/Recovery').RecoveryInfo | null;
+  recoveries: import('./components/Recovery').RecoveryInfo[];
   start: boolean;
   examplesError: string | null;
   cadAvailable: boolean | null;
@@ -151,7 +175,7 @@ export const initial: State = {
   views2d: load('views2d', false), cad: null, cadLoading: false, cadHidden: {}, cadOpacity: {}, partSel: null, showCad: true,
   colourBy: 'family', forceCases: [], forceCase: null, forceVehicle: {}, forces: null, clearance: null,
   measureMode: null, measurements: [], section: { on: false, axis: 'x', offset: 0 }, recording: null, compareDialog: false, reportDialog: false, carData: null, setupSheetDialog: false, carDataOffer: false,
-  booting: true, start: false, examplesError: null, cadAvailable: null, tour: null, tourOffer: false, notice: null,
+  booting: true, recovery: null, recoveries: [], aboutDialog: false, problemDialog: false, keysDialog: false, traceDialog: false, update: null, start: false, examplesError: null, cadAvailable: null, tour: null, tourOffer: false, notice: null,
   systemDark: typeof matchMedia !== 'undefined' && matchMedia('(prefers-color-scheme: dark)').matches,
 };
 
@@ -169,6 +193,9 @@ class Store {
 }
 export const store = new Store();
 (window as any).__store = store;
+
+/** Put a change on the undo stack (the last 200 are kept); a new change ends what could be redone. */
+export function pushUndo(e: Edit) { store.set((st) => ({ undo: [...st.undo, e].slice(-200), redo: [] })); }
 
 export function useStore<T>(sel: (s: State) => T): T {
   const [v, setV] = useState(() => sel(store.get()));

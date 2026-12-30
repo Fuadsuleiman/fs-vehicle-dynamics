@@ -1,0 +1,39 @@
+/* Trace a track from a picture: the steps on the left, the picture on the right. The app's own tokens. */
+.tracer .sw-body { gap: 3px; }
+.tr-file { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tr-side { flex: 0 0 372px; display: flex; flex-direction: column; min-height: 0; }
+.tr-steps { flex: 1; min-height: 0; overflow: auto; padding: 10px 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+.tr-step { padding: 10px 12px; border: 1px solid var(--border-subtle); border-radius: var(--r-card); background: var(--panel);
+  display: flex; flex-direction: column; gap: 7px; transition: border-color var(--dur-2) var(--ease), background var(--dur-2) var(--ease); }
+.tr-step.on { border-color: var(--accent-selected-border); background: var(--accent-selected); }
+.tr-step h3 { margin: 0; font-size: 13.5px; font-weight: 600; }
+.tr-step p { margin: 0; line-height: 1.45; }
+.tr-row { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.tr-row label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.tr-row .field.num { width: 74px; }
+.tr-row .field:not(.num) { width: 170px; }
+.tr-step .chk { display: flex; align-items: center; gap: 7px; font-size: 13px; }
+.tr-pick { align-self: flex-start; position: relative; overflow: hidden; cursor: pointer; }
+.tr-pick input { position: absolute; inset: 0; opacity: 0; cursor: pointer; font-size: 0; }
+.tr-pick:focus-within { box-shadow: var(--ring); }
+.tr-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.tr-msg { padding: 7px 9px; border-radius: var(--r-ctl); background: var(--accent-selected); overflow-wrap: anywhere; }
+.tr-view { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.tr-host { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--viewport, var(--section)); cursor: crosshair; user-select: none; }
+.tr-host img { position: absolute; left: 0; top: 0; transform-origin: 0 0; max-width: none; pointer-events: none; image-rendering: auto; }
+.tr-host .invite { position: absolute; inset: 0; cursor: default; }
+.tr-over { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.tr-line { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
+.tr-pt { fill: #fff; stroke: var(--accent); stroke-width: 2; }
+.tr-pt.first { fill: var(--accent); stroke: #fff; }
+.tr-ref { stroke: var(--link-tierod, #d97706); stroke-width: 2; stroke-dasharray: 6 4; }
+.tr-refpt { fill: var(--link-tierod, #d97706); stroke: #fff; stroke-width: 1.5; }
+.tr-reflabel { fill: var(--text); font-size: 12px; font-weight: 600; paint-order: stroke; stroke: var(--panel); stroke-width: 3px; }
+.tr-foot { display: flex; justify-content: space-between; align-items: center; padding: 4px 10px; border-top: 1px solid var(--border-subtle); }
+@media (max-width: 900px) { .tr-side { flex-basis: 300px; } }
+/* a button with an icon: the icon and the words in one line with a gap (here and on the button that opens this screen) */
+.tracer .btn, .btn.icon-text { display: inline-flex; align-items: center; gap: 6px; }
+.tr-course-note { color: var(--text); }
+.tr-course-src summary { cursor: pointer; color: var(--text-2); }
+.tr-course-src summary:hover { color: var(--text); }
+.tr-course-src[open] summary { margin-bottom: 4px; }

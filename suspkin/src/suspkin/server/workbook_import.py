@@ -489,6 +489,11 @@ class WorkbookImport:
         s = app.session
         out["model"] = s.open(str(pp))
         add_recent(str(pp), "project", out["model"].get("name", ""))
+        # a workbook written by the guided entry: the car exists now, so the entry kept on disk has done its job
+        g = getattr(app, "guided", None)
+        if g is not None and getattr(g, "written", None) == self.path:
+            g.discard()
+            out["guided_done"] = True
         return out
 
 

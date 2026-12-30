@@ -117,3 +117,72 @@ test('safety factors of the links, heave springs and bar sizing', async ({ page 
   expect(await bars.locator('tbody tr').count()).toBeGreaterThan(3);
 });
 
+
+test('camber and ride height are typed knobs of the lab, sent on as the alignment of the car, and steps of the lap time study', async ({ page }) => {
+  test.setTimeout(600_000);
+  await openExample(page);
+  await page.evaluate(async () => { await fetch('/api/sim/setup', { method: 'POST', headers: { 'X-Suspkin-Token': 'e2e', 'Content-Type': 'application/json' }, body: JSON.stringify({ reset: true }) }); });
+  await page.getByTestId('tab-lab').click();
+  await expect(page.getByTestId('lab-kpis')).toBeVisible({ timeout: 180_000 });
+  // typed knobs: a field per setup and no slider; the example tyre has no pressure terms, so pressure is explained, not offered
+  await expect(page.getByTestId('lab-typed-head')).toBeVisible();
+  const camB = page.getByTestId('lab-b-camber_front');
+  await expect(camB).toHaveValue('0');
+  await expect(page.getByTestId('lab-b-camber_front-slider')).toHaveCount(0);
+  await expect(page.getByTestId('lab-b-spring_front-slider')).toHaveCount(1);
+  await expect(page.getByTestId('lab-b-pressure')).toHaveCount(0);
+  await expect(page.getByTestId('lab-typed-note')).toContainText('inflation pressure terms');
+
+  // 2 degrees of negative camber on the front of B: the wheels run at it, and the shims are named
+  await camB.fill('-2');
+  await camB.press('Enter');
+  await expect(page.getByTestId('lab-alignment-b')).toContainText('front camber shims', { timeout: 180_000 });
+  const camber = (side: string) => page.evaluate((sd) => (window as any).__lab.get().result[sd].points[0].camber_deg[0] as number, side);
+  expect((await camber('b')) - (await camber('a'))).toBeCloseTo(2.0, 1);
+  await expect(page.getByTestId('lab-alignment-a')).toHaveCount(0);
+  // a value out of the knob's range is brought back into it
+  const rideA = page.getByTestId('lab-a-ride_rear');
+  await rideA.fill('-80');
+  await rideA.press('Enter');
+  await expect(rideA).toHaveValue('-30');
+  // Ctrl+Z takes the ride height back (one step), the camber of B stays
+  await page.locator('body').click({ position: { x: 5, y: 300 } });
+  await page.keyboard.press('Control+z');
+  await expect(page.getByTestId('lab-a-ride_rear')).toHaveValue('0');
+  await expect(page.getByTestId('lab-b-camber_front')).toHaveValue('-2');
+
+  // sent to the Simulation: the camber is set on the car's alignment (its shims), which the simulation runs
+  await expect.poll(() => page.evaluate(() => (window as any).__lab.get().busy.a || (window as any).__lab.get().busy.b), { timeout: 120_000 }).toBe(false);
+  await page.getByTestId('lab-send-b').click();
+  await expect(page.getByTestId('lab-message')).toContainText('1 alignment value set on the car', { timeout: 180_000 });
+  await expect.poll(() => page.evaluate(() => (window as any).__lab.get().base.camber_front as number), { timeout: 120_000 }).toBeCloseTo(-2, 1);
+  expect(await page.evaluate(() => (window as any).__store.get().undo.slice(-1)[0].kind)).toBe('alignment');
+  // undone, the car is as drawn again
+  await page.getByTestId('undo').click();
+  await expect.poll(() => page.evaluate(() => (window as any).__lab.get().base.camber_front as number), { timeout: 120_000 }).toBeCloseTo(0, 1);
+
+  // the lap time study: the typed steps are off until ticked; ticked, they are rows of the table. The request is
+  // cut down to one usual step here, so the test times two variants, not fourteen.
+  await page.getByTestId('tab-laptime').click();
+  await expect(page.getByTestId('lap-time')).toBeVisible();
+  await expect(page.getByTestId('quick-step-camber_front')).toHaveCount(0);
+  await page.getByTestId('quick-geo-on').check();
+  await expect(page.getByTestId('quick-step-camber_front')).toHaveValue('-0.5');
+  await page.getByTestId('quick-step-camber_front').fill('-1');
+  for (const id of ['camber_rear', 'ride_front', 'ride_rear']) await page.getByTestId(`quick-step-${id}`).fill('');
+  let sent: any = null;
+  await page.route('**/api/quick/sensitivity', async (route) => {
+    sent = route.request().postDataJSON();
+    await route.continue({ postData: JSON.stringify({ ...sent, steps: ['mass'] }) });
+  });
+  await page.getByTestId('quick-sens-invite').click();
+  const table = page.getByTestId('quick-sens-table');
+  await expect(table).toBeVisible({ timeout: 400_000 });
+  expect(sent.extra_steps).toEqual(['camber_front', 'pressure']);
+  expect(sent.step_sizes).toEqual({ camber_front: -1, pressure: 10 });
+  await expect(page.getByTestId('sens-camber_front')).toContainText('-1 deg');
+  await expect(page.getByTestId('sens-camber_front').locator('td.val').first()).toHaveText(/^[+-]?\d+\.\d{3}$/);
+  await expect(page.getByTestId('sens-mass')).toContainText('+10 kg');
+  await expect(page.getByTestId('sens-pressure')).toContainText('no inflation pressure terms');
+  await page.unroute('**/api/quick/sensitivity');
+});

@@ -179,7 +179,10 @@ def _resample(x: Arr, y: Arr, closed: bool, ds: float, extra: list[Arr]) -> tupl
     if closed:
         x[-1], y[-1] = x[0], y[0]
         extra = [np.concatenate((e[:-1], [e[0]])) for e in extra]
-    sx, sy = CubicSpline(s, x, bc_type=bc), CubicSpline(s, y, bc_type=bc)
+    # a long closed centreline (thousands of points): the periodic spline's solve multiplies numbers that fade to
+    # nothing far from each point; a result that underflows to zero is the right one
+    with np.errstate(under="ignore"):
+        sx, sy = CubicSpline(s, x, bc_type=bc), CubicSpline(s, y, bc_type=bc)
     n = max(int(math.ceil(s[-1] / ds)), 4)
     ss = np.linspace(0.0, s[-1], n + 1)
     return sx(ss), sy(ss), [np.interp(ss, s, e) for e in extra]
@@ -218,29 +221,78 @@ def from_points(xy: Any, width_m: float | Any = 3.0, z: Any = None, name: str = 
     return t
 
 
+#: column names read as the centreline, the width and the elevation (lower case, units and brackets stripped)
+_X_NAMES, _Y_NAMES = ("x", "x_m", "east", "easting"), ("y", "y_m", "north", "northing")
+_W_NAMES = ("width", "width_m", "w", "track_width")
+_Z_NAMES = ("z", "z_m", "elevation", "elevation_m", "altitude")
+_WR_NAMES, _WL_NAMES = ("w_tr_right_m", "w_right", "width_right", "right"), ("w_tr_left_m", "w_left", "width_left", "left")
+
+
 def from_csv(path: str | Path, width_m: float = 3.0, name: str | None = None, laps: int = 1) -> Track:
-    """A centreline CSV with a header naming x, y (m) and optionally width (m) and z / elevation (m)."""
+    """A centreline CSV: a header naming x and y (m) and optionally the width and z or elevation (m).
+
+    Also read: a file whose header gives the distance to each edge instead of one width (``x_m, y_m, w_tr_right_m,
+    w_tr_left_m``, the layout of TUM's open racetrack database, whose header line starts with ``#``). Its reference
+    line need not be in the middle of the track: the centreline is moved to the middle (by half the difference of
+    the two distances, along the line's normal) and the width is their sum, so nothing of the track is lost.
+    Lines starting with ``#`` are comments; the last comment line is taken as the header when no other line is."""
     p = Path(path)
+    comment_head: list[str] | None = None
+    rows = []
     with p.open(newline="", encoding="utf-8") as fh:
-        rows = list(csv.reader(line for line in fh if line.strip() and not line.lstrip().startswith("#")))
+        for line in fh:
+            if not line.strip():
+                continue
+            if line.lstrip().startswith("#"):
+                cells = [c.strip().lower() for c in line.lstrip()[1:].split(",")]
+                if len(cells) >= 2 and cells[0] in _X_NAMES and cells[1] in _Y_NAMES:
+                    comment_head = cells                   # a header written as a comment
+                continue
+            rows.append(next(csv.reader([line])))
     if not rows:
         raise ValueError(f"{p}: empty file")
     head = [h.strip().lower() for h in rows[0]]
     try:
         float(head[0])
         has_head = False
-        head = ["x", "y", "width", "z"][:len(rows[0])]
+        head = comment_head or ["x", "y", "width", "z"][:len(rows[0])]
     except ValueError:
         has_head = True
     body = rows[1:] if has_head else rows
-    if "x" not in head or "y" not in head:
+
+    def col_of(names: tuple[str, ...]) -> int | None:
+        return next((i for i, h in enumerate(head) if h in names), None)
+    cx, cy = col_of(_X_NAMES), col_of(_Y_NAMES)
+    if cx is None or cy is None:
         raise ValueError(f"{p}: the header must name x and y")
-    col = {h: i for i, h in enumerate(head)}
-    data = np.array([[float(v) for v in r] for r in body])
-    xy = data[:, [col["x"], col["y"]]]
-    w = data[:, col["width"]] if "width" in col else width_m
-    zc = col.get("z", col.get("elevation"))
+    try:
+        data = np.array([[float(v) for v in r] for r in body])
+    except ValueError as exc:
+        raise ValueError(f"{p}: every row must be numbers ({exc})") from None
+    xy = data[:, [cx, cy]]
+    cr, cl = col_of(_WR_NAMES), col_of(_WL_NAMES)
+    zc = col_of(_Z_NAMES)
     z = data[:, zc] if zc is not None else None
+    if cr is not None and cl is not None:
+        wr, wl = data[:, cr], data[:, cl]
+        if np.any(wr < 0) or np.any(wl < 0) or np.any(wr + wl <= 0):
+            raise ValueError(f"{p}: the distances to the track edges must be positive")
+        # the normal to the left of the line as given, by central differences (closed when the ends meet)
+        closed = math.hypot(*(xy[0] - xy[-1])) < max(3.0, 1.5 * float(np.median(np.hypot(*np.diff(xy, axis=0).T))))
+        if closed:
+            t = np.roll(xy, -1, axis=0) - np.roll(xy, 1, axis=0)
+        else:
+            t = np.gradient(xy, axis=0)
+        t = t / np.maximum(np.hypot(t[:, 0], t[:, 1]), 1e-12)[:, None]
+        n = np.column_stack((-t[:, 1], t[:, 0]))
+        xy = xy + n * (0.5 * (wl - wr))[:, None]
+        w: Any = wl + wr
+        if closed and math.hypot(*(xy[0] - xy[-1])) > 1e-6:
+            xy, w = np.vstack((xy, xy[:1])), np.append(w, w[0])
+            z = None if z is None else np.append(z, z[0])
+    else:
+        cw = col_of(_W_NAMES)
+        w = data[:, cw] if cw is not None else width_m
     return from_points(xy, w, z, name or p.stem, laps=laps)
 
 

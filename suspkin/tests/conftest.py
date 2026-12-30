@@ -14,6 +14,20 @@ BLUNDELL_YAML = os.path.join(DATA, "blundell_4_10_front_left.yaml")
 PUSHROD_YAML = os.path.join(DATA, "illustrative_pushrod_corner.yaml")
 sys.path[:0] = [os.path.join(REF, "testcases"), os.path.join(REF, "readers", "tc1")]
 
+# the tests never write into the user's own app data: the recovery copies of the servers they start go to a
+# folder of their own (tests/unit/test_recovery.py points single tests at their own folder)
+if "SUSPKIN_RECOVERY" not in os.environ:
+    import tempfile
+    os.environ["SUSPKIN_RECOVERY"] = tempfile.mkdtemp(prefix="suspkin-recovery-")
+for _var, _what in (("SUSPKIN_LOGS", "logs"), ("SUSPKIN_UPDATE_CACHE", "update")):
+    if _var not in os.environ:
+        import tempfile
+        os.environ[_var] = os.path.join(tempfile.mkdtemp(prefix=f"suspkin-{_what}-"), "update.json" if _what == "update" else "")
+if "SUSPKIN_GUIDED" not in os.environ:                  # an unfinished guided entry is kept in a file of the tests' own
+    import tempfile
+    os.environ["SUSPKIN_GUIDED"] = os.path.join(tempfile.mkdtemp(prefix="suspkin-guided-"), "guided.json")
+os.environ.setdefault("SUSPKIN_UPDATE_CHECK", "0")       # no test asks the network (test_logs_update.py has its own list)
+
 
 def load_yaml(path):
     with open(path, encoding="utf-8") as fh:

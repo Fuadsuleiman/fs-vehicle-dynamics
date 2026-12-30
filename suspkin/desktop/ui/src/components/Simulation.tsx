@@ -4,13 +4,14 @@ import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { Icon } from '../icons';
-import { fmt, useStore } from '../store';
+import '../trace.css';
+import { fmt, store, useStore } from '../store';
 import { ReplayView } from '../sim/replay3d';
 import { sim, simApi, type Field, type RunData, type SimState } from '../sim/simapi';
 import { EnergySummary, evPlots, LineControls, LineInfo, lineFor, PowertrainBox } from './SimPowertrain';
 import '../sim/sim.css';
 import { BottomViews, LoadsLegend } from './SimLoads';
-import { ExtSummary, LinkStiffness, RIG_DEFAULT, RigParams, RigPlots, RigSummary, RoadEditor, SweepPanel } from './SimVehicle';
+import { ExtSummary, LinkStiffness, ManoeuvrePlots, ManoeuvreSummary, RIG_DEFAULT, RigParams, RigPlots, RigSummary, RoadEditor, SweepPanel } from './SimVehicle';
 
 export function useSim<T>(sel: (s: SimState) => T): T {
   const [v, setV] = useState(() => sel(sim.get()));
@@ -200,7 +201,14 @@ function SetupPanel() {
           <div class="small"><b>{ty.model ?? '-'}</b>{ty.synthetic ? ', synthetic generic tyre (invented coefficients, not a real tyre)' : ''}</div>
           {ty.error ? <div class="err small">{ty.error}</div> :
             <div class="small num" data-testid="sim-tyre-mu">Peak μy {fmt(ty.peak_mu_y, 2)}, μx {fmt(ty.peak_mu_x, 2)} at {fmt(ty.fnomin_N, 0)} N; R0 {fmt((ty.unloaded_radius_m ?? 0) * 1000, 0)} mm</div>}
+          {ty.published && <div class="small tyresource" data-testid="sim-tyre-published">Published tyre: {ty.published}</div>}
           {(ty.warnings ?? []).map((w: string) => <div class="small warnnote" data-testid="sim-tyre-warning">{w}</div>)}
+          {ty.thermal_fit && <div class="small tyrefit" data-testid="sim-tyre-thermal-fit">This file carries a temperature fit. {ty.thermal_fit.note}
+            <button class="btn" data-testid="sim-tyre-thermal-use" onClick={() => void simApi.tyreThermalFit()}>Use it as the thermal model's grip curve</button></div>}
+          {(setup.tyres ?? []).length > 0 && <div class="row2"><select class="gin" aria-label="Tyres that come with suspkin" data-testid="sim-tyre-bundled" value=""
+            onChange={(e) => { const v = (e.target as HTMLSelectElement).value; if (v) void simApi.bundledTyre(v); }}>
+            <option value="">Tyres that come with suspkin…</option>
+            {setup.tyres!.map((t) => <option value={t.name}>{t.label}</option>)}</select></div>}
           <div class="row2"><input class="gin" placeholder="/path/to/your_tyre.tir" aria-label="Tyre file" value={tyrePath} data-testid="sim-tyre-path"
             onInput={(e) => setTyrePath((e.target as HTMLInputElement).value)} />
             <button class="btn" disabled={!tyrePath} onClick={() => void simApi.tyre(tyrePath)}>Load</button></div>
@@ -268,10 +276,13 @@ function RunPanel() {
   const err = useSim((s) => s.error);
   const refused = useSim((s) => s.refused);
   const kinds = setup?.tracks ?? [];
-  const params = PARAMS[track.kind] ?? [];
+  // a manoeuvre brings its own fields from the engine (dynamics.manoeuvres); the others are the table above
+  const fieldsOf = (k: string) => PARAMS[k] ?? kinds.find((x) => x.kind === k)?.fields ?? [];
+  const params = fieldsOf(track.kind);
+  const groups = [...new Set(kinds.map((k) => k.group ?? ''))];
   const setKind = (k: string) => {
     const spec: any = k === 'rig4' ? { ...RIG_DEFAULT } : { kind: k };
-    for (const p of PARAMS[k] ?? []) spec[p.key] = p.def;
+    for (const p of fieldsOf(k)) spec[p.key] = p.def;
     if (k === 'points') spec.xy = sim.get().drawing;
     if (k !== 'rig4' && track.road?.length) spec.road = track.road;      // road features stay on the next track
     void simApi.track(spec);
@@ -288,17 +299,34 @@ function RunPanel() {
         <div class="gc l">Event or rig</div>
         <div class="gc v span2"><select class="gin" value={track.kind} data-testid="sim-track" aria-label="Track"
           onChange={(e) => setKind((e.target as HTMLSelectElement).value)}>
-          {kinds.map((k) => <option value={k.kind}>{k.label}</option>)}
+          {groups.map((g) => g === '' ? kinds.filter((k) => !k.group).map((k) => <option value={k.kind}>{k.label}</option>)
+            : <optgroup label={g}>{kinds.filter((k) => k.group === g).map((k) => <option value={k.kind}>{k.label}</option>)}</optgroup>)}
         </select></div>
         {track.kind === 'csv' && <><div class="gc l">CSV file</div><div class="gc v span2">
           <input class="gin" placeholder="/path/to/centreline.csv" value={track.path ?? ''} aria-label="Centreline CSV"
             onChange={(e) => void simApi.track({ ...track, path: (e.target as HTMLInputElement).value })} /></div></>}
+        {(track.kind === 'csv' || track.kind === 'endurance') && (setup?.courses ?? []).length > 0 && <>
+          <div class="gc l">Course</div><div class="gc v span2"><select class="gin" aria-label="A course that comes with suspkin" data-testid="sim-course"
+            value={setup!.courses!.find((c) => c.path === track.path)?.name ?? ''}
+            onChange={(e) => { const c = setup!.courses!.find((x) => x.name === (e.target as HTMLSelectElement).value);
+              if (c) void simApi.track({ ...track, path: c.path, ...(c.width_m ? { width_m: c.width_m } : {}) }); }}>
+            <option value="">{track.kind === 'endurance' && !track.path ? 'Example closed course (invented)' : 'Courses that come with suspkin…'}</option>
+            {setup!.courses!.map((c) => <option value={c.name}>{c.label}</option>)}</select></div>
+          {(() => { const c = setup!.courses!.find((x) => x.path === track.path);
+            return c?.real ? <div class="gc span3 small" data-testid="sim-course-about">
+              <div class="tr-course-note">{c.note}</div>
+              <details class="tr-course-src muted"><summary>Where this course is from</summary>{c.about}</details></div> : null; })()}
+        </>}
         {params.map((p) => <>
           <div class="gc l">{p.label}</div>
           <div class="gc v"><input class="gin num" value={String(track[p.key] ?? p.def)} aria-label={p.label}
             onChange={(e) => { const x = parseFloat((e.target as HTMLInputElement).value); if (isFinite(x)) void simApi.track({ ...track, [p.key]: x }); }} /></div>
           <div class="gc u">{p.unit}</div>
         </>)}
+        {(track.kind === 'points' || track.kind === 'csv' || track.kind === 'endurance') && <div class="gc span3"><button class="btn icon-text" data-testid="sim-trace-open"
+          title="An event's course published only as a map: mark a known distance on the picture and click along the track" onClick={() => store.set({ traceDialog: true })}>
+          <Icon name="photo" size={14} />Trace a track from a picture…</button></div>}
+        {kinds.find((x) => x.kind === track.kind)?.about && <div class="gc span3 small muted" data-testid="sim-man-about">{kinds.find((x) => x.kind === track.kind)!.about}</div>}
         <LineControls track={track} />
         <LineInfo geo={geo} />
         {geo && <div class="gc span3 small muted" data-testid="sim-track-info">{geo.name}: {fmt(geo.length_m, 1)} m{geo.closed ? ', closed' : ''}{geo.info?.rules ? `. ${geo.info.rules}` : ''}</div>}
@@ -306,14 +334,17 @@ function RunPanel() {
         {track.kind === 'rig4' && <div class="grid-sim"><RigParams track={track} /></div>}
       {track.kind === 'points' && <DrawPad />}
       {track.kind !== 'rig4' && <RoadEditor track={track} />}
-      <div class="grid-sim">
+      {kinds.find((x) => x.kind === track.kind)?.group ? <div class="grid-sim">
+        <div class="gh">Driver</div>
+        <div class="gc span3 small muted" data-testid="sim-man-driver">A manoeuvre is driven as its test says: the speed is held and the inputs are the manoeuvre's own, so the share of the limit does not apply.</div>
+      </div> : <div class="grid-sim">
         <div class="gh">Driver</div>
         <div class="gc l">Share of the limit</div>
         <div class="gc v"><input type="range" min="0.5" max="1" step="0.01" value={pct} aria-label="Share of the limit" data-testid="sim-pct"
           onInput={(e) => sim.set({ pct: parseFloat((e.target as HTMLInputElement).value) })} /></div>
         <div class="gc u num">{Math.round(pct * 100)} %</div>
         <div class="gc span3 small muted">Speed target: the GG-V envelope of the full model (quasi-static), times this share. Steering: steady-state feed-forward on the previewed curvature plus course and lateral-error feedback; speed: feed-forward and PI.</div>
-      </div>
+      </div>}
       <div class="runrow">
         <button class="btn primary" data-testid="sim-run" disabled={!!job || !setup} onClick={() => void simApi.run()}><Icon name="player-play" size={14} />Run</button>
         <button class="btn" data-testid="sim-cancel" disabled={!job} onClick={() => void simApi.cancel()}>Cancel</button>
@@ -375,7 +406,8 @@ function RunSummary(p: { d: RunData }) {
     {grads.map((r) => <><div class="gc l">{r[0]}</div><div class="gc v num" data-testid={`sim-kpi-${r[0].split(' ')[0].toLowerCase()}`}>{r[1] === null || r[1] === undefined ? 'not available' : fmt(r[1], r[3])}</div><div class="gc u">{r[1] === null || r[1] === undefined ? '' : r[2]}</div></>)}
     {s.gradients_method && <div class="gc span3 small muted" data-testid="sim-gradient-method">Gradients: {s.gradients_method}</div>}
     <ExtSummary s={s} />
-    {d.meta?.track_kind !== 'rig' && <div class="gc span3 small" data-testid="sim-cones">{cones === 0 ? 'No cones hit' : `${cones} track-limit contact${cones > 1 ? 's' : ''} (cones)`}</div>}
+    <ManoeuvreSummary m={s.manoeuvre} />
+    {d.meta?.track_kind !== 'rig' && !s.manoeuvre && <div class="gc span3 small" data-testid="sim-cones">{cones === 0 ? 'No cones hit' : `${cones} track-limit contact${cones > 1 ? 's' : ''} (cones)`}</div>}
     <EnergySummary d={d} />
     {s.ground_clearance_line && <div class={'gc span3 small' + ((s.ground_clearance_min_mm ?? 1) <= 0 ? ' err' : '')} data-testid="sim-ground-line">{s.ground_clearance_line}.</div>}
     {t.laps_s && <div class="gc span3 small num">Laps: {t.laps_s.map((x: number) => fmt(x, 3)).join(', ')} s{t.kind === 'skidpad' ? ' (timed: 2nd right, 2nd left)' : ''}</div>}
@@ -719,7 +751,10 @@ function DeltaTable() {
 function RigOrPlots() {
   const data = useSim((s) => s.data);
   const cmpIds = useSim((s) => s.compareIds);
+  // a steering frequency response shows its curves first; "Show the channels" goes to the time histories
+  const [channels, setChannels] = useState<string | null>(null);
   if (data?.meta?.track_kind === 'rig4' && cmpIds.length < 2) return <RigPlots d={data} />;
+  if (data?.summary?.manoeuvre?.frf && cmpIds.length < 2 && channels !== data.id) return <ManoeuvrePlots d={data} onChannels={() => setChannels(data.id)} />;
   return <PlotStack />;
 }
 

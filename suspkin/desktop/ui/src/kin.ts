@@ -14,7 +14,7 @@ export function dragGain(e: { shiftKey: boolean; ctrlKey: boolean; metaKey?: boo
   return e.shiftKey ? DRAG_GAIN.fine : e.ctrlKey || e.metaKey ? DRAG_GAIN.coarse : DRAG_GAIN.normal;
 }
 import type { Viewport } from './viewport/scene';
-import { AXLE_OF, CORNERS, SIDE_OF, store, type Corner, type Model, type Points, type Readouts, type Transforms, type Vec3, type Finding } from './store';
+import { AXLE_OF, CORNERS, SIDE_OF, editLabel, pushUndo, store, type Corner, type Edit, type Model, type Points, type Readouts, type Transforms, type Vec3, type Finding } from './store';
 
 type Limits = { lo: { value: number; status: string; message: string }; hi: { value: number; status: string; message: string } };
 export type Table = {
@@ -99,7 +99,14 @@ class Kin {
     store.set({ engineDown: false });
     if (m?.path) {
       await this.open({ path: m.path }).catch((e) => store.set({ message: e.message }));
-      if (m.edited) store.set({ message: 'Engine restarted. The car was reopened from its files; unsaved point moves were lost.' });
+      // the engine copied the unsaved work aside before it went down: it is put back without asking, since nobody
+      // chose to lose it
+      const waiting = store.get().recovery;
+      if (waiting) {
+        store.set({ recovery: null });
+        try { await this.recover(waiting.id, 'Engine restarted. '); }
+        catch (e: any) { store.set({ message: `Engine restarted and the car reopened from its files. The unsaved changes could not be put back: ${e.message}` }); }
+      } else if (m.edited) store.set({ message: 'Engine restarted. The car was reopened from its files; unsaved point moves were lost.' });
       else store.set({ message: 'Engine restarted and the car reopened.' });
     } else store.set({ start: true, message: 'Engine restarted.' });
   }
@@ -149,10 +156,26 @@ class Kin {
     store.set({ message: 'Opening…', error: null });
     const model = await api<Model>('/api/open', req);
     this.reset(model);
-    store.set({ message: `Opened ${model.name}`, openDialog: false, start: false, undo: [], redo: [] });
+    store.set({ message: `Opened ${model.name}`, openDialog: false, start: false, undo: [], redo: [], recovery: (model as any).recovery ?? null });
     if (!req.example) rememberProject(req, model);
     await this.exactAll();
     this.precompute();
+  }
+
+  /** Put the unsaved work of a recovery copy back (its car is opened as part of it); the car is then unsaved. */
+  async recover(id: string, lead = '') {
+    store.set({ message: 'Recovering the unsaved changes…', error: null });
+    const out = await api<{ model: Model; restored: string[]; skipped: string[]; saved_at: string }>('/api/recovery/apply', { id });
+    this.reset(out.model);
+    const not = out.skipped.length ? ` Not put back: ${out.skipped.join('; ')}.` : '';
+    store.set({ openDialog: false, start: false, undo: [], redo: [], recovery: null,
+      message: `${lead}Recovered ${out.restored.join(', ')}. Save to keep ${out.restored.length > 1 ? 'them' : 'it'}.${not}` });
+    await this.exactAll();
+    this.precompute();
+    const { refreshDirty } = await import('./files');
+    await refreshDirty();
+    const { sim, simApi } = await import('./sim/simapi');
+    if (sim.get().setup) await simApi.loadSetup().catch(() => null);   // the Simulation shows the recovered setup
   }
 
   /** Re-read the open car from the engine (after a save the session works on the saved files). */
@@ -778,7 +801,7 @@ class Kin {
       this.tables.clear(); this.pending.clear(); this.rollTables.clear(); this.rollPending.clear();
       this.gen = model.generation;
       store.set({ model, report: null, ...keep, tablesReady: {} });
-      if (record) store.set((st) => ({ undo: [...st.undo, { axle, key, before, after }], redo: [] }));
+      if (record) pushUndo({ axle, key, before, after, label: `move of ${key} (${axle})` });
       this.vp?.setModel(model);
       if (keep.roll !== 0) await this.exactRoll(); else await this.exactAll();
       store.set({ message: `Moved ${key} on the ${axle} axle and re-solved` });
@@ -805,12 +828,40 @@ class Kin {
     const e = from[from.length - 1];
     if (!e) return;
     const target = dir === 'undo' ? e.before : e.after;
-    const ok = e.kind === 'alignment' ? await (await import('./align')).alignApi.restore(target)
-      : await this.edit(e.axle, e.key, target, false);
+    let moved: Edit = e;
+    let ok = false;
+    if (e.kind === 'alignment') ok = await (await import('./align')).alignApi.restore(target);
+    else if (e.kind === 'cardata') ok = await this.restoreCarData(target as Record<string, any>);
+    else if (e.kind === 'sim') {
+      // the engine goes back to the state it kept and answers with the id of the one it replaced: the way back
+      const back = await (await import('./sim/simapi')).simApi.restore(target as number | null);
+      ok = back !== false;
+      if (ok) moved = dir === 'undo' ? { ...e, after: back as number | null } : { ...e, before: back as number | null };
+      else {                                              // the engine no longer keeps that state: the step is dropped
+        const t = store.get();
+        store.set(dir === 'undo' ? { undo: t.undo.slice(0, -1) } : { redo: t.redo.slice(0, -1) });
+        return;
+      }
+    } else if (e.kind === 'lab') { (await import('./lab/lab')).lab.restore(e.side, target as Record<string, number>); ok = true; }
+    else ok = await this.edit(e.axle, e.key, target as Vec3 | null, false);
     if (ok) {
       const t = store.get();
-      if (dir === 'undo') store.set({ undo: t.undo.slice(0, -1), redo: [...t.redo, e] });
-      else store.set({ redo: t.redo.slice(0, -1), undo: [...t.undo, e] });
+      if (dir === 'undo') store.set({ undo: t.undo.slice(0, -1), redo: [...t.redo, moved] });
+      else store.set({ redo: t.redo.slice(0, -1), undo: [...t.undo, moved] });
+      const what = editLabel(e);
+      store.set({ message: `${dir === 'undo' ? 'Undone' : 'Redone'}: ${what}` });
+    }
+  }
+
+  /** Car data values put back (undo and redo of the Car data form); true when the engine took them. */
+  private async restoreCarData(values: Record<string, any>): Promise<boolean> {
+    try {
+      const r = await api<any>('/api/car_data', { values });
+      await (await import('./align')).adoptModel(r.model);
+      return true;
+    } catch (e: any) {
+      if (!(e instanceof EngineDown)) store.set({ error: e.message, message: e.message });
+      return false;
     }
   }
 

@@ -66,7 +66,9 @@ _ev_labels()
 TRACK_NAMES = {"accel": "Acceleration", "skidpad": "Skidpad", "points": "Drawn track", "csv": "Track file",
                "step_steer": "Step steer", "ramp_steer": "Ramp steer", "circle": "Constant radius",
                "bump": "Single-wheel bump", "kerb": "Kerb strike", "sine": "Sine road", "straight": "Straight",
-               "endurance": "Endurance"}
+               "endurance": "Endurance", "freq_steer": "Steering frequency response",
+               "brake_in_turn": "Brake in a turn", "lift_off": "Lift off in a turn",
+               "lane_change": "Double lane change", "slalom": "Slalom"}
 
 
 def label(key: str) -> str:

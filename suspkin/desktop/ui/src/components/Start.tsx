@@ -6,6 +6,7 @@ import { Icon } from '../icons';
 import { store, useStore } from '../store';
 import { askPath, files } from '../files';
 import { openStepImport } from './StepImport';
+import { RecoveryCards } from './Recovery';
 import {
   checkExisting, HARDPOINT_FILTER, newFromTemplate, openCar, openProjectDialog, recentProjects,
   refreshCadAvailable, startTour, type RecentProject,
@@ -179,6 +180,9 @@ export function StartScreen() {
         <Card icon="file-import" title="Import from STEP" testid="card-step"
           text="Your assembly's hardpoints are found in its geometry; you confirm them, and the CAD parts move with their bodies."
           note={avail === false ? 'Not available in this installation' : undefined} onClick={() => { if (avail === false) setSub('step'); else openStepImport(); }} />
+        <Card icon="forms" title="New car, step by step" testid="card-guided"
+          text="Type the hardpoints in one at a time, in your own CAD frame, with a drawing of each point. Skip what is not designed yet; stop and go on later."
+          onClick={() => void import('../guided').then((m) => m.guidedApi.open())} />
         <Card icon="table-plus" title="New hardpoint workbook" testid="card-wb-new"
           text="An Excel workbook for your car's layout: a picture of every hardpoint, where to measure it, and live checks."
           onClick={() => void import('../workbook').then((m) => m.wb.set({ newOpen: true }))} />
@@ -187,6 +191,7 @@ export function StartScreen() {
           onClick={() => void import('../workbook').then((m) => m.wbApi.open())} />
       </div>
       {err && <div class="err" role="alert" data-testid="start-error">{err}</div>}
+      <RecoveryCards disabled={booting || !!busy} />
       {booting && <div class="sboot" role="status" data-testid="start-booting"><span class="spin" aria-hidden="true" />Starting the engine. The buttons wake up in a moment.</div>}
       {busy && busy !== 'open' && <div class="muted" role="status">{busy === 'tour' ? 'Opening the example for the tour…' : 'Opening and solving the design pose…'}</div>}
 

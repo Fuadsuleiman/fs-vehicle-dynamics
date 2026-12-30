@@ -23,6 +23,19 @@ function KnobRow(p: { k: Knob }) {
     <input type="range" aria-label={`${p.k.label} slider, setup ${side.toUpperCase()}`} data-testid={`lab-${side}-${p.k.id}-slider`} min={p.k.min} max={p.k.max} step={p.k.step} value={v}
       onInput={(e) => lab.setKnob(side, p.k.id, parseFloat((e.target as HTMLInputElement).value))} />
   </div>;
+  // a typed knob (camber, ride height, tyre pressure): a field only. Each new alignment is a fresh set of corner
+  // maps, seconds of work, so there is no slider to drag through twenty of them.
+  const typedCell = (side: SideId, v: number) => <div class={'kcell' + (v !== base ? ' changed' : '')}>
+    <input class="field num" aria-label={`${p.k.label}, setup ${side.toUpperCase()}`} data-testid={`lab-${side}-${p.k.id}`} key={`${side}-${v}`}
+      defaultValue={v === undefined ? '' : String(+v.toFixed(3))} title={`${p.k.min} to ${p.k.max} ${p.k.unit}. Enter applies it.`}
+      onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
+      onChange={(e) => { const el = e.target as HTMLInputElement; const x = parseFloat(el.value.replace(',', '.'));
+        if (isFinite(x)) { const c = Math.min(Math.max(x, p.k.min), p.k.max); el.value = String(+c.toFixed(3)); lab.setKnob(side, p.k.id, c); } else el.value = String(+v.toFixed(3)); }} />
+  </div>;
+  if (p.k.typed) return <div class="krow typed" title={p.k.note}>
+    <div class="klabel">{p.k.label}{p.k.unit && <span class="ku"> {p.k.unit}</span>}</div>
+    {typedCell('a', a)}{typedCell('b', b)}
+  </div>;
   return <div class="krow">
     <div class="klabel">{p.k.label}{p.k.unit && <span class="ku"> {p.k.unit}</span>}</div>
     {cell('a', a)}{cell('b', b)}
@@ -268,7 +281,12 @@ export function SetupLab() {
         {s.loaded && <>
           <div class="krow khead"><div class="klabel" /><div class="kcell"><b>A</b><button class="btn link" data-testid="lab-reset-a" onClick={() => lab.reset('a')}>reset</button></div>
             <div class="kcell"><b>B</b><button class="btn link" data-testid="lab-reset-b" onClick={() => lab.reset('b')}>reset</button></div></div>
-          {s.knobs.map((k) => <KnobRow k={k} />)}
+          {s.knobs.filter((k) => !k.typed).map((k) => <KnobRow k={k} />)}
+          {(s.knobs.some((k) => k.typed) || s.typedNotes.length > 0) && <div class="krow ksub" data-testid="lab-typed-head">
+            <div class="klabel"><b>Alignment and tyre</b><span class="ku"> type a value, Enter applies it</span></div></div>}
+          {s.knobs.filter((k) => k.typed).map((k) => <KnobRow k={k} />)}
+          {s.knobs.some((k) => k.group === 'alignment') && <div class="small muted labnote">A new camber or ride height is solved to the car's shims and rod turns, then the corner is mapped again: a few seconds the first time, at once after that.</div>}
+          {s.typedNotes.map((n) => <div class="small muted labnote" data-testid="lab-typed-note">{n}</div>)}
           <div class="labacts">
             <button class="btn" data-testid="lab-copy-ab" onClick={() => lab.copy('a', 'b')}>Copy A to B</button>
             <button class="btn" data-testid="lab-copy-ba" onClick={() => lab.copy('b', 'a')}>Copy B to A</button>
@@ -277,6 +295,7 @@ export function SetupLab() {
           <Targets />
           <BarSizer />
           {s.message && <div class="small labmsg" role="status" data-testid="lab-message">{s.message}</div>}
+          {(['a', 'b'] as SideId[]).map((sd) => s.result[sd]?.alignment ? <div class="small labalign" data-testid={`lab-alignment-${sd}`}><b>{sd.toUpperCase()}</b> is set with {s.result[sd]!.alignment}.</div> : null)}
           <div class="small muted labfoot">
             An anti-roll bar is the roll stiffness it adds to its axle. Geometry: {s.geometry}. Tyre: {String(s.tyre?.file ?? 'the setup tyre').split(/[\\/]/).pop()}{s.tyre?.synthetic ? ' (synthetic: load your own .tir in the Simulation tab)' : ''}.
             {s.assumed > 0 && <> {s.assumed} values of this setup are assumed (Simulation tab, Setup).</>}

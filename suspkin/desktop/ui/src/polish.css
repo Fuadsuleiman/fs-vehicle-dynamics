@@ -171,3 +171,46 @@ kbd { font: inherit; font-size: 11px; line-height: 1; padding: 2px 5px 3px; bord
 .small-invite { padding: 26px 20px; max-width: 340px; }
 .small-invite .invite-icon { width: 42px; height: 42px; border-radius: 12px; }
 @media (prefers-reduced-motion: reduce) { .invite-icon.busy svg { animation: none; } }
+
+/* ---- unsaved work found (crash recovery) ---- */
+.recov { margin: 0 0 14px; padding: 12px 14px 6px; background: var(--surface); border: 1px solid var(--accent); border-radius: var(--r-float); box-shadow: var(--elev-float); }
+.recov h2 { margin: 0; display: flex; align-items: center; gap: 7px; font-size: 15px; font-weight: 600; }
+.recov h2 svg { stroke: var(--accent); }
+.recov > p { margin: 2px 0 8px; }
+.recov-row { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--border-subtle); }
+.recov-what { flex: 1; min-width: 0; line-height: 1.4; }
+.recov-what b { margin-right: 8px; }
+.recov-row .btn { flex: none; }
+.recovdlg { width: 460px; max-width: 94vw; }
+.recovdlg .body p { margin: 0 0 8px; line-height: 1.45; }
+.recovdlg .row { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* ---- About, Report a problem, Keys ---- */
+.aboutdlg { width: 560px; max-width: 94vw; }
+.aboutdlg .body p { margin: 0 0 8px; line-height: 1.45; }
+.aboutdlg .row, .keysdlg .row { display: flex; align-items: center; gap: 8px; }
+.aboutdlg .row .grow, .keysdlg .row .grow { flex: 1; }
+.aboutdlg .row .btn, .ab-row .btn { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.ab-top { display: flex; gap: 12px; align-items: center; margin-bottom: 12px; }
+.ab-name { font-size: 20px; font-weight: 600; letter-spacing: -0.01em; }
+.ab-row { display: flex; align-items: center; gap: 10px; min-height: 28px; }
+.ab-k { flex: 0 0 118px; color: var(--text-3); }
+.ab-v { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text; }
+.ab-sep { height: 1px; background: var(--border-subtle); margin: 8px 0; }
+.ab-check, .dialog .body label.ab-check { display: flex; gap: 8px; align-items: flex-start; margin: 6px 0 2px; color: var(--text-2); line-height: 1.4; grid-template-columns: none; }
+.ab-check input { margin: 3px 0 0; flex: none; width: auto; }
+.dialog .body label.ab-stack { display: flex; flex-direction: column; align-items: stretch; gap: 4px; }
+.aboutdlg textarea.field { width: 100%; resize: vertical; min-height: 76px; margin-top: 4px; font: inherit; padding: 6px 8px; }
+.keysdlg { width: 760px; max-width: 94vw; }
+.dialog .body.keys-body { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 28px; align-items: start; }
+.keys-body h3 { margin: 6px 0 4px; font-size: 13px; font-weight: 600; color: var(--text-3); }
+.keys-body table { border-collapse: collapse; width: 100%; }
+.keys-body th { text-align: left; white-space: nowrap; padding: 3px 12px 3px 0; font-weight: 400; vertical-align: top; width: 112px; }
+.keys-body kbd { font: inherit; font-size: 12px; padding: 1px 6px; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; background: var(--surface); color: var(--text-2); }
+.keys-body td { padding: 3px 0; line-height: 1.35; }
+@media (max-width: 700px) { .dialog .body.keys-body { grid-template-columns: 1fr; } }
+.updbtn { height: 22px; display: inline-flex; align-items: center; gap: 5px; padding: 0 8px; border: 1px solid var(--accent); border-radius: var(--r-ctl);
+  background: var(--accent-selected); color: var(--text); font-size: 12px; transition: background var(--dur-1) var(--ease); }
+.updbtn svg { stroke: var(--accent); }
+.updbtn:hover { background: var(--accent-hover); }
+.updbtn:focus-visible { outline: none; box-shadow: var(--ring); }

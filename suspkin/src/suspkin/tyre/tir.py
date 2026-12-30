@@ -22,7 +22,8 @@ Units: the ``[UNITS]`` block must give LENGTH meter (or mm, converted), FORCE ne
 converted for the range keys only), TIME second and PRESSURE pascal (or kPa, bar, psi: converted); anything else is
 refused. Values are returned in SI (m, N, rad, Pa).
 
-This module never ships coefficient values: a user's file is read from the user's disk.
+This module holds no coefficient values: a tyre is a file, the user's own on the user's disk or one of the few that
+come with suspkin (``data/tyres/README.md``).
 """
 from __future__ import annotations
 

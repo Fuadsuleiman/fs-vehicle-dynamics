@@ -64,7 +64,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 from urllib.parse import parse_qs, urlparse
 
 from suspkin import __version__
@@ -127,7 +127,11 @@ class App:
         self.step = StepImport()                   # the STEP import wizard (server.step_import)
         from suspkin.server.workbook_import import WorkbookImport
         self.workbook = WorkbookImport()           # the hardpoint workbook (server.workbook_import)
+        from suspkin.server.guided import GuidedEntry
+        self.guided = GuidedEntry()                # the workbook asked one value at a time (server.guided)
         self.ui_dir = ui_dir
+        from suspkin.app.recovery import Autosave
+        self.autosave = Autosave(self)             # the recovery copy of the unsaved work (app.recovery)
 
     def dirty(self) -> dict[str, Any]:
         """Unsaved changes: hardpoint edits or a changed CAD assignment (kinematics), a changed setup (simulation)."""
@@ -261,11 +265,25 @@ class App:
     def _kin_alignment(self, axle: str, key: str, value: float) -> dict[str, Any]:
         """The Kinematics geometry with one alignment value changed on an axle (a step of an alignment sweep): a
         setting, or a readout target solved to its adjuster. Both corners of the axle take it."""
+        return self._kin_alignment_many({f"{axle}.{key}": value})
+
+    def _kin_alignment_many(self, values: Mapping[str, float]) -> dict[str, Any]:
+        """The Kinematics geometry with several alignment values changed (``{"<axle>.<key>": value}``): settings as
+        given, readout targets solved to their adjusters, the targets of one axle together (camber and ride height
+        move each other, so they are solved as one system). Both corners of an axle take its values. Used by the
+        alignment sweep (one value) and by the Setup lab and the lap time study (camber and ride height knobs)."""
         import copy as _copy
 
         from suspkin.alignment.adjust import AlignmentError, solve_targets
         from suspkin.alignment.apply import LEFT, active_setup, align_axle, left_corner, settings_text, unlinked_right
         from suspkin.alignment.schema import CORNER_AXLE, TARGETS, axle_adjusters, corner_settings
+        per: dict[str, dict[str, float]] = {"front": {}, "rear": {}}
+        for k, v in values.items():
+            axle, _, key = str(k).partition(".")
+            if axle not in per or not key:
+                raise SessionError(f"an alignment value is <front|rear>.<key>, not '{k}'")
+            per[axle][key] = float(v)
+        what = ", ".join(f"{ax} {k} {v:g}" for ax in ("front", "rear") for k, v in per[ax].items())
         s = self.session
         with s._lock:
             if s.project is None:
@@ -273,30 +291,43 @@ class App:
             block = _copy.deepcopy(s.alignment)
             name, st = active_setup(block)
             st = _copy.deepcopy(st)
+            ride: dict[str, float] = {}
             try:
-                if key in TARGETS:
-                    res = solve_targets(left_corner(s.cad_file(axle)), axle_adjusters(block, axle),
-                                        corner_settings(st, LEFT[axle]), {key: value})
-                    vals = {TARGETS[key]: res["settings"][TARGETS[key]]}
-                else:
-                    vals = {key: float(value)}
-                st[axle] = {**(st.get(axle) or {}), **vals}
-                for c, cs in (st.get("corners") or {}).items():
-                    if CORNER_AXLE[c] == axle:
-                        cs.update(vals)
+                from suspkin.server.alignment import _readouts
+                for axle, kv in per.items():
+                    if not kv:
+                        continue
+                    targets = {k: v for k, v in kv.items() if k in TARGETS}
+                    vals = {k: v for k, v in kv.items() if k not in TARGETS}
+                    hp, adj = left_corner(s.cad_file(axle)), axle_adjusters(block, axle)
+                    before = corner_settings(st, LEFT[axle])
+                    if targets:
+                        res = solve_targets(hp, adj, {**before, **vals}, targets)
+                        vals.update({TARGETS[k]: res["settings"][TARGETS[k]] for k in targets})
+                    # how far the body moves at this axle (the readout after minus before): the CG follows it
+                    try:
+                        ride[axle] = (float(_readouts(s, axle, hp, adj, {**before, **vals})["ride_height_mm"])
+                                      - float(_readouts(s, axle, hp, adj, before)["ride_height_mm"]))
+                    except (KeyError, TypeError, ValueError):
+                        pass
+                    st[axle] = {**(st.get(axle) or {}), **vals}
+                    for c, cs in (st.get("corners") or {}).items():
+                        if CORNER_AXLE[c] == axle:
+                            cs.update(vals)
                 block.setdefault("setups", {})[name] = st
                 edits = {}
                 for ax in ("front", "rear"):
                     moved, _ = align_axle(s.files[ax], block, ax, st, s.edits[ax])
                     edits[ax] = {k: [float(x) for x in v] for k, v in {**s.edits[ax], **moved}.items()}
             except AlignmentError as exc:
-                raise SessionError(f"{axle} {key} {value:g}: {exc}") from None
+                raise SessionError(f"{what}: {exc}") from None
             from suspkin.alignment.apply import asymmetry
             asym = asymmetry(st)
             return {"files": (str(s.project.corners["front"]), str(s.project.corners["rear"])), "edits": edits,
                     "point_edits": {ax: sorted(s.edits[ax]) for ax in ("front", "rear")},
                     "project_vehicle": dict(s.project.vehicle or {}), "unsaved_car_data": bool(s.project_dirty),
-                    "alignment": {"setup": f"{name}, {axle} {key} {value:g}", "aligned": True,
+                    "ride_delta_mm": {ax: round(v, 4) for ax, v in ride.items() if abs(v) > 1e-6},
+                    "alignment": {"setup": f"{name}, {what}", "aligned": True,
                                   "label": settings_text(st), "unlinked_right": unlinked_right(st),
                                   "symmetric": asym["accepted"], "asymmetry": asym["text"]}}
 
@@ -319,6 +350,7 @@ class App:
             except SaveError as exc:
                 raise SessionError(str(exc)) from None
             add_recent(out["path"], "setup")
+            self.autosave.saved()
             return {**out, "dirty": self.dirty()}
         if path.startswith("/api/sim/"):
             from suspkin.server.sim import route as sim_route
@@ -335,6 +367,9 @@ class App:
         if path.startswith("/api/workbook/"):
             from suspkin.server.workbook_import import route as workbook_route
             return workbook_route(self, method, path, body)
+        if path.startswith("/api/guided/"):
+            from suspkin.server.guided import route as guided_route
+            return guided_route(self, method, path, body)
         if method == "GET" and path == "/api/health":
             from suspkin.app.saving import bundled_root
             from suspkin.server.welcome import cad_available
@@ -365,6 +400,14 @@ class App:
         if method == "GET" and path == "/api/recent":
             from suspkin.app.saving import recent
             return {"recent": recent()}
+        if method == "GET" and path == "/api/about":
+            from suspkin.app import logs
+            from suspkin.app.recovery import recovery_dir
+            return {"versions": logs.versions(), "log_dir": str(logs.log_dir()), "recovery_dir": str(recovery_dir()),
+                    "logging": logs._state["file"] is not None}
+        if method == "GET" and path == "/api/recovery":
+            from suspkin.app import recovery
+            return {"pending": recovery.pending(), "open": recovery.for_car(s)}
         if method == "GET" and path == "/api/alignment":
             from suspkin.server.alignment import state as align_state
             return align_state(s)
@@ -414,6 +457,8 @@ class App:
                 if body.get("path") and not body.get("example"):
                     from suspkin.app.saving import add_recent
                     add_recent(str(body["path"]), "project", out.get("name", ""))
+                from suspkin.app import recovery
+                out["recovery"] = recovery.for_car(s)      # unsaved work of an earlier session waiting for this car
                 return out
             return self._task("Opening the car", _open)
         if path == "/api/compare/open":
@@ -481,8 +526,43 @@ class App:
             return self._task("Writing the design report", _rep)
         if path == "/api/save":
             sp = body.get("path")
-            return self.save(None if sp is None else _full_path(sp, "the project file's path"),
-                             bool(body.get("overwrite", False)))
+            out = self.save(None if sp is None else _full_path(sp, "the project file's path"),
+                            bool(body.get("overwrite", False)))
+            self.autosave.saved()
+            return out
+        if path == "/api/log":
+            from suspkin.app import logs
+            return logs.from_page(body)
+        if path == "/api/update":
+            from suspkin.app import update
+            return update.check(str(body.get("current") or ""), bool(body.get("force", False)))
+        if path == "/api/problem_report":
+            from suspkin.app import logs
+            return logs.write_report(self, _full_path(body.get("path"), "where to write the report (.zip)"),
+                                     str(body.get("note") or ""), bool(body.get("include_car", False)),
+                                     body.get("page") if isinstance(body.get("page"), dict) else None)
+        if path == "/api/show_folder":
+            from suspkin.app import logs
+            return logs.open_folder(str(body.get("which") or ""))
+        if path == "/api/recovery/apply":
+            from suspkin.app import recovery
+
+            def _rec(p: Any) -> Any:
+                try:
+                    out = recovery.apply(self, str(body.get("id") or ""))
+                except recovery.RecoveryError as exc:
+                    raise SessionError(str(exc)) from None
+                out["dirty"] = self.dirty()
+                return out
+            return self._task("Recovering the unsaved changes", _rec)
+        if path == "/api/recovery/discard":
+            from suspkin.app import recovery
+            try:
+                if body.get("id"):
+                    return {"discarded": recovery.discard(str(body["id"])), "pending": recovery.pending()}
+                return {"discarded": self.autosave.discard_open(), "pending": recovery.pending()}
+            except recovery.RecoveryError as exc:
+                raise SessionError(str(exc)) from None
         if path == "/api/numbers/save":
             from suspkin.server.numbers import car_numbers, numbers_csv
             out_path = Path(_full_path(body.get("path"), "the CSV file's path"))
@@ -699,21 +779,30 @@ def make_handler(app: App) -> type[BaseHTTPRequestHandler]:
         def _dispatch(self, method: str, path: str, body: dict[str, Any]) -> None:
             from suspkin.app.project import ProjectError
             from suspkin.model.hardpoints import HardpointError
+            from suspkin.app import logs
+            t0 = time.perf_counter()
             try:
                 out = app.route(method, path, body)
+                if method == "POST" and not path.startswith(("/api/recovery/", "/api/save", "/api/sim/save", "/api/log", "/api/guided/",
+                                                             "/api/update", "/api/problem_report", "/api/show_folder")):
+                    app.autosave.mark()            # a change may have been made: the recovery copy follows it
             except NoRoute:
                 return self._send(404, {"error": f"no route {method} {path}"})
             except LookupError as exc:              # a KeyError or IndexError in a handler: the request is at fault
                 msg = str(exc.args[0]) if exc.args else type(exc).__name__
+                logs.request(method, path, 400, time.perf_counter() - t0, f"missing or unknown value: {msg}")
                 return self._send(400, {"error": f"missing or unknown value: {msg}", "kind": type(exc).__name__})
             except (SessionError, ProjectError, HardpointError, ValueError, OSError, ImportError) as exc:
+                logs.request(method, path, 400, time.perf_counter() - t0, str(exc))
                 return self._send(400, {"error": str(exc), "kind": type(exc).__name__})
             except Exception as exc:  # noqa: BLE001 - never crash the server on one request
                 # an error nobody planned for: the app shows its one line, the engine's log keeps where it came from
                 import traceback
                 sys.stderr.write(f"suspkin: unexpected error on {method} {path}\n{traceback.format_exc()}\n")
                 sys.stderr.flush()
+                logs.LOG.exception("unexpected error on %s %s", method, path)
                 return self._send(500, {"error": f"{type(exc).__name__}: {exc}"})
+            logs.request(method, path, 200, time.perf_counter() - t0)
             self._send(200, out)
 
         def _events(self) -> None:
@@ -832,6 +921,8 @@ def serve(host: str = "127.0.0.1", port: int = 0, token: str | None = None, ui_d
     """Run the server until interrupted (or, with ``exit_with_stdin``, until the parent closes stdin)."""
     if exit_with_stdin:
         exit_on_stdin_eof()
+    from suspkin.app import logs
+    logs.setup()                                   # the log file (app.logs): what failed, on a machine nobody sees
     app = App(token or secrets.token_urlsafe(24), Path(ui_dir) if ui_dir else None)
     if open_path:
         app.session.open(path=open_path)

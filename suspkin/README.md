@@ -57,7 +57,21 @@ against run (desktop Simulation tab, or
 `python -m suspkin dynamics run data/examples/generic_fs_car/dynamics/baseline.yaml --track skidpad`). The replay
 draws each wheel's load, tyre force and grip as arrows on the moving car. Equations,
 assumptions and limits: [docs/dynamics.md](docs/dynamics.md); verification: [docs/dynamics_validation.md](docs/dynamics_validation.md).
-Tyre files are never committed: load your own `.tir`; the repository ships only invented synthetic tyres (MF 5.2 and MF 6.1).
+Your own tyre files are never committed: load your own `.tir`. The repository ships invented synthetic tyres (MF 5.2 and MF 6.1) and one tyre published under CC BY 4.0 ([data/tyres/README.md](data/tyres/README.md)).
+
+### Type a car step by step, real data, handling manoeuvres (0.10.0)
+
+- **New car, step by step** ([docs/guided_entry.md](docs/guided_entry.md)): one hardpoint or value at a time, with
+  a drawing, checks as you type, and a real hardpoint workbook written at the end.
+- **Real data** ([docs/real_data.md](docs/real_data.md)): one published Formula Student tyre (CC BY 4.0), two real
+  FS driverless courses and the Silverstone Grand Prix outline (MIT), and a tool to trace your event's course from a
+  picture of its map.
+- **Handling manoeuvres** ([docs/manoeuvres.md](docs/manoeuvres.md)): steering frequency response, braking and
+  lifting off in a turn, the ISO 3888-2 double lane change and a slalom, each with its numbers.
+- **Tyre pressure, camber and ride height** as knobs in the Setup lab and the lap time study, solved on the car's
+  own adjusters.
+- **Undo everywhere, crash recovery, a log and a problem report**
+  ([docs/recovery_and_reports.md](docs/recovery_and_reports.md)).
 
 ### The car's numbers, the Setup lab and lap time in points (0.9.0)
 

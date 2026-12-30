@@ -69,7 +69,8 @@ table.findings.kpis th { position: sticky; top: 0; }
 .qform .shead { margin: 2px -8px 0; }
 .qform .btn { display: inline-flex; align-items: center; gap: 4px; }
 .qform .btn.primary svg { stroke: var(--on-accent); }
-.qtrack { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 6px; align-items: center; }
+.qtrack { display: grid; grid-template-columns: auto minmax(0, 1fr) 84px auto auto; gap: 6px; align-items: center; }
+.qtrack .qcourse { width: 84px; padding: 1px 4px; }
 .qtrack .qpath { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; }
 .quickcharts { display: flex; flex-wrap: wrap; gap: 0; padding: 4px; }
 .sbar { height: 9px; min-width: 1px; }
@@ -79,3 +80,15 @@ table.findings.kpis th { position: sticky; top: 0; }
 .labviewtabs { border-top: 1px solid var(--border-subtle); }
 .labstage.folded { flex: 0 0 auto; min-height: 0; }
 .labbottom.grown { flex: 1 1 auto; overflow: auto; }
+/* typed knobs (camber, ride height, tyre pressure): a field per setup, no slider */
+.krow.ksub { background: var(--section); padding: 3px 8px; grid-template-columns: 1fr; }
+.krow.ksub b { font-weight: 600; }
+.krow.typed .kcell .field { height: 22px; }
+.labnote { padding: 4px 8px 0; line-height: 1.35; }
+.labalign { padding: 4px 8px 0; line-height: 1.35; }
+/* the lap time study's typed steps (camber, ride height, tyre pressure) */
+.sensextra { padding: 6px 8px; border-bottom: 1px solid var(--border-faint); }
+.sensextra .ab-check { margin: 0; }
+.sensgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; margin-top: 6px; }
+.sensgrid label { display: flex; justify-content: space-between; align-items: center; gap: 6px; color: var(--text-2); }
+.sensgrid .field { width: 58px; text-align: right; padding: 1px 4px; }

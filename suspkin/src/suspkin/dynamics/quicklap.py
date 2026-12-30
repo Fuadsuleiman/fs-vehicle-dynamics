@@ -76,6 +76,16 @@ STEPS: dict[str, tuple[str, str, float, str]] = {
     "spring_front": ("springs.front.rate_N_per_mm", "Front spring rate", 10.0, "N/mm"),
     "spring_rear": ("springs.rear.rate_N_per_mm", "Rear spring rate", 10.0, "N/mm"),
     "brake_bias": ("brakes.bias_front", "Brake bias, front", 0.02, "2 %"),
+    # with a tyre file that has inflation-pressure terms only (``lab.has_pressure_terms``); otherwise the row says so
+    "pressure": ("tyre.pressure_kPa", "Tyre pressure", 10.0, "kPa"),
+}
+#: steps that change the geometry through the car's alignment adjusters (``lab.GEO_KNOBS``): id -> (label, step, unit).
+#: The server builds each variant's setup (``sensitivity(geo_variant=...)``); a step costs a set of corner maps.
+GEO_STEPS: dict[str, tuple[str, float, str]] = {
+    "camber_front": ("Front static camber", -0.5, "deg"),
+    "camber_rear": ("Rear static camber", -0.5, "deg"),
+    "ride_front": ("Front ride height", -5.0, "mm"),
+    "ride_rear": ("Rear ride height", -5.0, "mm"),
 }
 
 
@@ -316,7 +326,8 @@ def lap(car: Any, spec: Mapping[str, Any], pct: float = 1.0, env: Envelope | Non
     if not 0.5 <= pct <= 1.0:
         raise QuickLapError("the share of the limit must be between 0.5 and 1.0")
     spec = dict(spec)
-    if spec.get("kind") in ("step_steer", "ramp_steer", "circle", "bump", "kerb", "sine", "straight", "rig4"):
+    if spec.get("kind") in ("step_steer", "ramp_steer", "circle", "bump", "kerb", "sine", "straight", "rig4",
+                            "freq_steer", "brake_in_turn", "lift_off", "lane_change", "slalom"):
         raise QuickLapError("a quick lap needs an event or a track with a time: acceleration, skidpad, a drawn or CSV "
                             "track, or endurance")
     if spec.get("kind") == "endurance":
@@ -459,15 +470,24 @@ def sensitivity(setup: Any, changes: Mapping[str, Any] | None = None, steps: Any
                 specs: Mapping[str, Mapping[str, Any]] | None = None, pct: float = 1.0,
                 t_min: Mapping[str, float] | None = None, rules: Mapping[str, Mapping[str, float]] | None = None,
                 progress: Callable[[float, str], None] | None = None,
-                cancel: Callable[[], bool] | None = None, criterion: str = "axle") -> dict[str, Any]:
+                cancel: Callable[[], bool] | None = None, criterion: str = "axle",
+                geo_base: Mapping[str, float] | None = None,
+                geo_variant: Callable[[dict[str, float]], tuple[Any, dict[str, Any]]] | None = None,
+                step_sizes: Mapping[str, float] | None = None) -> dict[str, Any]:
     """Seconds and points per parameter step (module docstring). ``changes`` are lab knobs applied to every variant
-    (the setup being studied); ``steps`` a list of ``STEPS`` ids (None = all). The fastest team's times are held at
-    the baseline's, so the points difference is the car's own gain."""
-    from suspkin.dynamics.lab import KNOBS, lab_car, resolve
-    ids = list(steps) if steps else list(STEPS)
-    bad = [i for i in ids if i not in STEPS]
+    (the setup being studied); ``steps`` a list of ``STEPS`` and ``GEO_STEPS`` ids (None = every ``STEPS`` id the
+    tyre file supports; the geometry steps are run when named, each costs a set of corner maps). The fastest team's
+    times are held at the baseline's, so the points difference is the car's own gain.
+
+    A geometry step (camber, ride height) is not a setup value: ``geo_variant({knob: value})`` returns the setup and
+    the changes of that variant (the server solves the car's alignment adjusters for it), ``geo_base`` the current
+    value of each geometry knob. ``step_sizes`` replaces the step of a parameter (the app's typed camber, ride
+    height and pressure steps)."""
+    from suspkin.dynamics.lab import KNOBS, has_pressure_terms, lab_car, resolve
+    ids = list(steps) if steps else [i for i in STEPS if i != "pressure" or has_pressure_terms(setup)]
+    bad = [i for i in ids if i not in STEPS and i not in GEO_STEPS]
     if bad:
-        raise QuickLapError(f"unknown sensitivity parameter '{bad[0]}' (known: {', '.join(STEPS)})")
+        raise QuickLapError(f"unknown sensitivity parameter '{bad[0]}' (known: {', '.join([*STEPS, *GEO_STEPS])})")
     base_changes = dict(changes or {})
     car0, _ = lab_car(setup, base_changes)
     n = len(ids) + 1
@@ -479,12 +499,39 @@ def sensitivity(setup: Any, changes: Mapping[str, Any] | None = None, steps: Any
     for j, pid in enumerate(ids):
         if cancel is not None and cancel():
             break
-        key, label, step, unit = STEPS[pid]
+        if pid in GEO_STEPS:
+            label, step, unit = GEO_STEPS[pid]
+            key = ""
+        else:
+            key, label, step, unit = STEPS[pid]
+        if step_sizes and pid in step_sizes:
+            step = float(step_sizes[pid])
+            if not math.isfinite(step) or step == 0.0:
+                rows.append({"id": pid, "label": label, "step": step, "unit": unit, "error": "the step must not be 0"})
+                continue
         if progress is not None:
             progress((j + 1) / n, f"{label}: one step")
         ch = dict(base_changes)
         try:
-            if key == "lab.grip":
+            if pid in GEO_STEPS:
+                if geo_variant is None or geo_base is None or pid not in geo_base:
+                    raise QuickLapError("camber and ride height can be stepped only for the car open in Kinematics")
+                su, var = geo_variant({pid: float(geo_base[pid]) + step})
+                car, _ = lab_car(su, var)
+                ev = events(car, specs, pct, ref, rules, criterion=criterion)
+                row = {"id": pid, "label": label, "step": step, "unit": unit, "dt": {}, "dpoints": {}}
+                for name, b in base["events"].items():
+                    row["dt"][name] = ev["events"][name]["time_s"] - b["time_s"]
+                    row["dpoints"][name] = ev["events"][name]["points"] - b["points"]
+                row["dpoints_total"] = float(sum(row["dpoints"].values()))
+                rows.append(row)
+                continue
+            if key == "tyre.pressure_kPa":
+                if not has_pressure_terms(setup):
+                    raise QuickLapError("this tyre file has no inflation pressure terms")
+                cur = float(base_changes.get("pressure", float(car0.params.tyre.p) / 1e3))
+                var = {**{k: v for k, v in ch.items() if k != "pressure"}, key: cur + step}
+            elif key == "lab.grip":
                 ch["grip"] = float(base_changes.get("grip", 1.0)) * step
                 var = ch
             elif key.startswith("lab.arb_"):
@@ -512,5 +559,6 @@ def sensitivity(setup: Any, changes: Mapping[str, Any] | None = None, steps: Any
                     "points are this car's own gain or loss. Quasi-steady: no transient effects."}
 
 
-__all__ = ["ANGLES", "CRITERIA", "ENDURANCE_KM", "Envelope", "feasible", "QuickLapError", "RULES", "RULES_SOURCE", "SPEEDS", "STEPS",
+__all__ = ["ANGLES", "CRITERIA", "ENDURANCE_KM", "Envelope", "feasible", "GEO_STEPS", "QuickLapError", "RULES", "RULES_SOURCE", "SPEEDS",
+           "STEPS",
            "event_specs", "events", "lap", "measure_envelope", "score", "sensitivity", "speed_profile"]

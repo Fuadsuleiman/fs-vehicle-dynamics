@@ -33,7 +33,12 @@ export default defineConfig({
     cwd: SUSPKIN,
     // simulation runs and CAD tessellations go to ignored folders inside the UI folder
     env: { PYTHONPATH: path.join(SUSPKIN, 'src'), SUSPKIN_SIM_STORE: path.join(__dirname, 'test-results', `sim-store-${Date.now()}`), SUSPKIN_CACHE: path.join(__dirname, '.cad-cache'),
-      SUSPKIN_RECENT: path.join(__dirname, 'test-results', `recent-${Date.now()}.json`) },
+      SUSPKIN_RECENT: path.join(__dirname, 'test-results', `recent-${Date.now()}.json`),
+      // the shared engine keeps no recovery copies: a test must not be asked about the work another one left
+      // unsaved (tests/recovery.spec.ts starts an engine of its own with them on)
+      SUSPKIN_AUTOSAVE: '0', SUSPKIN_RECOVERY: path.join(__dirname, 'test-results', `recovery-${Date.now()}`),
+      // its log goes with the test results, and it asks no release list (tests/about.spec.ts serves its own)
+      SUSPKIN_LOGS: path.join(__dirname, 'test-results', `logs-${Date.now()}`), SUSPKIN_UPDATE_CHECK: '0' },
     url: `http://127.0.0.1:${PORT}/`,
     reuseExistingServer: false,
     timeout: 60_000,

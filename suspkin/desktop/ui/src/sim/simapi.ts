@@ -1,12 +1,14 @@
 // Simulation workspace: state and engine calls (/api/sim/*, see suspkin/server/sim.py). The workspace keeps its own
 // small store so the kinematics workspace is untouched.
 import { api } from '../api';
+import { pushUndo, store } from '../store';
 import { EV_CHANNELS } from './evchannels';
 
 export type Field = { group: string; key: string; label: string; unit: string; kind: 'number' | 'text' | 'select' | 'table' | 'file' | 'bool';
   options: string[] | null; value: any; source: 'setup' | 'car file' | 'assumed' | 'default' };
 export type SetupDesc = { name: string; source: string; fields: Field[]; assumed: string[]; car: { front: string; rear: string };
-  tyre: any; examples: Record<string, string>; tracks: { kind: string; label: string }[]; grip_note: string };
+  tyre: any; tyres?: { name: string; label: string; synthetic: boolean; published: boolean }[];
+  courses?: { name: string; label: string; path: string; real: boolean; width_m: number | null; about: string; note: string }[]; examples: Record<string, string>; tracks: { kind: string; label: string; group?: string; about?: string; fields?: { key: string; label: string; unit: string; def: number; min?: number; max?: number }[] }[]; grip_note: string };
 export type RunRow = { id: string; name: string; status: string; time_s: number | null; setup: string; track: string; saved: string };
 export type RunData = { id: string; name: string; status: string; units: Record<string, string>; channels: Record<string, number[]>;
   summary: any; timing: any; events: { t: number; kind: string; message: string; severity: string }[]; perf: any; meta: any;
@@ -81,24 +83,70 @@ export const PLOT_CHANNELS = ['time', 'distance', 'speed', 'v_target', 'ay', 'ax
   'steering_torque', 'rack_force', 'compliance_steer_FL', 'compliance_steer_FR', 'compliance_steer_RL', 'compliance_steer_RR',
   'ride_height_front', 'ride_height_rear', 'aero_balance', 'ride_height_abs_front', 'ride_height_abs_rear', 'ground_clearance_min'];
 
+/** The setup was replaced as a whole: its changes leave the undo stack (the engine no longer keeps their states). */
+export function forgetSetupChanges() {
+  const st = store.get();
+  if (st.undo.some((e) => e.kind === 'sim') || st.redo.some((e) => e.kind === 'sim'))
+    store.set({ undo: st.undo.filter((e) => e.kind !== 'sim'), redo: st.redo.filter((e) => e.kind !== 'sim') });
+}
+
+/** A setup change joins the app's undo stack (Ctrl+Z): the engine's id of the state before it. */
+export function recordSetupChange(undo: number | null | undefined, label: string) {
+  if (undo != null) pushUndo({ kind: 'sim', before: undo, after: null, label });
+}
+
 export const simApi = {
   async loadSetup(body?: any) {
     try {
       const d = body ? await api<SetupDesc>('/api/sim/setup', body) : await api<SetupDesc>('/api/sim/setup');
       sim.set({ setup: d, error: '' });
+      if (body) forgetSetupChanges();                    // another setup: the changes of the old one are not its own
     } catch (e: any) { sim.set({ error: e.message }); }
   },
   async useCar(which: 'generic' | 'opened') {
-    try { sim.set({ setup: await api<SetupDesc>('/api/sim/car', { use: which }), error: '' }); }
+    try { sim.set({ setup: await api<SetupDesc>('/api/sim/car', { use: which }), error: '' }); forgetSetupChanges(); }
     catch (e: any) { sim.set({ error: e.message }); }
   },
+  /** One setup value changed. The engine keeps the state it replaced, and the change goes on the undo stack. */
   async change(key: string, value: any) {
-    try { sim.set({ setup: await api<SetupDesc>('/api/sim/setup', { changes: { [key]: value } }), error: '' }); }
-    catch (e: any) { sim.set({ error: e.message }); }
+    try {
+      const f = sim.get().setup?.fields.find((x) => x.key === key);
+      const d = await api<SetupDesc & { undo?: number | null }>('/api/sim/setup', { changes: { [key]: value } });
+      sim.set({ setup: d, error: '' });
+      recordSetupChange(d.undo, f ? `${f.label.toLowerCase()} in the simulation setup` : 'simulation setup change');
+    } catch (e: any) { sim.set({ error: e.message }); }
   },
   async tyre(path: string) {
-    try { sim.set({ setup: await api<SetupDesc>('/api/sim/tyre', { path }), error: '' }); }
-    catch (e: any) { sim.set({ error: e.message }); }
+    try {
+      const d = await api<SetupDesc & { undo?: number | null }>('/api/sim/tyre', { path });
+      sim.set({ setup: d, error: '' });
+      recordSetupChange(d.undo, 'tyre file in the simulation setup');
+    } catch (e: any) { sim.set({ error: e.message }); }
+  },
+  /** One of the tyre files that come with suspkin (data/tyres): a synthetic one, or a published one. */
+  async bundledTyre(name: string) {
+    try {
+      const d = await api<SetupDesc & { undo?: number | null }>('/api/sim/tyre', { bundled: name });
+      sim.set({ setup: d, error: '' });
+      recordSetupChange(d.undo, 'tyre file in the simulation setup');
+    } catch (e: any) { sim.set({ error: e.message }); }
+  },
+  /** The tyre file's own grip against temperature becomes the thermal model's curve, and the model is switched on. */
+  async tyreThermalFit() {
+    try {
+      const d = await api<SetupDesc & { undo?: number | null }>('/api/sim/tyre', { thermal_fit: true });
+      sim.set({ setup: d, error: '' });
+      recordSetupChange(d.undo, "the tyre file's grip against temperature");
+    } catch (e: any) { sim.set({ error: e.message }); }
+  },
+  /** Back to a state the engine kept (undo, redo): the id of the state this replaced, or false when refused. */
+  async restore(id: number | null): Promise<number | null | false> {
+    if (id == null) return false;
+    try {
+      const d = await api<SetupDesc & { undo?: number | null }>('/api/sim/setup', { restore: id });
+      sim.set({ setup: d, error: '' });
+      return d.undo ?? null;
+    } catch (e: any) { sim.set({ error: e.message }); store.set({ message: e.message }); return false; }
   },
   async track(spec: any) {
     sim.set({ track: spec });

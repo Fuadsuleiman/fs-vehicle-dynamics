@@ -62,8 +62,22 @@ KNOBS: "OrderedDict[str, tuple[str, str, str, float, float, float]]" = OrderedDi
     ("cla", ("aero.ClA_m2", "Downforce, ClA", "m2", 0.0, 6.0, 0.05)),
     ("aero_front", ("aero.front_split", "Aero balance, front share", "%", 20.0, 70.0, 0.5)),
     ("brake_bias", ("brakes.bias_front", "Brake bias, front share", "%", 40.0, 85.0, 0.5)),
+    # offered only with a tyre file that has inflation-pressure terms (``has_pressure_terms``)
+    ("pressure", ("tyre.pressure_kPa", "Tyre pressure", "kPa", 30.0, 300.0, 1.0)),
 ])
 _PERCENT = {"front_weight", "aero_front", "brake_bias"}
+
+#: knobs that change the geometry itself, through the car's alignment adjusters (camber shims, push or pullrod
+#: length): id -> (axle, alignment target, label, unit, lower, upper, step). The dynamics here cannot apply them: the
+#: server solves the adjusters on the Kinematics car and hands the lab a setup on that geometry (server.lab), the
+#: way an alignment sweep of the Simulation does. Each new value costs a fresh set of corner maps (seconds, then
+#: cached), so the app offers them as typed fields, not sliders.
+GEO_KNOBS: "OrderedDict[str, tuple[str, str, str, str, float, float, float]]" = OrderedDict([
+    ("camber_front", ("front", "camber_deg", "Front static camber", "deg", -6.0, 3.0, 0.1)),
+    ("camber_rear", ("rear", "camber_deg", "Rear static camber", "deg", -6.0, 3.0, 0.1)),
+    ("ride_front", ("front", "ride_height_mm", "Front ride height, from the design position", "mm", -30.0, 30.0, 0.5)),
+    ("ride_rear", ("rear", "ride_height_mm", "Rear ride height, from the design position", "mm", -30.0, 30.0, 0.5)),
+])
 
 
 class LabError(ValueError):
@@ -146,6 +160,42 @@ def _build(s: Any) -> Any:
                        "tab's setup; the Setup lab and Lap time use that setup.") from None
 
 
+#: the MF 6.1 coefficients that carry the inflation pressure
+PRESSURE_COEFFS = ("PPX1", "PPX2", "PPX3", "PPX4", "PPY1", "PPY2", "PPY3", "PPY4", "PPY5", "PPZ1", "PPZ2", "PPMX1",
+                   "PFZ1")
+_tir_pressure: dict[tuple, bool] = {}
+
+
+def has_pressure_terms(setup: Any) -> bool:
+    """True when the setup's tyre file can answer to inflation pressure: an MF 6.1 file (``tyre.mf61``) with a
+    nominal pressure and at least one pressure coefficient. An MF 5.2 file has none; an MF 6.1 file fitted at one
+    pressure has the model but nothing in it."""
+    from suspkin.tyre import load_tir
+    p = setup.resolve_path(setup.get("tyre.file"))
+    if p is None:
+        return False
+    try:
+        st = p.stat()
+        key = (str(p), st.st_mtime_ns, st.st_size)
+    except OSError:
+        return False
+    with _lock:
+        hit = _tir_pressure.get(key)
+    if hit is None:
+        try:
+            tf = load_tir(p, accept_mf61=True)
+            nom = tf.params.get("NOMPRES")
+            hit = (str(tf.tyre_model) == "MF61" and isinstance(nom, float) and nom > 1000.0
+                   and any(isinstance(tf.params.get(k), float) and tf.params.get(k) != 0.0 for k in PRESSURE_COEFFS))
+        except Exception:  # noqa: BLE001 - a file that does not load is reported where the car is built
+            hit = False
+        with _lock:
+            _tir_pressure[key] = bool(hit)
+            while len(_tir_pressure) > 16:
+                _tir_pressure.pop(next(iter(_tir_pressure)))
+    return bool(hit)
+
+
 def resolve(setup: Any, changes: Mapping[str, Any]) -> tuple[Any, dict[str, Any]]:
     """Apply lab changes (knob ids or setup keys) to a setup. Returns the changed setup and what was resolved:
     ``{bar_Nm_per_deg: [f, r], twist_per_roll: [f, r], lever_assumed: [f, r]}``."""
@@ -166,6 +216,9 @@ def resolve(setup: Any, changes: Mapping[str, Any]) -> tuple[Any, dict[str, Any]
             lab[key] = v
         else:
             real[key] = v
+    if "tyre.pressure_kPa" in real and not has_pressure_terms(setup):
+        raise LabError("Tyre pressure cannot be changed with this tyre file: it has no inflation pressure terms (an "
+                       "MF 6.1 file with pressure coefficients has them).")
     if "lab.grip" in lab:
         real["tyre.LMUX"] = float(setup.get("tyre.LMUX")) * lab["lab.grip"]
         real["tyre.LMUY"] = float(setup.get("tyre.LMUY")) * lab["lab.grip"]
@@ -212,6 +265,18 @@ def knob_values(setup: Any) -> dict[str, Any]:
     out = []
     kphi_arb = [float(x) for x in car.info["k_phi_arb_Nm_per_deg"]]
     for kid, (key, label, unit, lo, hi, step) in KNOBS.items():
+        if kid == "pressure":
+            tyre = car.params.tyre
+            if not has_pressure_terms(setup):              # no pressure terms in the file: no knob
+                continue
+            v = float(tyre.p) / 1e3
+            rng = getattr(tyre, "pressure_range", None)
+            lo, hi = (rng[0] / 1e3, rng[1] / 1e3) if rng else (round(0.5 * v), round(1.6 * v))
+            out.append({"id": kid, "label": label, "unit": unit, "min": min(lo, v), "max": max(hi, v), "step": step,
+                        "value": round(v, 3), "typed": True, "group": "tyre",
+                        "note": ("The file's fitted range" if rng else "No fitted range in the file: half to 1.6 "
+                                 "times its pressure") + f", {min(lo, v):g} to {max(hi, v):g} kPa."})
+            continue
         if key == "lab.arb_front_Nm_per_deg":
             v = kphi_arb[0]
         elif key == "lab.arb_rear_Nm_per_deg":
@@ -597,5 +662,5 @@ def arb_for_targets(setup: Any, changes: Mapping[str, Any], roll_gradient: float
             "lltd_front_pct": float(lltd), "message": msg}
 
 
-__all__ = ["KNOBS", "LabError", "NOMINAL_ARB_RATE", "arb_for_targets", "knob_values", "lab_car", "resolve", "solve_setup",
+__all__ = ["GEO_KNOBS", "KNOBS", "LabError", "NOMINAL_ARB_RATE", "has_pressure_terms", "arb_for_targets", "knob_values", "lab_car", "resolve", "solve_setup",
            "yaw_moment_diagram"]

@@ -242,16 +242,17 @@ function axes(logx: boolean, logy: boolean) {
   return { scales: { x: { time: false, distr: logx ? 3 : 1 }, y: { distr: logy ? 3 : 1 } }, axes: [{ ...ax, size: 28 }, { ...ax, size: 46 }] };
 }
 
-function FrfPlot(p: { title: string; f: number[]; series: { label: string; y: number[]; color: string; dash?: number[] }[]; unit: string; testid?: string }) {
+/** A response against frequency (log axis). ``linearY``: a linear value axis that may go below zero (a phase). */
+export function FrfPlot(p: { title: string; f: number[]; series: { label: string; y: number[]; color: string; dash?: number[] }[]; unit: string; testid?: string; linearY?: boolean }) {
   const host = useRef<HTMLDivElement>(null);
   usePlot(host, () => {
     if (!host.current || !p.f.length) return null;
-    const a: any = axes(true, true);
+    const a: any = axes(true, !p.linearY);
     a.scales.x.range = () => [p.f[0], p.f[p.f.length - 1]];
     return new uPlot({ width: Math.max(160, host.current.clientWidth), height: Math.max(80, host.current.clientHeight), legend: { show: false },
       cursor: { show: false }, ...a, series: [{}, ...p.series.map((s) => ({ stroke: css(s.color), width: 1.5, dash: s.dash, label: s.label, points: { show: false } }))],
-    } as any, [p.f, ...p.series.map((s) => s.y.map((v) => (v > 0 ? v : null)))] as any, host.current);
-  }, [p.f, p.series.map((s) => s.label).join()]);
+    } as any, [p.f, ...p.series.map((s) => s.y.map((v) => (p.linearY ? (isFinite(v) ? v : null) : v > 0 ? v : null)))] as any, host.current);
+  }, [p.f, p.series.map((s) => s.label).join(), p.series.map((s) => s.y.length ? s.y[s.y.length - 1] : 0).join()]);
   return <div class="splot rigplot" data-testid={p.testid}>
     <div class="pt">{p.title}<span class="muted small" style={{ fontWeight: 400 }}> ({p.unit}, against frequency in Hz)</span></div>
     <div class="cmpkey small">{p.series.map((s) => <span><span class="sw" style={{ background: `var(${s.color})` }} />{s.label}</span>)}</div>
@@ -273,6 +274,51 @@ function TimePlot(p: { title: string; t: number[]; series: { label: string; y: n
     <div class="cmpkey small">{p.series.map((s) => <span><span class="sw" style={{ background: `var(${s.color})` }} />{s.label}</span>)}</div>
     <div class="host" ref={host} />
   </div>;
+}
+
+/** One of a manoeuvre's numbers (dynamics.manoeuvres): engine-made label, value, unit and digits. */
+export type ManKpi = { id: string; label: string; value: number | null; unit: string; digits: number; note?: string };
+export type Manoeuvre = { kind: string; label: string; kpis: ManKpi[]; notes: string[]; frf?: any; fields?: Record<string, number> };
+
+/** The steering frequency response of a run: gain and phase of yaw rate, lateral acceleration, body slip and roll
+ *  against frequency, each gain over its own value at the lowest frequency so the four share one axis. */
+export function ManoeuvrePlots(p: { d: RunData; onChannels: () => void }) {
+  const m: Manoeuvre = p.d.summary?.manoeuvre;
+  const frf = m?.frf;
+  const keys: [string, string][] = [['yaw_rate', '--accent'], ['ay', '--roll-centre'], ['roll', '--link-rod']];
+  const have = keys.filter(([k]) => frf?.[k]);
+  // each gain over its own value at the lowest frequencies, so the three share one axis
+  const rel = (g: number[]) => { const g0 = (g[0] + g[1] + g[2]) / 3; return g.map((v) => (g0 > 0 ? v / g0 : NaN)); };
+  return <section class="panel simplots" aria-label="Manoeuvre results" data-testid="sim-man-plots">
+    <div class="phead"><span>{p.d.name}</span>
+      <button class="btn link" style={{ marginLeft: 'auto' }} data-testid="sim-man-channels" onClick={p.onChannels}>Show the channels</button></div>
+    <div class="plotstack">
+      <FrfPlot title="Gain over the steady gain" unit="ratio" f={frf.f_Hz} linearY testid="sim-man-gain"
+        series={have.map(([k, c]) => ({ label: frf[k].label, y: rel(frf[k].gain), color: c }))} />
+      <FrfPlot title="Phase against the front road-wheel angle" unit="deg, a lag is negative" f={frf.f_Hz} linearY testid="sim-man-phase"
+        series={have.map(([k, c]) => ({ label: frf[k].label, y: frf[k].phase_deg, color: c }))} />
+      {frf.beta && <FrfPlot title="Body slip angle gain" unit={frf.beta.unit} f={frf.f_Hz} linearY
+        series={[{ label: frf.beta.label, y: frf.beta.gain, color: '--link-upper' }]} />}
+      <FrfPlot title="Coherence" unit="1 = the response is the steering's" f={frf.f_Hz} linearY
+        series={have.slice(0, 2).map(([k, c]) => ({ label: frf[k].label, y: frf[k].coherence, color: c }))} />
+    </div>
+  </section>;
+}
+
+/** A manoeuvre's numbers in the run summary: what was driven, the values, and what they say. */
+export function ManoeuvreSummary(p: { m?: Manoeuvre }) {
+  const m = p.m;
+  if (!m) return null;
+  return <>
+    <div class="gh" data-testid="sim-man-head">{m.label}</div>
+    {m.kpis.map((k) => <>
+      <div class="gc l" title={k.note}>{k.label}</div>
+      <div class="gc v num" data-testid={`sim-man-${k.id}`} title={k.note}>{k.value === null || k.value === undefined ? 'not available' : fmt(k.value, k.digits)}</div>
+      <div class="gc u">{k.value === null || k.value === undefined ? '' : k.unit}</div>
+      {k.note && (k.value === null || /^(cones|room|yaw_ratio_1s|yaw_bandwidth)$/.test(k.id)) && <div class="gc span3 small muted mannote">{k.note}</div>}
+    </>)}
+    {m.notes.map((n) => <div class="gc span3 small" data-testid="sim-man-note">{n}</div>)}
+  </>;
 }
 
 /** The 4-post rig's results: frequency responses (when the input has a spectrum) and the time histories. */

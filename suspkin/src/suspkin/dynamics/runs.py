@@ -202,6 +202,15 @@ def compare(store: str | Path, ids: Sequence[str], channels: Sequence[str] = ("s
         ref = vals[0]
         kpis.append({"key": key, "label": label, "unit": unit, "values": vals,
                      "deltas": [None if (v is None or ref is None) else v - ref for v in vals]})
+    # a manoeuvre's own numbers (dynamics.manoeuvres), when the runs are of one
+    man = [(r.summary.get("manoeuvre") or {}) for r in runs]
+    first = next((m for m in man if m.get("kpis")), None)
+    if first is not None:
+        for k0 in first["kpis"]:
+            vals = [next((k.get("value") for k in (m.get("kpis") or []) if k.get("id") == k0["id"]), None) for m in man]
+            ref = vals[0]
+            kpis.append({"key": f"manoeuvre.{k0['id']}", "label": k0["label"], "unit": k0.get("unit", ""), "values": vals,
+                         "deltas": [None if (v is None or ref is None) else v - ref for v in vals]})
     if any("laps_s" in r.timing for r in runs):
         kpis.append({"key": "laps_s", "label": "laps", "unit": "s", "values": [r.timing.get("laps_s") for r in runs],
                      "deltas": None})

@@ -6,7 +6,8 @@ Routes (wired in ``server.http``; POST bodies and answers are JSON):
 ==========================  ==========================================================================================
 GET  /api/sim/setup          the setup: fields by group with value, unit, source ('setup' | 'car file' | 'assumed'),
                              the tyre summary (model, peak μ; never coefficients), example setups
-POST /api/sim/setup          ``{example}`` | ``{path}`` | ``{changes: {dotted key: value}}`` | ``{reset: true}``
+POST /api/sim/setup          ``{example}`` | ``{path}`` | ``{changes: {dotted key: value}}`` | ``{reset: true}`` |
+                             ``{restore: id}`` (undo: back to the state a change replaced; a change answers its id)
 POST /api/sim/tyre           ``{path, LMUX?, LMUY?}``: load the user's .tir from their disk (summary only)
 POST /api/sim/track          ``{track: spec}`` -> the track geometry for drawing (centreline, edges, timing)
 POST /api/sim/run            ``{track: spec, driver?, name?, t_max?}`` -> ``{job}``; progress and ``done`` events
@@ -26,6 +27,7 @@ from __future__ import annotations
 
 import copy
 import os
+import re
 import threading
 import time
 import uuid
@@ -112,11 +114,136 @@ TRACKS = [{"kind": "accel", "label": "FS acceleration (75 m)"}, {"kind": "skidpa
           {"kind": "straight", "label": "Straight (road features)"}, {"kind": "rig4", "label": "4-post rig"}]
 
 
+def _manoeuvre_tracks() -> list[dict[str, Any]]:
+    """The handling manoeuvres (dynamics.manoeuvres) for the track list, each with its fields."""
+    from suspkin.dynamics.manoeuvres import ABOUT, FIELDS, KINDS
+    return [{"kind": k, "label": label, "group": "Handling manoeuvres", "about": ABOUT[k],
+             "fields": [{"key": key, "label": lab, "unit": unit, "def": d, "min": lo, "max": hi}
+                        for key, lab, unit, d, lo, hi in FIELDS[k]]} for k, label in KINDS.items()]
+
+
+TRACKS += _manoeuvre_tracks()
+
+
 #: alignment values a sweep can step: readout targets (each solved to its adjuster) and adjuster settings
 ALIGN_SWEEP = {"camber_deg": ("camber", "deg"), "toe_deg": ("toe", "deg"), "ride_height_mm": ("ride height", "mm"),
                "caster_deg": ("caster", "deg"), "camber_shim_mm": ("camber shims", "mm"),
                "toe_turns": ("toe link", "turns"), "rod_turns": ("rod length", "turns"),
                "caster_mm": ("caster spacers", "mm")}
+
+
+#: the courses in data/examples/tracks: file stem -> (label, real, default width in m when the file has none, what
+#: to know about it in one line)
+COURSES = {
+    "autocross_example": ("Example autocross (invented)", False, None, "A made-up course, not any event's."),
+    "endurance_example": ("Example closed course (invented)", False, None, "A made-up course, not any event's."),
+    "fsg_trackdrive_fssim": ("FS Germany driverless trackdrive, 308 m lap (real cone layout)", True, None,
+                             "A real Formula Student course: the cone layout of FS Germany's driverless trackdrive, "
+                             "from AMZ Racing's simulator. A short course for driverless cars, not an endurance track."),
+    "fsi_trackdrive_fssim": ("FS Italy driverless trackdrive, 217 m lap (real cone layout)", True, None,
+                             "A real Formula Student course: the cone layout of Formula SAE Italy's driverless "
+                             "trackdrive, from AMZ Racing's simulator. A short course for driverless cars, not an "
+                             "endurance track."),
+    "silverstone_gp_outline": ("Silverstone Grand Prix circuit, 5.9 km (real outline, no width in the source)", True, 12.0,
+                               "The real Grand Prix circuit, not the Formula Student course, which is laid out with "
+                               "cones on part of the venue. The source has no width: 12 m is assumed, type your own."),
+}
+
+
+def bundled_courses() -> list[dict[str, Any]]:
+    out = []
+    for p in sorted((data_dir() / "examples" / "tracks").glob("*.csv")):
+        label, real, width, note = COURSES.get(p.stem, (p.stem.replace("_", " "), False, None, ""))
+        try:
+            head = [ln[1:].strip() for ln in p.read_text(encoding="utf-8", errors="replace").splitlines()[:12]
+                    if ln.startswith("#")]
+        except OSError:
+            continue
+        out.append({"name": p.stem, "label": label, "path": str(p), "real": real, "width_m": width, "note": note,
+                    "about": " ".join(head)})
+    return out
+
+
+def save_traced_track(body: Mapping[str, Any]) -> dict[str, Any]:
+    """``POST /api/sim/track_save {path, xy, width_m, name, closed, overwrite}``: a centreline traced in the app (from
+    a picture of a course map) written as a centreline CSV the Simulation and Lap time tabs read. ``closed`` repeats
+    the first point at the end, which is how a centreline file says it is a circuit."""
+    from suspkin.app.saving import SaveError, _refuse_bundled, write_atomic
+    from suspkin.dynamics import tracks
+    from suspkin.server.http import _full_path
+    p = Path(_full_path(body.get("path"), "the track file's path (.csv)"))
+    if p.suffix.lower() != ".csv":
+        p = p.with_suffix(".csv")
+    try:
+        _refuse_bundled([p])
+    except SaveError as exc:
+        raise SessionError(str(exc)) from None
+    if p.exists() and not body.get("overwrite"):
+        raise SessionError(f"already exist: {p}. Replace it?")
+    xy = body.get("xy")
+    try:
+        pts = [[float(a), float(b)] for a, b in xy]
+        w = float(body.get("width_m", 3.0))
+    except (TypeError, ValueError):
+        raise SessionError("xy must be a list of [x, y] in metres and width_m a number") from None
+    if len(pts) < 3 or not all(np.isfinite(pts).ravel()):
+        raise SessionError("A track needs at least three points.")
+    if not (0.5 <= w <= 60.0):
+        raise SessionError("The track width must be between 0.5 and 60 m.")
+    if body.get("closed") and (pts[0] != pts[-1]):
+        pts.append(list(pts[0]))
+    name = " ".join(str(body.get("name") or p.stem).split())[:80]
+    try:
+        t = tracks.from_points(pts, w, name=name)                  # it must load as a track before it is written
+    except ValueError as exc:
+        raise SessionError(f"This is not a track yet: {exc}") from None
+    lines = [f"# {name}: a centreline traced from a picture in suspkin.",
+             "# x, y in metres from the first point (x to the right of the picture, y up); width in metres, the same",
+             "# everywhere (typed, not measured). As accurate as the picture, its scale and the clicks.",
+             "x,y,width"] + [f"{a:.3f},{b:.3f},{w:.3f}" for a, b in pts]
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        write_atomic(p, "\n".join(lines) + "\n")
+    except OSError as exc:
+        raise SessionError(f"The track could not be written: {exc}") from None
+    return {"path": str(p), "length_m": round(float(t.length), 2), "closed": bool(t.closed), "points": len(pts)}
+
+
+def _has_pressure(s: Any) -> bool:
+    from suspkin.dynamics.lab import has_pressure_terms
+    return has_pressure_terms(s)
+
+
+def thermal_fit(params: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Grip against tread temperature from a tyre file that carries the temperature extension of Harsh and Shyrokau
+    (Applied Sciences 9(24), 5328, 2019): friction x (1 + T3 dT + T4 dT^2), dT = (T - TREF) / TREF, the mean of the
+    lateral (TY3, TY4) and longitudinal (TX3, TX4) pair. Returned as the thermal model's ``grip_curve`` ([[deg C,
+    factor], ...]) from 20 to 80 deg C (or the curve's own peak when that is lower): the paper's measurements end
+    near 80 deg C and a quadratic says nothing beyond them, so the thermal model holds the curve's end values
+    outside. None without TY3, TY4 and TREF."""
+    try:
+        tref = float(params["TREF"])
+        t3 = [float(params[k]) for k in ("TY3", "TX3") if k in params]
+        t4 = [float(params[k]) for k in ("TY4", "TX4") if k in params]
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not t3 or not t4 or tref <= 0 or "TY3" not in params or "TY4" not in params:
+        return None
+    a, b = float(np.mean(t3)), float(np.mean(t4))
+    top = 80.0
+    if b < 0:
+        top = min(top, tref * (1.0 - a / (2.0 * b)))           # the quadratic's peak
+    temps = [float(x) for x in np.arange(20.0, top + 1e-9, 10.0)]
+    if temps[-1] < top - 1e-6:
+        temps.append(round(top, 1))
+    curve = []
+    for T in temps:
+        d = (T - tref) / tref
+        curve.append([round(T, 1), round(max(1.0 + a * d + b * d * d, 0.05), 4)])
+    return {"TREF_C": tref, "linear": a, "quadratic": b, "curve": curve,
+            "note": f"Grip is 1 at {tref:g} °C and follows 1 + {a:g} dT {'+' if b >= 0 else '-'} {abs(b):g} dT², "
+                    f"dT = (T - {tref:g}) / {tref:g}, from {curve[0][0]:g} to {curve[-1][0]:g} °C; outside that "
+                    "range the curve is held at its end values (the fit was not measured there)."}
 
 
 def example_setups() -> dict[str, str]:
@@ -234,6 +361,10 @@ class SimSession:
         self.publish = publish or (lambda ev: None)
         self.raw: dict[str, Any] | None = None
         self.raw0: dict[str, Any] | None = None
+        # setups kept for undo: id -> the whole setup as it was before a change (the last 60). A change answers with
+        # the id of the state it replaced; ``restore`` goes back to one exactly, so the unsaved mark is exact too.
+        self._snaps: dict[int, dict[str, Any]] = {}
+        self._snap_n = 0
         self.base_dir: Path | None = None
         self.source = ""
         self.jobs: dict[str, Job] = {}
@@ -370,6 +501,7 @@ class SimSession:
         p = Path(path).expanduser().resolve()
         s = load_setup(p)                                   # validates
         with self._lock:
+            self._snaps.clear()                               # another setup: its changes are not this one's to undo
             self.raw = yaml.safe_load(p.read_text(encoding="utf-8"))
             self.raw0 = copy.deepcopy(self.raw)
             self.base_dir = p.parent
@@ -392,6 +524,38 @@ class SimSession:
         assert self.raw is not None
         assert self.raw is not None and self.base_dir is not None
         return setup_from_dict(self.raw, self.base_dir, self.source)
+
+    def _snap(self) -> int | None:
+        """Keep the setup as it is now, for undo; its id (None with no setup yet)."""
+        with self._lock:
+            if self.raw is None:
+                return None
+            self._snap_n += 1
+            self._snaps[self._snap_n] = {"raw": copy.deepcopy(self.raw), "car_key": self.car_key, "source": self.source}
+            while len(self._snaps) > 60:
+                self._snaps.pop(next(iter(self._snaps)))
+            return self._snap_n
+
+    def restore(self, snap_id: Any) -> dict[str, Any]:
+        """Go back to a kept setup (undo and redo of setup changes). Answers like a change: the setup's description
+        with ``undo``, the id of the state this replaced. Refused once the setup was replaced as a whole (another
+        car, another setup file), because the kept state belongs to that other setup."""
+        from suspkin.dynamics.setup import setup_from_dict
+        self._ensure()
+        try:
+            snap = self._snaps.get(int(snap_id))
+        except (TypeError, ValueError):
+            snap = None
+        if snap is None or snap["car_key"] != self.car_key or snap["source"] != self.source:
+            raise SessionError("This step can no longer be undone: the setup was replaced since.")
+        s = setup_from_dict(copy.deepcopy(snap["raw"]), self.base_dir, self.source)
+        back = self._snap()
+        with self._lock:
+            self.raw = copy.deepcopy(snap["raw"])
+            self._tyre_info = None
+        out = self.describe(s)
+        out["undo"] = back
+        return out
 
     def change(self, changes: dict[str, Any]) -> dict[str, Any]:
         from suspkin.dynamics.setup import set_value, setup_from_dict
@@ -416,10 +580,13 @@ class SimSession:
                 na.append(base)
         s = setup_from_dict(raw, self.base_dir, self.source)      # validates before keeping
         with self._lock:
+            back = self._snap()
             self.raw = raw
             if any(k.startswith("tyre.") for k in changes):
                 self._tyre_info = None
-        return self.describe(s)
+        out = self.describe(s)
+        out["undo"] = back                                    # the state this change replaced (``restore``)
+        return out
 
     def describe(self, s: Any = None) -> dict[str, Any]:
         s = s or self.setup()
@@ -427,8 +594,8 @@ class SimSession:
         tyre = self.tyre_info(s)
         thermal_on = bool((s.values.get("tyre", {}).get("thermal") or {}).get("enabled"))
         for group, key, label, unit, kind, opts in FIELDS:
-            if key == "tyre.pressure_kPa" and tyre.get("model") != "MF61":
-                continue                                   # pressure terms: MF 6.1 only
+            if key == "tyre.pressure_kPa" and not _has_pressure(s):
+                continue                                   # only a file with pressure terms answers to it
             if key.startswith("tyre.thermal.") and key != "tyre.thermal.enabled" and not thermal_on:
                 continue
             base = key.rsplit(".", 1)[0] if key.split(".")[-1].isdigit() else key
@@ -450,7 +617,7 @@ class SimSession:
                        + [f"car: {a}" for a in car_assumed],
                        "car": {"front": str(s.front_file), "rear": str(s.rear_file), "name": self._car_name(s),
                                **self.car_status}, "tyre": tyre,
-                       "examples": example_setups(), "tracks": TRACKS, "powertrain": self._powertrain(s),
+                       "examples": example_setups(), "tracks": TRACKS, "tyres": self.bundled_tyres(), "courses": bundled_courses(), "powertrain": self._powertrain(s),
                        "geometry": self.geometry(s), "sweep_fields": self._alignment_fields(s),
                        "grip_note": "Rig (belt) grip is usually higher than a track surface's: LMUX and LMUY scale "
                                     "the tyre's peak friction to the track (1.0 = as measured)."})
@@ -556,10 +723,77 @@ class SimSession:
             info = t.summary()
             info["file"] = str(path)
             info["synthetic"] = "synthetic" in Path(str(path)).name.lower()
+            head = " ".join(t.tir.header_comments)
+            if "PUBLISHED TYRE" in head:
+                # a tyre from the open literature (data/tyres/README.md): say whose, in the app
+                cite = head.split("PUBLISHED TYRE:", 1)[1].split("What was changed", 1)[0]
+                info["published"] = " ".join(cite.replace("!:COMMENT:", " ").replace(":COMMENT:", " ").split())
+            info["warnings"] = list(info.get("warnings") or []) + self._radius_warning(s, float(t.R0), float(t.Cz))
+            fit = thermal_fit(t.tir.params)
+            if fit is not None:
+                info["thermal_fit"] = fit
         except (TyreFileError, OSError, ValueError) as exc:
             info = {"error": str(exc), "file": str(path)}
         self._tyre_info = _clean(info)
         return self._tyre_info
+
+    def _radius_warning(self, s: Any, r0: float, cz: float) -> list[str]:
+        """A tyre whose radius is not the wheel the car was drawn for: the model stands the car on the tyre, so the
+        body sits lower or higher than the hardpoints say, and the ground clearance and the CG height go with it."""
+        try:
+            from suspkin.model.hardpoints import load_hardpoints
+            hs = []
+            for f in (s.front_file, s.rear_file):
+                for c in load_hardpoints(f).corners.values():
+                    wc = float(np.asarray(c.points["WC"]).ravel()[2])
+                    cp = c.points.get("CP") if hasattr(c.points, "get") else None
+                    hs.append(wc - (float(np.asarray(cp).ravel()[2]) if cp is not None else 0.0))
+            drawn = float(np.mean(hs))                          # wheel centre above the ground, as drawn (mm)
+            loaded = (r0 - float(s.get("mass.total_kg")) * 9.81 / 4.0 / max(cz, 1.0)) * 1e3
+        except Exception:  # noqa: BLE001 - no warning without the hardpoints
+            return []
+        d = loaded - drawn
+        if abs(d) < 15.0:
+            return []
+        return [f"This tyre's loaded radius is about {loaded:.0f} mm, but the car is drawn with its wheel centres "
+                f"{drawn:.0f} mm above the ground: on this tyre the car sits {abs(d):.0f} mm "
+                f"{'lower' if d < 0 else 'higher'} than drawn, and the ground clearance and CG height move with it. "
+                "Use a tyre of the car's own wheel size, or a car drawn for this tyre."]
+
+    def bundled_courses(self) -> list[dict[str, Any]]:
+        """The courses that come with suspkin (data/examples/tracks): name, label, path, whether it is a real one,
+        and the first lines of its own header (where it is from)."""
+        return bundled_courses()
+
+    def bundled_tyres(self) -> list[dict[str, Any]]:
+        """The tyre files that come with suspkin (data/tyres): name, label, whether it is synthetic or published."""
+        out = []
+        for p in sorted((data_dir() / "tyres").glob("*.tir")):
+            try:
+                head = " ".join(ln[10:].strip() for ln in p.read_text(encoding="utf-8", errors="replace").splitlines()[:12]
+                                if ln.startswith("!:COMMENT:"))
+            except OSError:
+                continue
+            synthetic = "synthetic" in p.name.lower()
+            label = (head.split("PUBLISHED TYRE:", 1)[1].split(".", 1)[0].strip() if "PUBLISHED TYRE:" in head else
+                     ("Synthetic generic FS tyre, MF 6.1 (invented, with pressure terms)" if "mf61" in p.name.lower()
+                      else "Synthetic generic FS tyre, MF 5.2 (invented)") if synthetic else p.stem)
+            out.append({"name": p.stem, "label": label[0].upper() + label[1:], "synthetic": synthetic,
+                        "published": "PUBLISHED TYRE:" in head})
+        return out
+
+    def load_bundled_tyre(self, name: str) -> dict[str, Any]:
+        p = data_dir() / "tyres" / f"{name}.tir"
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", str(name)) or not p.is_file():
+            raise SessionError(f"no bundled tyre '{name}' (known: {', '.join(t['name'] for t in self.bundled_tyres())})")
+        return self.load_tyre(str(p))
+
+    def use_thermal_fit(self) -> dict[str, Any]:
+        """Switch the tyre thermal model on with the tyre file's own grip against temperature (``thermal_fit``)."""
+        fit = self.tyre_info().get("thermal_fit")
+        if not fit:
+            raise SessionError("This tyre file has no temperature fit (TY3, TY4, TREF).")
+        return self.change({"tyre.thermal.enabled": True, "tyre.thermal.grip_curve": fit["curve"]})
 
     def load_tyre(self, path: str, lmux: float | None = None, lmuy: float | None = None) -> dict[str, Any]:
         from suspkin.tyre import load_tir
@@ -686,6 +920,21 @@ class SimSession:
             raw["car"] = {"project": str(pp)}
         else:
             raw["car"] = {"front": str(out["front"]), "rear": str(out["rear"])}
+        # a ride height changed through the rods moves the body, and the sprung mass with it. ``mass.cg_height_mm``
+        # is above the ground, so it follows by the sprung share of the move at the CG's place along the wheelbase:
+        # dh = [d_front (f M - m_uf) + d_rear ((1 - f) M - m_ur)] / M, f the front weight share, m_u the unsprung
+        # mass of each axle (which stays where it is).
+        rd = (kg or {}).get("ride_delta_mm") or {}
+        df, dr = float(rd.get("front") or 0.0), float(rd.get("rear") or 0.0)
+        if abs(df) > 1e-6 or abs(dr) > 1e-6:
+            M = float(st.get("mass.total_kg"))
+            fw = float(st.get("mass.front_weight_fraction"))
+            uf, ur = (float(x) for x in st.get("mass.unsprung_kg"))
+            h0 = float(st.get("mass.cg_height_mm"))
+            dh = (df * (fw * M - 2.0 * uf) + dr * ((1.0 - fw) * M - 2.0 * ur)) / M
+            raw.setdefault("mass", {})["cg_height_mm"] = h0 + dh
+            g = {**g, "cg_shift_mm": round(dh, 3),
+                 "label": g["label"] + f"; the CG follows the body with the ride height: {h0:.1f} to {h0 + dh:.1f} mm"}
         setup_from_dict(raw, self.base_dir, self.source)            # validates
         return raw, {**g, "snapshot": str(d)}
 
@@ -1095,7 +1344,10 @@ def _route(sim: SimSession, method: str, path: str, body: dict[str, Any]) -> Any
         if body.get("reset"):
             sim.raw = None
             sim.car_key = None
+            sim._snaps.clear()
             return sim.describe()
+        if body.get("restore") is not None:
+            return sim.restore(body.get("restore"))
         ch = body.get("changes")
         if not isinstance(ch, dict):
             raise SessionError("give {example}, {path} or {changes: {dotted key: value}}")
@@ -1103,9 +1355,15 @@ def _route(sim: SimSession, method: str, path: str, body: dict[str, Any]) -> Any
     if path == "/api/sim/car":
         return sim.use_car(str(body.get("use", "")))
     if path == "/api/sim/tyre":
+        if body.get("bundled"):
+            return sim.load_bundled_tyre(str(body["bundled"]))
+        if body.get("thermal_fit"):
+            return sim.use_thermal_fit()
         return sim.load_tyre(str(body.get("path", "")), body.get("LMUX"), body.get("LMUY"))
     if path == "/api/sim/track":
         return sim.track(_spec(body))
+    if path == "/api/sim/track_save":
+        return save_traced_track(body)
     if path == "/api/sim/run":
         return sim.start_run(_spec(body), body.get("driver"), str(body.get("name", "")), float(body.get("t_max", 120.0)),
                              body.get("run_anyway") is True)

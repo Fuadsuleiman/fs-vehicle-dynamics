@@ -2,6 +2,55 @@
 
 Dated, newest first. Changes to an output definition are flagged **[output definition]**.
 
+## 0.5.0 (2026-12-30): type a car step by step, real tyre and track data, handling manoeuvres, undo everywhere, recovery
+
+Engine 0.10.0.
+
+- **New car, step by step** (File and the start screen; `server.guided`, docs/guided_entry.md): a sheet in the
+  app's own look that asks for one hardpoint or one car value at a time, with a drawing of where the point sits,
+  Next, Skip and Back, paste of three numbers from CAD, and a check of each value as it is typed (wrong side of the
+  car, two points in one place, an unlikely link length). The sheet on the left shows every row and what is still
+  missing. At the end it writes a real hardpoint workbook, reads it back through the workbook import and opens the
+  car. An unfinished entry is kept and offered at the next start.
+- **A published Formula Student tyre** (`data/tyres/fs_tyre_harsh_shyrokau_2019.tir`, docs/real_data.md): the
+  Magic Formula coefficients of Harsh and Shyrokau, Applied Sciences 9(24), 5328, 2019 (CC BY 4.0), as published.
+  Chosen in the Simulation's tyre card, which names the source, says what the file lacks (camber and pressure
+  terms, loads beyond 600 to 1000 N), warns when the tyre's radius is not the car's wheel, and offers the paper's
+  grip against temperature fit to the tyre thermal model. The repository and the installer accept this file by name
+  only: any other tyre file is still refused by the same guards.
+- **Real courses** (`data/examples/tracks`, docs/real_data.md): the cone layouts of the FS Germany and FS Italy
+  driverless trackdrive courses (from AMZ Racing's fssim, MIT) and the outline of the Silverstone Grand Prix circuit
+  (from f1-circuits, MIT), each with its source and licence in its header. Chosen in the Simulation's track panel
+  and beside the autocross and endurance tracks of the Lap time tab. No coordinates of Formula Student UK's own
+  course are published; the Silverstone file is the Grand Prix circuit and says so.
+- **Trace a track from a picture** (Simulation, Track): open the course map of an event as a picture, mark a known
+  distance, click along the track, and use the result in the Simulation or save it as a centreline CSV.
+- **Track files with the distance to each edge** (`x_m, y_m, w_tr_right_m, w_tr_left_m`, the layout of TUM's
+  racetrack database) are read, with the centreline moved to the middle of the track. That database is not bundled.
+- **Handling manoeuvres** (Simulation, Track; `dynamics.manoeuvres`, docs/manoeuvres.md): steering frequency
+  response (gain and phase of yaw rate, lateral acceleration, body slip and roll; bandwidth; coherence), braking in
+  a turn, lifting off in a turn, the double lane change of ISO 3888-2 sized from the car's width, and a slalom. Each
+  is run like a track and answered with its numbers, replayed with its cones, and compared between runs.
+- **Tyre pressure, camber and ride height as setup knobs** (Setup lab and Lap time; docs/setup_lab.md): typed
+  fields. Camber and ride height are solved on the car's own adjusters and the kinematic maps rebuilt, so the lab's
+  table and the lap time study answer "what is half a degree of camber worth". Pressure appears only with a tyre
+  file that has inflation pressure terms.
+- **Undo everywhere**: Ctrl+Z and Ctrl+Y step through hardpoint edits, Car data, the Simulation's setup values and
+  tyre, and the Setup lab's knobs, copies and resets (the last 200 steps). The buttons name the step.
+- **Autosave and crash recovery** (`app.recovery`, docs/recovery_and_reports.md): a recovery copy of unsaved work
+  is written a moment after each change and offered at the next start after a crash or a power cut. The car's own
+  files are never touched. Not recovered: the assignment of CAD parts to bodies, and runs in progress.
+- **Log file, Report a problem, About** (`app.logs`, `app.update`): the engine keeps a log (1 MB, three older
+  files); File, Help, Report a problem writes one zip with the logs and versions, the car's files only if ticked,
+  never a tyre or CAD file; About shows the versions and whether a newer release exists (asked of GitHub's public
+  release list at most once a day, sending nothing about you; can be switched off). Keys lists the shortcuts.
+- **The UI suites run in CI** on every push (job "UI tests"), beside the engine tests on Windows and the installer.
+- **[output definition] Ride height moves the CG.** A ride height set through the alignment (the Simulation's
+  ride height sweep, the new ride height knobs) now moves the sprung mass with the body: the CG height follows by
+  the mass-weighted mean of the two axles' change. Before, the body moved and the CG height stayed at the setup's
+  value. A ride height sweep run before this release will differ slightly.
+- The 3D track view draws a coarser ground grid under a circuit of kilometres, so the track can be seen.
+
 ## 0.4.0 (2026-12-30): the numbers without a hand calculation, the Setup lab, lap time in points, wheel forces on the moving car
 
 Engine 0.9.0. What other tools do and where suspkin stands after this release: docs/competitors.md.

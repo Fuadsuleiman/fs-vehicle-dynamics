@@ -23,7 +23,7 @@ export function Workbook() {
 }
 
 // ================================================================================================ new workbook
-function AxleChoice(p: { ax: 'front' | 'rear'; o: WbOptions; v: any; set: (v: any) => void }) {
+export function AxleChoice(p: { ax: 'front' | 'rear'; o: WbOptions; v: any; set: (v: any) => void }) {
   const t = p.o.topologies.find((x) => x.value === p.v.topology);
   const steers = ['double_wishbone', 'macpherson', 'multilink'].includes(p.v.topology);
   return <fieldset class="wb-axle" data-testid={`wb-new-${p.ax}`}>

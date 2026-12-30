@@ -17,6 +17,10 @@ def triple() -> str:
     return next(line.split(": ")[1] for line in out.splitlines() if line.startswith("host: "))
 
 
+#: the tyre files that may leave the repository inside the app
+PUBLIC_TYRES = ("synthetic_generic_fs.tir", "synthetic_generic_fs_mf61.tir", "fs_tyre_harsh_shyrokau_2019.tir")
+
+
 def bundled_data(data: Path) -> list[tuple[Path, str]]:
     """(file, folder inside the bundle) for every example project ``data/examples/<id>/project.yaml`` and every file
     it references (corners and the other sections), at the same relative place under ``data/``. Discovered by folder,
@@ -38,7 +42,9 @@ def bundled_data(data: Path) -> list[tuple[Path, str]]:
     # simulator uses for a car without a setup of its own (suspkin.dynamics.setup finds it through SUSPKIN_DATA)
     for sub in ("examples", "tyres"):
         for f in sorted((data / sub).rglob("*")):
-            private_tyre = f.suffix.lower() == ".tir" and not f.name.startswith("synthetic_generic_fs")  # only the synthetic tyres
+            # only the tyres named here are bundled: the invented synthetic ones, and the one published under an
+            # open licence (data/tyres/README.md). Any other .tir in the folder is someone's own and stays out.
+            private_tyre = f.suffix.lower() == ".tir" and f.name not in PUBLIC_TYRES
             if f.is_file() and "__pycache__" not in f.parts and not private_tyre:
                 out[f.resolve()] = str(f.resolve().parent.relative_to(data.resolve().parent))
     return sorted(out.items())

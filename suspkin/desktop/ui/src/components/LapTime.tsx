@@ -24,9 +24,18 @@ const ORDER = ['acceleration', 'skidpad', 'autocross', 'endurance'];
 const css = (v: string) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 
 type QState = { setup: 'sim' | 'a' | 'b'; pct: string; criterion: string; line: string; autocross: string; endurance: string;
-  tmin: Record<string, string>; res: Events | null; sens: Sens | null; busy: string; error: string; sel: string };
+  tmin: Record<string, string>; res: Events | null; sens: Sens | null; busy: string; error: string; sel: string;
+  /** the typed steps of the study (camber, ride height, tyre pressure): on or off, and the step of each (blank = left out) */
+  geoOn: boolean; geoSteps: Record<string, string>;
+  /** the courses that come with suspkin (invented and real), and the width of a chosen one whose file has none */
+  courses: Course[]; width: Record<string, number | null> };
+type Course = { name: string; label: string; path: string; real: boolean; width_m: number | null; about: string; note: string };
+const GEO_FIELDS: [string, string, string][] = [['camber_front', 'Front camber', 'deg'], ['camber_rear', 'Rear camber', 'deg'],
+  ['ride_front', 'Front ride height', 'mm'], ['ride_rear', 'Rear ride height', 'mm'], ['pressure', 'Tyre pressure', 'kPa']];
 // module state: leaving the tab keeps the results
-let Q: QState = { setup: 'sim', pct: '95', criterion: 'axle', line: 'optimised', autocross: '', endurance: '', tmin: {}, res: null, sens: null, busy: '', error: '', sel: 'autocross' };
+let Q: QState = { setup: 'sim', pct: '95', criterion: 'axle', line: 'optimised', autocross: '', endurance: '', tmin: {}, res: null, sens: null, busy: '', error: '', sel: 'autocross',
+  geoOn: false, geoSteps: { camber_front: '-0.5', camber_rear: '-0.5', ride_front: '-5', ride_rear: '-5', pressure: '10' },
+  courses: [], width: {} };
 
 function hex(c: string): [number, number, number] {
   const m = /^#?([0-9a-f]{6})/i.exec(c.trim());
@@ -75,25 +84,34 @@ export function LapTime() {
     ro.observe(el);
     return () => ro.disconnect();
   }, [model]);
+  useEffect(() => { if (!Q.courses.length) void api<any>('/api/quick/info').then((r) => set({ courses: r.courses ?? [] })).catch(() => null); }, []);
   if (!model) return <div class="work lab"><div class="panel" style={{ flex: 1 }}><div class="empty">Open a car to time the events.</div></div></div>;
   const body = () => {
     const tm: Record<string, number> = {};
     for (const [k, v] of Object.entries(Q.tmin)) { const x = parseFloat(v); if (isFinite(x) && x > 0) tm[k] = x; }
     return { pct: parseFloat(Q.pct) || 95, criterion: Q.criterion, line: Q.line, t_min: tm,
       changes: Q.setup === 'sim' ? {} : lab.changes(Q.setup),
-      autocross: Q.autocross ? { kind: 'csv', path: Q.autocross } : null, endurance: Q.endurance ? { kind: 'endurance', path: Q.endurance } : null };
+      autocross: Q.autocross ? { kind: 'csv', path: Q.autocross, ...(Q.width.autocross ? { width_m: Q.width.autocross } : {}) } : null,
+      endurance: Q.endurance ? { kind: 'endurance', path: Q.endurance, ...(Q.width.endurance ? { width_m: Q.width.endurance } : {}) } : null };
   };
   const run = async () => {
     set({ busy: 'Timing the events (the first time measures the grip envelope, about 20 s)…', error: '' });
     try { set({ res: await api<Events>('/api/quick/events', body()), busy: '' }); } catch (e: any) { set({ busy: '', error: e.message }); }
   };
   const study = async () => {
-    set({ busy: 'Sensitivity study: each parameter rebuilds the car and its envelope, about a minute in all…', error: '' });
-    try { const s = await api<Sens>('/api/quick/sensitivity', body()); set({ sens: s, busy: '' }); } catch (e: any) { set({ busy: '', error: e.message }); }
+    const sizes: Record<string, number> = {};
+    if (Q.geoOn) for (const [id] of GEO_FIELDS) { const x = parseFloat((Q.geoSteps[id] ?? '').replace(',', '.')); if (isFinite(x) && x !== 0) sizes[id] = x; }
+    const n = Object.keys(sizes).length;
+    set({ busy: `Sensitivity study: each parameter rebuilds the car and its envelope, about a minute in all${n ? `, and about ${Math.max(1, Math.round(n * 0.5))} more for the ${n} alignment and tyre step${n > 1 ? 's' : ''}` : ''}…`, error: '' });
+    try { const s = await api<Sens>('/api/quick/sensitivity', { ...body(), ...(n ? { extra_steps: Object.keys(sizes), step_sizes: sizes } : {}) }); set({ sens: s, busy: '' }); } catch (e: any) { set({ busy: '', error: e.message }); }
   };
   const browse = async (key: 'autocross' | 'endurance') => {
     const p = await askPath(`${NAMES[key]} track`, 'Centreline CSV (x, y in metres, optional width)', Q[key], 'open', [{ name: 'CSV', extensions: ['csv'] }]);
-    if (p) set({ [key]: p } as any);
+    if (p) set({ [key]: p, width: { ...Q.width, [key]: null } } as any);
+  };
+  const course = (key: 'autocross' | 'endurance', name: string) => {
+    const c = Q.courses.find((x) => x.name === name);
+    if (c) set({ [key]: c.path, width: { ...Q.width, [key]: c.width_m } } as any);
   };
   const res = Q.res;
   const ev = res?.events[Q.sel] ?? null;
@@ -118,9 +136,13 @@ export function LapTime() {
             <option value="optimised">optimised inside the track</option><option value="centreline">centreline</option></select></label>
           {(['autocross', 'endurance'] as const).map((k) => <div class="qtrack">
             <span>{NAMES[k]} track</span>
-            <span class="muted small qpath" title={Q[k]}>{Q[k] ? Q[k].split(/[\\/]/).pop() : 'bundled example (invented)'}</span>
+            <span class="muted small qpath" title={Q.courses.find((c) => c.path === Q[k])?.note ?? Q[k]}>{Q[k] ? (Q.courses.find((c) => c.path === Q[k])?.label ?? Q[k].split(/[\\/]/).pop()) : 'bundled example (invented)'}</span>
+            <select class="field qcourse" aria-label={`${NAMES[k]} track: a course that comes with suspkin`} data-testid={`quick-course-${k}`} value=""
+              onChange={(e) => { const v = (e.target as HTMLSelectElement).value; if (v) course(k, v); }}>
+              <option value="">Choose…</option>
+              {Q.courses.map((c) => <option value={c.name}>{c.label}</option>)}</select>
             <button class="btn" data-testid={`quick-browse-${k}`} onClick={() => void browse(k)}>CSV…</button>
-            {Q[k] && <button class="btn link" onClick={() => set({ [k]: '' } as any)}>example</button>}
+            {Q[k] && <button class="btn link" onClick={() => set({ [k]: '', width: { ...Q.width, [k]: null } } as any)}>example</button>}
           </div>)}
           <div class="shead">Fastest team's time (s)</div>
           {ORDER.map((k) => <label>{NAMES[k]}{k === 'endurance' ? ', whole distance' : ''}
@@ -180,6 +202,16 @@ export function LapTime() {
     <section class="panel labkpi" style={{ flex: '0 0 420px' }} aria-label="Sensitivity">
       <div class="phead"><span>What each change is worth</span></div>
       <div class="simscroll">
+        <div class="sensextra" data-testid="quick-extra">
+          <label class="ab-check"><input type="checkbox" checked={Q.geoOn} data-testid="quick-geo-on" onChange={(e) => set({ geoOn: (e.target as HTMLInputElement).checked })} />
+            <span>Also step the alignment and the tyre pressure. Each one is solved to the car's shims and rod turns and mapped again, about half a minute per step.</span></label>
+          {Q.geoOn && <div class="sensgrid">
+            {GEO_FIELDS.map(([id, label, unit]) => <label>{label}
+              <span><input class="field num" data-testid={`quick-step-${id}`} value={Q.geoSteps[id] ?? ''} placeholder="left out" aria-label={`${label} step in ${unit}`}
+                onInput={(e) => set({ geoSteps: { ...Q.geoSteps, [id]: (e.target as HTMLInputElement).value } })} /> {unit}</span></label>)}
+            <div class="small muted" style={{ gridColumn: '1 / -1' }}>A blank step is left out. Pressure needs a tyre file with pressure terms (MF 6.1).</div>
+          </div>}
+        </div>
         {!Q.sens && <div class="invite small-invite">
           <span class={'invite-icon' + (Q.busy ? ' busy' : '')}><Icon name={Q.busy ? 'loader-2' : 'chart-dots'} size={22} stroke={1.5} /></span>
           <p>Which change buys the most points? Each parameter is stepped once, the car rebuilt and every event timed again.</p>
@@ -187,8 +219,8 @@ export function LapTime() {
         </div>}
         {Q.sens && <table class="findings kpis" data-testid="quick-sens-table">
           <thead><tr><th>Change</th><th style={{ textAlign: 'right' }}>Autocross (s)</th><th style={{ textAlign: 'right' }}>Endurance lap (s)</th><th style={{ textAlign: 'right' }}>Points</th><th /></tr></thead>
-          <tbody>{Q.sens.rows.map((r) => r.error ? <tr><td>{r.label}</td><td colSpan={4} class="muted">{r.error}</td></tr> : <tr data-testid={`sens-${r.id}`}>
-            <td>{r.label} <span class="muted">{r.unit.startsWith('+') || /%$/.test(r.unit) ? r.unit.replace(/^(\d)/, '+$1') : `+${r.step} ${r.unit}`}</span></td>
+          <tbody>{Q.sens.rows.map((r) => r.error ? <tr data-testid={`sens-${r.id}`}><td>{r.label}</td><td colSpan={4} class="muted">{r.error}</td></tr> : <tr data-testid={`sens-${r.id}`}>
+            <td>{r.label} <span class="muted">{r.unit.startsWith('+') || /%$/.test(r.unit) ? r.unit.replace(/^(\d)/, '+$1') : `${r.step > 0 ? '+' : ''}${r.step} ${r.unit}`}</span></td>
             <td class="val">{(r.dt!.autocross > 0 ? '+' : '') + r.dt!.autocross.toFixed(3)}</td>
             <td class="val">{(() => { const laps = Q.sens!.base.events.endurance?.laps ?? 1; const d = r.dt!.endurance / laps; return (d > 0 ? '+' : '') + d.toFixed(3); })()}</td>
             <td class={'val ' + ((r.dpoints_total ?? 0) > 0.05 ? 'dgood' : (r.dpoints_total ?? 0) < -0.05 ? 'dbad' : '')}>{((r.dpoints_total ?? 0) > 0 ? '+' : '') + (r.dpoints_total ?? 0).toFixed(1)}</td>

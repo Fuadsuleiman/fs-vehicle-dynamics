@@ -32,7 +32,7 @@ export function useFiles<T>(sel: (s: FileState) => T): T {
   return v;
 }
 
-const MUTATING = /^\/api\/(edit|open|save|alignment|car_data|cad\/assign|cad\/load|sim\/setup|sim\/car|sim\/tyre|sim\/save|step\/export|workbook\/export|lab\/apply)$/;
+const MUTATING = /^\/api\/(edit|open|save|alignment|car_data|ground|cad\/assign|cad\/load|sim\/setup|sim\/car|sim\/tyre|sim\/save|step\/export|workbook\/export|lab\/apply|recovery\/apply)$/;
 let timer: any = 0;
 // set at once by a change that may leave unsaved work, until the engine's answer replaces it: a close in between
 // still asks
@@ -81,7 +81,11 @@ export async function askPath(title: string, label: string, value: string, kind:
 /** Ask before discarding unsaved changes; true when it is fine to go on. */
 export async function confirmDiscard(what: string): Promise<boolean> {
   await refreshDirty();
-  return askDiscard(what);
+  const had = files.get().dirty.any;
+  const ok = await askDiscard(what);
+  // the user chose to lose the unsaved work: its recovery copy goes too, so it is not offered back at the next start
+  if (ok && had) await api('/api/recovery/discard', {}).catch(() => null);
+  return ok;
 }
 
 export async function ask(msg: string, title: string): Promise<boolean> {
