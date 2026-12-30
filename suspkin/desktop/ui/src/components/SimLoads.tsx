@@ -11,7 +11,7 @@ import { replayApi, useSim } from './Simulation';
 
 export function useLoads<T>(sel: (s: LoadsState) => T): T {
   const [v, setV] = useState(() => sel(loads.get()));
-  useEffect(() => loads.sub(() => { const n = sel(loads.get()); setV((o) => (Object.is(o, n) ? o : n)); }), []);
+  useEffect(() => { const l = () => { const n = sel(loads.get()); setV((o) => (Object.is(o, n) ? o : n)); }; const un = loads.sub(l); l(); return un; }, []);
   return v;
 }
 

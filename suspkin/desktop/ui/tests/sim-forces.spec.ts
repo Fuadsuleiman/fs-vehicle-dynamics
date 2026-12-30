@@ -1,6 +1,7 @@
 // The wheel force arrows on the replayed car (Simulation tab): the load, the tyre force and the grip ellipse of each
 // wheel, their numbers, the camera from above and the larger view. Against the real engine server.
 import { expect, test, type Page } from '@playwright/test';
+import { report, watch } from './diag';
 
 async function openSim(page: Page) {
   await page.goto('/#token=e2e');
@@ -25,6 +26,10 @@ async function runAndWait(page: Page) {
 
 const arrows = (page: Page) => page.evaluate(() => (window as any).__replayView.forceArrows());
 const cell = async (page: Page, wheel: string, col: number) => parseFloat((await page.locator(`[data-testid="sim-wheel-forces"] tr[data-wheel="${wheel}"] td`).nth(col).innerText()).replace(/[^\d.-]/g, ''));
+
+// a failure prints what the page and the engine were doing (tests/diag.ts)
+test.beforeEach(({ page }) => { watch(page); });
+test.afterEach(async ({ page }, info) => { await report(page, info); });
 
 test('skidpad: every wheel carries a load arrow, a tyre force arrow toward the turn centre and a grip ellipse; the numbers are the run\'s', async ({ page }) => {
   await openSim(page);

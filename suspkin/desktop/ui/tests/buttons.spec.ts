@@ -2,6 +2,7 @@
 // engine starts, every button changes under the pointer, every ribbon button and tab can be clicked without an error,
 // and Escape closes what a click opened wherever the keyboard focus is.
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { report, watch } from './diag';
 
 const styleOf = (loc: Locator) => loc.evaluate((el) => { const c = getComputedStyle(el); return [c.backgroundColor, c.borderTopColor, c.color, c.boxShadow, c.opacity].join('|'); });
 
@@ -41,6 +42,10 @@ async function start(page: Page) {
   page.off('dialog', discard);
   await expect(page.getByTestId('start-screen')).toBeVisible();
 }
+
+// a failure prints what the page and the engine were doing (tests/diag.ts)
+test.beforeEach(({ page }) => { watch(page); });
+test.afterEach(async ({ page }, info) => { await report(page, info); });
 
 test('start screen: it waits visibly while the engine starts, then every button answers and an example opens on the first click', async ({ page }) => {
   await start(page);

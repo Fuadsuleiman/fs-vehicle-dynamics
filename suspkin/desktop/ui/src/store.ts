@@ -199,10 +199,15 @@ export function pushUndo(e: Edit) { store.set((st) => ({ undo: [...st.undo, e].s
 
 export function useStore<T>(sel: (s: State) => T): T {
   const [v, setV] = useState(() => sel(store.get()));
-  useEffect(() => store.sub(() => {
-    const n = sel(store.get());
-    setV((o) => (Object.is(o, n) ? o : n));
-  }), []);
+  // The subscription starts after the first paint. What the store changed between the render and that moment
+  // (an answer of the engine that came within the same frame) is read once now: without it the component kept
+  // showing the old state until something else changed the store.
+  useEffect(() => {
+    const l = () => { const n = sel(store.get()); setV((o) => (Object.is(o, n) ? o : n)); };
+    const un = store.sub(l);
+    l();
+    return un;
+  }, []);
   return v;
 }
 

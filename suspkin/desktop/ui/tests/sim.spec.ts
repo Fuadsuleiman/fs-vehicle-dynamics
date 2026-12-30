@@ -3,6 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { report, watch } from './diag';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SHOTS = path.join(__dirname, '../test-results/shots');
@@ -31,6 +32,10 @@ async function runAndWait(page: Page) {
   await page.waitForFunction(() => !!(window as any).__sim.get().job, null, { timeout: 10_000 }).catch(() => null);
   await page.waitForFunction((n) => { const s = (window as any).__sim.get(); return !s.job && s.runs.length > n && s.replay; }, before, { timeout: 240_000 });
 }
+
+// a failure prints what the page and the engine were doing (tests/diag.ts)
+test.beforeEach(({ page }) => { watch(page); });
+test.afterEach(async ({ page }, info) => { await report(page, info); });
 
 test('setup editor shows sources, assumed values and the synthetic tyre', async ({ page }) => {
   await openSim(page);

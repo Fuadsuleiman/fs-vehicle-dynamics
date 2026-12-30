@@ -359,6 +359,11 @@ class SimSession:
         self.car_key: tuple[str, str] | None = None
         self.car_status: dict[str, Any] = {"mode": "example", "message": ""}
         self.publish = publish or (lambda ev: None)
+        # every description of the setup carries (session, rev): rev counts the states the setup has had. Answers
+        # can reach the page in another order than they were made; the page shows the one with the highest rev,
+        # so a read asked before a change never puts the old value back over the new one.
+        self._rev = 0
+        self.session_id = os.urandom(4).hex()
         self.raw: dict[str, Any] | None = None
         self.raw0: dict[str, Any] | None = None
         # setups kept for undo: id -> the whole setup as it was before a change (the last 60). A change answers with
@@ -557,6 +562,15 @@ class SimSession:
         out["undo"] = back
         return out
 
+    @property
+    def raw(self) -> dict[str, Any] | None:
+        return self._raw
+
+    @raw.setter
+    def raw(self, value: dict[str, Any] | None) -> None:
+        self._raw = value
+        self._rev += 1                                        # a new state of the setup
+
     def change(self, changes: dict[str, Any]) -> dict[str, Any]:
         from suspkin.dynamics.setup import set_value, setup_from_dict
         self._ensure()
@@ -582,14 +596,20 @@ class SimSession:
         with self._lock:
             back = self._snap()
             self.raw = raw
+            rev = self._rev
             if any(k.startswith("tyre.") for k in changes):
                 self._tyre_info = None
-        out = self.describe(s)
+        out = self.describe(s, rev)
         out["undo"] = back                                    # the state this change replaced (``restore``)
         return out
 
-    def describe(self, s: Any = None) -> dict[str, Any]:
-        s = s or self.setup()
+    def describe(self, s: Any = None, rev: int | None = None) -> dict[str, Any]:
+        if s is None:
+            self._ensure()
+            rev = self._rev                                   # the state read next is this one or a newer one
+            s = self.setup()
+        elif rev is None:
+            rev = self._rev
         fields = []
         tyre = self.tyre_info(s)
         thermal_on = bool((s.values.get("tyre", {}).get("thermal") or {}).get("enabled"))
@@ -611,7 +631,8 @@ class SimSession:
                 f["value"] = "(inline map in the setup file)"
         from suspkin.cad.pick.assume import file_assumptions
         car_assumed = file_assumptions(s.front_file, s.rear_file)
-        return _clean({"name": s.name, "source": self.source, "fields": fields, "assumed": s.assumed,
+        return _clean({"name": s.name, "source": self.source, "session": self.session_id, "rev": rev,
+                       "fields": fields, "assumed": s.assumed,
                        "links": self._links(s), "aero": self._aero_info(s), "car_assumed": car_assumed,
                        "assumed_labels": [f"{field_label(k)} ({value_text(k, s.get(k))})" for k in s.assumed]
                        + [f"car: {a}" for a in car_assumed],

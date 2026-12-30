@@ -33,7 +33,7 @@ export const wb = new WbStore();
 
 export function useWb<T>(sel: (s: WbWiz) => T): T {
   const [v, setV] = useState(() => sel(wb.get()));
-  useEffect(() => wb.sub(() => { const n = sel(wb.get()); setV((o) => (Object.is(o, n) ? o : n)); }), []);
+  useEffect(() => { const l = () => { const n = sel(wb.get()); setV((o) => (Object.is(o, n) ? o : n)); }; const un = wb.sub(l); l(); return un; }, []);
   return v;
 }
 

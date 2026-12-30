@@ -206,7 +206,7 @@ export const lab = new LabStore();
 
 export function useLab<T>(sel: (s: LabState) => T): T {
   const [v, setV] = useState(() => sel(lab.get()));
-  useEffect(() => lab.sub(() => { const n = sel(lab.get()); setV((o) => (Object.is(o, n) ? o : n)); }), []);
+  useEffect(() => { const l = () => { const n = sel(lab.get()); setV((o) => (Object.is(o, n) ? o : n)); }; const un = lab.sub(l); l(); return un; }, []);
   return v;
 }
 

@@ -15,7 +15,7 @@ import { ExtSummary, LinkStiffness, ManoeuvrePlots, ManoeuvreSummary, RIG_DEFAUL
 
 export function useSim<T>(sel: (s: SimState) => T): T {
   const [v, setV] = useState(() => sel(sim.get()));
-  useEffect(() => sim.sub(() => { const n = sel(sim.get()); setV((o) => (Object.is(o, n) ? o : n)); }), []);
+  useEffect(() => { const l = () => { const n = sel(sim.get()); setV((o) => (Object.is(o, n) ? o : n)); }; const un = sim.sub(l); l(); return un; }, []);
   return v;
 }
 
@@ -323,6 +323,9 @@ function RunPanel() {
             onChange={(e) => { const x = parseFloat((e.target as HTMLInputElement).value); if (isFinite(x)) void simApi.track({ ...track, [p.key]: x }); }} /></div>
           <div class="gc u">{p.unit}</div>
         </>)}
+        {/* the pad sits above the rows that appear once the track is known (its line, its length): a pad that moved
+            down after the third click took the fourth click somewhere else */}
+        {track.kind === 'points' && <div class="gc span3 padcell"><DrawPad /></div>}
         {(track.kind === 'points' || track.kind === 'csv' || track.kind === 'endurance') && <div class="gc span3"><button class="btn icon-text" data-testid="sim-trace-open"
           title="An event's course published only as a map: mark a known distance on the picture and click along the track" onClick={() => store.set({ traceDialog: true })}>
           <Icon name="photo" size={14} />Trace a track from a picture…</button></div>}
@@ -332,7 +335,6 @@ function RunPanel() {
         {geo && <div class="gc span3 small muted" data-testid="sim-track-info">{geo.name}: {fmt(geo.length_m, 1)} m{geo.closed ? ', closed' : ''}{geo.info?.rules ? `. ${geo.info.rules}` : ''}</div>}
       </div>
         {track.kind === 'rig4' && <div class="grid-sim"><RigParams track={track} /></div>}
-      {track.kind === 'points' && <DrawPad />}
       {track.kind !== 'rig4' && <RoadEditor track={track} />}
       {kinds.find((x) => x.kind === track.kind)?.group ? <div class="grid-sim">
         <div class="gh">Driver</div>

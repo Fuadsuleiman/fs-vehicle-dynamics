@@ -51,6 +51,8 @@
 .ev.info svg { stroke: var(--text-muted); }
 .drawpad { padding: 6px 8px; border-bottom: 1px solid var(--border-subtle); display: flex; flex-direction: column; gap: 4px; }
 .drawpad svg { background: var(--ribbon); border: 1px solid var(--border); cursor: crosshair; }
+.grid-sim .gc.padcell { padding: 0; display: block; }
+.grid-sim .gc.padcell .drawpad { border-bottom: 0; }
 .padgrid { stroke: var(--border-subtle); stroke-width: 1; }
 .padline { fill: none; stroke: var(--accent); stroke-width: 1.6; }
 .padpt { fill: var(--surface); stroke: var(--accent); stroke-width: 1.4; }

@@ -114,3 +114,23 @@ def test_the_lab_sending_a_setup_is_one_undo_step(app):
     assert value(d2, "springs.front.rate_N_per_mm") == pytest.approx(k0)
     # nothing to send: no step
     assert app.route("POST", "/api/lab/apply", {"changes": {}})["undo"] is None
+
+
+def test_every_description_of_the_setup_says_which_state_it_is(monkeypatch):
+    """Answers reach the page in any order: each carries the session and a revision that rises with every change, so
+    the page can drop a read that was made before a change and arrives after it."""
+    monkeypatch.setenv("SUSPKIN_AUTOSAVE", "0")
+    app = App("t")
+    a = app.route("GET", "/api/sim/setup", {})
+    assert isinstance(a["rev"], int) and isinstance(a["session"], str) and a["session"]
+    again = app.route("GET", "/api/sim/setup", {})
+    assert again["rev"] == a["rev"] and again["session"] == a["session"]          # a read is not a new state
+    b = app.route("POST", "/api/sim/setup", {"changes": {"springs.front.rate_N_per_mm": 51.0}})
+    assert b["rev"] > a["rev"]
+    # a description made from the state before the change is older than the change's answer, whenever it arrives
+    stale = app.sim.describe(app.sim.setup(), rev=a["rev"])
+    assert stale["rev"] < b["rev"]
+    c = app.route("POST", "/api/sim/setup", {"restore": b["undo"]})
+    assert c["rev"] > b["rev"]                                                    # undo is a new state too
+    d = app.route("POST", "/api/sim/setup", {"reset": True})
+    assert d["rev"] > c["rev"] and d["session"] == a["session"]

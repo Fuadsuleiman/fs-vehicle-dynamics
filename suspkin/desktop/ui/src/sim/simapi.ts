@@ -95,47 +95,56 @@ export function recordSetupChange(undo: number | null | undefined, label: string
   if (undo != null) pushUndo({ kind: 'sim', before: undo, after: null, label });
 }
 
+// The engine's answers can arrive in another order than the questions were asked: a slow read of the setup asked
+// just before a change, the track of four clicked points after the track of five. The engine numbers the states
+// of the setup (rev, per session); an answer that describes an older state than the one shown is dropped. It would
+// put back a value the engine has left, and the page would show a setup the engine does not have.
+let shown: { session: string; rev: number } | null = null, trackAsked = 0;
+async function askSetup<T extends SetupDesc>(call: () => Promise<T>): Promise<T> {
+  const d = await call();
+  const at = (d as any).session !== undefined && typeof (d as any).rev === 'number' ? { session: String((d as any).session), rev: (d as any).rev as number } : null;
+  if (at && shown && at.session === shown.session && at.rev < shown.rev) return d;        // an older state than the one shown
+  if (at) shown = at;
+  sim.set({ setup: d, error: '' });
+  return d;
+}
+
 export const simApi = {
   async loadSetup(body?: any) {
     try {
-      const d = body ? await api<SetupDesc>('/api/sim/setup', body) : await api<SetupDesc>('/api/sim/setup');
-      sim.set({ setup: d, error: '' });
+      await askSetup(() => (body ? api<SetupDesc>('/api/sim/setup', body) : api<SetupDesc>('/api/sim/setup')));
       if (body) forgetSetupChanges();                    // another setup: the changes of the old one are not its own
     } catch (e: any) { sim.set({ error: e.message }); }
   },
   async useCar(which: 'generic' | 'opened') {
-    try { sim.set({ setup: await api<SetupDesc>('/api/sim/car', { use: which }), error: '' }); forgetSetupChanges(); }
+    try { await askSetup(() => api<SetupDesc>('/api/sim/car', { use: which })); forgetSetupChanges(); }
     catch (e: any) { sim.set({ error: e.message }); }
   },
   /** One setup value changed. The engine keeps the state it replaced, and the change goes on the undo stack. */
   async change(key: string, value: any) {
     try {
       const f = sim.get().setup?.fields.find((x) => x.key === key);
-      const d = await api<SetupDesc & { undo?: number | null }>('/api/sim/setup', { changes: { [key]: value } });
-      sim.set({ setup: d, error: '' });
+      const d = await askSetup(() => api<SetupDesc & { undo?: number | null }>('/api/sim/setup', { changes: { [key]: value } }));
       recordSetupChange(d.undo, f ? `${f.label.toLowerCase()} in the simulation setup` : 'simulation setup change');
     } catch (e: any) { sim.set({ error: e.message }); }
   },
   async tyre(path: string) {
     try {
-      const d = await api<SetupDesc & { undo?: number | null }>('/api/sim/tyre', { path });
-      sim.set({ setup: d, error: '' });
+      const d = await askSetup(() => api<SetupDesc & { undo?: number | null }>('/api/sim/tyre', { path }));
       recordSetupChange(d.undo, 'tyre file in the simulation setup');
     } catch (e: any) { sim.set({ error: e.message }); }
   },
   /** One of the tyre files that come with suspkin (data/tyres): a synthetic one, or a published one. */
   async bundledTyre(name: string) {
     try {
-      const d = await api<SetupDesc & { undo?: number | null }>('/api/sim/tyre', { bundled: name });
-      sim.set({ setup: d, error: '' });
+      const d = await askSetup(() => api<SetupDesc & { undo?: number | null }>('/api/sim/tyre', { bundled: name }));
       recordSetupChange(d.undo, 'tyre file in the simulation setup');
     } catch (e: any) { sim.set({ error: e.message }); }
   },
   /** The tyre file's own grip against temperature becomes the thermal model's curve, and the model is switched on. */
   async tyreThermalFit() {
     try {
-      const d = await api<SetupDesc & { undo?: number | null }>('/api/sim/tyre', { thermal_fit: true });
-      sim.set({ setup: d, error: '' });
+      const d = await askSetup(() => api<SetupDesc & { undo?: number | null }>('/api/sim/tyre', { thermal_fit: true }));
       recordSetupChange(d.undo, "the tyre file's grip against temperature");
     } catch (e: any) { sim.set({ error: e.message }); }
   },
@@ -143,17 +152,17 @@ export const simApi = {
   async restore(id: number | null): Promise<number | null | false> {
     if (id == null) return false;
     try {
-      const d = await api<SetupDesc & { undo?: number | null }>('/api/sim/setup', { restore: id });
-      sim.set({ setup: d, error: '' });
+      const d = await askSetup(() => api<SetupDesc & { undo?: number | null }>('/api/sim/setup', { restore: id }));
       return d.undo ?? null;
     } catch (e: any) { sim.set({ error: e.message }); store.set({ message: e.message }); return false; }
   },
   async track(spec: any) {
+    const mine = ++trackAsked;                           // only the answer for the track asked last is shown
     sim.set({ track: spec });
     if (spec.kind === 'points' && !(spec.xy?.length >= 3)) { sim.set({ trackGeo: null }); return; }
     if (spec.kind === 'csv' && !spec.path) { sim.set({ trackGeo: null }); return; }
-    try { sim.set({ trackGeo: await api<TrackGeo>('/api/sim/track', { track: spec }), error: '' }); }
-    catch (e: any) { sim.set({ error: e.message, trackGeo: null }); }
+    try { const g = await api<TrackGeo>('/api/sim/track', { track: spec }); if (mine === trackAsked) sim.set({ trackGeo: g, error: '' }); }
+    catch (e: any) { if (mine === trackAsked) sim.set({ error: e.message, trackGeo: null }); }
   },
   async runs() { try { sim.set({ runs: (await api<any>('/api/sim/runs')).runs }); } catch { /* engine down handled elsewhere */ } },
   /** Start a run; ``runAnyway`` runs a car the geometry check refused (the issues are recorded with the run). */

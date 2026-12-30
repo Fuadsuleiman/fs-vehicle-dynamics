@@ -23,7 +23,7 @@ export function useStartShown() {
 
 function useRecent(shown: boolean): RecentProject[] {
   const [rows, setRows] = useState(() => recentProjects.get());
-  useEffect(() => recentProjects.sub(() => setRows(recentProjects.get())), []);
+  useEffect(() => { const l = () => setRows(recentProjects.get()); const un = recentProjects.sub(l); l(); return un; }, []);
   useEffect(() => { if (shown) setRows(recentProjects.get()); }, [shown]);
   return rows;
 }

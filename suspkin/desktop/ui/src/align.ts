@@ -30,7 +30,7 @@ export const align = new AlignStore();
 
 export function useAlign<T>(sel: (s: S) => T): T {
   const [v, setV] = useState(() => sel(align.get()));
-  useEffect(() => align.sub(() => { const n = sel(align.get()); setV((o) => (Object.is(o, n) ? o : n)); }), []);
+  useEffect(() => { const l = () => { const n = sel(align.get()); setV((o) => (Object.is(o, n) ? o : n)); }; const un = align.sub(l); l(); return un; }, []);
   return v;
 }
 

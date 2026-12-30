@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { report, watch } from './diag';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SHOTS = path.join(__dirname, '../test-results/shots');
@@ -22,6 +23,10 @@ async function openExample(page: Page, example = 'generic_fs_car') {
 }
 
 const num = async (page: Page, id: string) => parseFloat(await page.getByTestId(id).inputValue());
+
+// a failure prints what the page and the engine were doing (tests/diag.ts)
+test.beforeEach(({ page }) => { watch(page); });
+test.afterEach(async ({ page }, info) => { await report(page, info); });
 
 test('alignment panel: a shim changes the camber on both sides, a typed target solves the shims, undo', async ({ page }) => {
   await openExample(page);

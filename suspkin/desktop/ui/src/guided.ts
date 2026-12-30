@@ -34,7 +34,7 @@ export const guided = new GStore();
 
 export function useGuided<T>(sel: (s: GScreen) => T): T {
   const [v, setV] = useState(() => sel(guided.get()));
-  useEffect(() => guided.sub(() => { const n = sel(guided.get()); setV((o) => (Object.is(o, n) ? o : n)); }), []);
+  useEffect(() => { const l = () => { const n = sel(guided.get()); setV((o) => (Object.is(o, n) ? o : n)); }; const un = guided.sub(l); l(); return un; }, []);
   return v;
 }
 

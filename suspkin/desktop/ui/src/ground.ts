@@ -47,7 +47,7 @@ export const ground = new GroundStore();
 
 export function useGround<T>(sel: (s: S) => T): T {
   const [v, setV] = useState(() => sel(ground.get()));
-  useEffect(() => ground.sub(() => { const n = sel(ground.get()); setV((o) => (Object.is(o, n) ? o : n)); }), []);
+  useEffect(() => { const l = () => { const n = sel(ground.get()); setV((o) => (Object.is(o, n) ? o : n)); }; const un = ground.sub(l); l(); return un; }, []);
   return v;
 }
 

@@ -2,6 +2,7 @@
 // switch and the per-link editor, a rigid-against-compliant sweep compared, road features on a track drawn in the
 // replay, and the 4-post rig with its frequency responses and posts.
 import { expect, test, type Page } from '@playwright/test';
+import { report, watch } from './diag';
 
 async function openSim(page: Page) {
   await page.goto('/#token=e2e');
@@ -17,6 +18,10 @@ async function openSim(page: Page) {
 }
 
 const field = (page: Page, key: string) => page.evaluate((k) => (window as any).__sim.get().setup.fields.find((f: any) => f.key === k)?.value, key);
+
+// a failure prints what the page and the engine were doing (tests/diag.ts)
+test.beforeEach(({ page }) => { watch(page); });
+test.afterEach(async ({ page }, info) => { await report(page, info); });
 
 test('compliance, sweep, road features and the 4-post rig', async ({ page }) => {
   test.setTimeout(900_000);

@@ -28,7 +28,7 @@ export const files = new FileStore();
 
 export function useFiles<T>(sel: (s: FileState) => T): T {
   const [v, setV] = useState(() => sel(files.get()));
-  useEffect(() => files.sub(() => { const n = sel(files.get()); setV((o) => (Object.is(o, n) ? o : n)); }), []);
+  useEffect(() => { const l = () => { const n = sel(files.get()); setV((o) => (Object.is(o, n) ? o : n)); }; const un = files.sub(l); l(); return un; }, []);
   return v;
 }
 

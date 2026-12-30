@@ -85,7 +85,7 @@ export const wiz = new WizStore();
 
 export function useWiz<T>(sel: (s: Wiz) => T): T {
   const [v, setV] = useState(() => sel(wiz.get()));
-  useEffect(() => wiz.sub(() => { const n = sel(wiz.get()); setV((o) => (Object.is(o, n) ? o : n)); }), []);
+  useEffect(() => { const l = () => { const n = sel(wiz.get()); setV((o) => (Object.is(o, n) ? o : n)); }; const un = wiz.sub(l); l(); return un; }, []);
   return v;
 }
 

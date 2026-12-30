@@ -32,7 +32,7 @@ export const cmp = new CmpStore();
 
 export function useCmp<T>(sel: (s: CmpState) => T): T {
   const [v, setV] = useState(() => sel(cmp.get()));
-  useEffect(() => cmp.sub(() => { const n = sel(cmp.get()); setV((o) => (Object.is(o, n) ? o : n)); }), []);
+  useEffect(() => { const l = () => { const n = sel(cmp.get()); setV((o) => (Object.is(o, n) ? o : n)); }; const un = cmp.sub(l); l(); return un; }, []);
   return v;
 }
 

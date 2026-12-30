@@ -3,6 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { report, watch } from './diag';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SHOTS = path.join(__dirname, '../test-results/shots');
@@ -20,6 +21,10 @@ async function openSim(page: Page) {
   await page.getByTestId('tab-simulation').click();
   await page.waitForFunction(() => !!(window as any).__sim.get().setup, null, { timeout: 60_000 });
 }
+
+// a failure prints what the page and the engine were doing (tests/diag.ts)
+test.beforeEach(({ page }) => { watch(page); });
+test.afterEach(async ({ page }, info) => { await report(page, info); });
 
 test('Loads view: peak table, member channels, a peak jumps the replay, links coloured by force, FEA export', async ({ page }) => {
   test.setTimeout(400_000);
