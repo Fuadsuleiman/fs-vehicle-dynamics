@@ -122,6 +122,8 @@ export type State = {
   /** after a STEP import saved a car without its car data: the offer to fill the Car data form */
   carDataOffer: boolean;
   // start screen and guided tour (components/Start.tsx, components/Tour.tsx)
+  /** true from launch until the engine has answered its first question: the start screen shows, with nothing to press yet */
+  booting: boolean;
   start: boolean;
   examplesError: string | null;
   cadAvailable: boolean | null;
@@ -149,7 +151,7 @@ export const initial: State = {
   views2d: load('views2d', false), cad: null, cadLoading: false, cadHidden: {}, cadOpacity: {}, partSel: null, showCad: true,
   colourBy: 'family', forceCases: [], forceCase: null, forceVehicle: {}, forces: null, clearance: null,
   measureMode: null, measurements: [], section: { on: false, axis: 'x', offset: 0 }, recording: null, compareDialog: false, reportDialog: false, carData: null, setupSheetDialog: false, carDataOffer: false,
-  start: false, examplesError: null, cadAvailable: null, tour: null, tourOffer: false, notice: null,
+  booting: true, start: false, examplesError: null, cadAvailable: null, tour: null, tourOffer: false, notice: null,
   systemDark: typeof matchMedia !== 'undefined' && matchMedia('(prefers-color-scheme: dark)').matches,
 };
 

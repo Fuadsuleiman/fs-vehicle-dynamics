@@ -14,9 +14,10 @@ import {
 /** True while the start screen covers the workspace (the workspace behind it is then inert). */
 export function useStartShown() {
   const start = useStore((s) => s.start);
+  const booting = useStore((s) => s.booting);
   const dlg = useStore((s) => s.openDialog);
   const down = useStore((s) => s.engineDown);
-  return start && !dlg && !down;
+  return (start || booting) && !dlg && !down;
 }
 
 function useRecent(shown: boolean): RecentProject[] {
@@ -110,7 +111,8 @@ function StepDialog(p: { onClose: () => void; onHardpoints: () => void }) {
 }
 
 function Card(p: { icon: string; title: string; text: string; onClick: () => void; testid: string; note?: string; busy?: boolean }) {
-  return <button class="scard" data-testid={p.testid} onClick={p.onClick} disabled={p.busy}>
+  const booting = useStore((s) => s.booting);
+  return <button class="scard" data-testid={p.testid} onClick={p.onClick} disabled={p.busy || booting}>
     <Icon name={p.icon} size={24} stroke={1.5} />
     <span class="t">{p.title}</span>
     <span class="d">{p.text}</span>
@@ -126,6 +128,8 @@ export function StartScreen() {
   const ex = useStore((s) => s.examples);
   const exErr = useStore((s) => s.examplesError);
   const avail = useStore((s) => s.cadAvailable);
+  const booting = useStore((s) => s.booting);
+  const start = useStore((s) => s.start);
   const rows = useRecent(shown);
   const [exists, setExists] = useState<Record<string, boolean> | null>(null);
   const [existsErr, setExistsErr] = useState('');
@@ -135,12 +139,13 @@ export function StartScreen() {
   const root = useRef<HTMLDivElement>(null);
   const key = rows.map((r) => r.path).join('\n');
   useEffect(() => {
-    if (!shown) return;
+    if (!shown || booting) return;                    // nothing is asked of an engine that is still starting
     void refreshCadAvailable();
     setExistsErr('');
     checkExisting(rows).then(setExists).catch((e) => { setExists(null); setExistsErr(`Could not check which files still exist: ${e.message}`); });
-  }, [shown, key]);
-  useEffect(() => { if (shown) root.current?.querySelector<HTMLElement>('.scard')?.focus(); }, [shown]);
+  }, [shown, key, booting]);
+  // the first card takes the keyboard focus as soon as it can be pressed (it is disabled while the engine starts)
+  useEffect(() => { if (shown && !booting) root.current?.querySelector<HTMLElement>('.scard')?.focus(); }, [shown, booting]);
   if (!shown) return null;
   const act = async (what: string, fn: () => Promise<unknown>) => {
     setBusy(what); setErr('');
@@ -150,7 +155,9 @@ export function StartScreen() {
     if (exists && exists[r.path] === false) throw new Error(`${r.path} was moved or deleted. Remove it from the list, or open the project from its new place.`);
     await openCar(r.front && r.rear ? { front: r.front, rear: r.rear } : { path: r.path });
   });
-  return <div class="startscreen" ref={root} role="region" aria-label="Start" data-testid="start-screen"
+  // while the engine starts this is the waiting screen: it becomes the start screen (and takes its test id) only when
+  // the engine has said no car is open; a car that is reopened replaces it instead
+  return <div class="startscreen" ref={root} role="region" aria-label="Start" data-testid={start ? 'start-screen' : 'boot-screen'}
     onKeyDown={(e) => { if (e.key === 'Escape' && has && !sub) store.set({ start: false }); }}>
     <div class="sinner">
       <header class="shead">
@@ -159,7 +166,7 @@ export function StartScreen() {
           <p class="muted">Suspension kinematics, setup checks and vehicle dynamics for your own car, from its hardpoints.</p>
         </div>
         <div class="sside">
-          <button class="btn" data-testid="start-tour" onClick={() => act('tour', startTour)}><Icon name="compass" size={15} />Take the tour</button>
+          <button class="btn" data-testid="start-tour" disabled={booting || !!busy} onClick={() => act('tour', startTour)}><Icon name="compass" size={15} />Take the tour</button>
           {has && <button class="btn" data-testid="start-close" onClick={() => store.set({ start: false })}>Back to the car</button>}
         </div>
       </header>
@@ -180,6 +187,7 @@ export function StartScreen() {
           onClick={() => void import('../workbook').then((m) => m.wbApi.open())} />
       </div>
       {err && <div class="err" role="alert" data-testid="start-error">{err}</div>}
+      {booting && <div class="sboot" role="status" data-testid="start-booting"><span class="spin" aria-hidden="true" />Starting the engine. The buttons wake up in a moment.</div>}
       {busy && busy !== 'open' && <div class="muted" role="status">{busy === 'tour' ? 'Opening the example for the tour…' : 'Opening and solving the design pose…'}</div>}
 
       <div class="scols">
@@ -189,7 +197,7 @@ export function StartScreen() {
           {rows.length ? <ul class="rlist">{rows.map((r) => {
             const gone = exists ? exists[r.path] === false : false;
             return <li class={gone ? 'gone' : ''}>
-              <button class="ropen" data-testid="recent-project" title={r.path} disabled={!!busy} aria-describedby={gone ? `gone-${encodeURIComponent(r.path)}` : undefined}
+              <button class="ropen" data-testid="recent-project" title={r.path} disabled={!!busy || booting} aria-describedby={gone ? `gone-${encodeURIComponent(r.path)}` : undefined}
                 onClick={() => openRecent(r)}>
                 <span class="rname">{r.name}</span>
                 <span class="rpath">{r.front && r.rear ? `${r.front} and ${r.rear}` : r.path}</span>
@@ -208,7 +216,7 @@ export function StartScreen() {
             any double wishbone or other supported linkage opens from its own hardpoint files.</div>
           {exErr && <div class="err small pad" role="alert" data-testid="examples-error">{exErr}</div>}
           <div class="exlist">{Object.entries(ex).map(([k, v]) =>
-            <button class="btn" disabled={!!busy} data-testid={`example-${k}`} onClick={() => act(k, () => openCar({ example: k }))}>{v.name}</button>)}
+            <button class="btn" disabled={!!busy || booting} data-testid={`example-${k}`} onClick={() => act(k, () => openCar({ example: k }))}>{v.name}</button>)}
             {!exErr && !Object.keys(ex).length && <span class="muted small">No examples found.</span>}</div>
         </section>
       </div>

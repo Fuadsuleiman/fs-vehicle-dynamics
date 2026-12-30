@@ -228,11 +228,13 @@ function Targets() {
     const r = parseFloat(roll), l = parseFloat(lltd);
     void lab.bars(side, isFinite(r) ? r : null, isFinite(l) ? l : null);
   };
+  const any = isFinite(parseFloat(roll)) || isFinite(parseFloat(lltd));     // nothing to solve for until a target is typed
   return <div class="labtargets">
     <div class="shead">Bars for a target</div>
     <label>Roll gradient <input class="field num" data-testid="lab-target-roll" placeholder="0.60" value={roll} onInput={(e) => setRoll((e.target as HTMLInputElement).value)} /> deg/g</label>
     <label>Load transfer, front <input class="field num" data-testid="lab-target-lltd" placeholder="52" value={lltd} onInput={(e) => setLltd((e.target as HTMLInputElement).value)} /> %</label>
-    <div class="row2"><button class="btn" data-testid="lab-solve-bars-a" onClick={() => go('a')}>Size the bars of A</button><button class="btn" data-testid="lab-solve-bars-b" onClick={() => go('b')}>Size the bars of B</button></div>
+    <div class="row2"><button class="btn" data-testid="lab-solve-bars-a" disabled={!any} title={any ? undefined : 'Type a roll gradient, a load transfer share, or both'} onClick={() => go('a')}>Size the bars of A</button>
+      <button class="btn" data-testid="lab-solve-bars-b" disabled={!any} title={any ? undefined : 'Type a roll gradient, a load transfer share, or both'} onClick={() => go('b')}>Size the bars of B</button></div>
     <div class="small muted">Either target, or both. The two bars are solved on the full model with this setup's springs.</div>
   </div>;
 }

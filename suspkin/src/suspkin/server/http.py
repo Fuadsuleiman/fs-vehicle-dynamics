@@ -709,6 +709,10 @@ def make_handler(app: App) -> type[BaseHTTPRequestHandler]:
             except (SessionError, ProjectError, HardpointError, ValueError, OSError, ImportError) as exc:
                 return self._send(400, {"error": str(exc), "kind": type(exc).__name__})
             except Exception as exc:  # noqa: BLE001 - never crash the server on one request
+                # an error nobody planned for: the app shows its one line, the engine's log keeps where it came from
+                import traceback
+                sys.stderr.write(f"suspkin: unexpected error on {method} {path}\n{traceback.format_exc()}\n")
+                sys.stderr.flush()
                 return self._send(500, {"error": f"{type(exc).__name__}: {exc}"})
             self._send(200, out)
 

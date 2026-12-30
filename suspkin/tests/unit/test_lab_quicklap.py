@@ -385,3 +385,32 @@ def test_routes(server, tmp_path):
     assert call(base, "/api/quick/events", {"pct": 95, "t_min": {"skidpad": -1}})[0] == 400
     st, sn = call(base, "/api/quick/sensitivity", {"pct": 95, "steps": ["mass"]})
     assert st == 200 and sn["rows"][0]["id"] == "mass" and sn["rows"][0]["dt"]["endurance"] > 0
+
+
+def test_availability_check_does_not_load_the_cad_kernel():
+    """The start screen asks whether STEP files can be read every time it shows. Importing OpenCascade for the answer
+    took 10 to 30 s with the interpreter lock held, and every other request waited behind it: the home screen
+    stuttered and its buttons seemed dead. The module is looked up, never imported."""
+    import subprocess
+    import sys
+    code = ("import sys, time; t = time.perf_counter(); from suspkin.server.welcome import cad_available; "
+            "a = cad_available(); dt = time.perf_counter() - t; "
+            "assert isinstance(a, bool); assert 'OCP' not in sys.modules, 'the kernel was imported'; "
+            "assert dt < 5.0, dt; print('ok')")
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stderr[-400:]
+
+
+def test_an_unbuildable_car_is_said_in_words(setup, server, monkeypatch):
+    """A car that does not settle on its springs is a setup to fix, not an internal error: the lab and the lap time
+    answer 400 with what to check."""
+    def no_rest(_s):
+        raise RuntimeError("static equilibrium not found: The iteration is not making good progress,\n as measured")
+    monkeypatch.setattr("suspkin.dynamics.build.build_car", no_rest)
+    with pytest.raises(lab.LabError, match="cannot be built") as ei:
+        lab.lab_car(setup, {"mass": 301.0})                         # a key the cache has not seen
+    assert "Simulation tab" in str(ei.value) and "\n" not in str(ei.value)
+    base, _app = server
+    assert call(base, "/api/open", {"example": "generic_fs_car"})[0] == 200
+    st, r = call(base, "/api/lab/solve", {"changes": {"mass": 302.0}})
+    assert st == 400 and "cannot be built" in r["error"]

@@ -123,13 +123,27 @@ def _twist_per_roll(setup: Any) -> tuple[list[float], list[bool]]:
     if hit is not None:
         return hit
     probe = s.with_values({"arb.front.at_bar_Nm_per_deg": 1.0, "arb.rear.at_bar_Nm_per_deg": 1.0})
-    car = build_car(probe)
+    car = _build(probe)
     tpr = [float(x) for x in car.info["arb_twist_per_roll"]]
     with _lock:
         _probe_cache[key] = (tpr, assumed)
         while len(_probe_cache) > 8:
             _probe_cache.popitem(last=False)
     return tpr, assumed
+
+
+def _build(s: Any) -> Any:
+    """``build_car`` with its one expected failure said in words the user can act on: a car that does not settle on
+    its springs (a spring rate or a mass out of proportion, a ride height the travel cannot reach) is a setup to
+    fix, not an internal error."""
+    from suspkin.dynamics.build import build_car
+    try:
+        return build_car(s)
+    except RuntimeError as exc:
+        why = " ".join(str(exc).split()).rstrip(".") or type(exc).__name__
+        raise LabError("This car's model cannot be built with these values: it does not come to rest on its "
+                       f"springs ({why}). Check the spring rates, the mass and the ride heights in the Simulation "
+                       "tab's setup; the Setup lab and Lap time use that setup.") from None
 
 
 def resolve(setup: Any, changes: Mapping[str, Any]) -> tuple[Any, dict[str, Any]]:
@@ -183,7 +197,7 @@ def lab_car(setup: Any, changes: Mapping[str, Any]) -> tuple[Any, dict[str, Any]
         if car is not None:
             _car_cache.move_to_end(key)
     if car is None:
-        car = build_car(s)
+        car = _build(s)
         with _lock:
             _car_cache[key] = car
             while len(_car_cache) > 12:

@@ -65,7 +65,9 @@ them by using the existing classes (`.btn`, `.btn.primary`, `.btn.link`, `.field
 | `--elev-float` | two soft layers | the only shadow: things above the page |
 | `--ring` | 3 px of `--accent-wash` | focus of a field |
 
-- Buttons: hover tints (`--accent-hover`), press scales to 0.96, `.btn.primary` is the one accent-filled button of
+- Buttons: every button tints on hover (`--accent-hover`) and deepens while pressed (`--accent-selected`); nothing
+  moves or changes size under the pointer, so a click cannot slide off its button. `.btn.primary` is the one
+  accent-filled button of
   a dialog or form.
 - Sliders: a 4 px track and a 14 px ringed thumb that grows under the pointer and fills while dragged.
 - Scrollbars: 11 px, a rounded thumb, no track.

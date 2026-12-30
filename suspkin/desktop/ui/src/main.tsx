@@ -101,6 +101,25 @@ function AsymBanner() {
   </div>;
 }
 
+// Escape closes whatever is on top, wherever the keyboard focus is. A dialog opened with the mouse leaves the focus on
+// the button behind it, so the dialog's own key handler never saw the key and Escape seemed dead. This is the
+// fallback only: it waits a moment, and acts if the dialog that was on top is still there (the dialogs that answer
+// Escape themselves, the STEP wizard, the tour and the path dialog among them, have closed by then).
+const shownEl = (el: Element) => (el as HTMLElement).offsetParent !== null || getComputedStyle(el).position === 'fixed';
+const topLayer = () => { const all = [...document.querySelectorAll('.dialog, [role="dialog"], .filemenu')].filter(shownEl); return all[all.length - 1] ?? null; };
+window.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || e.isComposing) return;
+  const top = topLayer();
+  if (!top) return;
+  window.setTimeout(() => {
+    if (!document.body.contains(top) || topLayer() !== top) return;          // something already answered the key
+    if (top.classList.contains('filemenu')) { document.querySelector<HTMLElement>('.menuback')?.click(); return; }
+    const buttons = [...top.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
+    const close = buttons.find((b) => b.getAttribute('aria-label') === 'Close') ?? buttons.find((b) => /^(Cancel|Close|Not now|Skip)$/.test((b.textContent ?? '').trim()));
+    close?.click();
+  }, 60);
+});
+
 function App() {
   const tab = useStore((s) => s.tab);
   const covered = useStartShown();
@@ -116,7 +135,7 @@ function App() {
       try {
         await waitForEngine();
       } catch (e: any) {
-        store.set({ engineDown: true, message: e.message });
+        store.set({ engineDown: true, booting: false, message: e.message });
         return;
       }
       kin.connect();
@@ -131,7 +150,8 @@ function App() {
         try { await kin.open({ path: m.path }); } catch (e: any) {
           if (!(e instanceof EngineDown)) store.set({ start: true, notice: `The last car could not be reopened: ${e.message}` });
         }
-      }).catch((e) => { if (!(e instanceof EngineDown)) store.set({ start: true }); });
+      }).catch((e) => { if (!(e instanceof EngineDown)) store.set({ start: true }); })
+        .finally(() => store.set({ booting: false }));
     })();
     return () => { un(); mq.removeEventListener('change', onOs); };
   }, []);

@@ -41,6 +41,19 @@ Engine 0.9.0. What other tools do and where suspkin stands after this release: d
   and slider answers the pointer the same way (a colour change, a small press, an accent focus ring). Sliders have a
   thumb you can aim at, scrollbars are quiet, the panel you switch to fades in. Light and dark themes; all motion is
   off under the system's reduced-motion setting. The bottom tabs wrap on a narrow window.
+- **The start screen no longer hangs.** Every time it showed, the app asked the engine whether STEP files can be
+  read, and the engine answered by loading the whole CAD kernel: 10 to 30 s (longer from a network drive) during
+  which every other request waited, so the screen stuttered and its buttons seemed dead. The answer is now a lookup
+  (0.2 s; the kernel loads when a STEP file is actually read). While the engine itself is starting, the start
+  screen is already shown, says so, and enables its buttons the moment the engine answers.
+- **Every button answers the pointer** with a tint on hover and a deeper one while pressed, and nothing moves or
+  changes size under the pointer. **Escape closes the dialog on top wherever the keyboard focus is** (a dialog opened
+  with the mouse used to ignore it). A car whose model cannot be built is reported in words by the Setup lab and Lap
+  time instead of as an internal error, and the engine's log keeps the origin of any unexpected error. The bar
+  target buttons wait for a target. `tests/buttons.spec.ts` hovers and clicks every tab and ribbon button.
+- **Car data keeps what you type.** A value typed into the form before its values had arrived from the engine was
+  wiped when they did (Apply then said "Nothing changed"); typed fields are now kept. A wheel drawn in a mirrored 2D
+  view no longer logs an SVG error.
 - **Safety factors of the links** (Forces tab, `suspkin.strength`, docs/strength.md): every wishbone leg, tie rod,
   toe link, push and pull rod with its worst tension and compression over the four load cases, checked as a
   pin-ended tube against yield and against buckling (Euler, or Johnson's parabola below the transition slenderness).

@@ -76,9 +76,14 @@ def existing(paths: Any) -> dict[str, Any]:
 
 
 def cad_available() -> bool:
-    """True when STEP files can be read (OpenCascade is installed)."""
+    """True when STEP files can be read (OpenCascade is installed).
+
+    Asked by the start screen every time it shows, so it must not load the kernel: importing OpenCascade takes 10 to
+    30 s (longer from a network drive) with the interpreter lock held, and every other request (open a project, list
+    the examples) waited behind it. The module is looked up, not imported; the import happens when a STEP file is
+    actually read."""
+    import importlib.util
     try:
-        from suspkin.cad.step import have_ocp
-    except ImportError:
+        return importlib.util.find_spec("OCP") is not None
+    except (ImportError, ValueError):
         return False
-    return have_ocp()

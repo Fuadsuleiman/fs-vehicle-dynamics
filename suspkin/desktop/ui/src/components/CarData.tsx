@@ -1,7 +1,7 @@
 // Car data: what the car needs beyond its hardpoints (springs, damper stroke and position, bump stops, mass, CG,
 // weight split, brake bias, brake and drive layout). Every field is optional, has its unit and one line on why it
 // matters. Values go into the project's vehicle block (suspkin/server/cardata.py) and are saved with File, Save.
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useState, useRef } from 'preact/hooks';
 import { api, EngineDown } from '../api';
 import { adoptModel } from '../align';
 import { Icon } from '../icons';
@@ -43,12 +43,18 @@ export function CarDataDialog() {
   const [err, setErr] = useState('');
   const [done, setDone] = useState('');
   const [warn, setWarn] = useState('');
+  // fields typed in since the form opened: the values that arrive from the engine a moment later must not wipe them
+  // (on a slow drive the form is on screen, and being typed into, before its values have loaded)
+  const typed = useRef(new Set<string>());
+  useEffect(() => { typed.current.clear(); }, [open]);
+  const edit = (id: string, v: string) => { typed.current.add(id); setVals((cur) => ({ ...cur, [id]: v })); };
   useEffect(() => {
     if (!open || !model) return;
     setErr(''); setDone('');
     api<any>('/api/car_data').then((r) => {
       setFields(r.fields); setCanSave(r.can_save !== false);
-      setVals(Object.fromEntries(r.fields.map((f: Field) => [f.id, text(f, f.source === 'project' ? f.value : '')])));
+      setVals((cur) => Object.fromEntries(r.fields.map((f: Field) => [f.id,
+        typed.current.has(f.id) ? cur[f.id] ?? '' : text(f, f.source === 'project' ? f.value : '')])));
       setTimeout(() => { const el = document.querySelector(`[data-testid="cd-${open.focus}"]`) as HTMLInputElement | null; el?.focus(); }, 30);
     }).catch((e) => setErr(e.message));
   }, [open, model?.generation]);
@@ -78,6 +84,7 @@ export function CarDataDialog() {
       if (!Object.keys(values).length) { setDone('Nothing changed.'); return; }
       const r = await api<any>('/api/car_data', { values });
       setFields(r.car_data.fields);
+      typed.current.clear();                           // applied: the form shows the car's values again
       await adoptModel(r.model);
       const n = r.car_data.missing.length;
       setWarn((r.warnings ?? []).join(' '));
@@ -97,12 +104,12 @@ export function CarDataDialog() {
             {g.keys.flatMap(byKey).map((f) => <div class="cdrow">
               <label for={`cd-${f.id}`}>{f.label}</label>
               {f.kind === 'choice'
-                ? <select id={`cd-${f.id}`} data-testid={`cd-${f.id}`} value={vals[f.id] ?? ''} onChange={(e) => setVals({ ...vals, [f.id]: (e.target as HTMLSelectElement).value })}>
+                ? <select id={`cd-${f.id}`} data-testid={`cd-${f.id}`} value={vals[f.id] ?? ''} onChange={(e) => edit(f.id, (e.target as HTMLSelectElement).value)}>
                     <option value="">{f.source === 'car file' ? `${f.value} (car file)` : 'not set'}</option>
                     {f.options.map((o) => <option value={o}>{o}</option>)}</select>
                 : <input id={`cd-${f.id}`} class="field num" data-testid={`cd-${f.id}`} value={vals[f.id] ?? ''}
                     placeholder={f.source === 'car file' ? `${text(f, f.value)} (car file)` : 'not set'}
-                    onInput={(e) => setVals({ ...vals, [f.id]: (e.target as HTMLInputElement).value })}
+                    onInput={(e) => edit(f.id, (e.target as HTMLInputElement).value)}
                     onKeyDown={(e) => { if (e.key === 'Enter') void apply(); }} />}
               <span class="u">{f.unit === '-' ? '' : f.unit}</span>
               <span class="why">{f.why}</span>
