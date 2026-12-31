@@ -99,3 +99,65 @@ def test_the_server_answers_a_stopped_table_with_409_and_writes_no_warning(monke
         assert ("/api/table", 409) not in warned and not any(st >= 400 for _p, st in warned)
     finally:
         httpd.shutdown()
+
+
+# ------------------------------------------------------------------ a run's result is not lost at the last moment
+class _FakeProcess:
+    exitcode = 0
+
+    def start(self):
+        pass
+
+    def is_alive(self):
+        return False                                   # it has already ended when the engine first looks
+
+    def join(self, timeout=None):
+        pass
+
+    def terminate(self):
+        pass
+
+
+def _fake_ctx(messages):
+    import queue
+
+    class Q:
+        def __init__(self):
+            self.n = 0
+
+        def get(self, timeout=None):
+            self.n += 1
+            # nothing during the first wait; what the process sent just before it ended is there on the next read
+            if self.n == 1 or self.n - 2 >= len(messages):
+                raise queue.Empty
+            return messages[self.n - 2]
+
+    class Ctx:
+        def Queue(self):
+            return Q()
+
+        def Process(self, **kwargs):
+            return _FakeProcess()
+    return Ctx()
+
+
+def test_a_run_that_ended_just_after_sending_its_result_is_not_called_lost(monkeypatch):
+    """The engine waits 0.1 s for a message from the simulation process, then looks whether it is alive. A process
+    that sent its result and ended between the two was reported as "ended unexpectedly (exit code 0)" and the
+    finished run was thrown away (seen under load, when the waiting thread is held up)."""
+    from suspkin.server.sim import Job
+    monkeypatch.setenv("SUSPKIN_AUTOSAVE", "0")
+    app = App("t")
+    sim = app.sim
+    seen = []
+    monkeypatch.setattr(sim, "_ctx", _fake_ctx([("p", 1.0, "done"), ("done", {"id": "run-1"})]))
+    out = sim._spawn(Job("run", "a run"), {}, ".", {"kind": "skidpad"}, None, 10.0, "a run", lambda f, m: seen.append((f, m)))
+    assert out == {"id": "run-1"} and seen == [(1.0, "done")]
+    # an error the process sent last is the run's error, not "ended unexpectedly"
+    monkeypatch.setattr(sim, "_ctx", _fake_ctx([("error", "GeometryRefused: the wheel axis is not a car's")]))
+    with pytest.raises(RuntimeError, match="wheel axis"):
+        sim._spawn(Job("run", "a run"), {}, ".", {"kind": "skidpad"}, None, 10.0, "a run", lambda f, m: None)
+    # a process that ended without a word is still reported, with its exit code
+    monkeypatch.setattr(sim, "_ctx", _fake_ctx([]))
+    with pytest.raises(RuntimeError, match=r"ended unexpectedly \(exit code 0\)"):
+        sim._spawn(Job("run", "a run"), {}, ".", {"kind": "skidpad"}, None, 10.0, "a run", lambda f, m: None)

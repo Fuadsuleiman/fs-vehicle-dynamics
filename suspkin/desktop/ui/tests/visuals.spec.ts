@@ -513,14 +513,26 @@ test('overlays free their GPU buffers: geometries stay flat over 50 drag frames 
   await drag(-10, 10);                                     // warm up: every overlay drawn once
   await page.waitForFunction(() => !(window as any).__store.get().clearance?.busy);
   // the background precompute (bump, rack and roll tables) finishes first: a table arriving inside the measured
-  // window is not a leak
-  await page.waitForFunction(() => !(window as any).__store.get().progress, null, { timeout: 180_000 });
+  // window is not a leak. The tables are computed one after another and the progress is empty for an instant
+  // between two of them, so "finished" is no progress for a second and a half, not no progress at one look
+  await page.waitForFunction(() => {
+    const w = window as any;
+    if (w.__store.get().progress) { w.__quietSince = null; return false; }
+    w.__quietSince ??= performance.now();
+    return performance.now() - w.__quietSince > 1500;
+  }, null, { timeout: 180_000, polling: 100 });
+  // both counts are taken with the overlays settled: no clearance asked for or waiting, and the result drawn. An
+  // answer that arrives between a draw and the count replaces the six dimension lines, and the count then
+  // depends on which side of that instant it was taken (six apart, which is not a leak)
+  const settled = async () => {
+    await page.waitForFunction(() => { const v = (window as any).__visuals; return !(window as any).__store.get().clearance?.busy && !v.clrInflight && !v.clrQueued; });
+    await page.evaluate(() => (window as any).__vp.renderNow());
+  };
   await drag(-10, 3);
-  await page.evaluate(() => (window as any).__vp.renderNow());
+  await settled();
   const g0 = await geoms();
   await drag(-6, 50);
-  await page.waitForFunction(() => !(window as any).__store.get().clearance?.busy);
-  await page.evaluate(() => (window as any).__vp.renderNow());
+  await settled();
   const g1 = await geoms();
   expect(g1 - g0).toBeLessThanOrEqual(2);
 });

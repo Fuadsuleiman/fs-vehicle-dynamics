@@ -59,6 +59,9 @@ Fixed:
 - **The engine stops work nobody waits for.** A sweep table being computed for a geometry the car no longer has
   (another car was opened, a point was moved) is stopped at once. Opening cars or moving points in quick succession
   used to leave minutes of such work running, and everything else waited behind it.
+- **A finished run is no longer lost at the last moment.** Under load a simulation that had just sent its result
+  could be reported as "the simulation process ended unexpectedly (exit code 0)". What the process sent before it
+  ended is now read first.
 - **The Simulation tab shows the engine's newest state.** Answers can arrive in another order than they were asked
   for. Every description of the setup now carries a revision, and an older one never replaces a newer one on
   screen; only the track asked for last is shown. Before, a value just typed could snap back to the old one while

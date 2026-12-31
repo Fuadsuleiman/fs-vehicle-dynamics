@@ -1007,10 +1007,17 @@ class SimSession:
             try:
                 kind, *rest = q.get(timeout=0.1)
             except _queue.Empty:
-                if not p.is_alive():
+                if p.is_alive():
+                    continue
+                # The process has ended. It may have sent its result and ended between the wait above and this
+                # check (this thread waits for the interpreter while tables are computed): what is still in the
+                # queue is read before the run is called lost. Without this a finished run was now and then
+                # reported as "ended unexpectedly (exit code 0)".
+                try:
+                    kind, *rest = q.get(timeout=2.0)
+                except _queue.Empty:
                     err = err or f"the simulation process ended unexpectedly (exit code {p.exitcode})"
                     break
-                continue
             if kind == "p":
                 on_progress(float(rest[0]), str(rest[1]))
             elif kind == "done":
