@@ -8,6 +8,7 @@
     python -m suspkin clearance corner.yaml --env envelope.yaml [--out map.csv] [--report r.md] [--plot [PNG]]
     python -m suspkin cad-import file.step --map names.yaml --out corner.yaml [--previous old.yaml]
     python -m suspkin cad-export corner.yaml --out points.step [--csv points.csv]
+    python -m suspkin cad-pick list-faces | snap | apply | relocate ...   (suspkin/cad/pick/cli.py)
     python -m suspkin export-tables corner.yaml --out dir/
     python -m suspkin loads corner.yaml --cases cases.yaml --out loads.csv [--envelope-rows] [--json run.json]
     python -m suspkin arb study.yaml [--option NAME ...] [--no-loads] [--json run.json]
@@ -181,6 +182,8 @@ def _parser() -> argparse.ArgumentParser:
     pc.add_argument("--tol", type=float, default=0.0)
     from suspkin.cli_general import add_parsers
     add_parsers(sub)
+    from suspkin.cad.pick.cli import add_parser as add_cad_pick
+    add_cad_pick(sub)
     return ap
 
 
@@ -601,6 +604,8 @@ def main(argv: list[str] | None = None) -> int:
             "project": _project}
     from suspkin.cli_general import HANDLERS
     cmds.update(HANDLERS)
+    from suspkin.cad.pick.cli import run as cad_pick
+    cmds["cad-pick"] = cad_pick
     from suspkin.app.project import ProjectError
     try:
         return cmds[a.cmd](a)

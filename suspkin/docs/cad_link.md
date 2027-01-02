@@ -3,6 +3,12 @@
 The hardpoint YAML is the **single source of truth**: the solver never reads CAD. The CAD link converts in both
 directions and checks.
 
+**Picking on solids.** When the CAD model has no named datum points, the user picks every hardpoint on the 3D
+assembly: a spherical joint's sphere, a bush's cylinder, a disc. Each pick is snapped to the exact B-rep geometry
+by `suspkin.cad.pick`, the headless engine of the picking GUI. It exports the same hardpoint YAML through this
+module's writer, with provenance per point, and re-locates the picks in a revised STEP file. See `docs/cad_pick.md`
+and `python -m suspkin cad-pick`. Nothing is assigned automatically.
+
 Install the optional extra: `pip install suspkin[cad]` (OpenCascade through `cadquery-ocp`, module `OCP`). The core
 package, the clearance checker and the CSV export work without it; the STEP calls raise an `ImportError` that names
 the extra.
@@ -11,7 +17,7 @@ the extra.
 
 | rule | implementation |
 |---|---|
-| Naming rule in CAD: every hardpoint is a named reference point or coordinate system | Named points: a part or component instance holding one vertex, or a named vertex sub-shape. Names resolved by the map file's rule (below). Named coordinate systems are **not read**: the XCAF shape tree holds shapes, a STEP coordinate system has none, and no CAD sample was available to test a separate reader (D28), so hardpoints must be exported as points (see "What the team must provide") |
+| Naming rule in CAD: every hardpoint is a named reference point or coordinate system | Named points: a part or component instance holding one vertex, or a named vertex sub-shape. Names resolved by the map file's rule (below). `cad-import` does not read named coordinate systems: the XCAF shape tree holds shapes, and a STEP coordinate system has none (D28). The pick engine reads them from the STEP entity model as candidate hardpoints that the user assigns (`docs/cad_pick.md` section 5). That reader is tested on synthetic files, not yet on a real CAD export |
 | Read names and assembly placement through XCAF, always global | `cad.step.read_step`: walks the XCAF tree from the free shapes and multiplies every component placement into its parent's. Tested with points inside two nested, rotated and translated sub-assemblies |
 | Geometric fitting as a fallback, fit quality reported | `fits:` in the map file: sphere centre from the spherical faces of a named shape (least squares on surface samples), or the axis of a cylindrical face intersected with the mid-plane of its axial extent; RMS and maximum residual reported; an RMS above `fit_rms_max_mm` (0.05) is an error |
 | One vehicle convention on import | ULM019 (`workbook:` mode): the points go through `suspkin.io.xlsx_import`'s own frame, origin and alignment code (Creo +Z forward, +Y up, +X left; x = 0 on the front axle line, y = 0 on the centreline, z = 0 on the tyre bottom F03 / R03). Any other car (`template:` mode): the template file's conventions |
@@ -80,7 +86,9 @@ must show no point moved more than 0.01 mm.
    ARB points of a car without an ARB) need no point. F02 is the second spin-axis point, F03 the undeflected tyre
    bottom, F12 the rack centre, as on the sheet. Datum points must be exported as geometry: check on the first export
    that `cad-import` lists every point as "named point" (if Creo writes datum points without a vertex, place each
-   hardpoint as a tiny named part or a named sketch point instead). Coordinate systems are not read.
+   hardpoint as a tiny named part or a named sketch point instead). `cad-import` does not read coordinate systems.
+   `cad-pick list-faces` lists the named coordinate systems it finds as candidates. Alternatively, pick the
+   hardpoints on the solids with `suspkin.cad.pick` (`docs/cad_pick.md`).
 3. For any hardpoint that cannot be a datum point, the **name of the solid** that carries it and the fit type: a
    spherical bearing or ball (sphere) or a bush (cylinder). The face must be a true sphere or cylinder in the STEP
    file (not tessellated); the import reports the residual.
