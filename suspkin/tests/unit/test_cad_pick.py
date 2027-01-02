@@ -368,9 +368,9 @@ def test_csys_mixed_units_not_placed(tmp_path):
     p = tmp_path / "mix.step"
     F.write(p, [Node("BALL", shape=F.sphere([10.0, 20.0, 30.0], 5.0))])
     F.add_csys(p, "BALL", {"CS": ([10.0, 20.0, 30.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])})
-    txt = p.read_text()
+    txt = p.read_text(encoding="utf-8")
     k = txt.rfind("SI_UNIT(.MILLI.,.METRE.)")
-    p.write_text(txt[:k] + "SI_UNIT($,.METRE.)" + txt[k + len("SI_UNIT(.MILLI.,.METRE.)"):])
+    p.write_text(txt[:k] + "SI_UNIT($,.METRE.)" + txt[k + len("SI_UNIT(.MILLI.,.METRE.)"):], encoding="utf-8")
     asm = load_assembly(p, mesh=False)
     assert asm.csys == [] and "mixes length units" in asm.csys_note
 
@@ -378,7 +378,7 @@ def test_csys_mixed_units_not_placed(tmp_path):
 # ---------------------------------------------------------------------------------------------- full corners
 
 def _source(path):
-    doc = yaml.safe_load(open(path))
+    doc = yaml.safe_load(open(path, encoding="utf-8"))
     return doc, doc["corners"][0]
 
 
@@ -510,7 +510,7 @@ def test_double_wishbone_corner_picked_matches_source(dw):
     assert "wheelbase" in v["not_run"] and "symmetry" in v["not_run"]
     err, worst = _compare_with_source(DW_YAML, e["path"], steer=(-20, 20, 10))
     assert err <= TOL and worst < 1e-9
-    out = yaml.safe_load(open(e["path"]))
+    out = yaml.safe_load(open(e["path"], encoding="utf-8"))
     assert out["conventions"]["frame"] == "CAD_AXES" and out["conventions"]["cad_axes"] == {"forward": "+Z", "up": "+Y"}
     prov = out["corners"][0]["provenance"]["cad_pick"]
     assert set(prov) == set(dw["P"])
@@ -618,12 +618,12 @@ def test_validation_symmetry_and_wheelbase(dw, tmp_path):
     rear["axle"] = "rear"
     rear["corners"][0]["points"] = {k: (np.asarray(p) - 1550.0 * R.T @ [1.0, 0, 0]).tolist()
                                     for k, p in rear["corners"][0]["points"].items()}
-    (tmp_path / "rear.yaml").write_text(yaml.safe_dump(rear, sort_keys=False))
+    (tmp_path / "rear.yaml").write_text(yaml.safe_dump(rear, sort_keys=False), encoding="utf-8")
     v = s.validate(partner=tmp_path / "rear.yaml")
     assert v["checks"]["wheelbase_mm"] == pytest.approx(1550.0, abs=1e-9) and v["errors"] == []
     rear["corners"][0]["points"] = {k: (np.asarray(p) + 1200.0 * R.T @ [1.0, 0, 0]).tolist()
                                     for k, p in rear["corners"][0]["points"].items()}
-    (tmp_path / "short.yaml").write_text(yaml.safe_dump(rear, sort_keys=False))
+    (tmp_path / "short.yaml").write_text(yaml.safe_dump(rear, sort_keys=False), encoding="utf-8")
     v = s.validate(partner=tmp_path / "short.yaml")
     assert any("wheelbase" in m for m in v["errors"])
     assert not s.export(tmp_path / "bad.yaml", partner=tmp_path / "short.yaml")["ok"]
@@ -683,7 +683,7 @@ def test_custom_rotation_frame_exports_iso(dw, tmp_path):
     s.set_frame(rotation=dw["R"], origin=dw["o"])
     e = s.export(tmp_path / "iso.yaml")
     assert e["ok"], e["errors"]
-    out = yaml.safe_load(open(e["path"]))
+    out = yaml.safe_load(open(e["path"], encoding="utf-8"))
     assert out["conventions"]["frame"] == "ISO8855" and "rotation" in out["provenance"]["frame"]
     _compare_with_source(DW_YAML, e["path"], steer=None)
 
@@ -692,7 +692,7 @@ def test_custom_rotation_frame_exports_iso(dw, tmp_path):
 
 def test_picks_file_round_trip(dw, tmp_path):
     save_picks(dw["s"], tmp_path / "p.yaml")
-    doc = yaml.safe_load(open(tmp_path / "p.yaml"))
+    doc = yaml.safe_load(open(tmp_path / "p.yaml", encoding="utf-8"))
     assert doc["schema"] == "suspkin.picks/1" and set(doc["points"]) == set(dw["P"])
     assert doc["frame"]["preset"] == "creo" and doc["frame"]["axle_line"] == "WC"
     assert doc["frame"]["ground"]["recipe"]["mode"] == "plane_point"
@@ -775,7 +775,7 @@ def test_relocate_duplicate_identical_parts_ambiguous(dw, dw_picks):
 def test_relocate_renumbered_face_found_by_signature(dw, dw_picks):
     """A stale face index (the part re-modelled with its faces in another order) is caught by the signature check
     and the face is found by the signature search in the same instance."""
-    doc = yaml.safe_load(open(dw_picks))
+    doc = yaml.safe_load(open(dw_picks, encoding="utf-8"))
     rec = doc["points"]["LBJ"]["recipe"]["face"]
     rec["face"] = 2                                 # now names a planar face of the band
     rep = relocate(doc, dw["tmp"] / "dw.step")
@@ -784,7 +784,7 @@ def test_relocate_renumbered_face_found_by_signature(dw, dw_picks):
 
 
 def test_relocate_sphere_remodelled_as_bspline_refused(dw, dw_picks):
-    doc = yaml.safe_load(open(dw_picks))
+    doc = yaml.safe_load(open(dw_picks, encoding="utf-8"))
     path = dw["tmp"] / "nurbs.step"
 
     def dup(T):
@@ -827,7 +827,7 @@ def test_cli(dw, dw_picks, tmp_path, capsys):
     _compare_with_source(DW_YAML, tmp_path / "c.yaml", steer=None)
     assert main(["cad-pick", "relocate", str(dw_picks), step, "--out", str(tmp_path / "r.yaml"), "--report",
                  str(tmp_path / "r.md")]) == 0
-    assert "| LF | unchanged |" in (tmp_path / "r.md").read_text()
+    assert "| LF | unchanged |" in (tmp_path / "r.md").read_text(encoding="utf-8")
     deleted = _revised(dw, "cli_deleted.step", drop=("TRI_BALL",))
     assert main(["cad-pick", "relocate", str(dw_picks), str(deleted)]) == 2
     assert "TRI: not found" in capsys.readouterr().out
@@ -846,3 +846,23 @@ def test_snaps_independent_of_the_mesh(kit, tmp_path):
                 for other in (coarse, none):
                     r1 = snap(other, f.ref, mode)
                     assert r1.ok and np.array_equal(r0.point, r1.point)
+
+
+def test_axis_points_close_together_are_not_a_short_link():
+    """Two points on an axis are not a link: a rocker's two bearings 9 mm apart (RA1-RA2) pass the link-length
+    check that guards against wrong units; a real link under 10 mm still fails it."""
+    import yaml
+
+    from suspkin.cad.link import CadImportReport, CadMap, _sanity
+    doc = yaml.safe_load(open("data/ulm019_front.yaml"))
+    c = doc["corners"][0]
+    ra1, ra2 = np.array(c["points"]["RA1"], float), np.array(c["points"]["RA2"], float)
+    mid, u = 0.5 * (ra1 + ra2), (ra2 - ra1) / np.linalg.norm(ra2 - ra1)
+    c["points"]["RA1"], c["points"]["RA2"] = (mid - 4.5 * u).tolist(), (mid + 4.5 * u).tolist()
+    rep = CadImportReport(documents={"front": doc})
+    _sanity(rep, CadMap())
+    assert not any("link lengths outside" in i.message for i in rep.issues), [i.message for i in rep.issues]
+    c["points"]["PI"] = (np.array(c["points"]["PO"], float) + [0, 0, 5.0]).tolist()   # a 5 mm pushrod: wrong
+    rep = CadImportReport(documents={"front": doc})
+    _sanity(rep, CadMap())
+    assert any("link lengths outside" in i.message and "PO-PI" in i.message for i in rep.issues)

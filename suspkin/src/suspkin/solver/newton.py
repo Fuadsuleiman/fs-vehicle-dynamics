@@ -111,7 +111,8 @@ def _diagnostics(J: Arr, D: Arr) -> tuple[float, float, float]:
     Js = D[:, None] * J
     if not np.all(np.isfinite(Js)) or Js.size == 0:
         return float("inf"), 0.0, 0.0
-    s = np.linalg.svd(Js, compute_uv=False)
+    from suspkin.solver.rank import singular_values
+    s = singular_values(Js)
     cond = float(s[0] / s[-1]) if s[-1] > 0 else float("inf")
     piv = 0.0
     if Js.shape[0] == Js.shape[1]:
@@ -201,9 +202,14 @@ def _lm(ctx: _Ctx, q: Arr, k0: int, hist: list[IterRecord]) -> NewtonResult:
         if r_inf <= o.tol_r and hist and hist[-1].step_inf <= o.tol_x:
             return _finish(ctx, q, Status.OK, k, hist)
         scale_g = 1e-12 * max(1.0, float(np.linalg.norm(r))) * max(float(np.linalg.norm(Js)), 1e-300)
-        if float(np.linalg.norm(g)) <= scale_g and r_inf > o.tol_check:
-            return _finish(ctx, q, Status.NO_SOLUTION, k, hist,
-                           f"merit function stationary at ||D Phi||inf = {r_inf:.3e} mm")
+        if float(np.linalg.norm(g)) <= scale_g:
+            if r_inf > o.tol_check:
+                return _finish(ctx, q, Status.NO_SOLUTION, k, hist,
+                               f"merit function stationary at ||D Phi||inf = {r_inf:.3e} mm")
+            # stationary with Phi = 0 to tol_check: a root where the Jacobian is singular (a solve that starts or
+            # lands exactly on a lock-up root, where the zero pivot sent it here). No step can reduce a zero merit,
+            # so without this exit LM would report NO_SOLUTION at a solution; _finish still checks the checksum.
+            return _finish(ctx, q, Status.OK, k, hist)
         f0 = 0.5 * float(r @ r)
         q_k = q.copy()
         accepted = False

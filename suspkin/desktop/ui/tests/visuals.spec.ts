@@ -469,6 +469,19 @@ test.describe('export at device scale 1', () => {
       return v.duration;
     }, bytes.toString('base64'));
     expect(Math.abs(dur - 25 / 30)).toBeLessThan(0.05);
+    // a key frame of a large window is hundreds of kilobytes: the writer takes it. It once failed with "Maximum call
+    // stack size exceeded" on any video of more than about 100 kB, which is every real one
+    const big = await page.evaluate(async () => {
+      const frames = [{ data: new Uint8Array(400_000).fill(7), key: true, timestampUs: 0 }, { data: new Uint8Array(250_000).fill(9), key: false, timestampUs: 33_333 },
+        ...Array.from({ length: 200 }, (_, i) => ({ data: new Uint8Array(40_000).fill(i & 255), key: false, timestampUs: (i + 2) * 33_333 }))];
+      const t0 = performance.now();
+      const b: Blob = (window as any).__webm(frames, 'V_VP8', 1920, 1080, 202 * 1000 / 30);
+      const ms = performance.now() - t0;
+      return { size: b.size, head: [...new Uint8Array(await b.slice(0, 4).arrayBuffer())], ms };
+    });
+    expect(big.head).toEqual([0x1a, 0x45, 0xdf, 0xa3]);
+    expect(big.size).toBeGreaterThan(8_650_000);                                      // every byte of every frame is in it
+    expect(big.ms).toBeLessThan(2000);                                                // and the page is not held
     const dl2 = page.waitForEvent('download');
     await page.getByTestId('snapshot').click();
     const png = fs.readFileSync((await (await dl2).path())!);
@@ -500,14 +513,26 @@ test('overlays free their GPU buffers: geometries stay flat over 50 drag frames 
   await drag(-10, 10);                                     // warm up: every overlay drawn once
   await page.waitForFunction(() => !(window as any).__store.get().clearance?.busy);
   // the background precompute (bump, rack and roll tables) finishes first: a table arriving inside the measured
-  // window is not a leak
-  await page.waitForFunction(() => !(window as any).__store.get().progress, null, { timeout: 180_000 });
+  // window is not a leak. The tables are computed one after another and the progress is empty for an instant
+  // between two of them, so "finished" is no progress for a second and a half, not no progress at one look
+  await page.waitForFunction(() => {
+    const w = window as any;
+    if (w.__store.get().progress) { w.__quietSince = null; return false; }
+    w.__quietSince ??= performance.now();
+    return performance.now() - w.__quietSince > 1500;
+  }, null, { timeout: 180_000, polling: 100 });
+  // both counts are taken with the overlays settled: no clearance asked for or waiting, and the result drawn. An
+  // answer that arrives between a draw and the count replaces the six dimension lines, and the count then
+  // depends on which side of that instant it was taken (six apart, which is not a leak)
+  const settled = async () => {
+    await page.waitForFunction(() => { const v = (window as any).__visuals; return !(window as any).__store.get().clearance?.busy && !v.clrInflight && !v.clrQueued; });
+    await page.evaluate(() => (window as any).__vp.renderNow());
+  };
   await drag(-10, 3);
-  await page.evaluate(() => (window as any).__vp.renderNow());
+  await settled();
   const g0 = await geoms();
   await drag(-6, 50);
-  await page.waitForFunction(() => !(window as any).__store.get().clearance?.busy);
-  await page.evaluate(() => (window as any).__vp.renderNow());
+  await settled();
   const g1 = await geoms();
   expect(g1 - g0).toBeLessThanOrEqual(2);
 });

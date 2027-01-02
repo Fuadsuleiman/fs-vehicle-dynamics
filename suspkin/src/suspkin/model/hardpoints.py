@@ -224,6 +224,8 @@ def _parse_topology(t: Any, issues: list[Issue], frame: str) -> Topology | None:
         else:
             axis = direction_to_reference(a / np.linalg.norm(a), frame)
     rod_t = t.get("rod")
+    if isinstance(rod_t, Mapping) and rod_t.get("type") in (None, "none") and not rod_t.get("attach"):
+        rod_t = None                    # {type: none}: no rod (as the STEP import's topology block writes it)
     rod: RodSpec | None = None
     if rod_t not in (None, "none", False):
         if not isinstance(rod_t, Mapping) or rod_t.get("type") not in ("pushrod", "pullrod") \
@@ -466,6 +468,8 @@ def validate_corner_dict(block: Mapping[str, Any], conventions: Mapping[str, Any
     if abs(a[2]) > 0.999:
         issues.append(Issue(Status.INPUT_OUT_OF_RANGE, f"corner {cid}: spin axis nearly vertical (|a.n| > 0.999)"))
         return issues, None
+    from suspkin.model.guards import corner_guards, topology_args
+    warns += [f"plausibility ({g.severity}): {g.text}" for g in corner_guards(P, **topology_args(top))]
     cam_geo = math.degrees(math.atan2(-a[2], math.hypot(a[0], a[1])))
     toe_geo = math.degrees(math.atan2(a[0], a[1]))
     for name, stated, geo in (("camber", cam, cam_geo), ("toe", toe, toe_geo)):
@@ -537,7 +541,7 @@ def load_hardpoints(path: str | Path) -> HardpointFile:
     """
     path = Path(path)
     try:
-        doc = yaml.safe_load(path.read_text())
+        doc = yaml.safe_load(path.read_text(encoding="utf-8"))
     except yaml.YAMLError as exc:
         raise HardpointError(str(path), [Issue(Status.INPUT_OUT_OF_RANGE, f"YAML syntax error: {exc}")]) from exc
     return load_hardpoints_dict(doc, str(path))

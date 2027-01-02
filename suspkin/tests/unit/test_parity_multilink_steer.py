@@ -47,7 +47,7 @@ def test_multilink_on_a_rack_steers_and_reports_an_instant_kingpin():
     import yaml
     from suspkin.model import load_hardpoints_dict
     from suspkin.sensitivity import tie_rod_toggle_angle
-    d = yaml.safe_load(open(os.path.join(EX, "multilink_four_link.yaml")))
+    d = yaml.safe_load(open(os.path.join(EX, "multilink_four_link.yaml"), encoding="utf-8"))
     c = d["corners"][0]
     c["topology"]["steering"] = {"type": "rack", "axis": [0, 1, 0]}
     m = build_corner(load_hardpoints_dict(d).corners[c["id"]])

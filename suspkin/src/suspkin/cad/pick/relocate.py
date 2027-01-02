@@ -105,6 +105,13 @@ def _relocate_recipe(asm: Assembly, recipe: Mapping[str, Any], tol: Mapping[str,
             new["inputs"].append(sub["result"].recipe)
             methods += sub["methods"]
             motions += sub["motions"]
+        if recipe.get("combine") == "turn" and any(m[0] > 1e-9 or m[1] > float(tol.get("placement_mm", 1e-6))
+                                                   for m in motions):
+            # an upright point turned about its kingpin to a toe: the stored angle belongs to the old upright, and
+            # turning a moved upright by it gives another toe; never re-applied: confirm it again
+            return {"status": "changed", "message": "changed: an upright point turned about the kingpin to a toe; its "
+                                                    "parts moved, so the stored turn no longer gives that toe: "
+                                                    "confirm it again from the fresh proposal"}
         res = resnap(asm, new)
         if not res.ok:
             return {"status": "refused", "message": f"inputs found but the combination failed: {res.message}"}
@@ -112,6 +119,12 @@ def _relocate_recipe(asm: Assembly, recipe: Mapping[str, Any], tol: Mapping[str,
             return {"status": "renamed", "result": res, "methods": methods, "motions": motions,
                     "message": "; ".join(renamed)}
         return {"status": "found", "result": res, "methods": methods, "motions": motions}
+    if recipe.get("mode") == "typed" and "face" not in recipe:
+        res = resnap(asm, recipe)
+        if not res.ok:
+            return {"status": "refused", "message": res.message}
+        return {"status": "found", "result": res, "methods": ["typed by the user (not from the CAD geometry)"],
+                "motions": []}
     if "csys" in recipe:
         c = [x for x in asm.csys if x.name == recipe["csys"] and (recipe.get("instance") is None
                                                                   or x.instance == recipe["instance"])]
@@ -189,6 +202,7 @@ def relocate(picks: Any, new_step: str | Path | Assembly, tol_mm: float = 1e-6,
     new = PickSession(old.block, corner_id=old.corner_id, side=old.side, axle=old.axle, step=asm, name=old.name,
                       symmetric_partner=old.symmetric_partner, vehicle=old.vehicle)
     new.loaded_radius = old.loaded_radius
+    new.length_scale = old.length_scale
     new.alignment, new.lengths = dict(old.alignment), dict(old.lengths)
 
     def one(prev_point: np.ndarray, recipe: Mapping[str, Any]) -> tuple[dict[str, Any], Any]:

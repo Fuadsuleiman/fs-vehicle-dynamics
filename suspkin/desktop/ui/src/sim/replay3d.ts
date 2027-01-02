@@ -2,7 +2,7 @@
 // corner point tables (interpolated at the frame's bump and rack), wheels spinning. World frame: x, y on the
 // ground, z up (m); the body frame is ISO 8855 (x forward, y left, z up) with the engine's origin.
 import * as THREE from 'three';
-import type { Replay, TrackGeo } from './simapi';
+import type { Replay, RoadSurface, TrackGeo } from './simapi';
 
 const FAMILY_VAR: Record<string, string> = {
   lower: '--link-lower', upper: '--link-upper', tierod: '--link-tierod', rod: '--link-rod', rocker: '--link-rod',
@@ -18,14 +18,15 @@ function css(name: string): THREE.Color {
   return new THREE.Color(v.slice(0, 7));
 }
 
-type CornerVis = { links: { mesh: THREE.Mesh; a: number; b: number }[]; wheel: THREE.Group; spin: THREE.Group };
-export type CameraMode = 'track' | 'follow' | 'chase';
+type CornerVis = { links: { mesh: THREE.Mesh; a: number; b: number; na: string; nb: string }[]; wheel: THREE.Group; spin: THREE.Group };
+export type CameraMode = 'track' | 'follow' | 'chase' | 'top';
 
 /** Cone positions (x, y, m) of a track: the FS skidpad from the rules layout (16 cones inside each inner circle, 13
  *  outside each outer circle away from the crossing, the entry and exit lanes), otherwise both edges every few metres. */
 export function conePositions(t: TrackGeo): number[][] {
   const out: number[][] = [];
   const info = t.info ?? {};
+  if (Array.isArray(info.cones)) return info.cones as number[][];     // a manoeuvre's own cones (lanes, slalom)
   if (t.kind === 'skidpad' && Array.isArray(info.centres_m)) {
     const ri = (info.inner_d_m ?? 15.25) / 2, ro = (info.outer_d_m ?? 21.25) / 2;
     const C: number[][] = info.centres_m;
@@ -70,6 +71,12 @@ export function conePositions(t: TrackGeo): number[][] {
   return out.slice(0, 4000);
 }
 
+/** The ground grid's small cell (m) for a track of this size (m): 1 m for a Formula Student course, coarser for a
+ *  circuit, so the grid never has more than about 400 lines each way. */
+export function gridCell(size: number): number {
+  return size <= 400 ? 1 : size <= 2000 ? 5 : size <= 4000 ? 10 : 20;
+}
+
 export class ReplayView {
   host: HTMLElement;
   renderer: THREE.WebGLRenderer;
@@ -77,6 +84,10 @@ export class ReplayView {
   camera = new THREE.PerspectiveCamera(40, 1, 0.05, 3000);
   world = new THREE.Group();
   trackG = new THREE.Group();
+  roadG = new THREE.Group();
+  postsG = new THREE.Group();
+  posts: THREE.Mesh[] = [];
+  postXY: number[][] | null = null;
   car = new THREE.Group();
   body = new THREE.Group();
   corners: CornerVis[] = [];
@@ -89,12 +100,25 @@ export class ReplayView {
   private marker: THREE.Mesh | null = null;
   private camYaw: number | null = null;
   private lastT: number | null = null;
+  private lastFrame: [number, number, number] | null = null;
+  private lastK = 0;
+  /** Called when the length of arrow per kN changed (zoom, camera, arrow size): the key quotes it. */
+  onScale: (() => void) | null = null;
   private mats = new Map<string, THREE.MeshStandardMaterial>();
   private cyl = new THREE.CylinderGeometry(1, 1, 1, 10);
   private drag: { x: number; y: number } | null = null;
   private dirty = true;
   private pose = { X: new THREE.Vector3(), q: new THREE.Quaternion(), yaw: 0 };
   renders = 0;
+  // wheel force arrows (docs/dynamics.md, "Wheel forces on the replay"): per wheel a load arrow standing outboard of
+  // the tyre, the tyre's horizontal force lying on the ground from the contact patch, and its grip ellipse
+  private forceG = new THREE.Group();
+  private forceVis: { fz: THREE.Group; fh: THREE.Group; ring: THREE.Mesh; fhMat: THREE.MeshBasicMaterial }[] = [];
+  private forcesOn = true;
+  private forceScale = 1;
+  /** the forces drawn at the frame shown: load, horizontal force and share of the grip in use, per wheel */
+  wheelForces: { Fz: number; Fh: number; used: number | null }[] = [];
+  static readonly M_PER_KN = 0.4;
 
   constructor(host: HTMLElement) {
     this.host = host;
@@ -104,7 +128,7 @@ export class ReplayView {
     this.renderer.domElement.setAttribute('aria-label', '3D replay of the run');
     this.camera.up.set(0, 0, 1);
     this.scene.add(this.world);
-    this.world.add(this.trackG, this.car);
+    this.world.add(this.trackG, this.roadG, this.postsG, this.car);
     this.car.add(this.body);
     const hemi = new THREE.HemisphereLight(0xffffff, 0x8a8f96, 1.6);
     hemi.position.set(0, 0, 1);
@@ -121,11 +145,12 @@ export class ReplayView {
       this.dirty = true;
     });
     el.addEventListener('pointerup', () => { this.drag = null; });
-    el.addEventListener('wheel', (e) => { e.preventDefault(); this.zoom = Math.min(8, Math.max(0.1, this.zoom * (1 + Math.sign(e.deltaY) * 0.1))); this.dirty = true; }, { passive: false });
+    el.addEventListener('wheel', (e) => { e.preventDefault(); this.zoom = Math.min(8, Math.max(0.1, this.zoom * (1 + Math.sign(e.deltaY) * 0.1))); this.refreshForces(); }, { passive: false });
     new ResizeObserver(() => this.resize()).observe(host);
     this.resize();
     const loop = () => { if (this.dirty) this.render(); requestAnimationFrame(loop); };
     requestAnimationFrame(loop);
+    this.buildForces();
   }
 
   resize() {
@@ -144,10 +169,126 @@ export class ReplayView {
   }
 
   /** Re-read the theme colours (light / dark). */
+  /** One arrow: a unit shaft and head along +Y, placed and scaled by ``aim``. */
+  private arrow(mat: THREE.Material): THREE.Group {
+    const g = new THREE.Group();
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 14).translate(0, 0.5, 0), mat);
+    const head = new THREE.Mesh(new THREE.ConeGeometry(1, 1, 18).translate(0, 0.5, 0), mat);
+    g.add(shaft, head);
+    g.visible = false;
+    return g;
+  }
+
+  private aim(g: THREE.Group, from: THREE.Vector3, dir: THREE.Vector3, len: number, radius: number) {
+    g.visible = len > 0.012;
+    if (!g.visible) return;
+    const headLen = Math.min(4.5 * radius, 0.4 * len);
+    g.position.copy(from);
+    g.quaternion.setFromUnitVectors(Y, dir);
+    g.children[0].scale.set(radius, Math.max(len - headLen, 1e-4), radius);
+    g.children[1].position.set(0, len - headLen, 0);
+    g.children[1].scale.set(2.3 * radius, headLen, 2.3 * radius);
+  }
+
+  private buildForces() {
+    // drawn over the car (no depth test): a force that hides behind a wheel cannot be read
+    const over = { depthTest: false, depthWrite: false, transparent: true };
+    const circle = new THREE.RingGeometry(0.95, 1, 96);            // a band, so the ellipse reads at any zoom
+    const load = new THREE.MeshBasicMaterial({ color: css('--text-2'), ...over });
+    (load as any).userData = { v: '--text-2' };
+    const ringMat = new THREE.MeshBasicMaterial({ color: css('--text-3'), side: THREE.DoubleSide, opacity: 0.9, ...over });
+    (ringMat as any).userData = { v: '--text-3' };
+    this.forceColours();
+    for (let k = 0; k < 4; k++) {
+      const fhMat = new THREE.MeshBasicMaterial({ color: css('--ok'), ...over });
+      const vis = { fz: this.arrow(load), fh: this.arrow(fhMat), ring: new THREE.Mesh(circle, ringMat), fhMat };
+      vis.ring.visible = false;
+      vis.ring.renderOrder = 20;
+      vis.fz.children.forEach((c) => { c.renderOrder = 21; });
+      vis.fh.children.forEach((c) => { c.renderOrder = 22; });
+      this.forceG.add(vis.fz, vis.fh, vis.ring);
+      this.forceVis.push(vis);
+      this.wheelForces.push({ Fz: 0, Fh: 0, used: null });
+    }
+    this.world.add(this.forceG);
+  }
+
+  /** Show or hide the wheel force arrows; ``scale`` multiplies their size (1 = 0.4 m per kN). */
+  setForces(on: boolean, scale = this.forceScale) { this.forcesOn = on; this.forceScale = scale; this.refreshForces(); }
+
+  /** Place the arrows again for the frame on screen: their size follows the zoom and the camera. */
+  private refreshForces() {
+    if (this.replay && this.lastFrame) this.showForces(this.replay, this.lastFrame[0], this.lastFrame[1], this.lastFrame[2]);
+    this.dirty = true;
+  }
+
+  private forceColours() { const T = this.tmp; T.ok.copy(css('--ok')); T.warn.copy(css('--warning')); T.bad.copy(css('--error')); }
+
+  private tmp = { w: new THREE.Vector3(), a: new THREE.Vector3(), ex: new THREE.Vector3(), ey: new THREE.Vector3(), o: new THREE.Vector3(), d: new THREE.Vector3(),
+    up: new THREE.Vector3(0, 0, 1), bl: new THREE.Vector3(), qw: new THREE.Quaternion(), ok: new THREE.Color(), warn: new THREE.Color(), bad: new THREE.Color() };
+
+  /** Place the arrows of frame ``i``..``j`` (blend ``u``): called by ``show`` once the wheels are placed. */
+  private showForces(r: Replay, i: number, j: number, u: number) {
+    const f = r.forces;
+    this.forceG.visible = this.forcesOn && !!f;
+    if (!f || !this.forcesOn) return;
+    const T = this.tmp;
+    const k = this.metresPerKN() / 1000;                           // m per N
+    if (k !== this.lastK) { this.lastK = k; queueMicrotask(() => this.onScale?.()); }
+    // the grip ellipses belong to a close view: from the whole track four of them are a blot around the car;
+    // a car on the 4-post rig makes no tyre force to compare with its grip
+    const rings = this.mode !== 'track' && !r.posts_mm?.length;
+    const fat = Math.max(1, this.camDistance() / 11);             // and as thick as they are long
+    const lerp = (a: number, b: number) => a + (b - a) * u;
+    T.bl.set(0, 1, 0).applyQuaternion(this.pose.q);
+    this.car.updateMatrixWorld(true);
+    const half = 0.5 * (r.geometry.tyre_width_m ?? 0.2);
+    this.forceVis.forEach((vis, n) => {
+      const cv = this.corners[n];
+      cv.wheel.getWorldPosition(T.w);
+      // the wheel's left and forward directions on the ground, from its spin axis
+      T.a.set(0, 1, 0).applyQuaternion(cv.wheel.getWorldQuaternion(T.qw));
+      T.a.z = 0;
+      if (T.a.lengthSq() < 1e-9) T.a.copy(T.bl);
+      T.a.normalize();
+      if (T.a.dot(T.bl) < 0) T.a.negate();
+      T.ey.copy(T.a);
+      T.ex.set(T.ey.y, -T.ey.x, 0);
+      const Fx = lerp(f.Fx[i][n], f.Fx[j][n]), Fy = lerp(f.Fy[i][n], f.Fy[j][n]), Fz = Math.max(lerp(f.Fz[i][n], f.Fz[j][n]), 0);
+      const out = n % 2 === 0 ? 1 : -1;                              // FL and RL stand to the left of their tyre
+      T.o.set(T.w.x, T.w.y, 0.004).addScaledVector(T.ey, out * (half + 0.07));
+      this.aim(vis.fz, T.o, T.up, Fz * k, 0.026 * fat);
+      const Fh = Math.hypot(Fx, Fy);
+      T.d.copy(T.ex).multiplyScalar(Fx).addScaledVector(T.ey, Fy);
+      if (Fh > 1e-6) T.d.multiplyScalar(1 / Fh);
+      T.o.set(T.w.x, T.w.y, 0.03);
+      this.aim(vis.fh, T.o, T.d, Fh * k, 0.032 * fat);
+      let used: number | null = null;
+      if (f.cap_x && f.cap_y) {
+        const cx = lerp(f.cap_x[i][n], f.cap_x[j][n]), cy = lerp(f.cap_y[i][n], f.cap_y[j][n]);
+        const has = cx > 1 && cy > 1;
+        vis.ring.visible = has && rings;
+        if (has) used = Math.hypot(Fx / cx, Fy / cy);
+        if (vis.ring.visible) {
+          vis.ring.position.set(T.w.x, T.w.y, 0.02);
+          vis.ring.rotation.z = Math.atan2(T.ex.y, T.ex.x);
+          vis.ring.scale.set(cx * k, cy * k, 1);
+        }
+      } else vis.ring.visible = false;
+      // green while there is grip in hand, amber from three quarters of it, red at the limit
+      const c = vis.fhMat.color;
+      if (used === null) c.copy(T.ok);
+      else if (used < 0.75) c.copy(T.ok).lerp(T.warn, Math.max(0, (used - 0.5) / 0.25));
+      else c.copy(T.warn).lerp(T.bad, Math.min(1, (used - 0.75) / 0.25));
+      this.wheelForces[n] = { Fz, Fh, used };
+    });
+  }
+
   retheme() {
     this.mats.forEach((m) => m.color.copy(css((m as any).userData.v)));
     this.world.traverse((o: any) => { if (o.material?.userData?.v) o.material.color.copy(css(o.material.userData.v)); });
-    this.dirty = true;
+    this.forceColours();
+    this.refreshForces();
   }
 
   setTrack(t: TrackGeo | null) {
@@ -164,7 +305,8 @@ export class ReplayView {
       if (dashed) l.computeLineDistances();
       this.trackG.add(l);
     };
-    // surface strip between the edges
+    this.setSurface(t.surface ?? null);
+    // surface strip between the edges (below a road surface, which carries the bumps, kerbs and roughness)
     const n = Math.min(t.left.length, t.right.length);
     const pos: number[] = [];
     for (let i = 0; i + 1 < n; i++) {
@@ -172,6 +314,7 @@ export class ReplayView {
       pos.push(a[0], a[1], 0, b[0], b[1], 0, c[0], c[1], 0, b[0], b[1], 0, d[0], d[1], 0, c[0], c[1], 0);
     }
     const sg = new THREE.BufferGeometry();
+    if (t.surface) for (let k = 2; k < pos.length; k += 3) pos[k] = -0.004;
     sg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     sg.computeVertexNormals();
     const sm = new THREE.MeshStandardMaterial({ color: css('--chassis-fill'), roughness: 1, side: THREE.DoubleSide });
@@ -179,22 +322,27 @@ export class ReplayView {
     this.trackG.add(new THREE.Mesh(sg, sm));
     poly(t.left, '--ground-line');
     poly(t.right, '--ground-line');
-    poly(t.x.map((x, i) => [x, t.y[i]]), '--ground-hatch', true);
+    // the centreline, dashed (an optimised track's x, y are its racing line, drawn by setLine)
+    poly(t.centreline ?? t.x.map((x, i) => [x, t.y[i]]), '--ground-hatch', true);
     // ground grid
     let xmin = Infinity, xmax = -Infinity, ymin = Infinity, ymax = -Infinity;
     t.x.forEach((x, i) => { xmin = Math.min(xmin, x); xmax = Math.max(xmax, x); ymin = Math.min(ymin, t.y[i]); ymax = Math.max(ymax, t.y[i]); });
     const size = Math.max(xmax - xmin, ymax - ymin) + 40;
     this.bounds = { cx: (xmin + xmax) / 2, cy: (ymin + ymax) / 2, size: Math.max(xmax - xmin, ymax - ymin, 10) };
-    // ground: a 1 m grid with a 5 m major grid, so motion and turning read in every camera
-    const n5 = Math.ceil(size / 5);
-    for (const [cell, v] of [[1, '--border-subtle'], [5, '--ground-hatch']] as [number, string][]) {
-      const div = Math.ceil((n5 * 5) / cell);
+    // ground: a 1 m grid with a 5 m major grid, so motion and turning read in every camera. A circuit of
+    // kilometres gets a coarser one (5 and 25 m, then 10 and 50 m): a 1 m grid over it is a million lines that
+    // hide the track
+    const minor = gridCell(size);
+    const major = 5 * minor;
+    const nM = Math.ceil(size / major);
+    for (const [cell, v] of [[minor, '--border-subtle'], [major, '--ground-hatch']] as [number, string][]) {
+      const div = Math.ceil((nM * major) / cell);
       const grid = new THREE.GridHelper(div * cell, div, css(v), css(v));
       grid.rotation.x = Math.PI / 2;
-      grid.position.set(Math.round((xmin + xmax) / 10) * 5, Math.round((ymin + ymax) / 10) * 5, cell === 1 ? -0.003 : -0.002);
+      grid.position.set(Math.round((xmin + xmax) / (2 * major)) * major, Math.round((ymin + ymax) / (2 * major)) * major, cell === minor ? -0.003 : -0.002);
       const gm = grid.material as THREE.LineBasicMaterial;
       gm.userData = { v };
-      if (cell === 5) { gm.transparent = true; gm.opacity = 0.45; }
+      if (cell === major) { gm.transparent = true; gm.opacity = 0.45; }
       this.trackG.add(grid);
     }
     // cones
@@ -223,6 +371,77 @@ export class ReplayView {
     this.dirty = true;
   }
 
+  lineG = new THREE.Group();
+  /** Points of the drawn racing line (0 when none). */
+  lineN = 0;
+
+  /** The optimised driving line on the track: a 0.32 m ribbon in the accent colour (null: none). */
+  setLine(pts: number[][] | null) {
+    this.lineG.clear();
+    if (!this.lineG.parent) this.world.add(this.lineG);
+    this.lineN = 0;
+    if (pts && pts.length >= 2) {
+      const pos: number[] = [];
+      const w = 0.16;
+      const side = (i: number) => {
+        const a = pts[Math.max(i - 1, 0)], b = pts[Math.min(i + 1, pts.length - 1)];
+        const dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1;
+        return [-dy / l * w, dx / l * w];
+      };
+      for (let i = 0; i + 1 < pts.length; i++) {
+        const [nx, ny] = side(i), [mx, my] = side(i + 1), p = pts[i], q = pts[i + 1];
+        pos.push(p[0] + nx, p[1] + ny, 0.006, p[0] - nx, p[1] - ny, 0.006, q[0] + mx, q[1] + my, 0.006,
+          p[0] - nx, p[1] - ny, 0.006, q[0] - mx, q[1] - my, 0.006, q[0] + mx, q[1] + my, 0.006);
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      const m = new THREE.MeshBasicMaterial({ color: css('--accent'), side: THREE.DoubleSide });
+      (m as any).userData.v = '--accent';
+      const mesh = new THREE.Mesh(g, m);
+      mesh.name = 'racing-line';
+      this.lineG.add(mesh);
+      this.lineN = pts.length;
+    }
+    this.dirty = true;
+  }
+
+  /** The road surface (bumps, kerbs, camber, roughness) as a mesh at true scale, shaded from the track colour (low)
+   *  to the darker ground-line colour (high), so a 30 mm bump reads in the follow and chase cameras. */
+  setSurface(surf: RoadSurface | null) {
+    this.roadG.children.forEach((c: any) => { c.geometry?.dispose(); c.material?.dispose(); });
+    this.roadG.clear();
+    if (!surf || !surf.x?.length) { this.dirty = true; return; }
+    const ns = surf.x.length, nl = surf.x[0].length;
+    const pos = new Float32Array(ns * nl * 3), col = new Float32Array(ns * nl * 3);
+    let zmin = Infinity, zmax = -Infinity;
+    for (const row of surf.z_mm) for (const z of row) { zmin = Math.min(zmin, z); zmax = Math.max(zmax, z); }
+    const span = Math.max(zmax - zmin, 1);
+    const lo = css('--chassis-fill'), hi = css('--ground-line');
+    const c = new THREE.Color();
+    for (let i = 0; i < ns; i++) for (let j = 0; j < nl; j++) {
+      const k = (i * nl + j) * 3;
+      const z = surf.z_mm[i][j];
+      pos[k] = surf.x[i][j]; pos[k + 1] = surf.y[i][j]; pos[k + 2] = z / 1000 + 0.001;
+      c.copy(lo).lerp(hi, Math.min(Math.max((z - zmin) / span, 0), 1) * 0.85);
+      col[k] = c.r; col[k + 1] = c.g; col[k + 2] = c.b;
+    }
+    const idx: number[] = [];
+    for (let i = 0; i + 1 < ns; i++) for (let j = 0; j + 1 < nl; j++) {
+      const a = i * nl + j, b = a + 1, d = a + nl, e = d + 1;
+      idx.push(a, d, b, b, d, e);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, side: THREE.DoubleSide });
+    const mesh = new THREE.Mesh(g, m);
+    mesh.name = 'road-surface';
+    this.roadG.add(mesh);
+    this.dirty = true;
+  }
+
   private nearestS(t: TrackGeo, s: number): number {
     let acc = 0;
     for (let i = 1; i < t.x.length; i++) {
@@ -240,8 +459,25 @@ export class ReplayView {
     this.trail.forEach((l) => { this.world.remove(l); l.geometry.dispose(); (l.material as THREE.Material).dispose(); });
     this.trail = [];
     if (this.marker) { this.world.remove(this.marker); this.marker.geometry.dispose(); (this.marker.material as THREE.Material).dispose(); this.marker = null; }
-    this.camYaw = null; this.lastT = null;
+    this.camYaw = null; this.lastT = null; this.lastFrame = null;
+    this.postsG.children.forEach((c: any) => { c.geometry?.dispose(); });
+    this.postsG.clear();
+    this.posts = [];
+    this.postXY = null;
+    if (r?.surface) this.setSurface(r.surface);
     if (!r || !r.geometry?.x_axle_m) { this.dirty = true; return; }
+    if (r.posts_mm?.length) {
+      // the 4-post rig: a post under each wheel, its top at the post height
+      const pg = new THREE.BoxGeometry(0.5, 0.38, 0.4);
+      for (let k = 0; k < 4; k++) {
+        const m = new THREE.Mesh(pg, this.mat('--rocker-fill'));
+        const ed = new THREE.LineSegments(new THREE.EdgesGeometry(pg), new THREE.LineBasicMaterial({ color: css('--chassis-edge') }));
+        m.add(ed);
+        m.name = `post-${CORNERS[k]}`;
+        this.postsG.add(m);
+        this.posts.push(m);
+      }
+    }
     const g = r.geometry;
     // the car's path: a 0.35 m ribbon in three segments that fade with age (last 1.5 s, 1.5 to 5 s, older)
     const nX = r.X.length;
@@ -272,7 +508,7 @@ export class ReplayView {
     const mk = new THREE.Mesh(new THREE.RingGeometry(1.0, 1.25, 40), new THREE.MeshBasicMaterial({ color: css('--accent'), transparent: true, opacity: 0.8, side: THREE.DoubleSide }));
     (mk.material as any).userData.v = '--accent';
     this.marker = mk;
-    this.world.add(mk);
+    if (!r.posts_mm?.length) this.world.add(mk);           // no ring on the 4-post rig: the posts carry the car
     const xf = g.x_axle_m[0], xr = g.x_axle_m[1];
     // body: a tapered tub between the axles (drawn in the body frame, relative to the CG)
     const cg = g.r_cg_m;
@@ -295,7 +531,7 @@ export class ReplayView {
         const m = new THREE.Mesh(this.cyl, this.mat(FAMILY_VAR[l.family] ?? '--upright'));
         (m as any).userData.r = RADIUS[l.family] ?? 0.008;
         this.car.add(m);
-        return { mesh: m, a: idx(l.a), b: idx(l.b) };
+        return { mesh: m, a: idx(l.a), b: idx(l.b), na: l.a, nb: l.b };   // names: force colouring (sim/linkforce.ts)
       });
       const wheel = new THREE.Group();
       const spin = new THREE.Group();
@@ -399,11 +635,26 @@ export class ReplayView {
         vis.spin.rotation.y = right ? -ang : ang;
       }
     });
+    if (this.posts.length === 4 && r.posts_mm) {
+      if (!this.postXY) {
+        // the posts stand where the wheels stand (the car does not travel on the rig)
+        this.car.updateMatrixWorld(true);
+        this.postXY = this.corners.map((v) => { const w = v.wheel.getWorldPosition(new THREE.Vector3()); return [w.x, w.y]; });
+      }
+      this.posts.forEach((m, k) => {
+        const z = lerp(r.posts_mm![i][k], r.posts_mm![j][k]) / 1000;
+        m.position.set(this.postXY![k][0], this.postXY![k][1], z - 0.2);
+      });
+    }
+    if (this.marker) this.marker.visible = this.mode === 'track';  // the ring that finds the car on the whole track
+    this.lastFrame = [i, j, u];
+    this.showForces(r, i, j, u);
     this.dirty = true;
   }
 
   /** Camera: 'track' frames the whole track from a three-quarter view (orbit with the mouse), 'follow' keeps the
-   *  car centred with a fixed (north-up) heading, 'chase' sits behind the car and turns with it after a lag. */
+   *  car centred with a fixed (north-up) heading, 'chase' sits behind the car and turns with it after a lag,
+   *  'top' looks straight down with the car's nose up the screen. */
   setMode(m: CameraMode) {
     if (m === this.mode) return;
     this.mode = m;
@@ -411,11 +662,27 @@ export class ReplayView {
     if (m === 'track') { this.az = -1.95; this.el = 0.95; }
     if (m === 'follow') { this.az = -Math.PI / 2; this.el = 1.05; }
     if (m === 'chase') { this.el = 0.55; this.camYaw = null; }
+    if (m === 'top') this.camYaw = null;
     this.dirty = true;
   }
 
+  /** Distance of the camera from what it looks at (m) in the current mode. */
+  camDistance(): number {
+    if (this.mode === 'chase') return 9 * this.zoom;
+    if (this.mode === 'follow') return 14 * this.zoom;
+    if (this.mode === 'top') return 7.5 * this.zoom;
+    const vfov = (this.camera.fov * Math.PI) / 180;
+    const hfov = 2 * Math.atan(Math.tan(vfov / 2) * this.camera.aspect);
+    return ((this.bounds.size / 2 + 4) / Math.tan(Math.min(vfov, hfov) / 2)) * this.zoom;
+  }
+
+  /** Metres of arrow per kN as drawn now: the arrows grow with the camera's distance so they can be read from the
+   *  whole-track view as well as from behind the car. */
+  metresPerKN(): number { return ReplayView.M_PER_KN * this.forceScale * Math.max(1, this.camDistance() / 11); }
+
   render() {
     this.dirty = false;
+    this.camera.up.set(0, 0, 1);
     const car = this.pose.X.clone();
     const orbit = (target: THREE.Vector3, d: number, az: number, el: number) => {
       this.camera.position.set(target.x + d * Math.cos(el) * Math.cos(az), target.y + d * Math.cos(el) * Math.sin(az), target.z + d * Math.sin(el));
@@ -427,6 +694,12 @@ export class ReplayView {
       const d = 9 * this.zoom;
       this.camera.position.copy(car).addScaledVector(back, d * Math.cos(this.el)).add(new THREE.Vector3(0, 0, d * Math.sin(this.el)));
       this.camera.lookAt(car.clone().addScaledVector(back, -2.5));
+    } else if (this.mode === 'top') {
+      // from above, nose up: the view the force arrows and grip ellipses are read in
+      const yaw = this.pose.yaw;
+      this.camera.up.set(Math.cos(yaw), Math.sin(yaw), 0);
+      this.camera.position.set(car.x, car.y, this.camDistance());
+      this.camera.lookAt(car.x, car.y, 0);
     } else if (this.mode === 'follow') {
       orbit(car, 14 * this.zoom, this.az, this.el);
     } else {
@@ -439,6 +712,17 @@ export class ReplayView {
     }
     this.renderer.render(this.scene, this.camera);
     this.renders++;
+  }
+
+  /** What is drawn on wheel k (0 FL … 3 RR): for tests. ``load`` and ``force`` are arrow lengths (m, 0 when hidden),
+   *  ``dir`` the tyre force arrow's direction on the ground, ``ring`` the grip ellipse's semi-axes (m) or null. */
+  forceArrows() {
+    const len = (g: THREE.Group) => (g.visible && this.forceG.visible ? g.children[1].position.y + g.children[1].scale.y : 0);
+    return this.forceVis.map((v) => {
+      const d = new THREE.Vector3(0, 1, 0).applyQuaternion(v.fh.quaternion);
+      return { load: len(v.fz), force: len(v.fh), dir: [d.x, d.y], colour: '#' + v.fhMat.color.getHexString(),
+        ring: v.ring.visible && this.forceG.visible ? [v.ring.scale.x, v.ring.scale.y] : null };
+    });
   }
 
   /** Screen position (px) of a ground point (m): for tests. */

@@ -51,10 +51,44 @@ It is made for the user who brings a car, picks options, and wants to be told wh
 ### Full-vehicle dynamics
 
 `suspkin.dynamics` drives the car around FS events, drawn tracks and test rigs on the engine's exact corner
-kinematics with an MF 5.2 tyre, and compares setups run against run (desktop Simulation tab, or
-`python -m suspkin dynamics run data/examples/generic_fs_car/dynamics/baseline.yaml --track skidpad`). Equations,
+kinematics with an MF 5.2 or MF 6.1 tyre (pressure terms, optional thermal model), computes the link and pickup
+loads over every run (peak table, FEA load cases of the peak instants, rainflow histograms), and compares setups run
+against run (desktop Simulation tab, or
+`python -m suspkin dynamics run data/examples/generic_fs_car/dynamics/baseline.yaml --track skidpad`). The replay
+draws each wheel's load, tyre force and grip as arrows on the moving car. Equations,
 assumptions and limits: [docs/dynamics.md](docs/dynamics.md); verification: [docs/dynamics_validation.md](docs/dynamics_validation.md).
-Tyre files are never committed: load your own `.tir`; the repository ships only an invented synthetic tyre.
+Your own tyre files are never committed: load your own `.tir`. The repository ships invented synthetic tyres (MF 5.2 and MF 6.1) and one tyre published under CC BY 4.0 ([data/tyres/README.md](data/tyres/README.md)).
+
+### Type a car step by step, real data, handling manoeuvres (0.10.0)
+
+- **New car, step by step** ([docs/guided_entry.md](docs/guided_entry.md)): one hardpoint or value at a time, with
+  a drawing, checks as you type, and a real hardpoint workbook written at the end.
+- **Real data** ([docs/real_data.md](docs/real_data.md)): one published Formula Student tyre (CC BY 4.0), two real
+  FS driverless courses and the Silverstone Grand Prix outline (MIT), and a tool to trace your event's course from a
+  picture of its map.
+- **Handling manoeuvres** ([docs/manoeuvres.md](docs/manoeuvres.md)): steering frequency response, braking and
+  lifting off in a turn, the ISO 3888-2 double lane change and a slalom, each with its numbers.
+- **Tyre pressure, camber and ride height** as knobs in the Setup lab and the lap time study, solved on the car's
+  own adjusters.
+- **Undo everywhere, crash recovery, a log and a problem report**
+  ([docs/recovery_and_reports.md](docs/recovery_and_reports.md)).
+
+### The car's numbers, the Setup lab and lap time in points (0.9.0)
+
+- **Car numbers, steering lock, Ackermann from a target, what moves this** ([docs/numbers.md](docs/numbers.md)):
+  every headline value in one table (`python -m suspkin numbers PROJECT --csv numbers.csv`), the wheel angles and
+  turning radius over the rack travel, the tie-rod point for an Ackermann target in your CAD coordinates
+  (`python -m suspkin ackermann PROJECT --target 100`), and the single hardpoint moves that change one geometry number
+  by a wanted amount, with their side effects.
+- **Setup lab** ([docs/setup_lab.md](docs/setup_lab.md)): two setups side by side on the full vehicle model with
+  front and rear anti-roll bars, the cornering limit and which axle sets it, understeer gradient, load transfer
+  distribution, bars for a target and the yaw moment diagram.
+- **Lap time** ([docs/quicklap.md](docs/quicklap.md)): the four events on the measured g-g-V envelope, the Formula
+  Student points and what a step of each parameter is worth in seconds and points.
+- **Link safety factors and bar sizing** ([docs/strength.md](docs/strength.md)): yield and buckling factors of every
+  link over the load cases with your tubes, and the solid or hollow section of an anti-roll bar for a rate. Heave
+  springs and the yaw moment diagram under braking are in the Setup lab.
+- What other tools do and where suspkin stands: [docs/competitors.md](docs/competitors.md).
 
 ### Saving, comparing designs, design report
 
@@ -191,6 +225,8 @@ print(sweep.status, out.camber_deg, out.toe_deg, out.rates["camber_per_mm"])
 ## Command line
 
 ```bash
+python -m suspkin workbook-template --out hardpoint_workbook.xlsx   # the hardpoint input workbook (docs/hardpoint_workbook.md)
+python -m suspkin import-workbook hardpoint_workbook.xlsx --out-dir my_car
 python -m suspkin import-xlsx ../Team/Hardpoints/FS_Car_Suspension_Input.xlsx --out-dir data
 python -m suspkin sweep data/ulm019_front.yaml --bump -30 30 --step 1 --out results.csv --plot
 python -m suspkin sweep data/ulm019_front.yaml --bump -20 20 --step 10 --steer -25 25 --steer-step 5
@@ -287,6 +323,8 @@ code departs from the reference, or where the reference needed a correction, are
 Exported logger channels carry this warning, and it applies to any use of them: logged wheel travel computed with
 this MR is not independent evidence for validating this model (circularity; see the s11 validation section).
 
+- Hardpoint input workbook (Excel, with a picture of every point; the recommended way to type a car's hardpoints):
+  `docs/hardpoint_workbook.md`
 - Hardpoint file format: `docs/hardpoint_format.md`; design and tolerance files: `docs/design_format.md`;
   clearance envelope: `docs/clearance_format.md`; CAD link: `docs/cad_link.md`; CAD picking: `docs/cad_pick.md`; load cases: `docs/loads_format.md`
 - API and status: `docs/build_notes_phase1a.md`, `docs/build_notes_phase1b.md`, `docs/build_notes_phase2.md`,

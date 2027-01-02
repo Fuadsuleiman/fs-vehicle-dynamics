@@ -21,7 +21,14 @@ KPIS = (("time_s", "s", "time"), ("v_max_kmh", "km/h", "max speed"), ("ay_peak_g
         ("ax_peak_g", "g", "peak a_x"), ("ax_min_g", "g", "min a_x"), ("roll_max_deg", "deg", "max |roll|"),
         ("pitch_max_deg", "deg", "max |pitch|"), ("roll_gradient_deg_per_g", "deg/g", "roll gradient"),
         ("understeer_gradient_deg_per_g", "deg/g", "understeer gradient"), ("lltd_front", "-", "LLTD front"),
-        ("Fz_min_N", "N", "min tyre load"), ("bump_stop_time_s", "s", "time on bump stops"))
+        ("Fz_min_N", "N", "min tyre load"), ("bump_stop_time_s", "s", "time on bump stops"),
+        # electric powertrain and the QSS prediction (dynamics.powertrain, dynamics.racing_line)
+        ("energy_kWh", "kWh", "energy used"), ("soc_end_pct", "%", "SOC at the end"),
+        ("motor_temp_max_C", "°C", "max motor temperature"), ("tv_active_share", "-", "torque vectoring active"),
+        ("qss_time_s", "s", "QSS predicted time"), ("sim_vs_qss_pct", "%", "simulated vs QSS"))
+from suspkin.dynamics.ext import EXT_KPIS  # noqa: E402  (steering torque, compliance, aero, rig)
+
+KPIS = KPIS + EXT_KPIS
 
 
 def _flat(d: Any, prefix: str = "") -> dict[str, Any]:
@@ -50,6 +57,14 @@ def _jsonable(x: Any) -> Any:
     return x
 
 
+def _car_assumed(setup: Any) -> list[str]:
+    from suspkin.cad.pick.assume import file_assumptions
+    try:
+        return file_assumptions(setup.front_file, setup.rear_file)
+    except Exception:  # noqa: BLE001 - only a label
+        return []
+
+
 def save_run(run: Run, store: str | Path, setup: Any = None, run_id: str | None = None) -> str:
     """Write ``run`` into the store folder; returns its id."""
     root = Path(store)
@@ -65,8 +80,11 @@ def save_run(run: Run, store: str | Path, setup: Any = None, run_id: str | None 
     if setup is not None:
         doc["setup"] = {"name": setup.name, "values": setup.values, "sources": setup.sources,
                         "assumed": setup.assumed, "front_file": str(setup.front_file), "rear_file": str(setup.rear_file),
+                        # the car's own assumptions (the STEP import's assumed steering, a damper left out): every
+                        # result of this run depends on them
+                        "car_assumed": _car_assumed(setup),
                         "raw": setup.raw, "base_dir": str(setup.base_dir)}
-    (d / "run.json").write_text(json.dumps(_jsonable(doc), indent=1))
+    (d / "run.json").write_text(json.dumps(_jsonable(doc), indent=1), encoding="utf-8")
     arrays = {f"ch__{k}": v for k, v in run.channels.items()}
     arrays.update({f"fr__{k}": v for k, v in run.frames.items()})
     np.savez_compressed(d / "data.npz", **arrays)
@@ -97,7 +115,7 @@ def load_run(store: str | Path, run_id: str) -> tuple[Run, dict[str, Any]]:
     d = run_dir(store, run_id)
     if not (d / "run.json").is_file():
         raise KeyError(f"no run '{run_id}' in {store}")
-    doc = json.loads((d / "run.json").read_text())
+    doc = json.loads((d / "run.json").read_text(encoding="utf-8"))
     with np.load(d / "data.npz") as z:
         ch = {k[4:]: z[k] for k in z.files if k.startswith("ch__")}
         fr = {k[4:]: z[k] for k in z.files if k.startswith("fr__")}
@@ -119,7 +137,7 @@ def list_runs(store: str | Path) -> list[dict[str, Any]]:
         except RunIdError:
             continue
         try:
-            doc = json.loads(f.read_text())
+            doc = json.loads(f.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
         out.append({"id": doc.get("id", f.parent.name), "name": doc.get("name"), "status": doc.get("status"),
@@ -158,6 +176,12 @@ def compare(store: str | Path, ids: Sequence[str], channels: Sequence[str] = ("s
     loaded = [load_run(store, i) for i in ids]
     runs = [r for r, _ in loaded]
     docs = [d for _, d in loaded]
+    if any(not len(r.channels.get(x, [])) for r in runs):
+        # a run without this x channel (a 4-post rig run has no distance): compare against time instead
+        if all(len(r.channels.get("time", [])) for r in runs):
+            x = "time"
+        else:
+            raise ValueError(f"every run needs the channel '{x}' to be compared")
     xmax = min(float(np.nanmax(r.channels[x])) for r in runs if len(r.channels.get(x, [])))
     xmin = max(float(np.nanmin(r.channels[x])) for r in runs if len(r.channels.get(x, [])))
     grid = np.linspace(xmin, xmax, n)
@@ -178,6 +202,15 @@ def compare(store: str | Path, ids: Sequence[str], channels: Sequence[str] = ("s
         ref = vals[0]
         kpis.append({"key": key, "label": label, "unit": unit, "values": vals,
                      "deltas": [None if (v is None or ref is None) else v - ref for v in vals]})
+    # a manoeuvre's own numbers (dynamics.manoeuvres), when the runs are of one
+    man = [(r.summary.get("manoeuvre") or {}) for r in runs]
+    first = next((m for m in man if m.get("kpis")), None)
+    if first is not None:
+        for k0 in first["kpis"]:
+            vals = [next((k.get("value") for k in (m.get("kpis") or []) if k.get("id") == k0["id"]), None) for m in man]
+            ref = vals[0]
+            kpis.append({"key": f"manoeuvre.{k0['id']}", "label": k0["label"], "unit": k0.get("unit", ""), "values": vals,
+                         "deltas": [None if (v is None or ref is None) else v - ref for v in vals]})
     if any("laps_s" in r.timing for r in runs):
         kpis.append({"key": "laps_s", "label": "laps", "unit": "s", "values": [r.timing.get("laps_s") for r in runs],
                      "deltas": None})

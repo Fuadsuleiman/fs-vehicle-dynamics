@@ -50,12 +50,36 @@ class GGV:
                 "ax_min": self.ax_min.tolist(), "info": self.info}
 
 
+def thermal_grip_scale(params: Any) -> float | None:
+    """The tyre thermal model's grip scaling at the start of a run (the tyres at ``initial_C``; the mean of the
+    four), or None when the thermal model is off."""
+    th = getattr(params, "thermal", None)
+    if th is None:
+        return None
+    return float(np.mean(th.grip(np.full(4, float(th.initial_C)))))
+
+
+def qss_params(params: Any) -> Any:
+    """The parameters the quasi-static envelope uses: with the tyre thermal model on, the tyre's friction scaling
+    LMUX, LMUY times the initial grip scale (``thermal_grip_scale``: the driver's target and the QSS report then
+    describe the car on the tyres it starts with), and no thermal state; otherwise ``params`` itself."""
+    s = thermal_grip_scale(params)
+    if s is None:
+        return params
+    import copy
+    p = copy.copy(params)
+    p.thermal = None
+    if s != 1.0 and hasattr(p.tyre, "with_scaling"):
+        p.tyre = p.tyre.with_scaling(LMUX=float(p.tyre.LMUX) * s, LMUY=float(p.tyre.LMUY) * s)
+    return p
+
+
 class QuasiStatic:
     """Quasi-static solves of one car (warm-started)."""
 
     def __init__(self, car: Any) -> None:
         self.car = car
-        self.p = car.params
+        self.p = qss_params(car.params)
         self.model = Model(self.p)
         self._x: dict[float, Arr] = {}
         self._cap_cache: dict[tuple, tuple[Arr, Arr]] = {}
@@ -68,12 +92,15 @@ class QuasiStatic:
         self.M = M
         self.W0 = e0["W"]
 
-    def capacity(self, Fz: Arr, gamma: Arr) -> tuple[Arr, Arr]:
-        """(Fx_max, Fy_max) per tyre (N): MF pure-slip peaks at the load and inclination."""
+    def capacity(self, Fz: Arr, gamma: Arr, braking: bool = False) -> tuple[Arr, Arr]:
+        """(Fx_max, Fy_max) per tyre (N): MF pure-slip peaks at the load and inclination. Fx_max is the peak on the
+        side of the slip ratio the force has: κ >= 0 driving, κ <= 0 braking (``braking``). An MF tyre with a
+        horizontal or vertical shift (SHx, SVx) has different peaks on the two sides; the braking side used to be
+        taken from κ >= 0 (audit physics #6)."""
         t = self.p.tyre
         m = self.p.tyre_mirror
         a = np.linspace(0.0, 0.35, 36)
-        k = np.linspace(0.0, 0.4, 41)
+        k = np.linspace(0.0, 0.4, 41) * (-1.0 if braking else 1.0)
         fy, fx = np.zeros(4), np.zeros(4)
         for i in range(4):
             fz = max(float(Fz[i]), 0.0)
@@ -103,6 +130,12 @@ class QuasiStatic:
         gamma = np.zeros(4)
         x_start = self._x.get(round(V, 3))
         res: dict[str, Any] = {}
+        # the car's acceleration in a steady corner or a stop is horizontal. The model takes the d'Alembert
+        # acceleration in body axes, so it is turned into the rolled and pitched body with the attitude of the pass
+        # before (level on the first pass). Left along the body's own axes it has a vertical part M a sin(angle)
+        # that loads the tyres: 3 to 4 % too much total load at 1.9 g with 1.3 deg of roll.
+        a_world = np.array([ax, ay, 0.0])
+        a_body = a_world.copy()
         for _ in range(passes):
             fy = np.zeros(4)
             for (i, j), F in (((0, 1), Fy_f), ((2, 3), Fy_r)):
@@ -124,17 +157,17 @@ class QuasiStatic:
             for xs in ((x_start, None) if x_start is not None else (None,)):
                 try:
                     st, x, ev = static_equilibrium(self.model, st0, solve_preload=False, force_override=(fx, fy),
-                                                   inertial=np.array([ax, ay, 0.0]), x_start=xs, return_x=True)
+                                                   inertial=a_body, x_start=xs, return_x=True)
                     break
                 except RuntimeError:
                     continue
             if st is None:
                 return {"ok": False}
             x_start = x
-            ev2 = self.model.evaluate(st, self._inputs(), horizontal=False, force_override=(fx, fy),
-                                      inertial=np.array([ax, ay, 0.0]))
+            ev2 = self.model.evaluate(st, self._inputs(), horizontal=False, force_override=(fx, fy), inertial=a_body)
+            a_body = np.asarray(st.R, float).T @ a_world
             Fz, gamma = ev2["Fz"], ev2["gamma"]
-            cap_x, cap_y = self.capacity(Fz, gamma)
+            cap_x, cap_y = self.capacity(Fz, gamma, braking=Fx_tot < 0)
             res = {"ok": True, "Fz": Fz, "gamma": gamma, "fx": fx, "fy": fy, "cap_x": cap_x, "cap_y": cap_y,
                    "state": st, "ev": ev2}
         if res.get("ok"):
@@ -143,7 +176,13 @@ class QuasiStatic:
             u = np.where(res["Fz"] > 1.0, u, np.where((np.abs(res["fx"]) + np.abs(res["fy"])) > 1.0, np.inf, 0.0))
             res["utilisation"] = u
             if Fx_tot > 0:
-                lim = p.powertrain.wheel_limit(np.full(4, V / self.R_wheel)) / self.R_wheel
+                # wheel speed from the effective rolling radius, force from the loaded radius (the lever the model
+                # uses for the wheel torque, dist · Fx), both at the solved loads; not the unloaded R0 (audit #6)
+                ev = res["ev"]
+                Re = np.maximum(np.asarray(ev["Re"], float), 1e-3)
+                Rl = np.maximum(np.asarray(ev["dist"], float), 1e-3)
+                lim = p.powertrain.wheel_limit(V / Re) / Rl
+                res["drive_limit_N"] = lim
                 res["drive_ok"] = bool(np.all(res["fx"] <= lim + 1e-6)) and \
                     (Fx_tot * V / p.powertrain.eta <= p.powertrain.total_power or p.powertrain.total_power <= 0)
             else:
@@ -198,6 +237,9 @@ def _ggv_key(car: Any) -> str | None:
     try:
         h = hashlib.sha256()
         h.update(json.dumps([GGV_VERSION, s.values], sort_keys=True, default=str).encode())
+        gs = thermal_grip_scale(car.params)
+        if gs is not None:                                # the envelope on the initial tyre grip (qss_params)
+            h.update(f"thermal grip scale {gs!r}".encode())
         for f in (s.front_file, s.rear_file, s.resolve_path(s.get("tyre.file"))):
             h.update(Path(f).read_bytes())
         for ax in ("front", "rear"):

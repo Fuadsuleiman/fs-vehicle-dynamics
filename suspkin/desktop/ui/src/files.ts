@@ -28,11 +28,11 @@ export const files = new FileStore();
 
 export function useFiles<T>(sel: (s: FileState) => T): T {
   const [v, setV] = useState(() => sel(files.get()));
-  useEffect(() => files.sub(() => { const n = sel(files.get()); setV((o) => (Object.is(o, n) ? o : n)); }), []);
+  useEffect(() => { const l = () => { const n = sel(files.get()); setV((o) => (Object.is(o, n) ? o : n)); }; const un = files.sub(l); l(); return un; }, []);
   return v;
 }
 
-const MUTATING = /^\/api\/(edit|open|save|cad\/assign|cad\/load|sim\/setup|sim\/car|sim\/tyre|sim\/save)$/;
+const MUTATING = /^\/api\/(edit|open|save|alignment|car_data|ground|cad\/assign|cad\/load|sim\/setup|sim\/car|sim\/tyre|sim\/save|step\/export|workbook\/export|lab\/apply|recovery\/apply)$/;
 let timer: any = 0;
 // set at once by a change that may leave unsaved work, until the engine's answer replaces it: a close in between
 // still asks
@@ -47,8 +47,23 @@ onApiPost((path) => {
 });
 
 export async function refreshRecent() {
-  try { files.set({ recent: (await api<{ recent: Recent[] }>('/api/recent')).recent }); } catch { /* */ }
+  try { const r = (await api<{ recent?: Recent[] }>('/api/recent')).recent; files.set({ recent: Array.isArray(r) ? r : [] }); } catch { /* */ }
 }
+
+/** ``name`` in the folder a save starts in: ``dir`` (a file's folder), else the open car's folder, else the home
+ * folder; never the bundled examples (never written). The engine refuses a relative path, so the field starts full. */
+export function fullPath(name: string, dir?: string): string {
+  const s = store.get();
+  const bundled = (s.bundledDir ?? '').replace(/[\\/]+$/, '');
+  const ok = (d?: string) => !!d && !(bundled && (d === bundled || d.startsWith(bundled + '/') || d.startsWith(bundled + '\\')));
+  const d = [dir, (s.model as any)?.default_dir, s.homeDir].find(ok);
+  if (!d) return name;
+  const sep = d.includes('\\') && !d.includes('/') ? '\\' : '/';
+  return d.replace(/[\\/]+$/, '') + sep + name;
+}
+
+/** The folder of a file path ('' for a bare name). */
+export const dirOf = (p: string) => { const i = Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\')); return i > 0 ? p.slice(0, i) : ''; };
 
 /** A path from the user: the native dialog in Tauri, a path field in a browser. */
 export async function askPath(title: string, label: string, value: string, kind: 'save' | 'open', filters = [{ name: 'suspkin YAML', extensions: ['yaml', 'yml'] }]): Promise<string | null> {
@@ -66,10 +81,14 @@ export async function askPath(title: string, label: string, value: string, kind:
 /** Ask before discarding unsaved changes; true when it is fine to go on. */
 export async function confirmDiscard(what: string): Promise<boolean> {
   await refreshDirty();
-  return askDiscard(what);
+  const had = files.get().dirty.any;
+  const ok = await askDiscard(what);
+  // the user chose to lose the unsaved work: its recovery copy goes too, so it is not offered back at the next start
+  if (ok && had) await api('/api/recovery/discard', {}).catch(() => null);
+  return ok;
 }
 
-async function ask(msg: string, title: string): Promise<boolean> {
+export async function ask(msg: string, title: string): Promise<boolean> {
   if (inTauri()) {
     try { return !!(await window.__TAURI_INTERNALS__!.invoke('plugin:dialog|ask', { message: msg, title, kind: 'warning' })); } catch { /* */ }
   }
@@ -116,7 +135,7 @@ export async function save(): Promise<void> {
 export async function saveAs(): Promise<void> {
   const m = store.get().model;
   const base = (m?.name ?? 'car').replace(/[^\w.-]+/g, '_');
-  const p = await askPath('Save as', 'Project file (the hardpoint files and the simulation setup are written beside it)', `${base}.yaml`, 'save');
+  const p = await askPath('Save as', 'Project file (the hardpoint files and the simulation setup are written beside it)', fullPath(`${base}.yaml`), 'save');
   if (!p) return;
   try {
     let out: any;

@@ -19,7 +19,7 @@ def tyre():
 
 
 def _text():
-    return SYNTHETIC_TYRE.read_text()
+    return SYNTHETIC_TYRE.read_text(encoding="utf-8")
 
 
 # ------------------------------------------------------------------ reader
@@ -194,7 +194,22 @@ def test_vectorised_over_four_tyres(tyre):
 def test_only_the_synthetic_tyre_is_in_git():
     try:
         out = subprocess.run(["git", "ls-files", "*.tir", "*.TIR", "**/*.tir"], cwd=ROOT, capture_output=True,
-                             text=True, check=True).stdout.split()
+                             text=True, check=True, encoding="utf-8").stdout.split()
     except (OSError, subprocess.CalledProcessError):
         pytest.skip("not a git checkout")
-    assert set(out) <= {"data/tyres/synthetic_generic_fs.tir"}
+    # the two invented tyres, and the one tyre from the open literature (CC BY 4.0, its source in its header)
+    assert set(out) <= {"data/tyres/synthetic_generic_fs.tir", "data/tyres/synthetic_generic_fs_mf61.tir",
+                        "data/tyres/fs_tyre_harsh_shyrokau_2019.tir"}
+
+
+def test_a_bundled_tyre_is_invented_or_says_where_it_was_published():
+    from suspkin.tyre import load_tir
+    files = sorted((ROOT / "data" / "tyres").glob("*.tir"))
+    assert len(files) >= 3
+    for f in files:
+        head = " ".join(load_tir(f, accept_mf61=True).header_comments)
+        if f.name.startswith("synthetic_generic_fs"):
+            assert "SYNTHETIC" in head and "NOT A REAL TYRE" in head
+        else:
+            # a real tyre: only with its publication, its licence, and what was changed, in the file itself
+            assert "PUBLISHED TYRE" in head and "doi.org" in head and "CC BY 4.0" in head and "What was changed" in head, f.name

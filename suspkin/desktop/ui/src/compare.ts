@@ -11,6 +11,8 @@ export type CmpTravel = { axle: string; key: string; label: string; unit: string
 export type CmpDiff = {
   a: { name: string; edited: boolean }; b: { name: string; path: string };
   hardpoints: { axle: string; key: string; a: number[] | null; b: number[] | null; d: number[] | null; dist: number | null; changed: boolean; only: string | null }[];
+  /** wheelbase (numbers) and each axle's origin offset (x, y, z), body frame, mm */
+  layout?: { axle: string; key: string; label: string; a: number | number[] | null; b: number | number[] | null; d: number | number[] | null; changed: boolean }[];
   results: { design: CmpRow[]; travel: CmpTravel[]; travel_mm: [number, number] };
   curves: { a: Record<string, Record<string, (number | null)[]>>; b: Record<string, Record<string, (number | null)[]>> };
   checks?: { fixed: any[]; new: any[]; unchanged: any[]; counts: any; preset: string };
@@ -30,7 +32,7 @@ export const cmp = new CmpStore();
 
 export function useCmp<T>(sel: (s: CmpState) => T): T {
   const [v, setV] = useState(() => sel(cmp.get()));
-  useEffect(() => cmp.sub(() => { const n = sel(cmp.get()); setV((o) => (Object.is(o, n) ? o : n)); }), []);
+  useEffect(() => { const l = () => { const n = sel(cmp.get()); setV((o) => (Object.is(o, n) ? o : n)); }; const un = cmp.sub(l); l(); return un; }, []);
   return v;
 }
 
@@ -42,7 +44,7 @@ export function onCompareModel(l: (m: Model | null) => void): () => void { liste
 let seq = 0;
 
 export const cmpApi = {
-  async open(req: { path?: string; example?: string; front?: string; rear?: string }) {
+  async open(req: { path?: string; example?: string; front?: string; rear?: string; setup?: string }) {
     const my = ++seq;
     cmp.set({ busy: true, error: '' });
     try {
@@ -84,7 +86,7 @@ export function ghostPoints(m: Model, c: Corner): Points {
 // A changes (an edit, another car opened as A, a save that reopens it): the comparison follows
 let tmr: any = 0;
 onApiPost((p) => {
-  if (!/^\/api\/(edit|open|save)$/.test(p) || !cmp.get().model) return;
+  if (!/^\/api\/(edit|open|save|alignment|car_data)$/.test(p) || !cmp.get().model) return;
   cmp.set({ diff: null });
   clearTimeout(tmr); tmr = setTimeout(() => void cmpApi.refresh(), 300);
 });

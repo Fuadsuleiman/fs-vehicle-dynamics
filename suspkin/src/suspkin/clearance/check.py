@@ -113,7 +113,7 @@ class ClearanceResult:
                 lim = names[int(np.nanargmin(vals))] if names and np.any(np.isfinite(vals)) else ""
                 row = [f"{z:g}", f"{r:g}", self.status[i][j].value, _f(mm[i, j]), lim] + [_f(v) for v in vals]
                 lines.append(",".join(row))
-        Path(path).write_text("\n".join(lines) + "\n")
+        Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     def to_markdown(self, title: str = "") -> str:
         """Report: assumptions, per-pair minimum with location and pose, and the minimum clearance map."""

@@ -30,6 +30,8 @@ import yaml
 SCHEMA = "suspkin.dynsetup/1"
 DEFAULTS_PATH = Path(__file__).resolve().parents[1] / "library" / "dynamics_defaults.yaml"
 SECTIONS = ("mass", "springs", "dampers", "arb", "stops", "aero", "powertrain", "brakes", "steering", "tyre")
+#: sections added by the vehicle-model extensions (dynamics.ext: compliance)
+SECTIONS = SECTIONS + ("compliance",)
 AXLES = ("front", "rear")
 LAYOUTS = ("hub4", "rear_diff", "front_diff", "rear_hub2")
 
@@ -37,7 +39,7 @@ LAYOUTS = ("hub4", "rear_diff", "front_diff", "rear_hub2")
 #: keys whose empty value means "derive it" (not an assumption): the spring preload in ride-height mode, the tyre's
 #: vertical stiffness and rolling resistance from the .tir
 DERIVED_WHEN_EMPTY = ("springs.front.preload_N", "springs.rear.preload_N", "tyre.vertical_stiffness_N_per_mm",
-                      "tyre.rolling_resistance")
+                      "tyre.rolling_resistance", "tyre.pressure_kPa")
 
 
 class SetupError(ValueError):
@@ -45,7 +47,7 @@ class SetupError(ValueError):
 
 
 def load_defaults() -> dict[str, Any]:
-    doc = yaml.safe_load(DEFAULTS_PATH.read_text())
+    doc = yaml.safe_load(DEFAULTS_PATH.read_text(encoding="utf-8"))
     doc.pop("schema", None)
     return doc
 
@@ -63,6 +65,14 @@ class Setup:
     base_dir: Path
     source: str = "<dict>"
     raw: dict[str, Any] = field(default_factory=dict)
+    #: the car's own hardpoint files (a project's ``corners``) when ``front_file`` / ``rear_file`` are a snapshot of
+    #: its active alignment setup; the identity of the car (the app compares these)
+    cad_files: tuple[Path, Path] | None = None
+
+    @property
+    def car_key_files(self) -> tuple[Path, Path]:
+        """The car's own files: ``cad_files``, else ``front_file`` and ``rear_file``."""
+        return self.cad_files or (self.front_file, self.rear_file)
 
     @property
     def assumed(self) -> list[str]:
@@ -153,7 +163,7 @@ def load_setup(path: str | Path) -> Setup:
     """Read a ``suspkin.dynsetup/1`` YAML file (relative paths are relative to it)."""
     p = Path(path).resolve()
     try:
-        doc = yaml.safe_load(p.read_text())
+        doc = yaml.safe_load(p.read_text(encoding="utf-8"))
     except OSError as exc:
         raise SetupError(f"{p}: {exc}") from exc
     if not isinstance(doc, dict):
@@ -170,6 +180,12 @@ def _car_files(doc: Mapping[str, Any], base: Path, source: str) -> tuple[Path, P
         pp = Path(str(car["project"]))
         pp = pp if pp.is_absolute() else (base / pp).resolve()
         proj = load_project(pp)
+        from suspkin.alignment.apply import project_aligned, snapshot_files
+        if project_aligned(proj):          # the project's active alignment setup: its geometry, as a file snapshot
+            f, r = snapshot_files(proj)
+            pv = dict(proj.vehicle)
+            pv["_cad_files"] = (Path(proj.corners["front"]), Path(proj.corners["rear"]))
+            return f, r, pv
         return Path(proj.corners["front"]), Path(proj.corners["rear"]), dict(proj.vehicle)
     if car.get("front") and car.get("rear"):
         f, r = (Path(str(car[k])) for k in ("front", "rear"))
@@ -207,12 +223,23 @@ def _car_values(front: Path, rear: Path, project_vehicle: Mapping[str, Any]) -> 
     for ax, h in (("front", hf), ("rear", hr)):
         k = project_vehicle.get(f"spring_rate_{ax}", h.vehicle_value("spring_rate_N_per_mm"))
         put(f"springs.{ax}.rate_N_per_mm", None if k is None else float(k))
-        dt = h.vehicle.get("damper_travel_mm")
-        dt = dt.get("value") if isinstance(dt, Mapping) else dt
-        if isinstance(dt, list) and len(dt) == 2:
-            put(f"stops.{ax}.bump_gap_mm", float(dt[0]) * 0.7)
-            put(f"stops.{ax}.droop_gap_mm", float(dt[1]))
-    put("steering.max_rack_mm", hf.vehicle_value("max_rack_travel_mm"))
+        # the stops from the same source as the kinematic travel (suspkin.travel): the damper's travel from ride
+        # height (the file's damper_travel_mm, or the project's stroke and position) and the bump stop gap
+        from suspkin.travel import axle_value, axle_vehicle, damper_available
+        av_veh = axle_vehicle(h.vehicle or {}, project_vehicle, ax)
+        av = damper_available(av_veh, ax)
+        gap = axle_value(av_veh, "bump_stop_gap_mm", ax)
+        if isinstance(gap, (int, float)) and not isinstance(gap, bool):
+            put(f"stops.{ax}.bump_gap_mm", float(gap))
+        elif av is not None:
+            put(f"stops.{ax}.bump_gap_mm", float(av[0]) * 0.7)
+        if av is not None:
+            put(f"stops.{ax}.droop_gap_mm", float(av[1]))
+    rack = project_vehicle.get("max_rack_travel_mm")
+    put("steering.max_rack_mm", float(rack) if isinstance(rack, (int, float)) and not isinstance(rack, bool)
+        else hf.vehicle_value("max_rack_travel_mm"))
+    if isinstance(project_vehicle.get("c_factor_mm_per_rev"), (int, float)):
+        put("steering.c_factor_mm_per_rev", float(project_vehicle["c_factor_mm_per_rev"]))
     if project_vehicle.get("cla_m2") is not None:
         put("aero.ClA_m2", float(project_vehicle["cla_m2"]))
     if project_vehicle.get("aero_balance_front") is not None:
@@ -293,6 +320,7 @@ def setup_from_dict(doc: Mapping[str, Any], base_dir: str | Path = ".", source: 
         raise SetupError(f"{source}: unknown sections {sorted(unknown)} (known: {', '.join(SECTIONS)}, car, name)")
     base = Path(base_dir).resolve()
     front, rear, pv = _car_files(doc, base, source)
+    cad_files = pv.pop("_cad_files", None)
     defaults = load_defaults()
     car = _car_values(front, rear, pv)
     user = {k: v for k, v in doc.items() if k in SECTIONS}
@@ -317,9 +345,14 @@ def setup_from_dict(doc: Mapping[str, Any], base_dir: str | Path = ".", source: 
     for k in ("arb.front.rate_deg_per_mm", "arb.rear.rate_deg_per_mm"):
         if k in sources and get_value(values, k) in (None, ""):
             sources[k] = "unused"
-    if k_ := "aero.ride_height_map":
+    for k_ in ("aero.ride_height_map", "aero.map"):
         if sources.get(k_) == "assumed" and not get_value(values, k_):
             sources[k_] = "unused"
+    # --- tyre thermal model (suspkin.tyre.thermal): its values are unused while it is off
+    if not _get_or(values, "tyre.thermal.enabled", False):
+        for k in [k for k in sources if k.startswith("tyre.thermal.")]:
+            if sources[k] == "assumed":
+                sources[k] = "unused"
     # values the setup's author declares assumed (a list of dotted keys or prefixes)
     declared = doc.get("assumed") or []
     if not isinstance(declared, list):
@@ -329,9 +362,16 @@ def setup_from_dict(doc: Mapping[str, Any], base_dir: str | Path = ".", source: 
                 k not in (doc.get("not_assumed") or []):
             sources[k] = "assumed"
     s = Setup(str(doc.get("name", Path(source).stem if source != "<dict>" else "setup")), values, sources, front,
-              rear, base, source, copy.deepcopy(dict(doc)))
+              rear, base, source, copy.deepcopy(dict(doc)), cad_files)
     validate(s)
     return s
+
+
+def _get_or(d: Mapping[str, Any], key: str, default: Any) -> Any:
+    try:
+        return get_value(d, key)
+    except KeyError:
+        return default
 
 
 def _pos(s: Setup, key: str, allow_zero: bool = False) -> float:
@@ -342,6 +382,17 @@ def _pos(s: Setup, key: str, allow_zero: bool = False) -> float:
         raise SetupError(f"{s.source}: {key} must be a number, got {v!r}") from exc
     if not math.isfinite(x) or (x < 0 if allow_zero else x <= 0):
         raise SetupError(f"{s.source}: {key} must be {'>= 0' if allow_zero else '> 0'}, got {x}")
+    return x
+
+
+def _finite_value(s: Setup, key: str) -> float:
+    v = s.get(key)
+    try:
+        x = float(v)
+    except (TypeError, ValueError) as exc:
+        raise SetupError(f"{s.source}: {key} must be a number, got {v!r}") from exc
+    if not math.isfinite(x):
+        raise SetupError(f"{s.source}: {key} must be finite, got {x}")
     return x
 
 
@@ -359,8 +410,27 @@ def validate(s: Setup) -> None:
     for k in ("aero.front_split", "brakes.bias_front"):
         if not 0.0 <= float(s.get(k)) <= 1.0:
             raise SetupError(f"{s.source}: {k} must be between 0 and 1")
+    # audit-invariants #8: masses, inertias, the CG offset, the damper forces and the stops were not range-checked,
+    # so a NaN or negative value reached the run (a numerical_failure, a RuntimeError from the static solve, or a
+    # silently wrong run with a stop pushing the wrong way)
+    for k in ("mass.unsprung_kg", "mass.wheel_inertia_kgm2"):
+        v = s.get(k)
+        try:
+            ok = len(v) == 2 and all(math.isfinite(float(x)) and float(x) > 0 for x in v)
+        except (TypeError, ValueError):
+            ok = False
+        if not ok:
+            raise SetupError(f"{s.source}: {k} must be [front, rear], two numbers > 0, got {v!r}")
+    for k in ("mass.gyration_roll_of_track", "mass.gyration_pitch_of_wheelbase", "mass.gyration_yaw_of_wheelbase"):
+        _pos(s, k)
+    _finite_value(s, "mass.cg_y_mm")
+    for k, v in (_get_or(s.values, "mass.inertia", None) or {}).items():
+        if v not in (None, ""):
+            _pos(s, f"mass.inertia.{k}")
     for ax in AXLES:
         _pos(s, f"springs.{ax}.rate_N_per_mm")
+        if (s.values.get("springs", {}).get(ax, {}) or {}).get("heave_rate_N_per_mm") not in (None, ""):
+            _pos(s, f"springs.{ax}.heave_rate_N_per_mm", allow_zero=True)      # the third spring, at the wheel
         _pos(s, f"arb.{ax}.at_bar_Nm_per_deg", allow_zero=True)
         for side in ("bump", "rebound"):
             tab = s.get(f"dampers.{ax}.{side}")
@@ -369,6 +439,11 @@ def validate(s: Setup) -> None:
             v = [float(r[0]) for r in tab]
             if any(b <= a for a, b in zip(v, v[1:])) or v[0] != 0.0:
                 raise SetupError(f"{s.source}: dampers.{ax}.{side} velocities must start at 0 and increase")
+            if not all(math.isfinite(float(r[0])) and math.isfinite(float(r[1])) and float(r[1]) >= 0 for r in tab):
+                raise SetupError(f"{s.source}: dampers.{ax}.{side} forces must be finite and >= 0 (N, a magnitude)")
+        for k in ("bump_gap_mm", "droop_gap_mm", "bump_rate_N_per_mm", "droop_rate_N_per_mm"):
+            _pos(s, f"stops.{ax}.{k}", allow_zero=True)
+        _pos(s, f"stops.{ax}.progression_mm")
     if s.get("powertrain.layout") not in LAYOUTS:
         raise SetupError(f"{s.source}: powertrain.layout must be one of {LAYOUTS}")
     if s.get("powertrain.torque_split") not in ("axle_load", "load"):
@@ -378,7 +453,47 @@ def validate(s: Setup) -> None:
     if s.get("brakes.location") not in ("outboard", "inboard"):
         raise SetupError(f"{s.source}: brakes.location must be outboard or inboard")
     if not s.get("tyre.file"):
-        raise SetupError(f"{s.source}: tyre.file must name a .tir file (MF 5.2)")
+        raise SetupError(f"{s.source}: tyre.file must name a .tir file (MF 5.2 or MF 6.1)")
+    if _get_or(s.values, "tyre.pressure_kPa", None) not in (None, ""):
+        _pos(s, "tyre.pressure_kPa")
+    if _get_or(s.values, "tyre.thermal.enabled", False):
+        from suspkin.tyre.thermal import TyreThermal
+        try:
+            TyreThermal.from_setup(s.get("tyre.thermal"))
+        except (TypeError, ValueError, KeyError) as exc:
+            raise SetupError(f"{s.source}: {exc}") from exc
+    from suspkin.dynamics import powertrain as _ev        # electric powertrain keys (dynamics.powertrain)
+    _ev.validate(s)
+    validate_ext(s)
+
+
+def validate_ext(s: Setup) -> None:
+    """Range checks of the extension keys (compliance, steering system, aero map)."""
+    _pos(s, "steering.c_factor_mm_per_rev")
+    _pos(s, "steering.rack_friction_N", allow_zero=True)
+    a = float(s.get("steering.power_assist"))
+    if not 0.0 <= a < 1.0:
+        raise SetupError(f"{s.source}: steering.power_assist must be in [0, 1)")
+    for k in ("compliance.enabled", "compliance.corners", "compliance.steering_system"):
+        if not isinstance(s.get(k), bool):
+            raise SetupError(f"{s.source}: {k} must be true or false")
+    if s.get("compliance.chassis_torsion_Nm_per_deg") not in (None, ""):
+        _pos(s, "compliance.chassis_torsion_Nm_per_deg")
+    for k in ("compliance.steering.column_Nm_per_deg", "compliance.steering.rack_mount_N_per_mm"):
+        _pos(s, k)
+    for ax in AXLES:
+        for k in ("rod_end_radial_N_per_mm", "inboard_bearing_radial_N_per_mm", "ball_joint_radial_N_per_mm",
+                  "bracket_N_per_mm"):
+            _pos(s, f"compliance.{ax}.{k}")
+        links = s.get(f"compliance.{ax}.links") or {}
+        if not isinstance(links, Mapping):
+            raise SetupError(f"{s.source}: compliance.{ax}.links must map link names to stiffnesses")
+        for ln, lv in links.items():
+            if not isinstance(lv, Mapping):
+                raise SetupError(f"{s.source}: compliance.{ax}.links.{ln} must be a mapping of stiffnesses (N/mm)")
+            for kk, vv in lv.items():
+                if vv not in (None, ""):
+                    _pos(s, f"compliance.{ax}.links.{ln}.{kk}")
 
 
 def inertia_estimate(s: Setup, sprung_kg: float, wheelbase_m: float, track_m: float) -> dict[str, float]:

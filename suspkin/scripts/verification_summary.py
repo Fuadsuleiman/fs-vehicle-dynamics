@@ -18,7 +18,7 @@ from suspkin.solver.velocity import velocity  # noqa: E402
 BL = os.path.join(ROOT, "data", "reference", "blundell_4_10_front_left.yaml")
 PR = os.path.join(ROOT, "data", "reference", "illustrative_pushrod_corner.yaml")
 cases = {c["id"]: c for c in yaml.safe_load(open(os.path.join(ROOT, "tests", "reference", "testcases",
-                                                              "part2.yaml")))["cases"]}
+                                                              "part2.yaml"), encoding="utf-8"))["cases"]}
 BOOK = {"C": "RD", "D": "UBJ", "G": "LBJ", "H": "TRO", "P": "CP", "K": "SP", "L": "WC"}
 
 m = build_corner(load_hardpoints(BL).corners["FL"], drivers=("damper_length",))

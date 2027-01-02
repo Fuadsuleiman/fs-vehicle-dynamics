@@ -85,6 +85,10 @@ def _inputs_hash(s: Any, sim_raw: Any) -> str:
     return h.hexdigest()
 
 
+#: the static values that depend on the steering geometry (marked when the steering is assumed)
+STEER_DEPENDENT = ("bump_steer_deg_per_m", "toe_deg")
+
+
 def report_data(s: Any, preset: str = "fs", sim: Any = None, runs: Sequence[str] = (), compare_with: Any = None,
                 progress: Any = None) -> dict[str, Any]:
     """Everything the report shows, as plain data (the PDF and the workbook are drawn from this)."""
@@ -99,22 +103,38 @@ def report_data(s: Any, preset: str = "fs", sim: Any = None, runs: Sequence[str]
     d = s.describe()
     out: dict[str, Any] = {"name": d["name"], "path": d.get("path", ""), "version": __version__, "preset": preset,
                            "created": time.strftime("%Y-%m-%d %H:%M"), "edited": any(s.edits.values()),
+                           "alignment": (d.get("alignment") or {}).get("active", "baseline") + ": "
+                           + (d.get("alignment") or {}).get("label", "every adjuster as CAD"),
                            "frame": "ISO 8855 (x forward, y left, z up), mm, origin on the ground at the front axle line"}
     axles: dict[str, Any] = {}
     for i, ax in enumerate(("front", "rear")):
         prog(0.05 + 0.3 * i, f"{ax} axle tables")
         a = d["axles"][ax]
         topo = a.get("topology") or {}
-        bt = s.table("bump", ax, 0.0, TRAVEL[0], TRAVEL[1], TRAVEL[2])
+        # over the car's design travel (suspkin.travel: the same source as the checks, the app's slider and compare)
+        from suspkin.travel import design_travel
+        lo_t, hi_t, _ = design_travel(s, ax, preset) if hasattr(s, "travel") else (TRAVEL[0], TRAVEL[1], 1.0)
+        bt = s.table("bump", ax, 0.0, lo_t, hi_t, (hi_t - lo_t) / 50.0)
         x = [_f(v) for v in bt["x"]]
         cols = {k: [_f(v) for v in vals] for k, vals in bt["columns"].items()}
         i0 = min(range(len(x)), key=lambda j: abs(x[j]) if x[j] is not None else 1e9)
-        static = [{"key": k, "label": lab, "unit": u, "decimals": nd, "value": cols.get(k, [None] * len(x))[i0]}
+        # a steering assumed by the STEP import (not designed yet): every value that depends on it says so; once its
+        # points were moved (stale) it is measured, and says that it no longer is zero by construction
+        asm = a.get("assumed")
+        steer_note = None if not asm else (
+            "steering assumed (not designed yet): bump steer zero by construction, not measured"
+            if asm.get("state") == "assumed" else f"assumed steering moved: {asm.get('note')}")
+        akeys = set(asm.get("steering") or []) if asm else set()
+        tag = "" if not asm else " (assumed)" if asm.get("state") == "assumed" else " (assumed steering, moved: measured)"
+        static = [{"key": k, "label": lab + (tag if k in STEER_DEPENDENT else ""), "unit": u,
+                   "decimals": nd, "value": cols.get(k, [None] * len(x))[i0],
+                   "assumed": bool(steer_note and k in STEER_DEPENDENT)}
                   for k, lab, u, nd in STATIC if k in cols]
         pts = []
         for k, p in a["points"].items():
             xyz = [float(v) for v in p["xyz"]]
-            pts.append({"key": k, "label": POINT_LABELS.get(k, p.get("label", k)), "kind": p.get("kind", ""),
+            pts.append({"key": k, "label": POINT_LABELS.get(k, p.get("label", k)) + (" (assumed)" if k in akeys else ""),
+                        "kind": p.get("kind", ""),
                         "x": xyz[0] + a["offset"][0], "y": xyz[1] + a["offset"][1], "z": xyz[2] + a["offset"][2]})
         steer = None
         if a.get("has_rack"):
@@ -123,13 +143,14 @@ def report_data(s: Any, preset: str = "fs", sim: Any = None, runs: Sequence[str]
                 st = s.table("rack", ax, 0.0, -R, R, 1.0)
                 steer = {"x": [_f(v) for v in st["x"]], "cols": {k: [_f(v) for v in st["columns"][k]]
                                                               for k, *_ in STEER_CURVES if k in st["columns"]},
-                         "limits": st.get("limits")}
+                         "limits": st.get("limits"), "note": steer_note}
             except Exception as exc:  # noqa: BLE001 - reported in the report
                 steer = {"error": str(exc)}
         axles[ax] = {"label": "Front" if ax == "front" else "Rear", "file": a.get("file", ""),
                      "topology": {"suspension": topo.get("suspension", ""), "steering": topo.get("steering", ""),
-                                  "rod": topo.get("rod", ""), "damper": topo.get("damper", "")},
-                     "offset": a["offset"], "points": pts, "static": static,
+                                  "rod": topo.get("rod", ""), "damper": _damper(topo.get("damper_on"),
+                                                                                (a.get("skipped") or {}).get("damper"))},
+                     "offset": a["offset"], "points": pts, "static": static, "assumed_steering": steer_note,
                      "bump": {"x": x, "cols": {k: cols[k] for k, *_ in BUMP_CURVES if k in cols}, "limits": bt.get("limits")},
                      "steer": steer, "anti": a.get("anti"), "spring_rate": a.get("spring_rate_N_per_mm"),
                      "max_rack": a.get("max_rack_travel_mm"), "damper_travel": a.get("damper_travel_mm"),
@@ -166,6 +187,15 @@ def report_data(s: Any, preset: str = "fs", sim: Any = None, runs: Sequence[str]
         out["compare"] = compare(s, compare_with, preset, True)
     assumed: list[dict[str, str]] = []
     for ax in ("front", "rear"):
+        a = d["axles"][ax]
+        if axles[ax]["assumed_steering"]:
+            asm = a["assumed"]
+            assumed.append({"what": f"{axles[ax]['label']} steering ({', '.join(asm['steering'])})",
+                            "value": "assumed for zero bump steer" if asm["state"] == "assumed" else "assumed, then moved",
+                            "why": asm["note"]})
+        if (a.get("skipped") or {}).get("damper"):
+            assumed.append({"what": f"{axles[ax]['label']} damper", "value": "left out (not designed yet)",
+                            "why": str(a["skipped"]["damper"])})
         an = axles[ax]["anti"]
         if an:
             assumed.append({"what": f"{axles[ax]['label']} anti percentages", "value": "full share",
@@ -174,10 +204,14 @@ def report_data(s: Any, preset: str = "fs", sim: Any = None, runs: Sequence[str]
         if w.get("default"):
             assumed.append({"what": f"{axles[ax]['label']} wheel drawing size (clearance to the rim)",
                             "value": f"{_n(w.get('radius_mm'), 1)} mm radius", "why": str(w.get("source"))})
+    al = d.get("alignment") or {}
+    if al.get("unlinked_right"):
+        assumed.append({"what": f"Alignment setup {al.get('active')}", "value": "symmetric approximation",
+                        "why": next((n for n in al.get("notes", []) if "Symmetric approximation" in n), "")})
     sim_raw = None
     if sim is not None:
         prog(0.88, "simulation")
-        out["simulation"], sim_raw = _sim_section(sim, runs)
+        out["simulation"], sim_raw = _sim_section(sim, runs, [s.project.corners["front"], s.project.corners["rear"]])
         for a in out["simulation"].get("assumed", []):
             assumed.append({"what": a, "value": "", "why": "simulation setup: generic default or marked assumed"})
     out["assumed"] = assumed
@@ -186,7 +220,22 @@ def report_data(s: Any, preset: str = "fs", sim: Any = None, runs: Sequence[str]
     return out
 
 
-def _sim_section(sim: Any, runs: Sequence[str]) -> tuple[dict[str, Any], Any]:
+#: KPIs of a lap or a manoeuvre on a track: a 4-post rig run has none of them
+LAP_KPIS = {"time_s", "v_max_kmh", "ay_peak_g", "ax_peak_g", "ax_min_g", "roll_gradient_deg_per_g",
+            "understeer_gradient_deg_per_g", "lltd_front", "qss_time_s", "sim_vs_qss_pct", "energy_kWh", "soc_end_pct"}
+
+
+def _run_car(run: Any, doc: Mapping[str, Any]) -> list[str]:
+    """The (front, rear) hardpoint files of the car a stored run simulated: the files the Kinematics edits were
+    snapshotted from, else the files its setup named."""
+    g = (run.meta or {}).get("geometry") or {}
+    files = g.get("car_files") or [(doc.get("setup") or {}).get(k) for k in ("front_file", "rear_file")]
+    return [str(Path(str(f)).resolve()) if f else "" for f in files]
+
+
+def _sim_section(sim: Any, runs: Sequence[str], car: Sequence[Any] | None = None) -> tuple[dict[str, Any], Any]:
+    """The simulation part of the report: the setup, and the given runs of the report's car (``car``: its front and
+    rear hardpoint files; a run of another car is left out and named in ``left_out``)."""
     from suspkin.dynamics.runs import KPIS, compare as compare_runs, load_run
     from suspkin.server.sim import store_dir
     desc = sim.describe()
@@ -207,27 +256,38 @@ def _sim_section(sim: Any, runs: Sequence[str]) -> tuple[dict[str, Any], Any]:
     # the tyre is named by its file only: its coefficients never go into a report
     if out["tyre"].get("file"):
         out["tyre"]["file"] = Path(str(out["tyre"]["file"])).name
+    want = [str(Path(str(f)).resolve()) for f in car] if car else None
+    out["left_out"] = []
+    kept: list[str] = []
     for rid in runs:
         run, doc = load_run(store_dir(), rid)
+        if want is not None and _run_car(run, doc) != want:
+            out["left_out"].append(run.name)
+            continue
+        kept.append(rid)
         ch = run.channels
         n = len(ch.get("time", []))
         step = max(1, n // 400)
+        rig = (run.meta or {}).get("track_kind") == "rig4"
+        kp = [{"key": k, "label": lab, "unit": u,
+               "value": _f(run.timing.get("time_s") if k == "time_s" else run.summary.get(k))}
+              for k, u, lab in KPIS if not (rig and k in LAP_KPIS)]
         out["runs"].append({"id": rid, "name": run.name, "status": run.status, "timing": run.timing,
-                            "kpis": [{"key": k, "label": lab, "unit": u,
-                                      "value": _f(run.timing.get("time_s") if k == "time_s" else run.summary.get(k))}
-                                     for k, u, lab in KPIS],
+                            "geometry": ((run.meta or {}).get("geometry") or {}).get("label", ""),
+                            "kpis": [k for k in kp if k["value"] is not None],
                             "channels": {k: [_f(v) for v in ch[k][::step]] for k in ("time", "distance", "speed", "ay", "ax",
                                                                                     "roll", "steer") if k in ch},
                             "events": [e.to_dict() for e in run.events][:20]})
-    if len(runs) >= 2:
-        c = compare_runs(store_dir(), list(runs))
+    if len(kept) >= 2:
+        c = compare_runs(store_dir(), kept)
         setup_rows = []
         for row in c["setup_deltas"]:
             if row.get("key") == "tyre.file":
                 row = {**row, "values": [Path(str(v)).name if v else v for v in row["values"]],
                        "texts": [Path(str(v)).name if v else str(v) for v in row["values"]]}
             setup_rows.append(row)
-        out["deltas"] = {"names": c["names"], "kpis": c["kpis"], "setup": setup_rows}
+        kpis = [k for k in c["kpis"] if any(v is not None and v != [] for v in k["values"])]
+        out["deltas"] = {"names": c["names"], "kpis": kpis, "setup": setup_rows}
     return out, sim.raw
 
 
@@ -281,13 +341,15 @@ def write_xlsx(data: Mapping[str, Any], path: str | Path) -> Path:
     ws.title = "Summary"
     rows = [("Car", data["name"]), ("Project", data.get("path", "")), ("Created", data["created"]),
             ("Engine", f"suspkin {data['version']}"), ("Inputs sha256", data["inputs_sha256"]),
-            ("Unsaved edits included", "yes" if data.get("edited") else "no"), ("Frame", data["frame"]),
+            ("Unsaved edits included", "yes" if data.get("edited") else "no"),
+            ("Alignment setup", data.get("alignment") or "-"), ("Frame", data["frame"]),
             ("Checker limits", data["preset"]), ("Wheelbase (mm)", _f(data.get("wheelbase_mm")))]
     for ax in ("front", "rear"):
         a = data["axles"][ax]
         t = a["topology"]
         rows += [(f"{a['label']} suspension", t.get("suspension")), (f"{a['label']} steering", t.get("steering") or "none"),
-                 (f"{a['label']} rod", str(t.get("rod") or "")), (f"{a['label']} hardpoint file", a["file"])]
+                 (f"{a['label']} rod", _rod(t.get("rod")) or "none"), (f"{a['label']} damper", t.get("damper") or "none"),
+                 (f"{a['label']} hardpoint file", a["file"])]
     for i, (k, v) in enumerate(rows, 1):
         ws.cell(i, 1, k).font = bold
         ws.cell(i, 2, v)
@@ -308,7 +370,9 @@ def write_xlsx(data: Mapping[str, Any], path: str | Path) -> Path:
         keys = list(b["cols"])
         sheet(f"Bump {ax}", ["Bump (mm)"] + [f"{k}" for k in keys],
               [[b["x"][i]] + [b["cols"][k][i] for k in keys] for i in range(len(b["x"]))],
-              f"{data['axles'][ax]['label']} left corner over wheel-centre bump, rack 0 (the app's corner table).")
+              f"{data['axles'][ax]['label']} left corner over wheel-centre bump, rack 0 (the app's corner table)."
+              + (f" Toe and bump steer: {data['axles'][ax]['assumed_steering']}." if data["axles"][ax].get("assumed_steering")
+                 else ""))
     roll = data.get("roll") or {}
     if "x" in roll:
         hdr = ["Roll (deg)"] + [f"{c} {k}" for c in ("FL", "FR", "RL", "RR") for k, *_ in ROLL_CURVES] + \
@@ -322,7 +386,9 @@ def write_xlsx(data: Mapping[str, Any], path: str | Path) -> Path:
     if st and "x" in st:
         keys = list(st["cols"])
         sheet("Steer", ["Rack (mm)"] + keys, [[st["x"][i]] + [st["cols"][k][i] for k in keys] for i in range(len(st["x"]))],
-              "Front left corner over rack travel (toward +y positive) at bump 0.")
+              "Front left corner over rack travel (toward +y positive) at bump 0."
+              + (f" {st['note'][0].upper()}{st['note'][1:]}: these curves come from the assumed steering." if st.get("note")
+                 else ""))
     ch = data["checks"]
     sheet("Checks", ["Severity", "Check", "Corner", "Pose", "Finding", "Measured", "Limit", "Why", "Remedies", "Reference"],
           [(f["severity"], f["id"], f["corner"], f["pose"], f["title"], f["measured"], f["threshold"], f["why"],
@@ -332,7 +398,11 @@ def write_xlsx(data: Mapping[str, Any], path: str | Path) -> Path:
     if cmp:
         sheet("Compare points", ["Axle", "Point", "dx (mm)", "dy (mm)", "dz (mm)", "Distance (mm)"],
               [(r["axle"], r["key"], *(r["d"] or [None] * 3), r["dist"]) for r in cmp["hardpoints"] if r["changed"]],
-              f"A = {cmp['a']['name']}, B = {cmp['b']['name']}; A − B".replace("−", "-"))
+              f"A = {cmp['a']['name']}, B = {cmp['b']['name']}; A − B, left corner in the body frame (axle origin "
+              "offsets added, as the app draws it; see Compare layout)".replace("−", "-"))
+        sheet("Compare layout", ["Axle", "Quantity", "A (mm)", "B (mm)", "A - B (mm)"],
+              [(r["axle"], r["label"], _vec(r["a"]), _vec(r["b"]), _vec(r["d"])) for r in cmp.get("layout") or []],
+              "Wheelbase and where each axle's hardpoint frame sits in the body frame (x, y, z).")
         sheet("Compare results", ["Axle", "Quantity", "Unit", "A at design", "B at design", "A − B at design".replace("−", "-"),
                                   "Change over travel, A", "Change over travel, B", "Largest A - B over travel"],
               [(dsg["axle"], dsg["label"], dsg["unit"], dsg["a"], dsg["b"], dsg["d"], tr["a_change"], tr["b_change"],
@@ -349,6 +419,12 @@ def write_xlsx(data: Mapping[str, Any], path: str | Path) -> Path:
         if sim["runs"]:
             sheet("Sim KPIs", ["Run", "KPI", "Value", "Unit"],
                   [(r["name"], k["label"], k["value"], k["unit"]) for r in sim["runs"] for k in r["kpis"]])
+            sheet("Sim runs", ["Run", "Status", "Geometry simulated"],
+                  [(r["name"], r["status"], r.get("geometry") or "not recorded (a run of an earlier version)")
+                   for r in sim["runs"]])
+        if sim.get("left_out"):
+            sheet("Sim runs left out", ["Run"], [(n,) for n in sim["left_out"]],
+                  "Runs of another car: not part of this car's report.")
             for j, r in enumerate(sim["runs"][:4], 1):
                 keys = list(r["channels"])
                 n = len(r["channels"].get("time", []))
@@ -544,13 +620,14 @@ def write_pdf(data: Mapping[str, Any], path: str | Path) -> Path:
             ("Wheelbase", f"{_n(data.get('wheelbase_mm'), 1)} mm"),
             ("Checker limits", PRESET_NAMES.get(data["preset"], data["preset"])),
             ("Unsaved edits included", "yes" if data.get("edited") else "no"),
+            ("Alignment setup", data.get("alignment") or "-"),
             ("Engine", f"suspkin {data['version']}"), ("Inputs sha256", data["inputs_sha256"])]
     for ax in ("front", "rear"):
         a = data["axles"][ax]
         t = a["topology"]
         desc = ", ".join(x for x in (str(t.get("suspension") or "").replace("_", " "),
                                      f"{str(t.get('steering')).replace('_', ' ')} steering" if t.get("steering") else "",
-                                     _rod(t.get("rod"))) if x)
+                                     _rod(t.get("rod")), f"damper {t['damper']}" if t.get("damper") else "") if x)
         rows.append((f"{a['label']} axle", f"{desc}; {Path(str(a['file'])).name}"))
     story.append(table(["Item", "Value"], rows, [42, W / mm - 42]))
 
@@ -561,12 +638,19 @@ def write_pdf(data: Mapping[str, Any], path: str | Path) -> Path:
     rows = []
     for k, lab, u, nd in STATIC:
         if k in fr or k in rr:
-            rows.append((lab, _n((fr.get(k) or {}).get("value"), nd), _n((rr.get(k) or {}).get("value"), nd), "" if u == "-" else u))
+            which = [ax for ax, d_ in (("front", fr), ("rear", rr)) if (d_.get(k) or {}).get("assumed")]
+            rows.append((lab + (f" ({' and '.join(which)} assumed)" if which else ""), _n((fr.get(k) or {}).get("value"), nd),
+                         _n((rr.get(k) or {}).get("value"), nd), "" if u == "-" else u))
     story.append(table(["Quantity", "Front", "Rear", "Unit"], rows, [78, 28, 28, 20], (1, 2)))
+    for ax in ("front", "rear"):
+        if data["axles"][ax].get("assumed_steering"):
+            story.append(P(f"{data['axles'][ax]['label']}: {data['axles'][ax]['assumed_steering']}.", "small"))
 
     story.append(P("Curves", "h1"))
     story.append(P("Left corner of each axle over wheel-centre bump at rack 0 (the app's corner tables); front solid, "
-                   "rear dashed.", "small"))
+                   "rear dashed." + "".join(f" {data['axles'][ax]['label']} toe: {data['axles'][ax]['assumed_steering']}."
+                                            for ax in ("front", "rear") if data["axles"][ax].get("assumed_steering")),
+                   "small"))
     cw, ch = W / 2 - 3 * mm, 52 * mm
     grid = []
     for k, lab, u in BUMP_CURVES:
@@ -595,7 +679,8 @@ def write_pdf(data: Mapping[str, Any], path: str | Path) -> Path:
     if stc and "x" in stc:
         g3 = [_chart([("", stc["x"], stc["cols"][k], _SERIES[0], False)], "rack (mm)", f"{lab} ({u})", cw, ch, reg)
               for k, lab, u in STEER_CURVES if k in stc["cols"]]
-        story.append(KeepTogether([P("Steer", "h2"), P("Front left corner over rack travel at bump 0.", "small"),
+        story.append(KeepTogether([P("Steer", "h2"), P("Front left corner over rack travel at bump 0." + (
+            f" Assumed steering: {stc['note']}." if stc.get("note") else ""), "small"),
                                    _pairs(g3, Table, cw)]))
 
     story.append(PageBreak())
@@ -637,6 +722,15 @@ def write_pdf(data: Mapping[str, Any], path: str | Path) -> Path:
             story.append(table(["Axle", "Point", "dx", "dy", "dz", "Distance"],
                                [(r["axle"], r["key"], *[_n(v, 2) for v in (r["d"] or [None] * 3)], _n(r["dist"], 2))
                                 for r in ch_], [20, 20, 24, 24, 24, 24], (2, 3, 4, 5)))
+        story.append(P("Points in the body frame, each axle's origin offset added (as the app draws them).", "small"))
+        lay = cmp.get("layout") or []
+        if lay:
+            story.append(P("Axle layout", "h2"))
+            story.append(table(["Axle", "Quantity", "A (mm)", "B (mm)", "A − B (mm)"],
+                               [(r["axle"], r["label"], _vec(r["a"]) if isinstance(r["a"], list) else _n(r["a"], 1),
+                                 _vec(r["b"]) if isinstance(r["b"], list) else _n(r["b"], 1),
+                                 _vec(r["d"]) if isinstance(r["d"], list) else _n(r["d"], 1)) for r in lay],
+                               [20, 46, 36, 36, 36], (2, 3, 4)))
         story.append(P("Results at design and over the travel", "h2"))
         story.append(table(["Axle", "Result", "A", "B", "A − B", "Largest A − B on the travel"],
                            [(dsg["axle"], dsg["label"], _n(dsg["a"], dsg["decimals"]), _n(dsg["b"], dsg["decimals"]),
@@ -667,8 +761,13 @@ def write_pdf(data: Mapping[str, Any], path: str | Path) -> Path:
         story.append(table(["Group", "Value", "Number", "Unit", "Source"],
                            [(f["group"], f["label"], _short(f["value"]), f["unit"], f["source"]) for f in sim["fields"]],
                            [30, 62, 34, 18, 20]))
+        if sim.get("left_out"):
+            story.append(P("Left out, because they are runs of another car: " + "; ".join(sim["left_out"]) + ".",
+                           "small"))
         for r in sim["runs"]:
             story.append(P(f"{r['name']} ({r['status'].replace('_', ' ')})", "h2"))
+            story.append(P("Geometry simulated: " + (r.get("geometry") or "not recorded (a run of an earlier version)")
+                           + ".", "small"))
             story.append(table(["KPI", "Value", "Unit"], [(k["label"], _n(k["value"], 3), k["unit"]) for k in r["kpis"]
                                                           if k["value"] is not None], [60, 30, 20], (1,)))
             chn = r["channels"]
@@ -709,10 +808,27 @@ def write_pdf(data: Mapping[str, Any], path: str | Path) -> Path:
 PRESET_NAMES = {"fs": "Formula Student", "club_race": "Club race", "road": "Road"}
 
 
+def _vec(v: Any) -> Any:
+    """A number as it is, a vector as 'x, y, z' text (a workbook cell holds one value)."""
+    if isinstance(v, (list, tuple)):
+        return ", ".join(_n(x, 2).replace("−", "-") for x in v)
+    return v
+
+
 def _rod(r: Any) -> str:
+    """The push / pullrod as words ('pushrod on the lower wishbone'); '' for none."""
     if isinstance(r, Mapping):
-        return f"{r.get('type', '')} on the {str(r.get('attach', '')).replace('_', ' ')}".strip()
-    return str(r or "")
+        kind = str(r.get("kind") or r.get("type") or "rod").replace("_", " ")
+        at = str(r.get("attach") or "").replace("_", " ")
+        return f"{kind} on the {at}" if at else kind
+    return str(r or "").replace("_", " ")
+
+
+def _damper(on: Any, skipped: Any = None) -> str:
+    """Where the damper acts, as words ('on the rocker'); why it is left out; or 'none'."""
+    if on:
+        return f"on the {str(on).replace('_', ' ')}"
+    return "left out (not designed yet)" if skipped else "none"
 
 
 def _short(v: Any) -> str:
@@ -735,18 +851,29 @@ def _pairs(items: Sequence[Any], Table: Any, cw: float) -> Any:
     return t
 
 
-def build_report(s: Any, out: str | Path, preset: str = "fs", sim: Any = None, runs: Sequence[str] = (),
-                 compare_with: Any = None, progress: Any = None) -> dict[str, Any]:
-    """Write ``<out>.pdf`` and ``<out>.xlsx`` (``out`` without its suffix); returns their paths and the data."""
-    _need("reportlab", "reportlab")
-    _need("openpyxl", "openpyxl")
-    from suspkin.app.saving import is_bundled
+def report_paths(out: str | Path) -> tuple[Path, Path]:
+    """The PDF and the workbook for ``out``: a .pdf or .xlsx suffix is dropped, any other dot stays part of the
+    name ('car_v1.5' gives 'car_v1.5.pdf', never 'car_v1.pdf')."""
     base = Path(out).expanduser().resolve()
     if base.suffix.lower() in (".pdf", ".xlsx"):
         base = base.with_suffix("")
-    if is_bundled(base):
+    return base.with_name(base.name + ".pdf"), base.with_name(base.name + ".xlsx")
+
+
+def build_report(s: Any, out: str | Path, preset: str = "fs", sim: Any = None, runs: Sequence[str] = (),
+                 compare_with: Any = None, progress: Any = None, overwrite: bool = True) -> dict[str, Any]:
+    """Write ``<out>.pdf`` and ``<out>.xlsx`` (``out`` without a .pdf / .xlsx suffix); returns their paths and the
+    data. ``overwrite`` False: existing files there are an error that asks whether to replace them."""
+    _need("reportlab", "reportlab")
+    _need("openpyxl", "openpyxl")
+    from suspkin.app.saving import is_bundled
+    pdf_p, xlsx_p = report_paths(out)
+    if is_bundled(pdf_p):
         raise ReportError("the report cannot be written into the bundled examples folder: pick another folder")
+    exist = [p.name for p in (pdf_p, xlsx_p) if p.exists()]
+    if exist and not overwrite:
+        raise ReportError(f"already exist: {', '.join(exist)}. Replace them?")
     data = report_data(s, preset, sim, runs, compare_with, progress)
-    pdf = write_pdf(data, base.with_suffix(".pdf"))
-    xlsx = write_xlsx(data, base.with_suffix(".xlsx"))
+    pdf = write_pdf(data, pdf_p)
+    xlsx = write_xlsx(data, xlsx_p)
     return {"pdf": str(pdf), "xlsx": str(xlsx), "data": data}

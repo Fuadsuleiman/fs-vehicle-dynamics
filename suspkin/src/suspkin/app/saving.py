@@ -111,10 +111,13 @@ def _rel(target: Path, base: Path) -> str:
         return str(t)
     home = Path.home().resolve()
     if t.is_relative_to(b):
-        return str(t.relative_to(b))
+        return t.relative_to(b).as_posix()
     if common == Path(common.anchor) or common == home or common in home.parents:
         return str(t)
-    return os.path.relpath(t, b)
+    try:
+        return Path(os.path.relpath(t, b)).as_posix()
+    except ValueError:                                   # another drive on Windows
+        return str(t)
 
 
 def _read_text(p: Path) -> str:
@@ -228,6 +231,60 @@ def hardpoints_with_edits(path: str | Path, edits: Mapping[str, Any]) -> tuple[s
     return head + body, False
 
 
+def _file_refs(doc: Any) -> list[str]:
+    """Every ``tyre_file`` value of a hardpoint document (the wheel specs of its corners), as written."""
+    out: list[str] = []
+    if isinstance(doc, Mapping):
+        for k, v in doc.items():
+            if k == "tyre_file" and isinstance(v, str) and v:
+                out.append(v)
+            else:
+                out += _file_refs(v)
+    elif isinstance(doc, list):
+        for v in doc:
+            out += _file_refs(v)
+    return out
+
+
+def _set_file_refs(doc: Any, new: Mapping[str, str]) -> None:
+    if isinstance(doc, Mapping):
+        for k, v in list(doc.items()):
+            if k == "tyre_file" and isinstance(v, str) and v in new:
+                doc[k] = new[v]
+            else:
+                _set_file_refs(v, new)
+    elif isinstance(doc, list):
+        for v in doc:
+            _set_file_refs(v, new)
+
+
+def rebase_hardpoint_text(text: str, old_dir: Path, new_dir: Path) -> str:
+    """The hardpoint file's text for a copy in ``new_dir``: every relative ``wheel.tyre_file`` rebased from
+    ``old_dir`` (the original's folder), so the copy reads the same tyre file. The line is edited in place (comments
+    kept); a value the text edit cannot place is written through the parsed document instead."""
+    doc = yaml.safe_load(text)
+    refs = sorted({r for r in _file_refs(doc) if not Path(r).is_absolute()})
+    if not refs or Path(old_dir).resolve() == Path(new_dir).resolve():
+        return text
+    new = {r: _rel(Path(old_dir) / r, Path(new_dir)) for r in refs}
+    out = text
+    for r, n in new.items():
+        rep = n if re.fullmatch(r"[A-Za-z0-9_./\\:~+-]+", n) else json.dumps(n)
+        pat = r"(tyre_file\s*:\s*)(?:'" + re.escape(r.replace("'", "''")) + r"'|\"" + re.escape(r) + r"\"|" + \
+            re.escape(r) + r"(?=\s*(?:[,}#\r\n]|$)))"
+        out = re.sub(pat, lambda m: m.group(1) + rep, out)
+    try:
+        ok = sorted(_file_refs(yaml.safe_load(out))) == sorted(new.get(v, v) for v in _file_refs(doc))
+    except yaml.YAMLError:
+        ok = False
+    if ok:
+        return out
+    _set_file_refs(doc, new)
+    head = "".join(ln for ln in text.splitlines(keepends=True)[:40] if ln.startswith("#"))
+    body = yaml.safe_dump(doc, sort_keys=False, allow_unicode=True)
+    return head + (body.replace("\n", "\r\n") if _eol(text) == "\r\n" else body)
+
+
 def check_hardpoint_text(text: str, edits: Mapping[str, Any], source: str = "<saved>") -> None:
     """The saved text loads and its left-template points equal the edits (within 1e-4 mm; the numbers are written
     to 1e-6 mm or finer in any unit); SaveError otherwise."""
@@ -242,15 +299,21 @@ def check_hardpoint_text(text: str, edits: Mapping[str, Any], source: str = "<sa
 
 # ------------------------------------------------------------------ project files
 def _cad_rules(cad: Any) -> dict[str, str]:
-    """Per-part rules ({exact instance path: body}) that reproduce the CAD part-to-body assignment on reload."""
+    """Per-part rules ({exact instance path: body}) that reproduce the CAD part-to-body assignment on reload; a path
+    shared by several parts (identical names) gets ``#occurrence``."""
     def esc(s: str) -> str:
-        return re.sub(r"([\[\]*?])", r"[\1]", s)
+        return re.sub(r"([\[\]*?#])", r"[\1]", s)
     out: dict[str, str] = {}
+    count: dict[str, int] = {}
+    for p in cad.parts:
+        count[str(p.get("path"))] = count.get(str(p.get("path")), 0) + 1
     for p in cad.parts:
         b = cad.assignment.get(p["id"])
         if b is None:
             continue
         key = esc(str(p.get("path") or p.get("name") or p["id"]))
+        if count.get(str(p.get("path")), 0) > 1:
+            key += f"#{int(p.get('occurrence', 1))}"
         out[key] = b
     return out
 
@@ -266,9 +329,15 @@ def project_document(project: Any, new_path: Path, corners: Mapping[str, Path], 
     rd = raw.get("results_dir", "runs")
     doc["results_dir"] = rd if isinstance(rd, str) and not Path(rd).is_absolute() and ".." not in Path(rd).parts \
         else "runs"
-    for k in ("notes", "check_thresholds"):
-        if k in raw:
-            doc[k] = copy.deepcopy(raw[k])
+    if "notes" in raw:
+        doc["notes"] = copy.deepcopy(raw["notes"])
+    ct = raw.get("check_thresholds")
+    if isinstance(ct, str) and ct:
+        # the checker limits file stays where it is: its path is rebased to the new folder (as cad.step)
+        q = Path(ct)
+        doc["check_thresholds"] = _rel(q if q.is_absolute() else (project.base_dir / q), Path(new_path).parent)
+    elif ct is not None:
+        doc["check_thresholds"] = copy.deepcopy(ct)
     c = raw.get("cad")
     if isinstance(c, Mapping) or cad is not None:
         c = dict(c or {})
@@ -278,7 +347,7 @@ def project_document(project: Any, new_path: Path, corners: Mapping[str, Path], 
             c["step"] = _rel(step, Path(new_path).parent)
         elif cad is not None and cad.source.get("step"):
             c["step"] = _rel(Path(str(cad.source["step"])), Path(new_path).parent)
-            for k in ("frame", "origin_offset_mm"):
+            for k in ("frame", "origin_offset_mm", "length_scale"):
                 if cad.source.get(k) is not None:
                     c[k] = cad.source[k]
         if cad is not None:
@@ -337,6 +406,8 @@ def save_kinematics(s: Any, path: str | Path | None = None, overwrite: bool = Fa
         proj = s.project
         edits = {ax: {k: list(map(float, v)) for k, v in s.edits[ax].items()} for ax in ("front", "rear")}
         cad_dirty = bool(getattr(s, "cad_dirty", False)) and s.cad is not None
+        # the alignment setups and the car data live in the project file (never in the hardpoint files)
+        proj_dirty = bool(getattr(s, "project_dirty", False))
         same = Path(proj.corners["front"]).resolve() == Path(proj.corners["rear"]).resolve()
         one, differ = _axle_edits(edits, same)
         notes: list[str] = []
@@ -348,10 +419,11 @@ def save_kinematics(s: Any, path: str | Path | None = None, overwrite: bool = Fa
                                 f"({', '.join(differ)}): one file cannot hold both. Use Save as, "
                                 "which writes a file per axle")
             targets = [Path(proj.corners[ax]) for ax in ("front", "rear") if edits[ax]]
-            if cad_dirty:
+            if cad_dirty or proj_dirty:
                 if proj.path is None:
-                    raise SaveError("this car was opened from its hardpoint files, without a project file: use Save "
-                                    "as to keep the CAD part assignment")
+                    what = "the CAD part assignment" if cad_dirty else "the alignment setups and the car data"
+                    raise SaveError(f"this car was opened from its hardpoint files, without a project file: use Save "
+                                    f"as to keep {what}")
                 targets.append(Path(proj.path))
             _refuse_bundled(targets)
             axes = ["front"] if same else ["front", "rear"]
@@ -366,9 +438,9 @@ def save_kinematics(s: Any, path: str | Path | None = None, overwrite: bool = Fa
                 if not kept:
                     notes.append(f"{f.name}: its corner block is not laid out as the saver expects, so the file was "
                                  "rewritten from its parsed content and its comments (except the header) were removed")
-            if cad_dirty:
+            if cad_dirty or proj_dirty:
                 old = _read_text(Path(proj.path))
-                doc = project_document(proj, Path(proj.path), proj.corners, s.cad)
+                doc = project_document(proj, Path(proj.path), proj.corners, s.cad if cad_dirty else None)
                 head = "".join(ln for ln in old.splitlines(keepends=True) if ln.startswith("#")).replace("\r\n", "\n") \
                     or header("Project")
                 write_atomic(proj.path, project_text(doc, Path(proj.path), head, old))
@@ -376,12 +448,13 @@ def save_kinematics(s: Any, path: str | Path | None = None, overwrite: bool = Fa
             s.files = {ax: load_hardpoints(proj.corners[ax]) for ax in ("front", "rear")}
             _clear_saved(s, edits)
             s.cad_dirty = False
+            s.project_dirty = False
             s._rebuild()
             return {"saved": written, "notes": notes, "path": str(proj.path or proj.corners["front"])}
         # Save as
         p = Path(path).expanduser().resolve()
         if p.suffix.lower() not in (".yaml", ".yml", ".json"):
-            p = p.with_suffix(".yaml")
+            p = p.with_name(p.name + ".yaml")             # car_v1.5 -> car_v1.5.yaml, never car_v1.yaml
         split = not same or one is None
         if split:
             outs = {"front": p.with_name(f"{p.stem}_front.yaml"), "rear": p.with_name(f"{p.stem}_rear.yaml")}
@@ -399,6 +472,7 @@ def save_kinematics(s: Any, path: str | Path | None = None, overwrite: bool = Fa
         texts = {}
         for ax in ("front", "rear"):
             text, kept = hardpoints_with_edits(proj.corners[ax], edits[ax])
+            text = rebase_hardpoint_text(text, Path(proj.corners[ax]).parent, outs[ax].parent)
             if edits[ax]:
                 check_hardpoint_text(text, edits[ax], str(outs[ax]))
             if not kept:
@@ -421,6 +495,7 @@ def save_kinematics(s: Any, path: str | Path | None = None, overwrite: bool = Fa
         if cad is not None:
             s.cad = cad                                   # the parts stay loaded; their assignment is now saved
         s.cad_dirty = False
+        s.project_dirty = False
         return {"saved": written, "notes": notes, "path": str(p)}
 
 
@@ -476,7 +551,7 @@ def save_setup(sim: Any, path: str | Path | None = None, project: str | Path | N
     else:
         p = Path(path).expanduser().resolve()
         if p.suffix.lower() not in (".yaml", ".yml"):
-            p = p.with_suffix(".yaml")
+            p = p.with_name(p.name + ".yaml")             # car_v1.5 -> car_v1.5.yaml, never car_v1.yaml
         _refuse_bundled([p])
     doc = setup_document(sim.raw, Path(sim.base_dir), p.parent)
     if project is not None:
@@ -502,7 +577,7 @@ def recent_path() -> Path:
 def recent(limit: int = 10) -> list[dict[str, Any]]:
     """Recently opened or saved files that still exist, newest first."""
     try:
-        rows = json.loads(recent_path().read_text())
+        rows = json.loads(recent_path().read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return []
     return [r for r in rows if isinstance(r, dict) and Path(str(r.get("path", ""))).is_file()][:limit]

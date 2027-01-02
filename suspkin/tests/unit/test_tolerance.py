@@ -181,12 +181,12 @@ def test_cli_tolerance(tmp_path):
            "allowed": [{"output": "toe_deg", "travel": {"wheel_centre_z": [25]}, "band": 0.1}],
            "assumptions": ["test assumption"]}
     f = tmp_path / "tol.yaml"
-    f.write_text(yaml.safe_dump(doc))
+    f.write_text(yaml.safe_dump(doc), encoding="utf-8")
     out, cs = tmp_path / "r.md", tmp_path / "r.csv"
     assert main(["tolerance", ULM_FRONT, "--tol", str(f), "--out", str(out), "--csv", str(cs)]) == 0
-    md = out.read_text()
+    md = out.read_text(encoding="utf-8")
     assert "test assumption" in md and "Ranked contributors" in md and "allocation" in md
-    rows = list(csv.DictReader(open(cs)))
+    rows = list(csv.DictReader(open(cs, encoding="utf-8")))
     assert len(rows) == 2 * 2 * 45 and {"coordinate", "sensitivity_per_mm", "worst_case"} <= set(rows[0])
-    f.write_text("schema: wrong\n")
+    f.write_text("schema: wrong\n", encoding="utf-8")
     assert main(["tolerance", ULM_FRONT, "--tol", str(f)]) == 1

@@ -40,5 +40,6 @@ def column_normalised_cond(X: ArrayLike) -> float:
     norms = np.linalg.norm(X, axis=0)
     if np.any(norms == 0.0) or not np.all(np.isfinite(X)):
         return float("inf")
-    s = np.linalg.svd(X / norms, compute_uv=False)
+    from suspkin.solver.rank import singular_values    # SVD with fallbacks (Windows OpenBLAS, degenerate bases)
+    s = singular_values(X / norms)
     return float(s[0] / s[-1]) if s[-1] > 0 else float("inf")

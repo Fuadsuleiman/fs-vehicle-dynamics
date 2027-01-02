@@ -40,8 +40,13 @@ def test_hardpoint_differences_name_the_moved_point(edited_vs_saved):
 
 def test_result_deltas_equal_direct_engine_runs(edited_vs_saved):
     a, b, out = edited_vs_saved
-    ta = sweep(a.edited("front"), bump=BUMP, corner_id="FL")
-    tb = sweep(DATA / "examples/generic_fs_car/front.yaml", bump=BUMP, corner_id="FL")
+    # the comparison runs over the open car's design travel (suspkin.travel), the same source as its checks
+    from suspkin.app.compare import design_travel
+    trv = design_travel(a, "front")
+    assert out["results"]["travel_by_axle"]["front"] == [trv[0], trv[1]] and trv[:2] != BUMP[:2]
+    assert trv[:2] == pytest.approx(tuple(a.travel("front")["fs"]["design_range"]))
+    ta = sweep(a.edited("front"), bump=trv, corner_id="FL")
+    tb = sweep(DATA / "examples/generic_fs_car/front.yaml", bump=trv, corner_id="FL")
     i0 = int(np.argmin(np.abs(np.asarray(ta["bump_mm"]))))
     rows = {r["key"]: r for r in out["results"]["design"] if r["axle"] == "front"}
     for q, *_ in QUANTITIES:

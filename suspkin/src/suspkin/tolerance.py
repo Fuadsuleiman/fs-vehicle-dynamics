@@ -171,7 +171,7 @@ def _spec_from(doc: Mapping[str, Any], points: Sequence[str], key_of: Any, known
 def load_tolerances(path: str | Path, hp: CornerHardpoints, drivers: Sequence[str]) -> ToleranceSpec:
     """Read a tolerance YAML file for a corner."""
     try:
-        doc = yaml.safe_load(Path(path).read_text())
+        doc = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
         raise DesignInputError(f"{path}: cannot read the tolerance file: {exc}") from exc
     return tolerance_spec(doc, hp, drivers)
@@ -549,7 +549,7 @@ AXLE_FD_STEP = 1e-2
 
 def _is_axle_file(path: str | Path) -> bool:
     try:
-        doc = yaml.safe_load(Path(path).read_text())
+        doc = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError):
         return False
     return isinstance(doc, Mapping) and doc.get("schema") == "suspkin.axle/1"
@@ -583,7 +583,7 @@ def axle_tolerance_spec(doc: Mapping[str, Any], ah: Any, drivers: Sequence[str])
 def load_axle_tolerances(path: str | Path, ah: Any, drivers: Sequence[str]) -> ToleranceSpec:
     """Read a tolerance YAML file for an axle."""
     try:
-        doc = yaml.safe_load(Path(path).read_text())
+        doc = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
         raise DesignInputError(f"{path}: cannot read the tolerance file: {exc}") from exc
     return axle_tolerance_spec(doc, ah, drivers)

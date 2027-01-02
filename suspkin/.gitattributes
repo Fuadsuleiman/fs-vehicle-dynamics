@@ -1,0 +1,5 @@
+# suspkin: every text file is LF on every platform (a Windows checkout must not turn hashed inputs and
+# regenerated reports into CRLF). Binary files are detected by git.
+* text=auto eol=lf
+# CSV files are kept byte for byte (some are written with the csv module's CRLF rows and compared exactly)
+*.csv -text

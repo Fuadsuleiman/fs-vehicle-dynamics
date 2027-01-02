@@ -79,7 +79,7 @@ def main() -> None:
         res = clearance_sweep(path, env)
         stem = "current" if label == "current car" else label.split(":")[0]
         res.to_csv(OUT / f"{stem}.csv")
-        (OUT / f"{stem}.md").write_text(res.to_markdown(f"{label} ({path.name})"))
+        (OUT / f"{stem}.md").write_text(res.to_markdown(f"{label} ({path.name})"), encoding="utf-8")
         tro = hp.points["TRO"]
         rows.append((label, path, res, tro))
     base_tro = rows[0][3]
@@ -159,8 +159,8 @@ def main() -> None:
           "F01, the sheet's rim mid-plane) and the inboard edge position and lip radius drive the rim numbers; "
           "the barrel radius does not. Re-run with the real drawings "
           "(`python -m suspkin clearance <option>.yaml --env <envelope>.yaml`) before choosing an option.", ""]
-    REPORT.write_text("\n".join(L))
-    print(REPORT.read_text())
+    REPORT.write_text("\n".join(L), encoding="utf-8")
+    print(REPORT.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

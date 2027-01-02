@@ -228,7 +228,7 @@ export function SideView() {
   const X = (p: P2) => m.x(p[0]), Y = (p: P2) => m.y(p[1]);
   const body: any[] = [];
   body.push(<line x1={0} x2={size.w} y1={m.y(0)} y2={m.y(0)} stroke="var(--ground-line)" stroke-width="1" />);
-  if (wc) body.push(<circle cx={m.x(wc[0])} cy={m.y(wc[2])} r={W.radius_mm * m.k} fill="var(--tyre)" fill-opacity="0.15" stroke="var(--tyre-edge)" stroke-width="1" />);
+  if (wc) body.push(<circle cx={m.x(wc[0])} cy={m.y(wc[2])} r={Math.abs(W.radius_mm * m.k)} fill="var(--tyre)" fill-opacity="0.15" stroke="var(--tyre-edge)" stroke-width="1" />);
   if (anti) {
     body.push(<line x1={0} x2={size.w} y1={m.y(anti.cg_height_mm)} y2={m.y(anti.cg_height_mm)} stroke="var(--text-3)" stroke-width="1" stroke-dasharray="6 4" />);
     body.push(<text x={8} y={m.y(anti.cg_height_mm) - 5} class="v2d-t muted">CG height {fmt(anti.cg_height_mm, 0)} mm</text>);
@@ -277,6 +277,7 @@ export function SideView() {
       {!anti && <div class="v2d-note muted">No CG height or wheelbase in the file: anti percentages not computed.</div>}
     </div>
     <Values rows={rows} keys={['svic_x', 'svic_z', 'anti_braking', 'anti_driving']} />
+    {anti && <div class="v2d-layout muted" data-testid="anti-layout">Layout: {anti.note}. Set vehicle.brake_reaction, drive_reaction and brake_front_fraction in the project or file.</div>}
   </section>;
 }
 

@@ -39,7 +39,7 @@ def case(cid):
 
 
 def load_cases(path=YAML_PATH):
-    with open(path) as fh:
+    with open(path, encoding="utf-8") as fh:
         return yaml.safe_load(fh)
 
 

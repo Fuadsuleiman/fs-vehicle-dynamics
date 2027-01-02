@@ -10,6 +10,7 @@ import os
 import pytest
 from conftest import BLUNDELL_YAML, DATA, ROOT
 
+from suspkin.constants import G_STANDARD as GRAV  # g of the module (9.80665; it was 9.81, audit physics #6)
 from suspkin.forces.rollcentre import (HalfVehicle, force_roll_centre, gerrard_cog_rise, gerrard_force_ratio,
                                        gerrard_jacking_eq13, gerrard_jacking_eq15, gerrard_roll_gain_eq5,
                                        gerrard_zero_jacking_rcm, morse_starkey, wheel_force_state)
@@ -90,7 +91,7 @@ def test_badiru_krc_equals_fbrc_only_without_load_transfer_and_they_diverge_as_i
         assert s.status is Status.OK, s.message
         assert s.fbrc.h_moment == pytest.approx(s.fbrc.h_dixon, abs=1e-9)        # Dixon closed form = moment form
         gaps.append(abs(s.fbrc.h_moment - s.fbrc.krc_z))
-        assert s.fz_left + s.fz_right == pytest.approx((hv.sprung_mass_kg + 2 * hv.unsprung_mass_kg) * 9.81)
+        assert s.fz_left + s.fz_right == pytest.approx((hv.sprung_mass_kg + 2 * hv.unsprung_mass_kg) * GRAV)
         assert s.fy_right > s.fy_left                                         # proportional split: outer > inner
     assert gaps[0] < 1e-3
     assert all(b > a for a, b in zip(gaps, gaps[1:]))
@@ -123,7 +124,7 @@ def test_gerrard_closed_forms_reproduce_tc_ger(part2_cases):
         rch = float(rch_key.split("_")[1])
         for rcm, pct in zip(i["RCM_values"], vals):
             fj = gerrard_jacking_eq15(1.0, 1.0, i["H"], rch, i["T"], i["G_rad_per_g"], rcm)
-            assert 100 * fj / 9.81 == pytest.approx(pct, abs=0.06)
+            assert 100 * fj / GRAV == pytest.approx(pct, abs=0.06)
     c4 = part2_cases["TC-GER-04"]["inputs"]
     assert gerrard_zero_jacking_rcm(c4["H"], c4["RCH"], c4["T"], c4["G_rad_per_g"]) == pytest.approx(-1.238, abs=2e-3)
     c6 = part2_cases["TC-GER-06"]
@@ -159,7 +160,7 @@ def test_link_load_jacking_against_gerrard_eq12_and_eq15(gerrard):
     for a in (0.1, 0.25, 0.5, 1.0):
         b = G * a * T / 2
         n = gerrard_force_ratio(a, H, T)
-        Fo, Fi = n * mass * 9.81 * a / (1 + n), mass * 9.81 * a / (1 + n)
+        Fo, Fi = n * mass * GRAV * a / (1 + n), mass * GRAV * a / (1 + n)
         pl, pr = solve_pose(m, wheel_centre_z=-b), solve_pose(m, wheel_centre_z=b)
         L, R = wheel_force_state(m, pl, "left", "plate"), wheel_force_state(m, pr, "right", "plate")
         f = force_roll_centre(L, R, Fi, Fo)
@@ -181,7 +182,7 @@ def test_roll_gain_reproduces_gerrard_eq5_with_2mg_not_4mg(gerrard):
     m, k = gerrard
     p = solve_pose(m)
     mo = motion_outputs(m, p.q, p.bump(), p.qdd)
-    Fs0 = 0.5 * 1000 * 9.81 / mo.motion_ratio
+    Fs0 = 0.5 * 1000 * GRAV / mo.motion_ratio
     K = k * mo.motion_ratio ** 2 + Fs0 * mo.dmr_dz_per_mm
     hv = HalfVehicle(sprung_mass_kg=1000.0, cg_height_mm=650.0, spring_rate=k, update_cg=False, bracket="plate")
     s = morse_starkey(m, hv, 0.1, tol=1e-9)

@@ -107,7 +107,7 @@ def macpherson_ref(P, dz_list, rack=0.0, R_L=270.0, rack_axis=np.array([0, 1.0, 
 def run_macpherson():
     from suspkin.model import build_corner, load_hardpoints
     from suspkin.outputs.pose import solve_pose
-    doc = yaml.safe_load(open(EX + "macpherson_blundell_2_3_2.yaml"))
+    doc = yaml.safe_load(open(EX + "macpherson_blundell_2_3_2.yaml", encoding="utf-8"))
     P = {k: np.array(v, float) for k, v in doc["corners"][0]["points"].items()}
     c = next(iter(load_hardpoints(EX + "macpherson_blundell_2_3_2.yaml").corners.values()))
     m = build_corner(c)
@@ -152,7 +152,7 @@ def fivelink_ref(P, dz_list, R_L=300.0):
 def run_fivelink():
     from suspkin.model import build_corner, load_hardpoints
     from suspkin.outputs.pose import solve_pose
-    doc = yaml.safe_load(open(EX + "multilink_knapczyk_five_rod.yaml"))
+    doc = yaml.safe_load(open(EX + "multilink_knapczyk_five_rod.yaml", encoding="utf-8"))
     P = {k: np.array(v, float) for k, v in doc["corners"][0]["points"].items()}
     c = next(iter(load_hardpoints(EX + "multilink_knapczyk_five_rod.yaml").corners.values()))
     m = build_corner(c)
@@ -221,7 +221,7 @@ def panhard_ref(P, targets, R_L=300.0):
 
 def run_panhard():
     from suspkin.topology.axle import axle_outputs, build_axle, load_axle, solve_axle
-    doc = yaml.safe_load(open(EX + "solid_axle_dixon_panhard.yaml"))
+    doc = yaml.safe_load(open(EX + "solid_axle_dixon_panhard.yaml", encoding="utf-8"))
     P = {k: np.array(v, float) for k, v in doc["points"].items()}
     m = build_axle(load_axle(EX + "solid_axle_dixon_panhard.yaml"))
     cp0L = contact(P["WC_L"], P["SP_L"], 300.0)[1]

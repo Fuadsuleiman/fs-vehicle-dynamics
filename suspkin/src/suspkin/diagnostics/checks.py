@@ -48,9 +48,19 @@ def _where(ctx: CornerContext, pose: str = "design") -> dict[str, str]:
 def _range(ctx: Any, cid: str, value: float, key: str, unit: str, title: str, why: str, remedies: list[str],
            where: dict[str, str], critical_key: str | None = None, low_title: str = "", high_title: str = "",
            data: dict | None = None) -> list[Finding]:
-    """A finding when ``value`` is outside the [lo, hi] threshold ``key`` (critical outside ``critical_key``)."""
+    """A finding when ``value`` is outside the [lo, hi] threshold ``key`` (critical outside ``critical_key``).
+
+    A value that is not a finite number (NaN, ±inf: an output that could not be computed at a pose that solved) is a
+    warning saying so, never a silent pass (audit physics #4). A check whose output is non-finite by design (an
+    instant centre at infinity) handles that case itself before calling this."""
     if not math.isfinite(value):
-        return []
+        return [Finding(cid, "warning", f"{CHECKS[cid].title}: the value is not a finite number ({value}), so the "
+                        "limit could not be checked", float(value), unit, ctx.th.text(key, unit), where,
+                        why + " The output came out as a non-finite number at a pose that solved: usually a degenerate "
+                        "geometry (a spin axis nearly vertical, a horizontal steering axis, parallel lines) or a "
+                        "missing input; the sweep placards say which.",
+                        ["check the points for a typing error", "check the sweep placards (D DIVIDE_BY_ZERO) at "
+                         "this pose"], CHECKS[cid].reference, {**dict(data or {}), "non_finite": True})]
     lo, hi = ctx.th.range(key)
     if lo <= value <= hi:
         return []
@@ -290,8 +300,54 @@ def chk_transmission(ctx: CornerContext) -> list[Finding]:
 
 # ================================================================================================ corner: steering
 
+def _assumed(ctx: CornerContext) -> dict[str, Any] | None:
+    """The corner's assumed steering (the STEP import's "skip: not designed yet") as it stands for the current
+    points (``assume.assumed_status``: 'assumed' or 'stale'), or None."""
+    from suspkin.cad.pick.assume import assumed_status
+    prov = ctx.hp.provenance if isinstance(ctx.hp.provenance, dict) else {}
+    return assumed_status(ctx.hp.points, prov.get("assumed"))
+
+
+def _not_measured(ctx: CornerContext) -> None:
+    a = _assumed(ctx)
+    if a is not None and a["state"] == "assumed":
+        raise NotApplicable("the steering is assumed (not designed yet): zero bump steer by construction, not "
+                            "measured; Ackermann and the steering ratio are not known either")
+
+
+@check("topology.skipped", "corner", "a member left out as not designed yet", "docs/step_import.md, Skip")
+def chk_skipped(ctx: CornerContext) -> list[Finding]:
+    prov = ctx.hp.provenance if isinstance(ctx.hp.provenance, dict) else {}
+    sk = prov.get("skipped")
+    if not isinstance(sk, dict) or not sk.get("damper"):
+        return []
+    return [Finding("topology.skipped", "info", "damper not designed yet: left out of the model", None, "", "",
+                    _where(ctx), str(sk["damper"]), ["design the damper and import the STEP file again"],
+                    CHECKS["topology.skipped"].reference, {"skipped": ["damper"]})]
+
+
+@check("steering.assumed", "corner", "steering assumed, not designed", "docs/step_import.md, assumed steering")
+def chk_steering_assumed(ctx: CornerContext) -> list[Finding]:
+    a = _assumed(ctx)
+    out: list[Finding] = []
+    if a is None:
+        return out
+    keys = ", ".join(str(k) for k in a["keys"])
+    if a["state"] == "stale":
+        return out + [Finding("steering.assumed", "warning", f"assumed steering ({keys}) no longer zero bump steer",
+                              None, "", "", _where(ctx), a["note"],
+                              ["skip the steering again in Import STEP (it is placed again for zero bump steer)",
+                               "design the steering (rack or toe link) and type or import its points"],
+                              CHECKS["steering.assumed"].reference, {"assumed": a["keys"], "moved": a["changed"]})]
+    return out + [Finding("steering.assumed", "info", f"steering not designed: {keys} assumed", None, "", "",
+                          _where(ctx), a["note"],
+                          ["design the steering (rack or toe link) and import the STEP file again, or type its points"],
+                          CHECKS["steering.assumed"].reference, {"assumed": a["keys"]})]
+
+
 @check("steering.bump_steer", "corner", "bump steer magnitude at ride height", "s02 bump steer, s04, Dixon §6")
 def chk_bump_steer(ctx: CornerContext) -> list[Finding]:
+    _not_measured(ctx)
     z = _need_table(ctx)
     z = ctx.zero_rack()
     i = int(np.argmin(np.abs(z["bump_mm"])))
@@ -306,6 +362,7 @@ def chk_bump_steer(ctx: CornerContext) -> list[Finding]:
 @check("steering.bump_steer_linearity", "corner", "bump-steer curve linearity over the travel",
        "s04 'bump steer', Dixon ε_BS2")
 def chk_bump_steer_linearity(ctx: CornerContext) -> list[Finding]:
+    _not_measured(ctx)
     _need_table(ctx)
     z = ctx.zero_rack()
     ok = np.isfinite(z["toe_deg"])
@@ -328,6 +385,7 @@ def chk_bump_steer_linearity(ctx: CornerContext) -> list[Finding]:
 
 @check("steering.ackermann", "corner", "Ackermann % and its sign against the declared intent", "s04 Ackermann")
 def chk_ackermann(ctx: CornerContext) -> list[Finding]:
+    _not_measured(ctx)
     if not ctx.has_rack:
         raise NotApplicable("no rack steering")
     L = ctx.vnum("wheelbase_mm")
@@ -543,11 +601,22 @@ def chk_ic_length(ctx: CornerContext) -> list[Finding]:
     z = ctx.zero_rack()
     i = int(np.argmin(np.abs(z["bump_mm"])))
     if z["fvic_at_infinity"][i] > 0.5:
-        return [Finding("geometry.ic_length", "info", "front-view instant centre at infinity (parallel arms)", math.inf,
+        # audit physics #4: an FVIC at infinity is the limit of a long swing arm, so it gets what a finite length past
+        # the upper bound gets (a warning), not a softer info; only a pure trailing arm, parallel by its layout (no
+        # front-view swing arm can exist), stays info, as roll_centre.lateral_migration treats it
+        lo, hi = ctx.th.range("fvic_length_mm")
+        inherent = getattr(getattr(ctx.hp, "topology", None), "suspension", "") == "trailing_arm"
+        sev = "info" if inherent or hi == math.inf else "warning"
+        return [Finding("geometry.ic_length", sev, "front-view instant centre at infinity (parallel arms): swing arm "
+                        "longer than the range" if sev == "warning" else
+                        "front-view instant centre at infinity (parallel arms)", math.inf,
                         "mm", ctx.th.text("fvic_length_mm", "mm"), _where(ctx),
                         "Parallel arm lines: no camber gain in bump and the RC at the arms' height ratio. Fine for some "
-                        "designs; stated so it is a choice.", ["converge the arm lines if camber gain is wanted"],
-                        CHECKS["geometry.ic_length"].reference)]
+                        "designs; stated so it is a choice. It is judged like a finite swing arm longer than the "
+                        "range (a nearly parallel pair of arms)." + (" A pure trailing arm has parallel lines by its "
+                                                                     "layout." if inherent else ""),
+                        ["converge the arm lines if camber gain is wanted"] + remedies(ctx, "swing_arm"),
+                        CHECKS["geometry.ic_length"].reference, {"at_infinity": True})]
     L = abs(float(z["fvic_y_mm"][i] - z["cp_y_mm"][i]))
     return _range(ctx, "geometry.ic_length", L, "fvic_length_mm", "mm", "swing-arm length outside the preset range",
                   "The front-view swing-arm length sets the camber gain in bump (≈ 1/length) and, with its height, the "
@@ -560,28 +629,70 @@ def chk_ic_length(ctx: CornerContext) -> list[Finding]:
 
 @check("anti.pitch", "corner", "anti-dive, anti-squat and anti-lift ranges", "s03 anti geometry")
 def chk_anti(ctx: CornerContext) -> list[Finding]:
+    """The anti percentages of the axle against the preset ranges, which are for the actual percentage (this
+    axle's share of the brake or drive force, s03: % = 100 · share · tan θ · L/H). With the share known
+    (``brake_front_fraction``; ``drive_front_fraction`` or a stated two-wheel ``drive``) the actual value is judged.
+    With it unknown only the full-share value (this axle taking the whole force) exists; since 0 <= share <= 1 the
+    actual value lies between 0 and the full share, so a full share inside [0, hi] passes, a negative one warns (the
+    sign does not depend on the share) and one above hi is an info asking for the share, never a critical. The
+    brake / drive layout (``brake_reaction``, ``drive_reaction``, ``drive``; default outboard brakes and rear hub
+    motors) sets the force line and is stated in every finding."""
     if ctx.axle not in ("front", "rear"):
         raise NotApplicable("the file does not say front or rear (axle:)")
     t = _need_table(ctx)
     if "anti_braking_full_share_pct" not in t.columns:
         raise NotApplicable("vehicle.cg_height_mm and vehicle.wheelbase_mm are needed")
+    cfg = ctx.anti_config()
+    if cfg is None:
+        raise NotApplicable("vehicle.cg_height_mm and vehicle.wheelbase_mm are needed")
     z = ctx.zero_rack()
     i = int(np.argmin(np.abs(z["bump_mm"])))
     out: list[Finding] = []
-    drive = str(ctx.v("drive", "rear")).lower()
-    items = [("anti_braking_full_share_pct", "anti_dive_pct" if ctx.axle == "front" else "anti_lift_pct",
-              "anti-dive" if ctx.axle == "front" else "anti-lift (rear, braking)")]
-    if (ctx.axle == "front" and drive in ("front", "awd", "4wd")) or (ctx.axle == "rear" and drive in ("rear", "awd", "4wd")):
-        items.append(("anti_driving_full_share_pct", "anti_squat_pct" if ctx.axle == "rear" else "anti_lift_pct",
-                      "anti-squat" if ctx.axle == "rear" else "anti-lift (front, driving)"))
-    for col, key, name in items:
-        v = float(z[col][i])
-        out += _range(ctx, "anti.pitch", v, key, "%", f"{name} outside the preset range",
-                      f"{name.capitalize()} is the share of the pitch load transfer the links carry instead of the "
-                      "springs (100 % = no pitch from that force). Too much makes the suspension stiff and jacking under "
-                      "braking/traction, and over 100 % pitches the car the wrong way; negative values add pitch.",
-                      remedies(ctx, "anti"),
-                      _where(ctx), critical_key="anti_critical_pct", data={"column": col})
+    layout = cfg.layout_text()
+    front = ctx.axle == "front"
+    p, tr = cfg.brake_front_fraction, cfg.drive_front_fraction
+    items = [("braking", "anti_dive_pct" if front else "anti_lift_pct",
+              "anti-dive" if front else "anti-lift (rear, braking)",
+              None if p is None else (p if front else 1.0 - p), "brake", "vehicle.brake_front_fraction")]
+    if cfg.drive[ctx.axle] != "none":
+        items.append(("driving", "anti_squat_pct" if not front else "anti_lift_pct",
+                      "anti-squat" if not front else "anti-lift (front, driving)",
+                      None if tr is None else (tr if front else 1.0 - tr), "drive",
+                      "vehicle.drive_front_fraction (or drive: rear | front)"))
+    for kind, key, name, share, force, share_key in items:
+        full = float(z[f"anti_{kind}_full_share_pct"][i])
+        why = (f"{name.capitalize()} is the share of the pitch load transfer the links carry instead of the springs "
+               "(100 % = no pitch from that force). Too much makes the suspension stiff and jacking under "
+               "braking/traction, and over 100 % pitches the car the wrong way; negative values add pitch. "
+               f"Layout used: {layout}.")
+        data = {"column": f"anti_{kind}_pct", "layout": layout, "full_share_pct": full}
+        if share is not None:
+            v = float(z[f"anti_{kind}_pct"][i])
+            data.update(basis="actual", share=share)
+            out += _range(ctx, "anti.pitch", v, key, "%", f"{name} outside the preset range",
+                          why + f" Actual percentage: this axle takes {100 * share:.0f} % of the {force} force "
+                          f"(full share {full:.1f} %).", remedies(ctx, "anti"), _where(ctx),
+                          critical_key="anti_critical_pct", data=data)
+            continue
+        data.update(basis="full share", share=None, column=f"anti_{kind}_full_share_pct")
+        if not math.isfinite(full):
+            out += _range(ctx, "anti.pitch", full, key, "%", f"{name} (full share)", why, remedies(ctx, "anti"),
+                          _where(ctx), data=data)
+            continue
+        lo, hi = ctx.th.range(key)
+        if full < min(lo, 0.0):
+            out.append(Finding("anti.pitch", "warning", f"{name} negative (full share)", full, "%",
+                               ctx.th.text(key, "%"), _where(ctx), why + f" The {force} share is unknown (give "
+                               f"{share_key}), so this is the full-share value; the sign holds whatever the share.",
+                               remedies(ctx, "anti"), CHECKS["anti.pitch"].reference, data))
+        elif full > hi:
+            out.append(Finding("anti.pitch", "info", f"{name} full-share value above the range: give the {force} "
+                               "split to judge it", full, "%", f"{ctx.th.text(key, '%')} (for the actual value; it "
+                               "lies between 0 and the full share)", _where(ctx),
+                               why + f" The {force} share is unknown (give {share_key}): the full-share value assumes "
+                               "this axle takes the whole force, an upper bound of the actual percentage.",
+                               [f"give {share_key} in the vehicle block"] + remedies(ctx, "anti"),
+                               CHECKS["anti.pitch"].reference, data))
     return out
 
 
@@ -622,44 +733,75 @@ def chk_mr_progression(ctx: CornerContext) -> list[Finding]:
 
 @check("damper.stroke", "corner", "damper stroke against wheel travel", "s05 motion ratio; s11 limits of operation")
 def chk_damper_stroke(ctx: CornerContext) -> list[Finding]:
+    """The damper's travel from the design position against the wheel travel. When the travel follows the car
+    (``suspkin.travel``: it ends where the damper does), the requirement is the preset's design travel: a damper that
+    ends the wheel travel short of it is critical. With a design travel set in the project, the damper must cover it."""
+    from suspkin.travel import damper_available, solved_line
     z, _ = _mr_row(ctx)
-    lim = ctx.v("damper_travel_mm")
-    stroke = ctx.vnum("damper_stroke_mm")
     L = z["damper_length_mm"]
     if not np.any(np.isfinite(L)):
         raise NotApplicable("no damper length")
     i0 = int(np.argmin(np.abs(z["bump_mm"])))
     comp = float(L[i0] - np.nanmin(L))
     ext = float(np.nanmax(L) - L[i0])
-    if isinstance(lim, (list, tuple)) and len(lim) == 2:
-        avail_b, avail_r = float(lim[0]), float(lim[1])
-    elif math.isfinite(stroke):
-        avail_b = avail_r = math.nan
-    else:
+    av = damper_available(ctx.vehicle, ctx.axle)
+    if av is None:
         return [Finding("damper.stroke", "info", "damper travel not stated: stroke not checked", comp + ext, "mm",
-                        "vehicle.damper_travel_mm [bump, rebound] or damper_stroke_mm", _where(ctx),
+                        "vehicle.damper_travel_mm [bump, rebound], or damper_stroke_mm with "
+                        "damper_compressed_at_design_mm", _where(ctx),
                         "The checker needs the damper's available travel from static to compare with the travel the "
-                        "geometry asks for.", ["add vehicle.damper_travel_mm: [bump, rebound] (mm from static)"],
+                        "geometry asks for.", ["add the damper stroke and its design position (Car data in the app, or "
+                                               "vehicle.damper_stroke_mm and damper_compressed_at_design_mm)"],
                         CHECKS["damper.stroke"].reference)]
+    avail_b, avail_r, _notes = av
     out = []
     lo, hi = ctx.travel_range()
-    if math.isfinite(avail_b):
-        for need, have, what in ((comp, avail_b, "bump"), (ext, avail_r, "rebound")):
-            if need > have:
-                out.append(Finding("damper.stroke", "critical", f"damper runs out of {what} travel within the requested "
-                                   f"wheel travel ({need:.1f} mm needed, {have:g} mm available)", need, "mm",
-                                   f"<= {have:g} mm ({what})", _where(ctx, f"bump {lo:g} … {hi:g} mm"),
-                                   "The damper reaches its end stop before the wheel reaches the travel the car is "
-                                   "designed for: the stop becomes the spring, loads spike and the outputs beyond it are "
-                                   "not real.", ["use a damper with more stroke, or a lower motion ratio",
-                                                 "reduce the design wheel travel / add a bump stop that engages first",
-                                                 "re-centre the static position in the stroke (preload/ride height)"],
-                                   CHECKS["damper.stroke"].reference, {"needed": need, "available": have}))
-    elif comp + ext > stroke:
-        out.append(Finding("damper.stroke", "critical", "the requested wheel travel needs more than the damper stroke",
-                           comp + ext, "mm", f"<= {stroke:g} mm", _where(ctx, f"bump {lo:g} … {hi:g} mm"),
-                           "The damper bottoms or tops out inside the design wheel travel.",
-                           ["use a longer-stroke damper or a lower motion ratio"], CHECKS["damper.stroke"].reference))
+    why = ("The damper reaches its end stop before the wheel reaches the travel the car is designed for: the stop "
+           "becomes the spring, loads spike and the outputs beyond it are not real.")
+    fixes = ["use a damper with more stroke, or a lower motion ratio",
+             "reduce the design wheel travel / add a bump stop that engages first",
+             "re-centre the static position in the stroke (preload/ride height)"]
+    tr = ctx.travel()
+    if tr is not None and tr.bump_stop_mm is not None:
+        # the stop does not end the checked travel (that goes on to full damper compression): where it engages
+        out.append(Finding("damper.stroke", "info", f"the bump stop engages at {tr.bump_stop_mm:.1f} mm of bump",
+                           tr.bump_stop_mm, "mm", "", _where(ctx, f"bump {tr.bump_stop_mm:.6g} mm"),
+                           "From there the bump stop adds its rate to the spring: the wheel rate rises and the car "
+                           "rides on the stop in the hardest corners and bumps.",
+                           ["check the stop's gap and rate against the wheel travel the car uses"],
+                           CHECKS["damper.stroke"].reference, {"bump_stop_mm": tr.bump_stop_mm}))
+    if tr is not None and tr.design_bump.source != "design":
+        # the travel follows the car: the preset's travel is what the damper must allow
+        req = ctx.th.travel()
+        try:
+            zl, dl, _e, _q = solved_line(ctx.model)
+            d0 = float(dl[int(np.argmin(np.abs(zl)))])
+        except Exception:  # noqa: BLE001 - the needed travel is then not stated
+            zl = dl = None
+        for what, side, key, lim, have in (("bump", 1, "bump_mm", tr.bump, avail_b),
+                                           ("rebound", -1, "rebound_mm", tr.rebound, avail_r)):
+            want = float(req.get(key, 25.0))
+            c = tr.candidates.get(what, {}).get("damper")
+            if c is None or c.value_mm >= want - 1e-6:
+                continue
+            need = math.nan
+            if zl is not None:
+                dz = np.interp(side * want, zl, dl, left=math.nan, right=math.nan)
+                need = float(side * (d0 - dz)) if math.isfinite(dz) else math.nan
+            out.append(Finding("damper.stroke", "critical", f"the damper ends the {what} travel at {c.value_mm:.1f} mm "
+                               f"({c.text}), short of the {want:g} mm design travel of the preset", c.value_mm, "mm",
+                               f">= {want:g} mm ({what})", _where(ctx, f"bump {side * c.value_mm:.6g} mm"), why, fixes,
+                               CHECKS["damper.stroke"].reference,
+                               {"needed": need, "available": have, "wheel_travel_mm": c.value_mm,
+                                "required_mm": want}))
+        return out
+    for need, have, what in ((comp, avail_b, "bump"), (ext, avail_r, "rebound")):
+        # 1e-6 mm: a travel that ends exactly at the damper's stop is not beyond it
+        if need > have + 1e-6:
+            out.append(Finding("damper.stroke", "critical", f"damper runs out of {what} travel within the requested "
+                               f"wheel travel ({need:.1f} mm needed, {have:g} mm available)", need, "mm",
+                               f"<= {have:g} mm ({what})", _where(ctx, f"bump {lo:g} … {hi:g} mm"), why, fixes,
+                               CHECKS["damper.stroke"].reference, {"needed": need, "available": have}))
     return out
 
 
@@ -896,8 +1038,11 @@ def _roll_stiffness(ctx: VehicleContext):  # noqa: ANN202
         if "mass_kg" not in cases and "total_mass_kg" in ctx.vehicle:
             cases["mass_kg"] = ctx.vehicle["total_mass_kg"]
         kt = ctx.vnum("tyre_vertical_stiffness_N_per_mm")
+        # the project's spring rates (Car data) over the files' spring_rate_N_per_mm, per axle
+        springs = {ax: float(ctx.vehicle[f"spring_rate_{ax}"]) for ax in ("front", "rear")
+                   if isinstance(ctx.vehicle.get(f"spring_rate_{ax}"), (int, float))}
         try:
-            return roll_stiffness(vm, cases, tyre_rate=kt if math.isfinite(kt) else None)
+            return roll_stiffness(vm, cases, spring_rates=springs or None, tyre_rate=kt if math.isfinite(kt) else None)
         except Exception as exc:  # noqa: BLE001 - missing vehicle data is a not-applicable, never a crash
             ctx._cache["rs_error"] = f"{exc}"
             return None
@@ -922,21 +1067,55 @@ def chk_roll_split(ctx: VehicleContext) -> list[Finding]:
 @check("vehicle.roll_gradient", "vehicle", "roll gradient, with and without the tyres", "s05 roll gradient (D42)")
 def chk_roll_gradient(ctx: VehicleContext) -> list[Finding]:
     rs = _roll_stiffness(ctx)
-    out = _range(ctx, "vehicle.roll_gradient", float(rs.roll_gradient_suspension_deg_per_g if
-                                                     math.isfinite(rs.roll_gradient_suspension_deg_per_g) else
-                                                     rs.roll_gradient_deg_per_g),
-                 "roll_gradient_suspension_deg_per_g", "deg/g", "suspension roll gradient outside the preset range",
-                 "Body roll per g relative to the axles (rigid tyres): it sets how far the camber and roll-steer curves "
-                 "are used, the driver's feel and the transient load transfer.",
-                 ["change spring rates or anti-roll bars", "raise the roll centres (less roll moment arm)"],
-                 {"corner": "vehicle", "pose": "suspension (rigid tyres)"})
+    where = {"corner": "vehicle", "pose": "suspension (rigid tyres)"}
+    margin = float(rs.stiffness_margin)
+    # s05 "Singularity": K_φ <= W_s h₂ has no roll gradient at all (audit physics #2: it used to pass as NaN)
+    passed = [w for w in rs.warnings if not w.startswith("stiffness margin")]
+    out = [Finding("vehicle.roll_gradient", "info", "roll stiffness model note", None, "", "",
+                   {"corner": "vehicle", "pose": "design"}, w, [], CHECKS["vehicle.roll_gradient"].reference)
+           for w in passed]
+    data = {"stiffness_margin": margin, "k_phi_Nmm_per_rad": float(rs.k_phi_front_Nmm_per_rad +
+                                                                     rs.k_phi_rear_Nmm_per_rad),
+            "Ws_h2_Nmm": float(rs.k_phi_front_Nmm_per_rad + rs.k_phi_rear_Nmm_per_rad) / margin
+            if math.isfinite(margin) and margin != 0 else math.nan}
+    if not margin > 1.0 + 1e-9:
+        return out + [Finding(
+            "vehicle.roll_gradient", "critical",
+            "the body has no roll restoring moment: springs or bars far too soft, or a unit mistake",
+            margin, "-", "stiffness margin K_phi/(W_s h2) > 1 (warning below 2)", where,
+            "The roll stiffness of the springs and bars (K_phi) is not larger than the overturning moment of the "
+            "sprung weight about the roll axis per radian (W_s h2): the s05 roll gradient W_s h2/(K_phi - W_s h2) has "
+            "no positive value, so the body would fall over in roll at the smallest lateral acceleration. On a real "
+            "car this is almost always a spring rate in the wrong unit (N/mm against lbf/in or N/m), a missing anti-"
+            "roll bar or a CG or roll-centre height typed wrong." + ("" if math.isfinite(margin) else
+                                                                    " The margin is not a finite number: "
+                                                                    "a spring rate, mass or height is missing or NaN."),
+            ["check the spring rates and their unit (vehicle.spring_rate_N_per_mm)",
+             "check the anti-roll bar stiffness and the CG and roll-centre heights",
+             "stiffen the springs or bars"], CHECKS["vehicle.roll_gradient"].reference, data)]
+    if margin < 2.0:
+        out.append(Finding("vehicle.roll_gradient", "warning", "roll stiffness margin below 2: the roll gradient is "
+                           "very sensitive to the roll stiffness", margin, "-", "stiffness margin K_phi/(W_s h2) >= 2",
+                           where, "Below a margin of 2 a small change of the roll stiffness moves the roll gradient "
+                           "a lot (s05 'Singularity'): the roll response is close to unstable.",
+                           ["stiffen the springs or bars", "lower the CG or raise the roll axis"],
+                           CHECKS["vehicle.roll_gradient"].reference, data))
+    g = float(rs.roll_gradient_suspension_deg_per_g if math.isfinite(rs.roll_gradient_suspension_deg_per_g) else
+              rs.roll_gradient_deg_per_g)
+    out += _range(ctx, "vehicle.roll_gradient", g,
+                  "roll_gradient_suspension_deg_per_g", "deg/g", "suspension roll gradient outside the preset range",
+                  "Body roll per g relative to the axles (rigid tyres): it sets how far the camber and roll-steer curves "
+                  "are used, the driver's feel and the transient load transfer.",
+                  ["change spring rates or anti-roll bars", "raise the roll centres (less roll moment arm)"],
+                  where, critical_key="roll_gradient_suspension_critical_deg_per_g")
     if math.isfinite(rs.roll_gradient_body_ground_deg_per_g):
         out += _range(ctx, "vehicle.roll_gradient", float(rs.roll_gradient_body_ground_deg_per_g), "roll_gradient_deg_per_g",
                       "deg/g", "roll gradient with tyres outside the preset range",
                       "Body roll relative to the ground per g, with the tyres' vertical compliance in series: what a "
                       "logger or the driver sees. Soft tyres can double the suspension figure.",
                       ["stiffer roll springs/bars; check the tyre vertical stiffness value"],
-                      {"corner": "vehicle", "pose": "body to ground (with tyres)"})
+                      {"corner": "vehicle", "pose": "body to ground (with tyres)"},
+                      critical_key="roll_gradient_critical_deg_per_g")
     return out
 
 

@@ -71,7 +71,7 @@ def test_wheel_sizes_from_the_preset_and_a_labelled_default(server):
 def test_tyre_file_and_tyre_block(tmp_path):
     tir = tmp_path / "t.tir"
     tir.write_text("[UNITS]\nLENGTH = 'meter'\n[DIMENSION]\nUNLOADED_RADIUS = 0.2605\nWIDTH = 0.19\n"
-                   "RIM_RADIUS = 0.1651\nRIM_WIDTH = 0.178\n")
+                   "RIM_RADIUS = 0.1651\nRIM_WIDTH = 0.178\n", encoding="utf-8")
     assert visuals.read_tyre_file(tir) == pytest.approx({"unloaded_radius_mm": 260.5, "width_mm": 190.0,
                                                          "rim_radius_mm": 165.1, "rim_width_mm": 178.0})
 
@@ -398,7 +398,8 @@ def test_a_broken_cache_file_is_rebuilt_and_the_cache_is_private(tmp_path, monke
     a = visuals.tessellate(synthetic_step, 0.9)
     files = list((tmp_path / "c").glob("*.npz"))
     assert len(files) == 1 and not a["cached"]
-    assert (os.stat(tmp_path / "c").st_mode & 0o777) == 0o700 and (os.stat(files[0]).st_mode & 0o777) == 0o600
+    if os.name != "nt":                                     # Windows has no POSIX mode bits
+        assert (os.stat(tmp_path / "c").st_mode & 0o777) == 0o700 and (os.stat(files[0]).st_mode & 0o777) == 0o600
     data = files[0].read_bytes()
     files[0].write_bytes(data[: len(data) // 3])                   # truncated, as after a killed first load
     b = visuals.tessellate(synthetic_step, 0.9)
@@ -421,3 +422,11 @@ def test_vehicle_pose_carries_the_front_and_side_view_outputs(server):
     assert r["ic_frame_vehicle"] == 1.0 and r["krc_z_mm"] == v["axles"]["front"]["krc_z_mm"]
     assert abs(r["krc_y_mm"]) > 10.0                               # the roll centre moves sideways in roll
     assert r["fvic_y_mm"] != pytest.approx(fl["readouts"]["fvic_y_mm"], abs=1.0)
+
+
+def test_tessellation_works_without_posix_mode_bits(tmp_path, monkeypatch, synthetic_step):
+    """Windows has no os.fchmod: the tessellation cache must still be written (the desktop app's STEP import failed)."""
+    monkeypatch.delattr(os, "fchmod", raising=False)
+    out = tmp_path / "t.npz"
+    visuals._tessellate_to(str(synthetic_step), None, 0.5, str(out))
+    assert out.is_file() and out.stat().st_size > 0

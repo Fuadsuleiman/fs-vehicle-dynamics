@@ -217,7 +217,7 @@ def test_gate_e_start_that_does_not_assemble_is_handled():
     """The ULM019 front tie rod toggles at rack −27.9 mm, so the study-A toggle check at ±32 mm (2 mm rack margin
     beyond the ±30 mm stop) cannot be evaluated at the start. Without the ramp the run reports
     START_NOT_ASSEMBLED; with it (s08 continuation) it solves."""
-    base = yaml.safe_load(open(os.path.join(STUDIES, "ulm019_A_toggle.yaml")))
+    base = yaml.safe_load(open(os.path.join(STUDIES, "ulm019_A_toggle.yaml"), encoding="utf-8"))
     base["hardpoints"] = ULM_FRONT
     base["targets"][0]["travel"] = {"wheel_centre_z": [-20, 0, 20]}
     no_ramp = copy.deepcopy(base)
@@ -232,7 +232,7 @@ def test_gate_e_start_that_does_not_assemble_is_handled():
 def test_rank_check_runs_when_only_a_ramped_constraint_fails_at_the_start():
     """Review phase 2: with the toggle check at ±30 mm (which the start car cannot assemble) the start rank check
     was skipped, so 'regularisation: auto' never saw a null direction. DC.y does not move toe at all."""
-    doc = yaml.safe_load(open(os.path.join(STUDIES, "ulm019_A_toggle.yaml")))
+    doc = yaml.safe_load(open(os.path.join(STUDIES, "ulm019_A_toggle.yaml"), encoding="utf-8"))
     doc["hardpoints"] = ULM_FRONT
     doc["targets"][0]["travel"] = {"wheel_centre_z": [-20, 0, 20]}
     doc["variables"] = {"F11": {"x": [-15, 15], "y": [-15, 15], "z": [-15, 15]}, "DC": {"y": [-5, 5]}}
@@ -247,7 +247,7 @@ def test_ramp_does_not_stall_when_the_toggle_bound_is_small():
     """Review phase 2: a rack margin to toggle is imposed as the check at rack 30 + m with a small μ. The bound is
     inactive at every intermediate ramp stage, so the design never moved and the ramp stalled at the toggle
     (ASSEMBLY_FAILED). Stage bounds are now raised for the intermediate stages only."""
-    doc = yaml.safe_load(open(os.path.join(STUDIES, "ulm019_A_toggle.yaml")))
+    doc = yaml.safe_load(open(os.path.join(STUDIES, "ulm019_A_toggle.yaml"), encoding="utf-8"))
     doc["hardpoints"] = ULM_FRONT
     doc["targets"][0]["travel"] = {"wheel_centre_z": [-20, 0, 20]}
     doc["variables"] = {"F11": doc["variables"]["F11"]}
@@ -285,7 +285,7 @@ def test_written_hardpoints_reload_and_reproduce_the_design(tmp_path):
     hp2 = load_hardpoints(out).corners["FL"]
     for k in ("TRI", "UF", "LF", "WC"):
         assert np.abs(hp2.points[k] - res.hardpoints.points[k]).max() < 1e-5
-    assert yaml.safe_load(out.read_text())["corners"][0]["provenance"]["design"]["status"] == "CONVERGED"
+    assert yaml.safe_load(out.read_text(encoding="utf-8"))["corners"][0]["provenance"]["design"]["status"] == "CONVERGED"
 
 
 def test_ulm019_written_file_keeps_the_cad_frame_and_rack_centre(tmp_path):
@@ -330,27 +330,27 @@ def test_problem_file_errors_are_input_errors(doc, msg):
 
 
 def test_cli_design_writes_result_and_report(tmp_path):
-    src = yaml.safe_load(open(os.path.join(STUDIES, "ulm019_A_toggle.yaml")))
+    src = yaml.safe_load(open(os.path.join(STUDIES, "ulm019_A_toggle.yaml"), encoding="utf-8"))
     src["hardpoints"] = ULM_FRONT
     src["targets"][0]["travel"] = {"wheel_centre_z": [-20, 20]}
     p = tmp_path / "p.yaml"
-    p.write_text(yaml.safe_dump(src))
+    p.write_text(yaml.safe_dump(src), encoding="utf-8")
     out = tmp_path / "r.yaml"
     assert main(["design", str(p), "--out", str(out)]) == 0
     assert out.exists() and out.with_suffix(".md").exists()
-    assert "CONVERGED" in out.with_suffix(".md").read_text()
+    assert "CONVERGED" in out.with_suffix(".md").read_text(encoding="utf-8")
     bad = tmp_path / "bad.yaml"
-    bad.write_text("schema: nope\n")
+    bad.write_text("schema: nope\n", encoding="utf-8")
     assert main(["design", str(bad), "--out", str(out)]) == 1
 
 
 def test_reference_targets_from_another_car(tmp_path):
     """values: {reference: file} takes the target curve from another hardpoint file (rebuild a past car)."""
-    doc = yaml.safe_load(open(BLUNDELL_YAML))
+    doc = yaml.safe_load(open(BLUNDELL_YAML, encoding="utf-8"))
     d2 = copy.deepcopy(doc)
     d2["corners"][0]["points"]["TRI"][2] += 6.0
-    (tmp_path / "moved.yaml").write_text(yaml.safe_dump(d2))
-    (tmp_path / "orig.yaml").write_text(yaml.safe_dump(doc))
+    (tmp_path / "moved.yaml").write_text(yaml.safe_dump(d2), encoding="utf-8")
+    (tmp_path / "orig.yaml").write_text(yaml.safe_dump(doc), encoding="utf-8")
     prob = {"schema": "suspkin.design/1", "hardpoints": "moved.yaml", "variables": {"TRI": {"z": [-10, 10]}},
             "targets": [{"output": "toe_deg", "travel": {"wheel_centre_z": [-40, -20, 20, 40]},
                          "values": {"reference": "orig.yaml"}, "tolerance": 1e-3}]}

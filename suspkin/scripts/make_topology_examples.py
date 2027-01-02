@@ -43,7 +43,7 @@ def _corner_doc(name: str, source: str, axle: str, cid: str, topology: dict, poi
 def knapczyk() -> dict:
     sys.path.insert(0, str(ROOT / "src"))
     from suspkin.compliance.knapczyk import geometry
-    d = yaml.safe_load((ROOT / "tests" / "reference" / "knapczyk_2006.yaml").read_text())
+    d = yaml.safe_load((ROOT / "tests" / "reference" / "knapczyk_2006.yaml").read_text(encoding="utf-8"))
     g = geometry(d)
     pts = {}
     for i in range(4):
@@ -103,7 +103,7 @@ def dixon_strut() -> dict:
 
 def blundell_as_multilink() -> dict:
     """Blundell §4.10 double wishbone written as a multilink (two A-arms + toe link, strut on the upper arm)."""
-    hf = yaml.safe_load((ROOT / "data" / "reference" / "blundell_4_10_front_left.yaml").read_text())
+    hf = yaml.safe_load((ROOT / "data" / "reference" / "blundell_4_10_front_left.yaml").read_text(encoding="utf-8"))
     c = hf["corners"][0]
     P = c["points"]
     m = {"A1F": P["LF"], "A1R": P["LR"], "A1O": P["LBJ"], "A2F": P["UF"], "A2R": P["UR"], "A2O": P["UBJ"],
@@ -149,7 +149,7 @@ def semi_trailing() -> dict:
 
 def dw_variants() -> dict[str, dict]:
     """Direct-acting and pullrod double wishbones from the s06 illustrative corner's arms and upright."""
-    base = yaml.safe_load((ROOT / "data" / "reference" / "illustrative_pushrod_corner.yaml").read_text())
+    base = yaml.safe_load((ROOT / "data" / "reference" / "illustrative_pushrod_corner.yaml").read_text(encoding="utf-8"))
     c = base["corners"][0]
     P = {k: v for k, v in c["points"].items()}
     arms = {k: P[k] for k in ("LF", "LR", "UF", "UR", "LBJ", "UBJ", "TRO", "TRI", "WC", "CP", "SP")}
@@ -268,10 +268,10 @@ def main(argv: list[str] | None = None) -> int:
                yaml.safe_dump(doc, sort_keys=False, width=120)
         p = OUT / name
         if a.check:
-            if not p.is_file() or p.read_text() != text:
+            if not p.is_file() or p.read_text(encoding="utf-8") != text:
                 bad.append(name)
         else:
-            p.write_text(text)
+            p.write_text(text, encoding="utf-8")
     if bad:
         print("out of date:", ", ".join(bad))
         return 1

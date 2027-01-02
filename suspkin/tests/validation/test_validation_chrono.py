@@ -188,7 +188,7 @@ def _reference(template):
     if not path.exists():
         pytest.skip(f"PENDING: no Chrono reference curve {path.name} (PyChrono not available when built; "
                     "scripts/validation_chrono_reference.py generates it)")
-    with open(path) as fh:
+    with open(path, encoding="utf-8") as fh:
         rows = list(csv.DictReader(line for line in fh if not line.startswith("#")))
     return {k: np.array([float(r[k]) for r in rows]) for k in C.CURVE_COLUMNS}
 

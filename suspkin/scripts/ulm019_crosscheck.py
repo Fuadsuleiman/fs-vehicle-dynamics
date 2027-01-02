@@ -199,7 +199,7 @@ def template_rows() -> tuple[list[dict], dict]:
     hp = hf.corners["FL"]
     m = build_corner(hp)
     base = {}
-    with open(BASE) as fh:
+    with open(BASE, encoding="utf-8") as fh:
         for r in csv.DictReader(fh):
             base[r["Names"]] = float(r["Values"])
     tm = team_metrics(m, 0.0)
@@ -229,7 +229,7 @@ def template_rows() -> tuple[list[dict], dict]:
 
 
 def write_csv(path: Path, rows: list[dict]) -> None:
-    with open(path, "w", newline="") as fh:
+    with open(path, "w", newline="", encoding="utf-8") as fh:
         w = csv.DictWriter(fh, fieldnames=list(rows[0]))
         w.writeheader()
         for r in rows:
@@ -304,7 +304,7 @@ def main() -> None:
         r["simscape_minus_method"] = r.pop("simscape_minus_method")
     write_csv(OUT / "simscape_template_check.csv", trows)
     sm = summary(M)
-    (OUT / "ulm019_crosscheck.md").write_text(render(rows, info, trows, tinfo, sm, zg))
+    (OUT / "ulm019_crosscheck.md").write_text(render(rows, info, trows, tinfo, sm, zg), encoding="utf-8")
     print(f"wrote {OUT / 'ulm019_crosscheck.csv'}, {OUT / 'simscape_template_check.csv'}, "
           f"{OUT / 'ulm019_crosscheck.md'}")
 

@@ -1,4 +1,4 @@
-node_modules/
+node_modules
 ui/dist/
 ui/test-results/
 ui/playwright-report/
@@ -6,3 +6,4 @@ src-tauri/target/
 src-tauri/binaries/
 src-tauri/gen/
 ui/.cad-cache/
+src-tauri/engine/

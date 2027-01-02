@@ -15,6 +15,8 @@ its RMS and maximum residual. ``snap`` never raises: an unexpected OpenCascade f
 """
 from __future__ import annotations
 
+import copy
+
 import math
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
@@ -37,6 +39,10 @@ EXACT_MODES: dict[str, str] = {
     "cone_apex": "apex of a conical face (with the cone axis)",
     "cone_axis_at": "cone axis point nearest the hit point",
     "plane_point": "the hit point projected onto the face's exact plane (with the plane)",
+    "surface_point": "the hit point moved onto the face's exact surface (any surface): a point on a surface, not a "
+                     "joint centre",
+    "axis_extent": "axis of a face of revolution (cylinder, cone, torus, surface of revolution) at the mid-plane, "
+                   "start or end of the face's axial extent",
 }
 FIT_MODES: dict[str, str] = {
     "sphere_fit": "least-squares sphere centre on points of the face's surface (labelled fit)",
@@ -51,6 +57,8 @@ _NEEDS = {"sphere_centre": ("sphere", "sphere_fit"), "cylinder_axis_mid": ("cyli
           "cone_apex": ("cone", None), "cone_axis_at": ("cone", None), "plane_point": ("plane", None)}
 _FOR_SURFACE = {"sphere": ["sphere_centre"], "cylinder": ["cylinder_axis_mid", "cylinder_axis_at"],
                 "torus": ["torus_centre"], "cone": ["cone_apex", "cone_axis_at"], "plane": ["plane_point"]}
+#: the surfaces that have an axis of revolution (``axis_extent``)
+_REVOLVED = ("cylinder", "cone", "torus", "revolution")
 
 
 @dataclass
@@ -82,7 +90,7 @@ class SnapResult:
     @property
     def ok(self) -> bool:
         """True for an exact snap or a fit (a point is available)."""
-        return self.status in ("exact", "fit") and self.point is not None
+        return self.status in ("exact", "fit", "typed") and self.point is not None
 
     @property
     def exact(self) -> bool:
@@ -336,6 +344,18 @@ def _edge_points(e, n: int = 96) -> Arr:  # noqa: ANN001
     return np.array([_xyz(c.Value(float(u))) for u in np.linspace(c.FirstParameter(), c.LastParameter(), n)])
 
 
+def _closest_on_face(face, h: Arr) -> Arr:  # noqa: ANN001
+    """The point of the exact face nearest ``h``."""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
+    from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+    from OCP.gp import gp_Pnt
+
+    d = BRepExtrema_DistShapeShape(BRepBuilderAPI_MakeVertex(gp_Pnt(*map(float, h))).Vertex(), face)
+    if not d.IsDone() or d.NbSolution() < 1:
+        raise RuntimeError("no closest point on the face")
+    return _xyz(d.PointOnShape2(1))
+
+
 def _dist_to_face(face, h: Arr) -> float:  # noqa: ANN001
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
     from OCP.BRepExtrema import BRepExtrema_DistShapeShape
@@ -426,6 +446,20 @@ def _snap(asm: Assembly, face_ref: Any, mode: str, hit_point: Any, end: str | No
     if mode in FIT_MODES:
         return _fit(fi, mode, h, edge, res)
     s = BRepAdaptor_Surface(fi.face) if kind != "tessellated" else None
+    if mode == "axis_extent":
+        if kind not in _REVOLVED:
+            return _refused(mode, f"not a face of revolution: face {fi.id} is a {kind}; exact snap refused",
+                            surface=kind, recipe=recipe)
+        if end not in (None, "start", "end"):
+            return _refused(mode, "end must be 'start' or 'end' (or none: the mid-plane)", surface=kind, recipe=recipe)
+        ax = {"cylinder": lambda: s.Cylinder().Axis(), "cone": lambda: s.Cone().Axis(),
+              "torus": lambda: s.Torus().Axis(), "revolution": lambda: s.AxeOfRevolution()}[kind]()
+        o, d = _xyz(ax.Location()), _unit(_xyz(ax.Direction()))
+        t0, t1, how = axial_extent(fi.face, o, d)
+        base["details"] = dict(base.get("details", {}), axial_extent=[t0, t1], length_mm=t1 - t0, extent_from=how)
+        t = 0.5 * (t0 + t1) if end is None else (t0 if end == "start" else t1)
+        p = o + t * d
+        return res("exact", f"axis of the {kind} face at its axial {end or 'mid-plane'} ({how})", point=p, axis=(p, d))
     if mode == "sphere_centre":
         sp = s.Sphere()
         return res("exact", "sphere centre (analytic)", point=_xyz(sp.Location()), radius=float(sp.Radius()))
@@ -478,6 +512,11 @@ def _snap(asm: Assembly, face_ref: Any, mode: str, hit_point: Any, end: str | No
         p = h - float((h - o) @ n) * n
         return res("exact", "hit projected onto the exact plane (normal exact; in-plane position from the hit)",
                    point=p, plane=(p, n))
+    if mode == "surface_point":
+        if h is None:
+            return _refused(mode, "surface_point needs hit_point", surface=kind, recipe=recipe)
+        return res("exact", "the click on the exact face: a point on a surface, not a joint centre",
+                   point=_closest_on_face(fi.face, h))
     if mode == "circle_centre":
         return _circle(fi, h, edge, res, recipe)
     if mode == "vertex":
@@ -791,6 +830,56 @@ def axis_plane(a: SnapResult, p: SnapResult, parallel_tol: float = 1e-9) -> Snap
     return out
 
 
+def axis_point(a: SnapResult, b: SnapResult) -> SnapResult:
+    """The point of a's axis nearest b's point (b projected onto the axis): a wheel centre on the hub bearing's axis
+    at the tyre's mid-plane, a joint on a bolt's axis midway between its lugs. Exact when both are. Never
+    raises."""
+    bad = _combo_check("axis_point", (a, b))
+    if bad is not None:
+        return bad
+    if a.axis is None:
+        return _refused("axis_point", "axis_point needs a first pick that carries an axis", recipe={"combine":
+                                                                                                   "axis_point"})
+    o, d = a.axis
+    d = _unit(np.asarray(d, float))
+    q = np.asarray(b.point, float)
+    p = o + float((q - o) @ d) * d
+    out = SnapResult(_combo_status(a, b), "axis_point", "a point projected onto an axis", point=p, axis=(p, d),
+                     details={"offset_mm": float(np.linalg.norm(q - p))}, **_combo_res([a, b], "axis_point"))
+    out.recipe["point"] = [float(c) for c in out.point]
+    return out
+
+
+def turn(p: SnapResult, a: SnapResult, b: SnapResult, angle_deg: float) -> SnapResult:
+    """p turned by ``angle_deg`` about the line from a's point to b's point (right hand, a to b): an upright point
+    turned about the kingpin (lower to upper ball joint) to another steer angle. Exact when the inputs are (the
+    turn is an exact rotation of exact points; the angle is the user's choice). Never raises."""
+    bad = _combo_check("turn", (p, a, b))
+    if bad is not None:
+        return bad
+    try:
+        ang = float(angle_deg)
+    except (TypeError, ValueError):
+        return _refused("turn", "angle_deg must be a number", recipe={"combine": "turn"})
+    u = np.asarray(b.point, float) - np.asarray(a.point, float)
+    if not math.isfinite(ang) or float(np.linalg.norm(u)) == 0.0:
+        return _refused("turn", "a turn needs a finite angle and two different axis points", recipe={"combine": "turn"})
+    u = _unit(u)
+    v = np.asarray(p.point, float) - a.point
+    t = math.radians(ang)
+    q = a.point + v * math.cos(t) + np.cross(u, v) * math.sin(t) + u * float(u @ v) * (1.0 - math.cos(t))
+    out = SnapResult(_combo_status(p, a, b), "turn", f"turned {ang:+.4f} deg about an axis", point=q,
+                     details={"angle_deg": ang, "moved_mm": float(np.linalg.norm(q - p.point))},
+                     **_combo_res([p, a, b], "turn"))
+    out.recipe["angle_deg"] = ang
+    out.recipe["point"] = [float(c) for c in out.point]
+    return out
+
+
+#: the two-pick (or three-pick) combinations and their number of inputs
+COMBOS = {"midpoint": 2, "axis_axis": 2, "axis_plane": 2, "axis_point": 2, "turn": 3}
+
+
 def recipe_status(recipe: Mapping[str, Any]) -> str | None:
     """The status a recipe must have: 'fit' for a fit mode (or a combination with a fit input), 'exact' for an exact
     mode, a coordinate system or a combination of exact picks; None for a recipe that names no known mode."""
@@ -798,17 +887,35 @@ def recipe_status(recipe: Mapping[str, Any]) -> str | None:
         return None
     if "combine" in recipe:
         ins = recipe.get("inputs")
-        if recipe.get("combine") not in ("midpoint", "axis_axis", "axis_plane") or not isinstance(ins, list) \
-                or len(ins) != 2:
+        if recipe.get("combine") not in COMBOS or not isinstance(ins, list) or len(ins) != COMBOS[recipe["combine"]]:
             return None
         sub = [recipe_status(r) for r in ins]
         return None if None in sub else ("fit" if "fit" in sub else "exact")
     if "csys" in recipe:
         return "exact"
+    if recipe.get("mode") == "typed" and "face" not in recipe:
+        return "typed"
     if "face" not in recipe:
         return None
     m = recipe.get("mode")
     return "fit" if m in FIT_MODES else "exact" if m in EXACT_MODES else None
+
+
+#: the extra fields of a typed point's recipe kept through a resnap
+TYPED_EXTRAS = ("vehicle", "mirror_of", "assumed")
+
+
+def typed_point(xyz: Sequence[float], step_sha256: str | None, note: str = "") -> SnapResult:
+    """Coordinates the user typed (mm, CAD frame of the STEP file): status 'typed', neither exact nor a fit. Its
+    recipe holds the point itself, so it survives a revised STEP file unchanged (``relocate``)."""
+    p = np.asarray(xyz, float).reshape(3)
+    if not np.all(np.isfinite(p)):
+        return _refused("typed", "typed coordinates must be three finite numbers (mm)")
+    rec: dict[str, Any] = {"mode": "typed", "point": [float(c) for c in p], "step_sha256": step_sha256}
+    if note:
+        rec["note"] = str(note)
+    return SnapResult("typed", "typed", "coordinates typed by the user (not from the CAD geometry)", point=p,
+                      recipe=rec)
 
 
 def resnap(assembly: Assembly, recipe: Mapping[str, Any], hit_shift: Arr | None = None) -> SnapResult:
@@ -818,8 +925,12 @@ def resnap(assembly: Assembly, recipe: Mapping[str, Any], hit_shift: Arr | None 
         if "combine" in recipe:
             ins = [resnap(assembly, r, None) for r in recipe.get("inputs", [])]
             kind = recipe["combine"]
-            if len(ins) != 2:
-                return _refused(str(kind), "a combination needs two inputs")
+            if kind not in COMBOS or len(ins) != COMBOS[kind]:
+                return _refused(str(kind), f"unknown combination '{kind}' or wrong number of inputs")
+            if kind == "axis_point":
+                return axis_point(*ins)
+            if kind == "turn":
+                return turn(*ins, recipe.get("angle_deg", 0.0))
             if kind == "midpoint":
                 return midpoint(*ins)
             if kind == "axis_axis":
@@ -829,6 +940,12 @@ def resnap(assembly: Assembly, recipe: Mapping[str, Any], hit_shift: Arr | None 
             return _refused(str(kind), f"unknown combination '{kind}'")
         if "csys" in recipe:
             return csys_point(assembly, recipe["csys"], recipe.get("instance"), recipe.get("occurrence"))
+        if recipe.get("mode") == "typed" and "face" not in recipe:
+            r = typed_point(recipe["point"], getattr(assembly, "sha256", None), recipe.get("note", ""))
+            # what the STEP import keeps with a typed point: its vehicle-frame coordinates, a mirror source, or that
+            # it is an assumed steering point (``server.step_import``)
+            r.recipe.update({k: copy.deepcopy(recipe[k]) for k in TYPED_EXTRAS if k in recipe})
+            return r
         hit = recipe.get("hit")
         if hit is not None and hit_shift is not None:
             hit = np.asarray(hit, float) + hit_shift

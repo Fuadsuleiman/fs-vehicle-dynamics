@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
@@ -130,11 +131,19 @@ class Powertrain:
     wheel_radius: float = 0.23
     tc_margin: float = 0.95
     split: str = "axle_load"           # axle_load: axles by load, equal left/right; load: every wheel by its load
+    #: the run's tyre thermal model (``suspkin.tyre.thermal``) or None: its current grip scale multiplies the
+    #: feed-forward cap (set per run by ``simulate.run_params``)
+    tyre_thermal: Any = None
 
     @property
     def driven(self) -> Arr:
         return {"hub4": np.array([1.0, 1, 1, 1]), "rear_hub2": np.array([0.0, 0, 1, 1]),
                 "rear_diff": np.array([0.0, 0, 1, 1]), "front_diff": np.array([1.0, 1, 0, 0])}[self.layout]
+
+    @property
+    def outboard(self) -> bool:
+        """The motors sit on the uprights (hub motors): their torque reacts on the upright, not the body."""
+        return self.layout in ("hub4", "rear_hub2") and getattr(self, "location", "hub") == "hub"
 
     @property
     def n_motors(self) -> int:
@@ -189,6 +198,8 @@ class Powertrain:
             free = free & (T < lim - 1e-9)
         if self.tc_enabled and self.fx_peak_table is not None:
             cap = self.tc_margin * np.interp(np.maximum(fz, 0.0), *self.fx_peak_table) * self.wheel_radius
+            if self.tyre_thermal is not None:
+                cap = cap * self.tyre_thermal.scale
             T = np.minimum(T, cap)
         if self.tc_enabled:
             over = np.maximum(slip - self.slip_target, 0.0) / 0.04

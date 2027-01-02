@@ -31,7 +31,7 @@ from typing import Any, Mapping
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-from suspkin.arb.model import NMDEG_TO_NMMRAD, ARBSpec, BarStiffness, series, solid_diameter_for
+from suspkin.arb.model import NMDEG_TO_NMMRAD, ARBError, ARBSpec, BarStiffness, series, solid_diameter_for
 from suspkin.model.corner import CornerModel
 from suspkin.outputs.transmission import (CRITICAL, DEFAULT_CRITICAL_DEG, DEFAULT_WARNING_DEG, WARNING,
                                           TransmissionConfig, angle_between_link_and_motion)
@@ -347,7 +347,13 @@ def size_bar_for_target(spec: ARBSpec, model: CornerModel, track_mm: float, k_ph
     kb = spec.blade.rotational_rate_Nmm_per_rad() if spec.blade is not None else math.inf
     if spec.blade is not None:
         c = 1.0 / K - 2.0 / kb
-        kt = 1.0 / c if c > 0 else math.inf
+        if not c > 0:
+            # the two blades in series cap the bar at kb/2 even with a rigid torsion part: no bar reaches the target
+            reach = kb / 2.0 * (s.rate_deg_per_mm / DEG * track_mm) ** 2 / NMDEG_TO_NMMRAD
+            raise ARBError(f"{k_phi_Nm_per_deg:g} N·m/deg at the wheels is beyond what these blades allow: with a rigid "
+                           f"torsion bar the two blades in series give at most {reach:.4g} N·m/deg (stiffer or "
+                           f"shorter blades, or a larger blade angle, are needed)")
+        kt = 1.0 / c
     od = solid_diameter_for(kt, L, shear_modulus_MPa, id_over_od) if math.isfinite(kt) else math.nan
     return spec.with_stiffness(BarStiffness(series(kt, kb / 2.0) if spec.blade else kt,
                                             f"sized for {k_phi_Nm_per_deg:g} N·m/deg at the wheels", kt, kb, od,

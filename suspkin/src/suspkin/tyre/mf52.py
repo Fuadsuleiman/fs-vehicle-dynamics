@@ -79,6 +79,11 @@ class MF52Tyre:
     scaling: dict[str, float] = field(default_factory=dict)
     vertical_stiffness_N_per_m: float | None = None
 
+    #: the coefficient and scaling-factor names this model reads (MF 6.1 extends them, ``suspkin.tyre.mf61``)
+    _coeff_keys = COEFF_KEYS
+    _scaling_keys = SCALING_KEYS
+    _neutral = NEUTRAL
+
     def __post_init__(self) -> None:
         t = self.tir
         self.R0 = t.num("UNLOADED_RADIUS")
@@ -91,13 +96,13 @@ class MF52Tyre:
         self.VXLOW = t.num("VXLOW", 1.0) or 1.0
         self.side = t.tyre_side
         self.c: dict[str, float] = {}
-        for k in COEFF_KEYS:
-            self.c[k] = t.num(k, NEUTRAL.get(k, 0.0))
-        self.lam: dict[str, float] = {k: t.num(k, 1.0) for k in SCALING_KEYS}
+        for k in self._coeff_keys:
+            self.c[k] = t.num(k, self._neutral.get(k, 0.0))
+        self.lam: dict[str, float] = {k: t.num(k, 1.0) for k in self._scaling_keys}
         for k, v in (self.scaling or {}).items():
             ku = k.upper()
-            if ku not in SCALING_KEYS:
-                raise ValueError(f"unknown MF scaling factor {k!r} (one of {', '.join(SCALING_KEYS)})")
+            if ku not in self._scaling_keys:
+                raise ValueError(f"unknown MF scaling factor {k!r} (one of {', '.join(self._scaling_keys)})")
             self.lam[ku] = float(v)
         for k, v in self.c.items():
             setattr(self, k, v)
@@ -266,17 +271,26 @@ class MF52Tyre:
         return -t * (fy - svyk) + mzr + s * fx
 
     # ------------------------------------------------------------------ fast path for the time loop
-    def forces4(self, Fz: Arr, kappa: Arr, alpha: Arr, gamma: Arr, Vx: Arr) -> tuple[Arr, Arr, Arr, Arr, Arr]:
+    def forces4(self, Fz: Arr, kappa: Arr, alpha: Arr, gamma: Arr, Vx: Arr,
+                mu_scale: Arr | None = None) -> tuple[Arr, Arr, Arr, Arr, Arr]:
         """(Fx, Fy, Mz, Mx, My) for a few tyres, the same equations as ``forces`` (combined) evaluated with Python
         floats: for four tyres this is several times faster than the numpy version (the time loop calls it every
-        step; ``tests/unit/test_tyre.py`` checks the two agree)."""
+        step; ``tests/unit/test_tyre.py`` checks the two agree). ``mu_scale`` (per tyre) multiplies LMUX and LMUY
+        (the tyre thermal model's grip scaling, ``suspkin.tyre.thermal``)."""
         f = self.__dict__.get("_scalar")
         if f is None:
-            f = self._scalar = _make_scalar(self)
-        out = [f(float(Fz[i]), float(kappa[i]), float(alpha[i]), float(gamma[i]), float(Vx[i]))
-               for i in range(len(Fz))]
+            f = self._scalar = self._make_scalar()
+        if mu_scale is None:
+            out = [f(float(Fz[i]), float(kappa[i]), float(alpha[i]), float(gamma[i]), float(Vx[i]))
+                   for i in range(len(Fz))]
+        else:
+            out = [f(float(Fz[i]), float(kappa[i]), float(alpha[i]), float(gamma[i]), float(Vx[i]),
+                     float(mu_scale[i])) for i in range(len(Fz))]
         a = np.array(out)
         return a[:, 0], a[:, 1], a[:, 2], a[:, 3], a[:, 4]
+
+    def _make_scalar(self):  # noqa: ANN202
+        return _make_scalar(self)
 
     # ------------------------------------------------------------------ summaries
     def peak_mu(self, Fz: float | None = None, gamma: float = 0.0, direction: str = "y") -> tuple[float, float]:
@@ -311,27 +325,29 @@ def _make_scalar(t: "MF52Tyre"):  # noqa: ANN202, C901 - a straight transcriptio
     fz0p = Fz0 * c["LFZO"]
     LONGVL = t.LONGVL
     pky2 = c["PKY2"] if c["PKY2"] != 0 else 1.0
-    lmuy = c["LMUY"] if c["LMUY"] != 0 else EPS
     C = type("C", (), c)
 
     def sgn(x: float) -> float:
         return 1.0 if x > 0 else (-1.0 if x < 0 else 0.0)
 
-    def f(Fz: float, k: float, a: float, g: float, vx: float) -> tuple[float, float, float, float, float]:
+    def f(Fz: float, k: float, a: float, g: float, vx: float, sc: float = 1.0
+          ) -> tuple[float, float, float, float, float]:
         if Fz <= 0.0:
             return 0.0, 0.0, 0.0, 0.0, 0.0
+        lmux, lmuy_ = C.LMUX * sc, C.LMUY * sc
+        lmuy = lmuy_ if lmuy_ != 0 else EPS
         dfz = (Fz - fz0p) / fz0p
         # pure longitudinal
         gx = g * C.LGAX
         kx = k + (C.PHX1 + C.PHX2 * dfz) * C.LHX
         cx = C.PCX1 * C.LCX
-        mux = (C.PDX1 + C.PDX2 * dfz) * (1.0 - C.PDX3 * gx * gx) * C.LMUX
+        mux = (C.PDX1 + C.PDX2 * dfz) * (1.0 - C.PDX3 * gx * gx) * lmux
         dx = mux * Fz
         ex = min((C.PEX1 + C.PEX2 * dfz + C.PEX3 * dfz * dfz) * (1.0 - C.PEX4 * sgn(kx)) * C.LEX, 1.0)
         Kx = Fz * (C.PKX1 + C.PKX2 * dfz) * exp(C.PKX3 * dfz) * C.LKX
         den = cx * dx
         bx = Kx / (den + EPS * sgn(den + EPS))
-        svx = Fz * (C.PVX1 + C.PVX2 * dfz) * C.LVX * C.LMUX
+        svx = Fz * (C.PVX1 + C.PVX2 * dfz) * C.LVX * lmux
         bk = bx * kx
         fx0 = dx * sin(cx * atan(bk - ex * (bk - atan(bk)))) + svx
         # pure lateral
@@ -339,14 +355,14 @@ def _make_scalar(t: "MF52Tyre"):  # noqa: ANN202, C901 - a straight transcriptio
         shy = (C.PHY1 + C.PHY2 * dfz) * C.LHY + C.PHY3 * gy
         ay = a + shy
         cy = C.PCY1 * C.LCY
-        muy = (C.PDY1 + C.PDY2 * dfz) * (1.0 - C.PDY3 * gy * gy) * C.LMUY
+        muy = (C.PDY1 + C.PDY2 * dfz) * (1.0 - C.PDY3 * gy * gy) * lmuy_
         dy = muy * Fz
         ey = min((C.PEY1 + C.PEY2 * dfz) * (1.0 - (C.PEY3 + C.PEY4 * gy) * sgn(ay)) * C.LEY, 1.0)
         ky0 = C.PKY1 * Fz0 * sin(2.0 * atan(Fz / (pky2 * fz0p))) * C.LFZO * C.LKY
         ky = ky0 * (1.0 - C.PKY3 * abs(gy))
         den = cy * dy
         by = ky / (den + EPS * sgn(den + EPS))
-        svy = Fz * ((C.PVY1 + C.PVY2 * dfz) * C.LVY + (C.PVY3 + C.PVY4 * dfz) * gy) * C.LMUY
+        svy = Fz * ((C.PVY1 + C.PVY2 * dfz) * C.LVY + (C.PVY3 + C.PVY4 * dfz) * gy) * lmuy_
         ba = by * ay
         fy0 = dy * sin(cy * atan(ba - ey * (ba - atan(ba)))) + svy
         # combined
@@ -376,7 +392,7 @@ def _make_scalar(t: "MF52Tyre"):  # noqa: ANN202, C901 - a straight transcriptio
         et = min((C.QEZ1 + C.QEZ2 * dfz + C.QEZ3 * dfz * dfz) *
                  (1.0 + (C.QEZ4 + C.QEZ5 * gz) * (2.0 / math.pi) * atan(bt * ct * at)), 1.0)
         br = C.QBZ9 * C.LKY / lmuy + C.QBZ10 * by * cy
-        dr = Fz * ((C.QDZ6 + C.QDZ7 * dfz) * C.LRES + (C.QDZ8 + C.QDZ9 * dfz) * gz) * R0 * C.LMUY
+        dr = Fz * ((C.QDZ6 + C.QDZ7 * dfz) * C.LRES + (C.QDZ8 + C.QDZ9 * dfz) * gz) * R0 * lmuy_
         r2 = (Kx / kys) ** 2 * k * k
         at_eq = atan(sqrt(tan(at) ** 2 + r2)) * sgn(at)
         ar_eq = atan(sqrt(tan(ar) ** 2 + r2)) * sgn(ar)

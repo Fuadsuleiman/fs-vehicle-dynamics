@@ -110,7 +110,7 @@ def test_cli(tmp_path, capsys):
                  "--out", str(out)]) == 2                                   # inner-wheel toggle before 30 mm
     assert "TRAVEL_LIMIT" in capsys.readouterr().out
     bad = tmp_path / "bad.yaml"
-    bad.write_text("schema: nope\ncorners: []\n")
+    bad.write_text("schema: nope\ncorners: []\n", encoding="utf-8")
     assert main(["sweep", str(bad), "--out", str(out)]) == 1
     xlsx = os.path.join(os.path.dirname(ROOT), "Team", "Hardpoints", "FS_Car_Suspension_Input.xlsx")
     if os.path.exists(xlsx):

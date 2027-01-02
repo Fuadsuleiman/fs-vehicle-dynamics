@@ -52,7 +52,7 @@ def test_lateral_compliance_steer_sense():
 
 def test_compliance_report_names_the_front_toe_in_as_oversteer():
     """The committed report said '(compliance understeer on the outer wheel)' for the front's +0.095 °/kN toe-in."""
-    with open(os.path.join(ROOT, "reports", "ulm019_compliance.md")) as fh:
+    with open(os.path.join(ROOT, "reports", "ulm019_compliance.md"), encoding="utf-8") as fh:
         text = fh.read()
     line = next(ln for ln in text.splitlines() if ln.startswith("- Under lateral force"))
     assert "front toes in" in line and "compliance oversteer" in line and "understeer on the outer wheel" not in line

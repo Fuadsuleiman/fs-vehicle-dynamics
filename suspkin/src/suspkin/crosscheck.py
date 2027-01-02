@@ -54,7 +54,7 @@ BUMP_TEST_MM = 10.0           # zOffsetBumpTest
 
 def load_corner_doc(path: str | Path) -> dict[str, Any]:
     """The raw YAML document (source frame), for variants (CAD spin axis, rack in the rig)."""
-    return yaml.safe_load(Path(path).read_text())
+    return yaml.safe_load(Path(path).read_text(encoding="utf-8"))
 
 
 def variant(doc: dict[str, Any], alignment: str = "setup", rack: bool = False,
@@ -274,7 +274,7 @@ def load_team_csv(path: str | Path) -> dict[str, tuple[float, float, str]]:
     import csv
 
     out = {}
-    with open(path) as fh:
+    with open(path, encoding="utf-8") as fh:
         for r in csv.DictReader(fh):
             out[r["Metric"]] = (float(r["Simscape"]), float(r["Independent"]), r["Unit"])
     return out
@@ -284,7 +284,7 @@ def load_template_csv(path: str | Path) -> dict[str, float]:
     """Simscape template metrics CSV: name -> value."""
     import csv
 
-    with open(path) as fh:
+    with open(path, encoding="utf-8") as fh:
         return {r["Names"]: float(r["Values"]) for r in csv.DictReader(fh)}
 
 

@@ -84,6 +84,15 @@ def test_run_progress_channels_replay_compare(server):
     code, rp = call(base, "/api/sim/replay", {"id": rid, "fps": 30})
     assert code == 200 and len(rp["q"][0]) == 4 and len(rp["s_mm"][0]) == 4
     assert "front" in rp["tables"] and rp["tables"]["front"]["names"]
+    # the tyre forces behind the arrows on the wheels: one row per frame, FL FR RL RR, with the grip at that load
+    f = rp["forces"]
+    assert {"Fx", "Fy", "Fz", "cap_x", "cap_y"} <= set(f)
+    assert all(len(f[k]) == len(rp["t"]) and len(f[k][0]) == 4 for k in f)
+    assert min(min(r) for r in f["Fz"]) >= 0 and max(max(r) for r in f["Fz"]) > 500
+    i = len(rp["t"]) // 2
+    k = min(range(len(ch["channels"]["time"])), key=lambda n: abs(ch["channels"]["time"][n] - rp["t"][i]))
+    assert f["Fz"][i][0] == pytest.approx(ch["channels"]["Fz_FL"][k], rel=0.05, abs=30)
+    assert all(c > 0 for c in f["cap_y"][i])
     code, b = call(base, "/api/sim/setup", {"changes": {"springs.front.rate_N_per_mm": 35}})
     code, j = call(base, "/api/sim/run", {"track": {"kind": "bump", "height_mm": 25, "speed": 12}})
     rid2 = app.sim.wait(j["job"])["result"]["id"]
@@ -110,14 +119,14 @@ def test_run_ids_are_confined_to_the_store(server, tmp_path):
     base, _ = server
     victim = tmp_path / "victim"
     victim.mkdir()
-    (victim / "run.json").write_text("{}")
-    (victim / "precious.txt").write_text("keep")
+    (victim / "run.json").write_text("{}", encoding="utf-8")
+    (victim / "precious.txt").write_text("keep", encoding="utf-8")
     for bad in (str(victim), "../victim", "../../etc", "a/../b"):
         assert call(base, "/api/sim/delete", {"id": bad})[0] == 400
         assert call(base, "/api/sim/channels", {"id": bad})[0] == 400
         assert call(base, "/api/sim/replay", {"id": bad})[0] == 400
     assert call(base, "/api/sim/compare", {"ids": [str(victim), "../victim"]})[0] == 400
-    assert (victim / "precious.txt").read_text() == "keep"
+    assert (victim / "precious.txt").read_text(encoding="utf-8") == "keep"
 
 
 def test_sweep_cancel_stops_every_worker(server):

@@ -461,15 +461,14 @@ def _mixed_pose_channels(vp: VehiclePose, anti: AntiConfig | None, cg_x_mm: floa
 
 
 def anti_config_for(vm: VehicleModel, data: Mapping[str, Any] | None = None) -> AntiConfig | None:
-    """AntiConfig from the vehicle data (CG height) and the geometric wheelbase; layouts default to outboard
-    brakes and rear hub motors (ULM019, phase 1b assumptions). None when the CG height is unknown."""
+    """AntiConfig from the vehicle data (CG height, ``brake_reaction`` / ``drive_reaction`` / ``drive`` and the brake
+    and drive shares, ``outputs.instant.anti_config_from_vehicle``) and the geometric wheelbase; without layout keys
+    outboard brakes and rear hub motors (phase 1b assumptions, stated in ``layout``). None when the CG height is
+    unknown."""
+    from suspkin.outputs.instant import anti_config_from_vehicle
     d = dict(vm.vehicle_data)
     d.update(data or {})
-    H = d.get("cg_height_mm")
-    H = H.get("value") if isinstance(H, Mapping) else H
-    if H is None:
-        return None
-    return AntiConfig(cg_height_mm=float(H), wheelbase_mm=vm.wheelbase_mm)
+    return anti_config_from_vehicle(d, wheelbase_mm=vm.wheelbase_mm)
 
 
 __all__ = ["corner_outputs", "axle_outputs", "vehicle_outputs", "pose_channels", "roll_centre_migration",

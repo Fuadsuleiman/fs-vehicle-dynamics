@@ -3,7 +3,7 @@
 // reference, so every delta is A − B.
 import { useState } from 'preact/hooks';
 import { cmp, cmpApi, useCmp, type CmpDiff } from '../compare';
-import { askPath, useFiles } from '../files';
+import { ask, askPath, fullPath, useFiles } from '../files';
 import { Icon } from '../icons';
 import { fmt, store, useStore } from '../store';
 
@@ -23,6 +23,8 @@ export function CompareDialog() {
   const busy = useCmp((s) => s.busy);
   const err = useCmp((s) => s.error);
   const [path, setPath] = useState('');
+  const setups = useStore((s) => (s.model as any)?.alignment?.setups as string[] | undefined) ?? [];
+  const active = useStore((s) => (s.model as any)?.alignment?.active as string | undefined) ?? '';
   if (!open) return null;
   const close = () => store.set({ compareDialog: false });
   return <div class="backdrop" onClick={(e) => { if (e.target === e.currentTarget) close(); }}>
@@ -30,6 +32,10 @@ export function CompareDialog() {
       <div class="phead">Compare with…<button class="iconbtn" aria-label="Close" onClick={close}><Icon name="x" size={14} /></button></div>
       <div class="body">
         <div class="muted small">The open car is A (with its unsaved edits); the design you pick is B, the reference. Every difference is A − B.</div>
+        {setups.length > 1 && <div class="cmprecent" data-testid="cmp-setups">
+          <div class="muted small">Another alignment setup of this car (A is the active setup, {active})</div>
+          <div class="ex">{setups.filter((n) => n !== active).map((n) => <button class="btn" disabled={busy} data-testid={`cmp-setup-${n}`} onClick={() => void cmpApi.open({ setup: n })}>{n}</button>)}</div>
+        </div>}
         <div class="ex">{Object.entries(ex).map(([k, v]) => <button class="btn" disabled={busy} data-testid={`cmp-example-${k}`} onClick={() => void cmpApi.open({ example: k })}>{v.name}</button>)}</div>
         {recent.filter((r) => r.kind === 'project').length > 0 && <div class="cmprecent">
           <div class="muted small">Saved versions and recent files</div>
@@ -54,12 +60,18 @@ function signed(v: number | null | undefined, d: number) {
   return v > 0 && !t.startsWith('+') ? '+' + t : t;
 }
 
+function vec(v: number | number[] | null | undefined, d: number) { return Array.isArray(v) ? v.map((x) => fmt(x, d)).join(', ') : num(v, d); }
+
 function Hardpoints(p: { d: CmpDiff }) {
   const only = useCmp((s) => s.changedOnly);
   const rows = p.d.hardpoints.filter((r) => !only || r.changed);
   return <div class="cmpsec">
     <div class="cmptools"><label><input type="checkbox" checked={only} data-testid="cmp-changed-only" onChange={(e) => cmp.set({ changedOnly: (e.target as HTMLInputElement).checked })} />Changed points only</label>
-      <span class="muted small">{p.d.hardpoints.filter((r) => r.changed).length} of {p.d.hardpoints.length} points differ; left template, reference frame, mm</span></div>
+      <span class="muted small">{p.d.hardpoints.filter((r) => r.changed).length} of {p.d.hardpoints.length} points differ; left corner, body frame (axle origin offsets added), mm</span></div>
+    {(p.d.layout ?? []).length > 0 && <table class="cmptab" data-testid="cmp-layout"><thead><tr><th>Axle</th><th>Layout</th><th>A</th><th>B</th><th>A − B</th></tr></thead>
+      <tbody>{(p.d.layout ?? []).map((r) => <tr class={r.changed ? 'chg' : ''} data-testid={`cmp-layout-${r.axle}-${r.key}`}>
+        <td>{r.axle === 'vehicle' ? 'Car' : AXLE[r.axle]}</td><td>{r.label}</td>
+        <td class="num">{vec(r.a, 1)}</td><td class="num">{vec(r.b, 1)}</td><td class="num">{Array.isArray(r.d) ? r.d.map((x) => signed(x, 2)).join(', ') : signed(r.d, 2)}</td></tr>)}</tbody></table>}
     <table class="cmptab" data-testid="cmp-hardpoints"><thead><tr><th>Axle</th><th>Point</th><th>dx</th><th>dy</th><th>dz</th><th>Distance</th><th>B (x, y, z)</th></tr></thead>
       <tbody>{rows.map((r) => <tr class={r.changed ? 'chg' : ''}>
         <td>{AXLE[r.axle]}</td><td title={r.key}>{POINT[r.key] ?? r.key}</td>
@@ -76,12 +88,12 @@ function Results(p: { d: CmpDiff }) {
     <div class="cmph">At design</div>
     <table class="cmptab" data-testid="cmp-results-design"><thead><tr><th>Axle</th><th>Result</th><th>A</th><th>B</th><th>A − B</th></tr></thead>
       <tbody>{r.design.map((x) => <tr class={x.d !== null && Math.abs(x.d) > 0.5 * 10 ** -x.decimals ? 'chg' : ''}>
-        <td>{AXLE[x.axle]}</td><td>{x.label}</td><td class="num">{num(x.a, x.decimals)}{unit(x.unit)}</td><td class="num">{num(x.b, x.decimals)}{unit(x.unit)}</td>
+        <td>{AXLE[x.axle]}</td><td>{x.label}{(x as any).assumed?.length ? <span class="muted" title="Steering assumed in the STEP import (not designed yet): not measured" data-testid="cmp-assumed"> (assumed in {(x as any).assumed.map((n: string) => n.toUpperCase()).join(' and ')})</span> : null}</td><td class="num">{num(x.a, x.decimals)}{unit(x.unit)}</td><td class="num">{num(x.b, x.decimals)}{unit(x.unit)}</td>
         <td class="num">{signed(x.d, x.decimals)}</td></tr>)}</tbody></table>
-    <div class="cmph">Over the travel, bump {fmt(r.travel_mm[0], 0)} to {fmt(r.travel_mm[1], 0)} mm</div>
+    <div class="cmph">Over the design travel of A, {(r as any).travel_by_axle ? `front bump ${fmt((r as any).travel_by_axle.front[0], 1)} to ${fmt((r as any).travel_by_axle.front[1], 1)} mm, rear ${fmt((r as any).travel_by_axle.rear[0], 1)} to ${fmt((r as any).travel_by_axle.rear[1], 1)} mm` : `bump ${fmt(r.travel_mm[0], 0)} to ${fmt(r.travel_mm[1], 0)} mm`}</div>
     <table class="cmptab" data-testid="cmp-results-travel"><thead><tr><th>Axle</th><th>Result</th><th>Change, A</th><th>Change, B</th><th>A − B</th><th>Largest A − B</th></tr></thead>
       <tbody>{r.travel.map((x) => <tr class={x.d_max !== null && Math.abs(x.d_max) > 0.5 * 10 ** -x.decimals ? 'chg' : ''}>
-        <td>{AXLE[x.axle]}</td><td>{x.label}</td><td class="num">{signed(x.a_change, x.decimals)}{unit(x.unit)}</td><td class="num">{signed(x.b_change, x.decimals)}{unit(x.unit)}</td>
+        <td>{AXLE[x.axle]}</td><td>{x.label}{(x as any).assumed?.length ? <span class="muted"> (assumed in {(x as any).assumed.map((n: string) => n.toUpperCase()).join(' and ')})</span> : null}</td><td class="num">{signed(x.a_change, x.decimals)}{unit(x.unit)}</td><td class="num">{signed(x.b_change, x.decimals)}{unit(x.unit)}</td>
         <td class="num">{signed(x.d_change, x.decimals)}</td><td class="num">{signed(x.d_max, x.decimals)}</td></tr>)}</tbody></table>
   </div>;
 }
@@ -116,6 +128,9 @@ export function ComparePanel() {
       <button class="btn" data-testid="cmp-close" onClick={() => void cmpApi.close()}>Close comparison</button>
     </div>
     {err && <div class="err">{err}</div>}
+    {d && ((d as any).asymmetry?.a || (d as any).asymmetry?.b || (d as any).checks_refused) && <div class="small asymnote" data-testid="cmp-asym">
+      {(d as any).asymmetry?.a && <div>A: {(d as any).asymmetry.a}.</div>}{(d as any).asymmetry?.b && <div>B: {(d as any).asymmetry.b}.</div>}
+      {(d as any).checks_refused && <div>Checks not compared: {(d as any).checks_refused}</div>}</div>}
     {!d ? <div class="empty">{busy ? 'Comparing the designs…' : ''}</div>
       : tab === 'hardpoints' ? <Hardpoints d={d} /> : tab === 'results' ? <Results d={d} /> : <Checks d={d} />}
   </div>;
@@ -142,7 +157,14 @@ export function ReportDialog() {
       const ss = sim.get();
       const runs = ss.compareIds.length ? ss.compareIds : ss.selected ? [ss.selected] : [];
       const { api } = await import('../api');
-      setRes(await api('/api/report', { path: p, preset, compare: comparing && withCmp, simulation: withSim, runs: withSim ? runs : [] }));
+      const body = { path: p, preset, compare: comparing && withCmp, simulation: withSim, runs: withSim ? runs : [] };
+      try { setRes(await api('/api/report', body)); }
+      catch (e: any) {
+        // a report already there is replaced only when the user says so (as Save as and the STEP export)
+        if (!/^already exist/.test(e.message)) throw e;
+        if (!(await ask(e.message, 'Export report'))) return;
+        setRes(await api('/api/report', { ...body, overwrite: true }));
+      }
     } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
   };
   return <div class="backdrop" onClick={(e) => { if (e.target === e.currentTarget && !busy) close(); }}>
@@ -156,7 +178,7 @@ export function ReportDialog() {
           Simulation: the setup, and the selected or compared runs</label>
         <label>File<input class="field" value={path} placeholder={`/path/to/${name.replace(/[^\w.-]+/g, '_')} report`} data-testid="report-path" onInput={(e) => setPath((e.target as HTMLInputElement).value)} /></label>
         <div class="row" style={{ padding: 0, border: 0 }}>
-          <button class="btn" disabled={busy} onClick={async () => { const p = await askPath('Export report', 'Report file (PDF; the .xlsx is written beside it)', `${name.replace(/[^\w.-]+/g, '_')} report.pdf`, 'save', [{ name: 'PDF', extensions: ['pdf'] }]); if (p) { setPath(p); void go(p); } }}>Browse…</button>
+          <button class="btn" disabled={busy} onClick={async () => { const p = await askPath('Export report', 'Report file (PDF; the .xlsx is written beside it)', fullPath(`${name.replace(/[^\w.-]+/g, '_')} report.pdf`), 'save', [{ name: 'PDF', extensions: ['pdf'] }]); if (p) { setPath(p); void go(p); } }}>Browse…</button>
           <button class="btn primary" disabled={busy || !path} data-testid="report-go" onClick={() => void go(path)}>{busy ? 'Writing…' : 'Export'}</button></div>
         {busy && <div class="muted">Computing the curves and the checker, then writing the PDF and the workbook…</div>}
         {res && <div class="small" data-testid="report-done">Written:<div class="num">{res.pdf}</div><div class="num">{res.xlsx}</div></div>}

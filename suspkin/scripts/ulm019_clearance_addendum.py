@@ -55,7 +55,7 @@ LIMITS = [("|steer| <= 28 deg", lambda r, s: abs(s) <= 28.0), ("|steer| <= 25 de
 
 
 def envelope(offset: float | None = None):  # noqa: ANN201
-    doc = yaml.safe_load(ENV.read_text())
+    doc = yaml.safe_load(ENV.read_text(encoding="utf-8"))
     doc = copy.deepcopy(doc)
     doc["pairs"] = [list(p) for p in PAIRS]
     if offset is not None:

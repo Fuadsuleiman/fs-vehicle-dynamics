@@ -1,13 +1,16 @@
+import { WheelRate, wheelRateTip } from './WheelRate';
 import * as THREE from 'three';
-import { useEffect, useRef } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { Icon } from '../icons';
 import { cmp, ghostPoints, onCompareModel } from '../compare';
 import { kin } from '../kin';
 import { CORNER_NAME, persist, store, useStore, fmt } from '../store';
 import { Viewport, type ViewName } from '../viewport/scene';
 import { visuals } from '../visuals';
+import { groundApi, groundOverlay } from '../ground';
 import { Views2D } from './Views2D';
 import { ForceLegend } from './Analysis';
+import { activates } from '../a11y';
 
 /** Readout box position beside the tyre that never covers the view toolbar (cube and buttons): the box moves to
  *  the left of the toolbar, or below it when there is no room. All rectangles in host pixels. */
@@ -90,7 +93,8 @@ export function ViewportPanel() {
     const offGhost = onCompareModel(ghost);
     ghost(cmp.get().model);
     const basePick = vp.onPick;
-    vp.onPick = (h, e) => (visuals.measureClick(h) ? false : basePick ? basePick(h, e) : false);
+    vp.onPick = (h, e) => (groundApi.pickClick(h) || visuals.measureClick(h) ? false : basePick ? basePick(h, e) : false);
+    groundOverlay.attach(vp, host.current!);
     const place = () => {
       // view cube follows the camera; readout box and point label follow their 3D anchors
       const q = vp.camera.quaternion.clone().invert();
@@ -124,6 +128,7 @@ export function ViewportPanel() {
         else lbl.current.style.visibility = 'hidden';
       }
       visuals.onFrame();
+      groundOverlay.onFrame();
     };
     vp.onFrame = place;
     const onKey = (e: KeyboardEvent) => {
@@ -132,8 +137,6 @@ export function ViewportPanel() {
       if (e.key === 'f' || e.key === 'F') { vp.view('fit'); e.preventDefault(); }
       if (e.key === 'Escape' && store.get().playing) kin.stop();
       if (e.key === 'Escape' && store.get().measureMode) visuals.setMeasureMode(null);
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); void kin.undo(); }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); void kin.redo(); }
     };
     window.addEventListener('keydown', onKey);
     return () => { offGhost(); window.removeEventListener('keydown', onKey); vp.dispose(); };
@@ -152,6 +155,9 @@ export function ViewportPanel() {
   }, [sel, model]);
 
   const ax = model ? model.axles[active === 'FL' || active === 'FR' ? 'front' : 'rear'] : null;
+  // a right corner set apart from its left one: the drawn values are the left corner's mirrored, never labelled as it
+  const al = (model as any)?.alignment;
+  const asym: '' | 'approx' | 'refused' = al?.unlinked_right?.includes(active) ? (al.symmetric ? 'approx' : 'refused') : '';
   const wf = model?.axles.front.wheel;
   const wheelNote = !wf ? '' : wf.tyre?.default ? 'Tyres and rims: default visual size (no wheel spec in the file)'
     : `Tyres ${fmt(wf.tyre.section_width_mm, 0)}/${fmt(wf.tyre.aspect_ratio * 100, 0)} R${fmt(wf.tyre.rim_diameter_mm / 25.4, 0)}, ${wf.rim.spokes} spokes (${wf.tyre.source.replace(/^wheel spec: /, '')})`;
@@ -171,7 +177,8 @@ export function ViewportPanel() {
       </div>}
       <div class="vtools" ref={tools} data-testid="vtools">
         <div class="cube-wrap"><div class="cube" ref={cube}>
-          {FACES.map((f) => <div class={`face ${f.name}`} style={{ transform: faceCss(f) }} onClick={() => viewApi.view(f.view)} title={`${f.label} view`}>{f.label}</div>)}
+          {FACES.map((f) => <div class={`face ${f.name}`} style={{ transform: faceCss(f) }} onClick={() => viewApi.view(f.view)} title={`${f.label} view`}
+            role="button" aria-label={`${f.label} view`} data-testid={`cube-${f.name}`} {...activates(() => viewApi.view(f.view))}>{f.label}</div>)}
         </div></div>
         <div class="vbar" role="toolbar" aria-label="View">
           <button aria-label="Fit all (F)" title="Fit all (F)" onClick={() => viewApi.view('fit')}><Icon name="maximize" /></button>
@@ -181,11 +188,16 @@ export function ViewportPanel() {
         </div>
       </div>
       <div class="readout num" ref={ro} style={{ left: 0, top: 0, visibility: 'hidden' }} data-testid="readout">
-        {model && readouts && <>
-          <div class="h"><span>{CORNER_NAME[active]}</span><span data-testid="readout-source">{source === 'exact' ? 'exact' : source === 'interpolated' ? 'interpolated' : 'solving'}</span></div>
+        {model && readouts && asym === 'refused' && <>
+          <div class="h"><span>{CORNER_NAME[active]}</span><span data-testid="readout-source">set on its own</span></div>
+          <div class="sub" data-testid="ro-asym" style={{ maxWidth: '230px', whiteSpace: 'normal' }}>This corner's alignment differs from the left corner's and the model is symmetric: its values are in the Alignment panel.</div>
+        </>}
+        {model && readouts && asym !== 'refused' && <>
+          <div class="h"><span>{CORNER_NAME[active]}{asym === 'approx' ? ', left setting' : ''}</span><span data-testid="readout-source">{source === 'exact' ? 'exact' : source === 'interpolated' ? 'interpolated' : 'solving'}</span></div>
+          {asym === 'approx' && <div class="sub" data-testid="ro-asym">Symmetric approximation: the left corner's setting</div>}
           <div class="r"><span>Bump</span><b data-testid="ro-bump">{fmt(readouts.bump_mm, 2)}</b><i>mm</i></div>
           <div class="r"><span>Motion ratio</span><b data-testid="ro-mr">{fmt(readouts.motion_ratio, 4)}</b><i /></div>
-          <div class="r"><span>Wheel rate</span><b data-testid="ro-wr">{readouts.wheel_rate_N_per_mm == null ? 'no spring' : fmt(readouts.wheel_rate_N_per_mm, 2)}</b><i>N/mm</i></div>
+          <div class="r"><span>Wheel rate</span><b data-testid="ro-wr" title={readouts.wheel_rate_N_per_mm == null ? 'Spring rate not set: Car data' : wheelRateTip(readouts.wheel_rate_N_per_mm)}>{readouts.wheel_rate_N_per_mm == null ? 'not set' : <WheelRate v={readouts.wheel_rate_N_per_mm} />}</b><i>N/mm</i></div>
           <div class="r"><span>Camber</span><b data-testid="ro-camber">{fmt(readouts.camber_deg, 3)}</b><i>deg</i></div>
           <div class="r"><span>Toe (+ in)</span><b data-testid="ro-toe">{fmt(readouts.toe_deg, 3)}</b><i>deg</i></div>
           <div class="r"><span>Damper length</span><b data-testid="ro-damper">{fmt(readouts.damper_length_mm, 2)}</b><i>mm</i></div>
@@ -193,7 +205,8 @@ export function ViewportPanel() {
       </div>
       <div class="ptlabel" ref={lbl} style={{ left: 0, top: 0, visibility: 'hidden' }}>{sel?.type === 'point' ? sel.key : ''}</div>
       {limit && <div class="limit" role="status" data-testid="limit"><Icon name="alert-triangle" />{limit}</div>}
-      {!model && <div class="start"><div class="muted">Open a car to start.</div></div>}
+      {!model && <div class="start"><div class="card"><div class="muted">Open a car to start.</div>
+        <button class="btn" data-testid="show-start" onClick={() => store.set({ start: true })}>Start screen</button></div></div>}
       {model && section.on && <SectionBar />}
     </div>
     {model && views2d && <Views2D />}
@@ -210,7 +223,12 @@ function MotionBar(p: { hasRack: boolean }) {
   const roll = useStore((s) => s.roll);
   const playing = useStore((s) => s.playing);
   useStore((s) => s.preset);
+  useStore((s) => s.model?.generation);
   const R = motion === 'bump' ? kin.range() : motion === 'roll' ? kin.rollRange() : kin.rackRange();
+  // bump: the car's real travel of this corner's axle plus a margin drawn as beyond-limit shading
+  const sp = kin.span(active);
+  const min = motion === 'bump' ? Math.floor((sp.lo - sp.margin) * 4) / 4 : -R;
+  const max = motion === 'bump' ? Math.ceil((sp.hi + sp.margin) * 4) / 4 : R;
   const val = motion === 'bump' ? bump : motion === 'roll' ? roll : rack;
   const unit = motion === 'roll' ? 'deg' : 'mm';
   const set = (v: number, live: boolean) => {
@@ -219,18 +237,45 @@ function MotionBar(p: { hasRack: boolean }) {
     else kin.setRack(v, live);
   };
   const label = motion === 'bump' ? `Bump, ${CORNER_NAME[active].toLowerCase()}` : motion === 'roll' ? 'Roll' : 'Rack';
-  const hint = motion === 'bump' ? `${unit} of ${-R} to ${R}; design travel ${kin.travel()}` : motion === 'roll'
+  const hint = motion === 'bump' ? bumpHint(sp) : motion === 'roll'
     ? `deg of ${-R} to ${R}, right side down positive` : `mm of ${-R} to ${R}, toward the left positive`;
+  const pct = (x: number) => `${((x - min) / (max - min)) * 100}%`;
+  const [tip, setTip] = useState('');
   return <div class="motionbar">
     <button class="play" aria-label={playing ? 'Stop' : 'Play'} onClick={() => kin.play()} data-testid="play"><Icon name={playing ? 'player-pause' : 'player-play'} size={14} /></button>
     <label for="motion-slider">{label}</label>
-    <input id="motion-slider" data-testid="slider" type="range" min={-R} max={R} step={motion === 'roll' ? 0.05 : 0.25} value={val}
-      onInput={(e) => set(parseFloat((e.target as HTMLInputElement).value), true)}
-      onChange={(e) => set(parseFloat((e.target as HTMLInputElement).value), false)} disabled={motion === 'steer' && !p.hasRack} />
+    <div class="slidewrap">
+      {motion === 'bump' && <>
+        <span class="beyond" data-testid="beyond-lo" title={`Beyond the rebound travel: ${sp.t?.rebound.text ?? 'preset design travel'}`} style={{ left: 0, width: pct(sp.lo) }} />
+        {sp.t?.bump_stop_mm != null && <span class="stopmark" data-testid="bump-stop-mark" style={{ left: pct(sp.t.bump_stop_mm) }} />}
+        <span class="beyond" data-testid="beyond-hi" title={`Beyond the bump travel: ${sp.t?.bump.text ?? 'preset design travel'}`} style={{ left: pct(sp.hi), right: 0 }} />
+      </>}
+      <input id="motion-slider" data-testid="slider" type="range" min={min} max={max} step={motion === 'roll' ? 0.05 : 0.25} value={val}
+        title={tip} onMouseMove={(e) => {
+          if (motion !== 'bump') { setTip(''); return; }
+          const r = (e.currentTarget as HTMLInputElement).getBoundingClientRect();
+          const x = min + (max - min) * (e.clientX - r.left) / Math.max(1, r.width);
+          const bs = sp.t?.bump_stop_mm;
+          if (bs != null && Math.abs(x - bs) < (max - min) / 60) { setTip(`The bump stop engages at ${fmt(bs, 1)} mm of bump`); return; }
+          setTip(x > sp.hi ? `Beyond the bump travel: ${sp.t?.bump.text ?? 'preset design travel'} at ${fmt(sp.hi, 1)} mm`
+            : x < sp.lo ? `Beyond the rebound travel: ${sp.t?.rebound.text ?? 'preset design travel'} at ${fmt(-sp.lo, 1)} mm` : '');
+        }}
+        onInput={(e) => set(parseFloat((e.target as HTMLInputElement).value), true)}
+        onChange={(e) => set(parseFloat((e.target as HTMLInputElement).value), false)} disabled={motion === 'steer' && !p.hasRack} />
+    </div>
     <input class="val num" aria-label={`${label} in ${unit}`} value={fmt(val, motion === 'roll' ? 2 : 2)} data-testid="slider-value"
       onKeyDown={(e) => { if (e.key === 'Enter') { const v = parseFloat((e.target as HTMLInputElement).value); if (isFinite(v)) set(v, false); } }} />
     <span class="hint">{hint}</span>
   </div>;
+}
+
+/** Where the bump travel comes from: 'bump 27.1 mm: damper fully compressed; rebound ...', or the preset. */
+function bumpHint(sp: ReturnType<typeof kin.span>): string {
+  const t = sp.t;
+  if (!t || !t.known) return `preset design travel ${fmt(sp.dlo, 0)} to ${fmt(sp.dhi, 0)} mm: no damper stroke or bump stop given (Car data)`;
+  const side = (n: string, a: { value_mm: number; text: string }) => `${n} ${fmt(a.value_mm, 1)} mm: ${a.text}`;
+  const real = `${side('bump', t.bump)}; ${side('rebound', t.rebound)}`;
+  return t.design_bump.source === 'design' ? `design travel ${fmt(sp.dlo, 1)} to ${fmt(sp.dhi, 1)} mm (project); car ${real}` : real;
 }
 
 function SectionBar() {

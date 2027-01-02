@@ -261,6 +261,17 @@ def vehicle_from(doc: Mapping[str, Any], axles: Mapping[str, Axle], require_mu: 
     def ax(name: str, attr: str) -> float:
         return float(getattr(axles[name], attr))
 
+    def layout(key: str) -> dict[str, str] | None:
+        """brake_reaction / drive_reaction of a hardpoint file's vehicle block (the anti outputs read the same key)."""
+        for hf in hfs:
+            v = hf.vehicle.get(key)
+            if isinstance(v, Mapping) and "value" in v:
+                v = v["value"]
+            if v is not None:
+                src[key] = "hardpoint file vehicle block"
+                return {"front": v, "rear": v} if isinstance(v, str) else {**TOOL_DEFAULTS[key], **dict(v)}
+        return None
+
     def unsprung(i: int) -> float:
         r = _vehicle_value(hfs, "unsprung_mass_kg")
         v = r[0] if r else None  # type: ignore[index]
@@ -273,7 +284,7 @@ def vehicle_from(doc: Mapping[str, Any], axles: Mapping[str, Axle], require_mu: 
     v = Vehicle(
         mass_kg=float(pick("mass_kg", "total_mass_kg")),
         cg_height_mm=float(pick("cg_height_mm", "cg_height_mm")),
-        front_weight_fraction=float(pick("front_weight_fraction", None, corner_w)),
+        front_weight_fraction=float(pick("front_weight_fraction", "front_weight_fraction", corner_w)),  # audit #2
         wheelbase_mm=float(pick("wheelbase_mm", "wheelbase_mm")),
         track_front_mm=float(pick("track_front_mm", None, lambda: ax("front", "track_mm"))),
         track_rear_mm=float(pick("track_rear_mm", None, lambda: ax("rear", "track_mm"))),
@@ -295,8 +306,8 @@ def vehicle_from(doc: Mapping[str, Any], axles: Mapping[str, Axle], require_mu: 
         brake_front_fraction=pick("brake_front_fraction"),
         drive_front_fraction=float(pick("drive_front_fraction")),
         pneumatic_trail_mm=float(pick("pneumatic_trail_mm")),
-        brake_reaction=dict(pick("brake_reaction")),
-        drive_reaction=dict(pick("drive_reaction")),
+        brake_reaction=dict(pick("brake_reaction", None, lambda: layout("brake_reaction"))),
+        drive_reaction=dict(pick("drive_reaction", None, lambda: layout("drive_reaction"))),
         sources=src)
     _check_vehicle(v)
     return v
@@ -428,7 +439,7 @@ def load_cases(path: str | Path) -> CaseFile:
     """Read a ``suspkin.loadcases/1`` file. Raises LoadCaseError for a bad file."""
     p = Path(path)
     try:
-        doc = yaml.safe_load(p.read_text())
+        doc = yaml.safe_load(p.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
         raise LoadCaseError(f"{path}: cannot read ({exc})") from exc
     return cases_from_dict(doc, p.parent, str(path))
@@ -953,7 +964,7 @@ def load_axle_any(path: str | Path, name: str | None = None) -> Axle:
     """An ``Axle`` from a corner hardpoint file (``suspkin.hardpoints/1``) or an axle-level file (``suspkin.axle/1``:
     solid axle, twist beam), by its schema."""
     try:
-        doc = yaml.safe_load(Path(path).read_text())
+        doc = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError):
         doc = None
     if isinstance(doc, dict) and doc.get("schema") == "suspkin.axle/1":

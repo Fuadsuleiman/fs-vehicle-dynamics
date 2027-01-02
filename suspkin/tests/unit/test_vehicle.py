@@ -4,6 +4,7 @@ roll centres, Blundell App. A, mirror symmetry, pitch centre and anti, Ackermann
 Every reference value comes from the theory test YAMLs (part1/part2), the PDF-check notes or an independent
 derivation written in the test; none is taken from code output.
 """
+from reportcmp import assert_same_report
 import math
 import os
 
@@ -446,7 +447,7 @@ def test_roll_stiffness_split_and_roll_gradient(ulm):
     W_s h₂ / (K_f + K_r − W_s h₂) with team-estimate mass and CG labelled by source."""
     import yaml
     from suspkin.vehicle.static import roll_stiffness
-    doc = yaml.safe_load(open(os.path.join(ROOT, "studies", "ulm019_loads.yaml")))
+    doc = yaml.safe_load(open(os.path.join(ROOT, "studies", "ulm019_loads.yaml"), encoding="utf-8"))
     rs = roll_stiffness(ulm, doc.get("vehicle"))
     assert rs.motion_ratio_front == pytest.approx(1.066, abs=5e-4)
     assert rs.motion_ratio_rear == pytest.approx(0.976, abs=5e-4)
@@ -484,5 +485,5 @@ def test_ulm019_vehicle_report_is_current(tmp_path):
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     text = mod.main(tmp_path / "r.md")
-    with open(os.path.join(ROOT, "reports", "ulm019_vehicle.md")) as fh:
-        assert fh.read() == text
+    with open(os.path.join(ROOT, "reports", "ulm019_vehicle.md"), encoding="utf-8") as fh:
+        assert_same_report(fh.read(), text)

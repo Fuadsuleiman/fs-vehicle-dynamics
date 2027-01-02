@@ -30,7 +30,7 @@ def test_reader_script(script, tmp_path):
     path = os.path.join(HERE, "readers", script)
     env = dict(os.environ, SUSPKIN_TMP=str(tmp_path), PYTHONDONTWRITEBYTECODE="1")
     out = subprocess.run([sys.executable, os.path.basename(path)], cwd=os.path.dirname(path), env=env,
-                         capture_output=True, text=True, timeout=300)
+                         capture_output=True, text=True, timeout=300, encoding="utf-8")
     assert out.returncode == 0, out.stderr[-2000:]
     for pattern in SCRIPTS[script]:
         assert re.search(pattern, out.stdout), f"{pattern!r} not in output of {script}"

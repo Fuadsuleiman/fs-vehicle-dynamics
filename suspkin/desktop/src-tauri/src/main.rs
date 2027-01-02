@@ -57,10 +57,20 @@ fn spawn_engine(app: &AppHandle) {
         e.stopped = None;
         e.generation
     };
-    let spawned = app
-        .shell()
-        .sidecar("suspkin-server")
-        .and_then(|c| c.args(["serve", "--port", "0", "--exit-with-stdin"]).spawn());
+    // the engine is a one-folder PyInstaller build shipped as a resource (engine/suspkin-server[.exe])
+    let exe = if cfg!(windows) { "suspkin-server.exe" } else { "suspkin-server" };
+    let spawned = match app.path().resource_dir() {
+        Ok(dir) => {
+            let engine = dir.join("engine");
+            app.shell()
+                .command(engine.join(exe))
+                .current_dir(&engine)
+                .args(["serve", "--port", "0", "--exit-with-stdin"])
+                .spawn()
+                .map_err(|e| e.to_string())
+        }
+        Err(e) => Err(e.to_string()),
+    };
     let (mut rx, child) = match spawned {
         Ok(x) => x,
         Err(err) => {
@@ -191,11 +201,20 @@ fn main() {
         })
         .setup(|app| {
             spawn_engine(app.handle());
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+            let mut window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("suspkin")
                 .inner_size(1440.0, 900.0)
-                .min_inner_size(1024.0, 640.0)
-                .build()?;
+                .min_inner_size(1024.0, 640.0);
+            // Windows only, for the automated UI test: SUSPKIN_WEBVIEW_DEBUG_PORT opens WebView2's DevTools protocol on
+            // 127.0.0.1 (Tauri passes its own browser arguments, so WebView2's environment variable is ignored)
+            if let Ok(port) = std::env::var("SUSPKIN_WEBVIEW_DEBUG_PORT") {
+                if let Ok(port) = port.parse::<u16>() {
+                    window = window.additional_browser_args(&format!(
+                        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port={port}"
+                    ));
+                }
+            }
+            window.build()?;
             Ok(())
         })
         .build(tauri::generate_context!())

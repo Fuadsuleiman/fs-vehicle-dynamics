@@ -27,9 +27,18 @@ async function openCar(page: Page, example = 'ulm019') {
   const ex = page.getByTestId(`example-${example}`);
   // a car already open on the server is reopened by the app (fresh pose, no edits); otherwise the dialog shows
   await page.waitForFunction(() => { const s = (window as any).__store.get();
-    return s.openDialog || (s.model && s.readoutSource[s.active] === 'exact' && s.message.startsWith('Opened')); }, null, { timeout: 120_000 });
-  const fresh = await page.evaluate(() => (window as any).__store.get().openDialog);
-  if (fresh) await ex.click();
+    return !s.booting && (s.openDialog || s.start || (s.model && s.readoutSource[s.active] === 'exact' && s.message.startsWith('Opened'))); }, null, { timeout: 120_000 });
+  const fresh = await page.evaluate(() => { const s = (window as any).__store.get(); return s.openDialog || s.start; });
+  // a clean state whatever ran before: another spec may have left another car open (alignment.spec's bare car)
+  const other = !fresh && await page.evaluate((n) => (window as any).__store.get().model?.name !== n, example === 'ulm019' ? 'ULM019' : example);
+  if (other) {
+    const discard = (d: any) => void d.accept();          // its unsaved changes are the other spec's: discarded
+    page.on('dialog', discard);
+    await page.evaluate(() => (window as any).__store.set({ openDialog: true }));
+    await ex.click();
+    await page.waitForFunction(() => { const s = (window as any).__store.get(); return s.model?.name === 'ULM019' && s.readoutSource[s.active] === 'exact'; }, null, { timeout: 120_000 });
+    page.off('dialog', discard);
+  } else if (fresh) await ex.click();
   else expect(await page.evaluate(() => (window as any).__store.get().model.name)).toBe('ULM019');
   await expect(page.getByTestId('prop-camber_deg')).not.toHaveText('-');
   await expect(page.getByTestId('readout-source')).toHaveText('exact');
@@ -148,7 +157,14 @@ test('a limit stop names the engine status', async ({ page }) => {
   await v.fill('0'); await v.press('Enter');
   await waitTable(page, 'bump:front:0');
   await page.evaluate(() => (window as any).__store.set({ rack: 0, limit: null }));
-  await v.fill('45'); await v.press('Enter');
+  // inside the solved range but past the car's travel (its damper): the pose solves and the banner names the limit
+  const t = await page.evaluate(() => (window as any).__store.get().model.axles.front.travel.fs);
+  await v.fill(String(Math.ceil(t.range[1]) + 1)); await v.press('Enter');
+  await expect(page.getByTestId('limit')).toContainText('Beyond the bump travel');
+  await page.evaluate(() => (window as any).__store.set({ limit: null }));
+  // past the precomputed table (the car's travel plus its margin, both axles): the end of the swept range
+  const R = await page.evaluate(() => (window as any).__kin.range());
+  await v.fill(String(R + 5)); await v.press('Enter');
   await expect(page.getByTestId('limit')).toContainText('end of the swept range');
 });
 
@@ -201,14 +217,17 @@ test('checker shows the same findings as python -m suspkin check', async ({ page
   const sm = out.match(/(\d+) critical, (\d+) warning, \d+ info; (\d+) checks run/)!;
   const passed = Number(sm[3]) - Number(sm[1]) - Number(sm[2]);
   await expect(page.getByTestId('passed')).toHaveText(`${passed} passed`);
-  expect(passed).toBe(35);
+  expect(passed).toBeGreaterThan(30);               // the count moves as checks are added; the UI must equal the CLI (above)
   await rows.first().click();
   await expect(page.getByText('Why it matters')).toBeVisible();
   // select the damper finding, see its detail, then show it in 3D at its pose
   await page.locator('[data-testid=finding-row][data-check="damper.stroke"][data-corner="FL"]').click();
   await page.screenshot({ path: path.join(SHOTS, 'checker.png') });
   await page.getByTestId('show-in-3d').click();
-  await expect(page.getByTestId('info-bump')).toHaveText('-25.00');
+  // the travel follows the car: the damper tops out short of the preset's 25 mm, and the finding is posed there
+  const pose = await page.evaluate(() => (window as any).__store.get().report.findings.find((f: any) => f.id === 'damper.stroke' && f.where.corner === 'FL').pose.bump);
+  expect(pose).toBeGreaterThan(-25);
+  await expect(page.getByTestId('info-bump')).toHaveText(pose.toFixed(2));
   await expect(page.getByTestId('readout-source')).toHaveText('exact');
   const sel = await page.evaluate(() => (window as any).__store.get().selection);
   expect(sel).toEqual({ type: 'corner', corner: 'FL' });

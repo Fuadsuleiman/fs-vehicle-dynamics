@@ -57,7 +57,7 @@ def main(out_path: Path | None = None) -> str:
     """Build the report text; write it to ``out_path`` (default reports/ulm019_vehicle.md). Returns the text."""
     vm = build_vehicle(FRONT, REAR)
     s = vm.summary()
-    veh_block = yaml.safe_load(CASES.read_text())["vehicle"]
+    veh_block = yaml.safe_load(CASES.read_text(encoding="utf-8"))["vehicle"]
     H, L = float(veh_block["cg_height_mm"]), vm.wheelbase_mm
     anti = AntiConfig(cg_height_mm=H, wheelbase_mm=L)
     out: list[str] = []
@@ -307,7 +307,7 @@ def main(out_path: Path | None = None) -> str:
     w("- Roll gradient and anti % scale with the estimated CG height; the roll-stiffness split does not depend on mass.")
     text = "\n".join(out) + "\n"
     dest = out_path or OUT
-    dest.write_text(text)
+    dest.write_text(text, encoding="utf-8")
     print("wrote", dest)
     return text
 

@@ -16,10 +16,10 @@ The factor of about 2 is the **tyre vertical stiffness in series**. The tyres' r
 
 | quantity | team CSV | recomputed here | difference |
 |---|---|---|---|
-| KrollF_Nmdeg | 482.410989 | 482.410989 | -4.0e-13 |
-| KrollR_Nmdeg | 399.593228 | 399.593228 | +3.4e-13 |
-| RollGrad_degpg | 0.828525 | 0.828525 | +3.3e-16 |
-| FrontLT_pct | 49.169900 | 49.169900 | +7.1e-15 |
+| KrollF_Nmdeg | 482.410989 | 482.410989 | < 1e-12 |
+| KrollR_Nmdeg | 399.593228 | 399.593228 | < 1e-12 |
+| RollGrad_degpg | 0.828525 | 0.828525 | < 1e-12 |
+| FrontLT_pct | 49.169900 | 49.169900 | < 1e-12 |
 
 Inputs (team): sprung mass 302 kg; sprung CG 256.6 mm above the team's K&C ground (which is 10.85 mm above the CAD tyre bottom, phase-1 review); RCs 26.9 / 78.3 mm; roll axis 55.7 mm at the sprung CG; h₂ = 200.9 mm; springs 843.0 / 653.3 N·m/° (2 × the Simscape quarter-car "Roll Stiffness", ±2°, wheel centre); tyres 1127.8 / 1028.9 N·m/°.
 

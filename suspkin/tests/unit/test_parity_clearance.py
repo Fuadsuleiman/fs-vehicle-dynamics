@@ -74,7 +74,7 @@ def test_macpherson_strut_inside_a_cylindrical_rim_matches_the_closed_form():
 
 
 def test_mirror_symmetry_of_a_macpherson_clearance():
-    d = yaml.safe_load(open(os.path.join(EX, "macpherson_blundell_2_3_2.yaml")))
+    d = yaml.safe_load(open(os.path.join(EX, "macpherson_blundell_2_3_2.yaml"), encoding="utf-8"))
     hf, left, right = mirrored_pair(d)
     left = dataclasses.replace(left, wheel_spec={"rim_preset": "road_16in"})
     right = dataclasses.replace(right, wheel_spec={"rim_preset": "road_16in"})
@@ -99,7 +99,7 @@ def test_rim_from_wheel_parameters_and_none_without_a_spec():
 def test_checker_clearance_runs_on_a_macpherson():
     from suspkin.diagnostics import diagnose_file
     from suspkin.model import load_hardpoints_dict
-    d = yaml.safe_load(open(os.path.join(EX, "macpherson_blundell_2_3_2.yaml")))
+    d = yaml.safe_load(open(os.path.join(EX, "macpherson_blundell_2_3_2.yaml"), encoding="utf-8"))
     d["corners"][0]["wheel"]["rim_preset"] = "road_16in"
     rep = diagnose_file(load_hardpoints_dict(d), preset="road", only=["clearance.clash"])
     assert any(e.startswith("clearance.clash") for e in rep.evaluated) and not rep.skipped

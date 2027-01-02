@@ -2,6 +2,7 @@
 coverage of every emitted channel, input errors as statuses; and the committed ULM019 reports are current."""
 from __future__ import annotations
 
+from reportcmp import assert_same_report
 import importlib.util
 import json
 import os
@@ -65,7 +66,7 @@ def test_vehicle_channels_with_a_bar_are_registered():
     import yaml
     from suspkin.arb import arb_from_dict
     from suspkin.vehicle import VehicleMotion, build_vehicle, pose_channels, solve_motion
-    doc = yaml.safe_load(open(os.path.join(ROOT, "studies", "ulm019_arb.yaml")))
+    doc = yaml.safe_load(open(os.path.join(ROOT, "studies", "ulm019_arb.yaml"), encoding="utf-8"))
     spec = arb_from_dict(dict(doc["bars"]["front"], stiffness={"at_bar_Nm_per_deg": 10}))
     vm = build_vehicle(os.path.join(ROOT, "data", "ulm019_front.yaml"),
                        os.path.join(ROOT, "data", "ulm019_rear.yaml"), arbs={"front": spec})
@@ -91,5 +92,5 @@ def test_ulm019_reports_are_current(script, report, tmp_path):
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     text = mod.main(tmp_path / "r.md")
-    with open(os.path.join(ROOT, "reports", report)) as fh:
-        assert fh.read() == text
+    with open(os.path.join(ROOT, "reports", report), encoding="utf-8") as fh:
+        assert_same_report(fh.read(), text)

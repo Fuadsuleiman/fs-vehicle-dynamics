@@ -245,13 +245,13 @@ def test_compliance_study_runs_on_a_macpherson_and_a_solid_axle(tmp_path):
     from suspkin.compliance.study import load_compliance_study, run_compliance_study
     for f in ("macpherson_blundell_2_3_2.yaml", "solid_axle_dixon_panhard.yaml"):
         shutil.copy(os.path.join(EX, f), tmp_path / f)
-    d = yaml.safe_load((tmp_path / "solid_axle_dixon_panhard.yaml").read_text())
+    d = yaml.safe_load((tmp_path / "solid_axle_dixon_panhard.yaml").read_text(encoding="utf-8"))
     d["vehicle"] = {"spring_rate_N_per_mm": 35.0}
-    (tmp_path / "solid_axle_dixon_panhard.yaml").write_text(yaml.safe_dump(d))
+    (tmp_path / "solid_axle_dixon_panhard.yaml").write_text(yaml.safe_dump(d), encoding="utf-8")
     (tmp_path / "st.yaml").write_text(yaml.safe_dump({
         "schema": "suspkin.compliance/1", "axles": {"front": "macpherson_blundell_2_3_2.yaml",
                                                     "rear": "solid_axle_dixon_panhard.yaml"},
-        "elements": {"spring": 30.0}}))
+        "elements": {"spring": 30.0}}), encoding="utf-8")
     res = run_compliance_study(load_compliance_study(tmp_path / "st.yaml"))
     for ax in ("front", "rear"):
         r = res[ax]

@@ -106,7 +106,7 @@ class AxleDesignResult:
                "points": {k: [round(float(x), 9) for x in v] for k, v in a.points.items()},
                "wheel": {"loaded_radius": a.loaded_radius, **dict(getattr(a, "wheel_spec", {}) or {})},
                "vehicle": dict(a.vehicle)}
-        p.write_text(yaml.safe_dump(doc, sort_keys=False, default_flow_style=None))
+        p.write_text(yaml.safe_dump(doc, sort_keys=False, default_flow_style=None), encoding="utf-8")
         return p
 
     def to_markdown(self) -> str:
@@ -151,7 +151,7 @@ def axle_problem_from_dict(doc: Mapping[str, Any], base_dir: str | Path = ".", s
         ah = load_axle(path)
     except AxleError as exc:
         raise DesignInputError(f"{source}: hardpoints: {exc}") from None
-    raw = yaml.safe_load(path.read_text())
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
     sym = bool(doc.get("symmetric", raw.get("symmetric", False)))
     spec = doc.get("variables")
     if not isinstance(spec, Mapping) or not spec:
@@ -229,7 +229,7 @@ def axle_problem_from_dict(doc: Mapping[str, Any], base_dir: str | Path = ".", s
 
 def load_axle_problem(path: str | Path) -> AxleDesignProblem:
     p = Path(path)
-    return axle_problem_from_dict(yaml.safe_load(p.read_text()), p.parent, str(p))
+    return axle_problem_from_dict(yaml.safe_load(p.read_text(encoding="utf-8")), p.parent, str(p))
 
 
 def is_axle_problem(doc: Mapping[str, Any], base_dir: str | Path) -> bool:

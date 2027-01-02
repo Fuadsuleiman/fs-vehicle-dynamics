@@ -1,0 +1,281 @@
+# Builds the suspkin desktop app for Windows (NSIS .exe installer and .msi) on a GitHub Windows runner.
+# A push to suspkin/dyn-integration runs the engine tests and the UI suites, builds and smoke-tests the app; a tag suspkin-desktop-v* publishes the installers as a
+# GitHub Release (the download page). No run artifacts: the account's artifact storage is limited, Release assets are not. The full multi-platform template is suspkin/desktop/.github-workflow-template.yml.
+name: suspkin Windows installer
+
+on:
+  push:
+    branches: ["suspkin/dyn-integration"]
+    tags: ["suspkin-desktop-v*"]
+    paths: ["suspkin/**", ".github/workflows/suspkin-windows.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: suspkin-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write          # to publish the Release on a tag
+
+jobs:
+  tests:
+    name: Engine tests on Windows
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: suspkin
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[test,report,cad]" "cadquery-ocp==8.0.1.1.0"
+      - name: Unit tests (failures and their details are reported as annotations)
+        shell: bash
+        run: |
+          set -o pipefail
+          python -m pytest -q -rfE --tb=short tests/unit 2>&1 | tee pytest.log || rc=$?
+          if [ "${rc:-0}" != "0" ]; then
+            python -m pytest -q --lf --tb=short tests/unit > detail.log 2>&1 || true
+            python - <<'PY'
+          import re
+          fails = [l for l in open("pytest.log", encoding="utf-8", errors="replace") if l.startswith(("FAILED ", "ERROR "))]
+          print("::error title=Failed tests::" + "%0A".join(l.strip() for l in fails)[:20000])
+          d = open("detail.log", encoding="utf-8", errors="replace").read()
+          for k, part in enumerate(re.split(r"\n_{5,} (?=\S)", d)[1:12]):
+              msg = part[-6000:].replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+              print(f"::warning title=Failure detail {k + 1}::" + msg)
+          PY
+          fi
+          exit ${rc:-0}
+
+  ui-tests:
+    # The click-through suites (Playwright, desktop/ui/tests) against the production build served by the real engine
+    # server. A Linux runner: the page is the same one the Windows app shows, and the built Windows app itself is
+    # smoke-tested in the installer job. A failure here does not stop the installer, it is reported beside it.
+    name: UI tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    defaults:
+      run:
+        working-directory: suspkin
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: suspkin/desktop/ui/package-lock.json
+      - name: Install the engine
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[test,report,cad]" "cadquery-ocp==8.0.1.1.0"
+      - name: Build the page and install the browser
+        working-directory: suspkin/desktop/ui
+        run: |
+          npm ci
+          npm run build
+          npx playwright install --with-deps chromium
+      - name: UI suites (a failed test is annotated; one retry tells a flake from a fault)
+        working-directory: suspkin/desktop/ui
+        env:
+          CI: "1"
+        run: npx playwright test --reporter=list,github
+      # what a failed test saw (the page as text, the screenshots): without it a failure that only happens on the
+      # runner cannot be told from a fault
+      - name: Keep what the failed tests saw
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-test-failures
+          path: |
+            suspkin/desktop/ui/test-results/**/error-context.md
+            suspkin/desktop/ui/test-results/**/test-failed-*.png
+          if-no-files-found: ignore
+          retention-days: 7
+
+  installer:
+    name: Windows installer
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: suspkin
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: suspkin/desktop/ui/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install the engine and PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[test,report,cad]" "cadquery-ocp==8.0.1.1.0" pyinstaller==6.22.3
+          python -m pytest -q -p no:cacheprovider tests/unit/test_server.py
+
+      - name: Freeze the engine sidecar (PyInstaller)
+        run: python desktop/sidecar/build_sidecar.py
+
+      - name: Smoke-test the engine (server starts; a STEP loads; a skidpad run with link loads completes)
+        shell: bash
+        env:
+          SUSPKIN_USER_DATA: ${{ runner.temp }}/suspkin-user-data
+        run: |
+          BIN=desktop/src-tauri/engine/suspkin-server.exe
+          test -f "$BIN"
+          test -d desktop/src-tauri/engine/_internal/OCP
+          # as the desktop shell runs it: stdin is a pipe the shell holds open (--exit-with-stdin)
+          sleep 1200 | "$BIN" serve --port 8790 --token ci --exit-with-stdin > engine.log 2>&1 &
+          PID=$!
+          for i in $(seq 1 90); do grep -q listening engine.log && break; sleep 1; done
+          cat engine.log; grep -q listening engine.log
+          H=(-H "X-Suspkin-Token: ci" -H "Content-Type: application/json")
+          curl -s -X POST "${H[@]}" -d '{"example":"generic_fs_car_cad"}' http://127.0.0.1:8790/api/open | head -c 200; echo
+          curl -s -X POST "${H[@]}" -d '{}' http://127.0.0.1:8790/api/cad/load > cad.json
+          head -c 300 cad.json; echo
+          grep -q '"parts"' cad.json || { echo "::error title=Engine smoke::STEP load failed: $(head -c 600 cad.json)"; exit 1; }
+          # a simulation run through the server (a child process, as from the app's Run button)
+          curl -s -X POST "${H[@]}" -d '{"example":"generic_fs_car"}' http://127.0.0.1:8790/api/open > /dev/null
+          curl -s -X POST "${H[@]}" -d '{"track":{"kind":"skidpad"}}' http://127.0.0.1:8790/api/sim/run; echo
+          for i in $(seq 1 60); do
+            sleep 4
+            curl -s "${H[@]}" http://127.0.0.1:8790/api/sim/jobs > jobs.json
+            grep -q '"state":"running"' jobs.json || break
+          done
+          head -c 400 jobs.json; echo
+          grep -q '"state":"done"' jobs.json || { echo "::error title=Engine smoke::simulation run did not finish: $(head -c 600 jobs.json)"; exit 1; }
+          # the Import STEP wizard's engine side on a synthetic unnamed STEP (OpenCascade in its own worker process)
+          T=$(cygpath -m "$RUNNER_TEMP")/stepimp
+          mkdir -p "$T"
+          python -m suspkin.cad.demo data/examples/generic_fs_car/front.yaml data/examples/generic_fs_car/rear.yaml "$T/unnamed_car.step" \
+            --realistic --layout creo --naming unnamed --origin 12.5 -30 400
+          step() { curl -s --max-time 900 -X POST "${H[@]}" -d "$2" "http://127.0.0.1:8790/api/step/$1" > "step_$1.json"; }
+          step load "{\"path\":\"$T/unnamed_car.step\"}"
+          step frame '{"loaded_radius":{"front":230,"rear":230},"confirm":true}'
+          step confirm '{"all_high":true}'
+          step validate '{}'
+          step export "{\"path\":\"$T/out/car.yaml\",\"open\":false}"
+          python - <<'EOF' || exit 1
+          import json
+          def j(n): return json.load(open(f"step_{n}.json", encoding="utf-8"))
+          checks = [("load", lambda s: s.get("summary", {}).get("high") == 64),
+                    ("frame", lambda s: s.get("frame", {}).get("confirmed")),
+                    ("confirm", lambda s: s.get("summary", {}).get("confirmed") == 64),
+                    ("validate", lambda s: s.get("ok")),
+                    ("export", lambda s: len(s.get("written", [])) == 4)]
+          for n, ok in checks:
+              try: s = j(n)
+              except Exception as e: s = {"error": f"no JSON: {e}"}
+              if not ok(s):
+                  print(f"::error title=Engine smoke::STEP import {n} failed: {json.dumps(s)[:600]}"); raise SystemExit(1)
+          print("STEP import: 64 hardpoints found, confirmed, validated and exported")
+          EOF
+          curl -s -X POST "${H[@]}" -d '{}' http://127.0.0.1:8790/api/step/close > /dev/null
+          pkill -f "suspkin-server" || taskkill //F //IM suspkin-server.exe || true
+          mkdir -p "$RUNNER_TEMP/smoke" && cd "$RUNNER_TEMP/smoke"
+          "$GITHUB_WORKSPACE/suspkin/$BIN" dynamics run "$GITHUB_WORKSPACE/suspkin/data/examples/generic_fs_car/dynamics/baseline.yaml" --track skidpad --store runs | tee run.log
+          grep -q "link loads stored" run.log
+
+      - name: Install the UI dependencies
+        working-directory: suspkin/desktop/ui
+        run: npm ci
+
+      # The UI is built by tauri.conf.json's beforeBuildCommand (npm run build in ../ui); Cargo.lock is committed.
+      - name: Build the installers (Tauri 2)
+        working-directory: suspkin/desktop/src-tauri
+        run: npx --yes @tauri-apps/cli@2.12.4 build --bundles nsis,msi -- --locked
+
+      - name: Portable folder (no installer; runs from a shared drive)
+        shell: pwsh
+        working-directory: suspkin/desktop
+        run: |
+          $ver = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $dir = Join-Path $env:RUNNER_TEMP 'portable/suspkin'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          # cargo names the binary after the package (suspkin-desktop.exe); the bundles rename it to the product name
+          $bin = @('src-tauri/target/release/suspkin.exe', 'src-tauri/target/release/suspkin-desktop.exe') | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $bin) { Get-ChildItem src-tauri/target/release -Filter *.exe | ForEach-Object { Write-Output $_.Name }; Write-Output "::error title=Portable::app binary not found"; exit 1 }
+          Copy-Item $bin (Join-Path $dir 'suspkin.exe')
+          Copy-Item -Recurse src-tauri/engine (Join-Path $dir 'engine')
+          Copy-Item portable/README.txt $dir
+          New-Item -ItemType Directory -Force -Path src-tauri/target/release/bundle/portable | Out-Null
+          $zip = (Resolve-Path src-tauri/target/release/bundle/portable).Path + "\suspkin_${ver}_x64_portable.zip"
+          Push-Location (Join-Path $env:RUNNER_TEMP 'portable')
+          7z a -tzip -mx=5 $zip suspkin | Select-Object -Last 3
+          Pop-Location
+          "PORTABLE_DIR=$dir" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          Write-Output "portable: $zip $([math]::Round((Get-Item $zip).Length / 1MB)) MB"
+
+      - name: Install the app and drive its window (UI smoke test)
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        shell: pwsh
+        working-directory: suspkin/desktop
+        env:
+          SUSPKIN_WEBVIEW_DEBUG_PORT: "9222"
+        run: |
+          $setup = Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          Start-Process -FilePath $setup.FullName -ArgumentList '/S' -Wait
+          $inst = Get-ChildItem -Path "$env:LOCALAPPDATA\suspkin", "$env:ProgramFiles\suspkin" -Filter *.exe -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.Name -notmatch 'uninstall|suspkin-server' } | Select-Object -First 1
+          if (-not $inst) { Write-Output "::error title=UI smoke::installed app not found"; exit 1 }
+          Write-Output "installer OK: $($inst.FullName)"
+          # the window test runs the PORTABLE folder through a network path (\\localhost\C$\...), as from a shared drive
+          $p = $env:PORTABLE_DIR
+          $unc = "\\localhost\" + $p.Substring(0, 1) + "$" + $p.Substring(2)
+          $exe = Get-Item (Join-Path $unc 'suspkin.exe')
+          Write-Output "portable over the network path: $($exe.FullName)"
+          $env:SUSPKIN_SMOKE_STEP = Join-Path $env:RUNNER_TEMP 'stepimp\unnamed_car.step'
+          $env:SUSPKIN_DEBUG_DIR = Join-Path $env:RUNNER_TEMP 'simdbg'
+          New-Item -ItemType Directory -Force -Path $env:SUSPKIN_DEBUG_DIR | Out-Null
+          $app = Start-Process -FilePath $exe.FullName -PassThru -WorkingDirectory $env:USERPROFILE
+          Start-Sleep -Seconds 25
+          $diag = @()
+          $diag += "app alive: $(-not $app.HasExited)"
+          $diag += (Get-Process | Where-Object { $_.ProcessName -match 'suspkin|msedgewebview2' } | ForEach-Object { "$($_.ProcessName) $($_.Id)" }) -join '; '
+          $diag += (netstat -ano | Select-String ':9222') -join '; '
+          try { $diag += (Invoke-WebRequest -UseBasicParsing http://127.0.0.1:9222/json/version -TimeoutSec 5).Content } catch { $diag += "cdp: $_" }
+          $diag += "webview2: " + ((Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}' -ErrorAction SilentlyContinue).pv)
+          Write-Output ("::notice title=UI smoke diag::" + (($diag -join "`n") -replace '%','%25' -replace "`r",'' -replace "`n",'%0A'))
+          npm install --no-save --prefix ci playwright-core@1.63.0
+          $env:NODE_PATH = (Resolve-Path ci/node_modules).Path
+          node ci/win_ui_smoke.mjs
+          $rc = $LASTEXITCODE
+          Get-ChildItem $env:SUSPKIN_DEBUG_DIR -Filter *.log -ErrorAction SilentlyContinue | Select-Object -First 3 | ForEach-Object {
+            $t = Get-Content $_.FullName -Raw
+            if ($t.Length -gt 3500) { $t = $t.Substring(0, 3500) }
+            Write-Output ("::notice title=child log $($_.Name)::" + ($t -replace '%','%25' -replace "`r",'' -replace "`n",'%0A'))
+          }
+          Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
+          exit $rc
+
+      - name: Publish the Release (tags only)
+        if: startsWith(github.ref, 'refs/tags/suspkin-desktop-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: suspkin ${{ github.ref_name }} for Windows
+          prerelease: true
+          body: |
+            suspkin desktop for Windows 10 and 11 (64-bit).
+            Download the `-setup.exe` or the `.msi` to install, or the `_portable.zip` to run without installing
+            (unzip it, e.g. onto a shared drive, and start suspkin.exe; see README.txt inside).
+            The installer is not code-signed yet: Windows SmartScreen will say "Windows protected your PC";
+            click "More info", then "Run anyway". WebView2 is installed automatically if missing.
+          files: |
+            suspkin/desktop/src-tauri/target/release/bundle/nsis/*.exe
+            suspkin/desktop/src-tauri/target/release/bundle/msi/*.msi
+            suspkin/desktop/src-tauri/target/release/bundle/portable/*.zip

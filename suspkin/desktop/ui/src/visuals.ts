@@ -7,7 +7,7 @@ import { kin } from './kin';
 import { CORNERS, SIDE_OF, store, type CadState, type Corner, type ForceCase, type MeasureRef, type Measurement, type Vec3 } from './store';
 import { LOD_TRIANGLES, cadOptions, parseMesh } from './viewport/cad';
 import { forceColor, forceText, niceMax } from './viewport/forces';
-import { fixedRateRecorder } from './viewport/capture';
+import { fixedRateRecorder, webm } from './viewport/capture';
 import type { PickHit, Viewport } from './viewport/scene';
 import { sectionRange, type SectionAxis } from './viewport/section';
 
@@ -91,7 +91,7 @@ class Visuals {
       measureMode: null });
     this.lastCad = null;
     this.drawClearance();
-    if (model?.cad) void this.loadCad();
+    if (model?.cad) void this.loadCad(undefined, undefined, !!model.cad_loaded);
   }
 
   private sync() {
@@ -113,11 +113,13 @@ class Visuals {
   }
 
   /** Load the car's CAD parts (the project's cad block, or ``step``) and draw them. */
-  async loadCad(step?: string, frame?: any) {
+  async loadCad(step?: string, frame?: any, loaded = false) {
     if (!this.vp) return;
     store.set({ cadLoading: true, message: 'Loading the CAD parts…' });
     try {
-      const cad = await api<CadState>('/api/cad/load', step ? { step, ...(frame ? { frame } : {}) } : {});
+      // ``loaded``: the engine already holds this car's parts (the STEP import opened it with its assignment)
+      const cad = loaded ? await api<CadState>('/api/cad/parts')
+        : await api<CadState>('/api/cad/load', step ? { step, ...(frame ? { frame } : {}) } : {});
       const t0 = performance.now();
       const c = await token();
       const r = await fetch(`${c.base}/api/cad/mesh`, { headers: { 'X-Suspkin-Token': c.token } });
@@ -229,7 +231,7 @@ class Visuals {
       const it = await api<any>('/api/clearance/items', { corner });
       const keep = cur && cur.corner === corner ? cur.pairs : null;
       store.set({ clearance: { corner, rows: [], threshold: cur?.threshold ?? 5, items: it.items, pairs: keep ?? it.pairs,
-        sweep: false, busy: false, error: null, rim: it.rim } });
+        sweep: false, busy: false, error: null, rim: it.rim, sweepAt: null } });
       await this.measureClearance(true);
     } catch (e: any) { if (!(e instanceof EngineDown)) store.set({ message: e.message }); }
   }
@@ -250,13 +252,21 @@ class Visuals {
     this.clrInflight = true;
     store.set({ clearance: { ...c, busy: true } });
     try {
-      const travel = kin.travel();
+      // the car's design travel of this corner (as the checker sweeps it: suspkin/travel.py)
+      const [lo, hi] = kin.designRange(c.corner);
+      const travel = kin.travelKey(c.corner);
+      // the sweep minima belong to one geometry, rack and travel: an edit or a rack change drops them (the label
+      // never describes a sweep that was not run)
+      const at = { generation: s.model.generation, rack: s.rack, travel, lo, hi };
       const body: any = { corner: c.corner, bump: s.bump[c.corner], rack: s.rack, pairs: c.pairs };
-      if (sweep) body.sweep = { bump: [-travel, travel, 2.5] };
+      if (sweep) body.sweep = { bump: [lo, hi, Math.max(0.5, (hi - lo) / 20)] };
       const r = await api<any>('/api/clearance', body);
       const cur = store.get().clearance!;
-      const rows = sweep ? r.pairs : r.pairs.map((row: any) => ({ ...row, sweep: cur.rows.find((x) => x.pair === row.pair)?.sweep ?? null }));
-      store.set({ clearance: { ...cur, rows, busy: false, error: null, sweep: cur.sweep || sweep } });
+      const same = (a: typeof at | null | undefined) => !!a && a.generation === at.generation && a.rack === at.rack && a.travel === at.travel;
+      const keep = !sweep && same(cur.sweepAt);
+      const rows = sweep ? r.pairs : r.pairs.map((row: any) => ({ ...row, sweep: keep ? cur.rows.find((x) => x.pair === row.pair)?.sweep ?? null : null }));
+      const sweepAt = sweep ? at : keep ? cur.sweepAt! : null;
+      store.set({ clearance: { ...cur, rows, busy: false, error: null, sweep: !!sweepAt, sweepAt } });
     } catch (e: any) {
       const cur = store.get().clearance;
       if (cur) store.set({ clearance: { ...cur, busy: false, error: e.message } });
@@ -546,12 +556,13 @@ class Visuals {
     const s = store.get();
     const c = s.active;
     const R = kind === 'bump' ? kin.travel() : kind === 'roll' ? kin.rollRange() - 1 : kin.rackRange();
+    const [lo, hi] = kind === 'bump' ? kin.designRange(c) : [-R, R];
     const set = (x: number) => (kind === 'bump' ? kin.setBump(c, x, true) : kind === 'roll' ? kin.setRoll(x, true) : kin.setRack(x, true));
     if (kind === 'roll') store.set({ motion: 'roll' });
     const n = Math.max(2, Math.round(this.recordFrames));
     for (let i = 0; i <= n * 2; i++) {
       const u = i <= n ? i / n : 2 - i / n;
-      set(-R + 2 * R * u);
+      set(lo + (hi - lo) * u);
       await frame();
     }
     set(0);
@@ -565,6 +576,7 @@ class Visuals {
 
 export const visuals = new Visuals();
 (window as any).__visuals = visuals;
+(window as any).__webm = webm;                 // the WebM writer, for tests
 export { Visuals };
 export type { Vec3 };
 (window as any).__THREE = THREE;

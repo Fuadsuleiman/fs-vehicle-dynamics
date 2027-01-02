@@ -98,7 +98,7 @@ def _hand_step(path, tree, unit_m=True):
     head = ["ISO-10303-21;", "HEADER;", "FILE_DESCRIPTION(('suspkin review fixture'),'2;1');",
             "FILE_NAME('fixture.step','2026-01-01T00:00:00',(''),(''),'review','review','');",
             "FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));", "ENDSEC;", "DATA;"]
-    path.write_text("\n".join(head + lines + ["ENDSEC;", "END-ISO-10303-21;"]) + "\n")
+    path.write_text("\n".join(head + lines + ["ENDSEC;", "END-ISO-10303-21;"]) + "\n", encoding="utf-8")
 
 
 def _T(zyx_deg, t):
@@ -119,7 +119,7 @@ def _blundell_fixture(tmp_path, tag, drop=(), inst=None):
 
     from conftest import BLUNDELL_YAML
 
-    blk = yaml.safe_load(open(BLUNDELL_YAML))["corners"][0]
+    blk = yaml.safe_load(open(BLUNDELL_YAML, encoding="utf-8"))["corners"][0]
     pts = {k: np.asarray(v, float) for k, v in {**blk["points"], **(blk.get("extra_points") or {})}.items()}
     Gi = np.linalg.inv(T1 @ T2 @ T3)
     local = {f"HP_{k}": Gi[:3, :3] @ v + Gi[:3, 3] for k, v in pts.items() if k not in drop}
@@ -158,7 +158,7 @@ def test_hand_written_step_imports_blundell_template(tmp_path):
     p, pts, tpl = _blundell_fixture(tmp_path, "t")
     rep = cad_import(p, cadmap_from_dict({"schema": MAP_SCHEMA, "template": tpl}), tmp_path / "t.yaml")
     assert rep.ok, rep.issues
-    blk = yaml.safe_load(open(tmp_path / "t.yaml"))["corners"][0]
+    blk = yaml.safe_load(open(tmp_path / "t.yaml", encoding="utf-8"))["corners"][0]
     got = {**blk["points"], **(blk.get("extra_points") or {})}
     assert max(float(np.linalg.norm(np.subtract(got[k], v))) for k, v in pts.items()) < 1e-9
     # missing point: rejected, nothing written
@@ -183,7 +183,7 @@ def test_generic_instance_name_does_not_hide_the_part_name(tmp_path):
 # ---------------------------------------------------------------------------------------------- exports
 
 def _csv(path):
-    rows = [ln for ln in open(path).read().splitlines() if not ln.startswith("#")]
+    rows = [ln for ln in open(path, encoding="utf-8").read().splitlines() if not ln.startswith("#")]
     names = rows[0].split(",")
     data = np.array([[float("nan") if v == "NA" else float(v) for v in r.split(",")] for r in rows[1:]])
     return {n: data[:, i] for i, n in enumerate(names)}
@@ -237,8 +237,8 @@ def _cli_args(tmp_path):
     from conftest import ROOT
 
     front = os.path.join(ROOT, "data", "ulm019_front.yaml")
-    (tmp_path / "bad.step").write_text("not a step file\n")
-    (tmp_path / "map.yaml").write_text("schema: suspkin.cadmap/1\nworkbook: missing.xlsx\n")
+    (tmp_path / "bad.step").write_text("not a step file\n", encoding="utf-8")
+    (tmp_path / "map.yaml").write_text("schema: suspkin.cadmap/1\nworkbook: missing.xlsx\n", encoding="utf-8")
     out = str(tmp_path / "o")
     return [
         ["clearance", front, "--bump", "5", "-5"],

@@ -144,7 +144,8 @@ def solve_loads(system: ConstraintSystem, q: ArrayLike, p: Mapping[str, float], 
     if not (np.all(np.isfinite(J)) and np.all(np.isfinite(Q))):
         return LinkLoads(Status.INPUT_OUT_OF_RANGE, "non-finite Jacobian or load")
     lam, *_ = np.linalg.lstsq(J.T, Q, rcond=None)
-    sv = np.linalg.svd(J, compute_uv=False)
+    from suspkin.solver.rank import singular_values
+    sv = singular_values(J)
     rank = int(np.sum(sv > 1e-10 * sv[0]))
     res = float(np.linalg.norm(J.T @ lam - Q)) / max(load_scale, 1e-30)
     out = LinkLoads(Status.OK, rank=rank, n_rows=J.shape[0], equilibrium_residual=res,

@@ -11,7 +11,8 @@ desktop/
   sidecar/                PyInstaller entry point and build script for the engine sidecar
   .github-workflow-template.yml   CI that builds Windows, macOS and Linux installers
   DESIGN.md               design tokens (both themes), type, spacing, icons, link colours
-  docs/screenshots/       light, dark, drag in progress, checker, 2D views, clearance, forces, measure, CAD parts
+  docs/screenshots/       light, dark, drag in progress, checker, 2D views, clearance, forces, measure, CAD parts,
+                          the STEP import checklist and part bodies, the wheel forces on the replay, Find anything
                           (deviceScaleFactor 2; generic examples only for the visuals)
 src/suspkin/server/       the engine server: session.py (engine calls), http.py (routes, token, events)
 ```
@@ -38,13 +39,57 @@ rebinding); request bodies are limited to 16 MB (413), and a bad `Content-Length
 
 ## Using it
 
+- **Start screen** (at launch with no car open, and File, Start screen): a new car from your front and rear
+  hardpoint files or from a copy of the generic FS car template, Open project, Import from STEP, recent projects
+  (kept in the app's local storage; moved files are flagged) and the examples. **Guided tour**: F1, the help button in
+  the title bar or File, Help; offered once after the first car opens.
+- **New car, step by step** (File, the start screen; `docs/guided_entry.md`): a sheet that asks for one hardpoint
+  or one car value at a time, with a drawing of where the point sits, Next, Skip and Back, paste of three numbers,
+  and checks as you type. At the end it writes a real hardpoint workbook and opens the car. An unfinished entry is
+  kept and offered at the next start.
 - **Open a car**: File or the folder button. The bundled examples are ULM019 (`data/examples/ulm019/project.yaml`,
   the team's hardpoint pair) and the generic FS car. A project file or a front / rear hardpoint YAML pair can be
   opened by path.
+- **Car numbers, Steering, What moves this** (Kinematics, bottom tabs; `docs/numbers.md`): every headline value of
+  the car in one searchable table with copy and CSV; the wheel angles, Ackermann and turning radius over the rack
+  travel with the tie-rod point for an Ackermann target in your CAD coordinates; the single hardpoint moves that
+  change one geometry number by the amount you want, with their side effects. Each proposed move is applied with one
+  button and undone with Ctrl+Z.
+- **Setup lab** (tab; `docs/setup_lab.md`): setups A and B side by side on the full vehicle model. Sliders for
+  springs, front and rear anti-roll bars, mass, CG, weight distribution, grip, aero and brake bias; the lateral
+  acceleration slider rolls both drawings; charts, the A against B table, bars for a target and the yaw moment
+  diagram. "Send B to Simulation" makes B the Simulation tab's setup.
+- **Typed setup knobs** (Setup lab and Lap time): tyre pressure (with a tyre file that has pressure terms), front
+  and rear static camber, front and rear ride height. Each is solved on the car's own adjusters with the kinematic
+  maps rebuilt.
+- **Handling manoeuvres** (Simulation, Track; `docs/manoeuvres.md`): steering frequency response, braking in a
+  turn, lifting off in a turn, double lane change (ISO 3888-2) and slalom, each answered with its numbers.
+- **Real data** (`docs/real_data.md`): one published Formula Student tyre (CC BY 4.0) in the tyre card, two real
+  FS driverless courses and the Silverstone Grand Prix outline in the course lists, and **Trace a track from a
+  picture** for an event's course published only as a map.
+- **Undo everywhere, recovery, logs** (`docs/recovery_and_reports.md`): Ctrl+Z and Ctrl+Y across hardpoints, Car
+  data, the Simulation's setup and the Setup lab; a recovery copy of unsaved work offered after a crash; a log file;
+  File, Help, Report a problem (one zip, the car only if ticked); About with a check for a newer version.
+- **Safety factors** (Forces tab, `docs/strength.md`): press Safety factors, type each link's tube (outer diameter,
+  wall, material) and read the factor against yield and buckling over the four load cases.
+- **Lap time** (tab; `docs/quicklap.md`): time the four events for the Simulation setup or lab A or B, see the
+  points, the speed trace, the track coloured by speed and the g-g diagram, and what a step of each parameter is
+  worth in seconds and points.
+- **Wheel forces on the replay** (Simulation tab; `docs/dynamics.md`): run an event and watch each wheel's load, the
+  force its tyre makes and the grip it has as arrows and a ring on the moving car, with the numbers and the car's
+  acceleration in two cards. Forces (or F) shows and hides them; Above (or 4) looks straight down on the car; the
+  button in the corner of the view hides the plots. Space plays, the arrow keys step a frame
+  ([wheel-forces.png](docs/screenshots/wheel-forces.png)).
+- **Find anything** (Ctrl+K, or the field in the title bar): type what you are after ("roll stiffness",
+  "ackermann", "buckling", "dark") and press Enter to go to the panel that holds it or run the command
+  ([find-anything.png](docs/screenshots/find-anything.png)).
 - **Model tree**: axles, corners and hardpoints; squares are inboard (chassis-side) points, circles outboard ones,
-  coloured by link family. Selecting a point shows its design position; type a new value and press Enter: the car
-  is rebuilt and re-solved. Ctrl+Z / Ctrl+Y undo and redo edits. An edit moves the left template, so both corners of
-  the axle follow (the car is symmetric).
+  coloured by link family. Selecting a point shows its design position (at least 3 decimals, up to 6 when the value
+  has them, so what is shown reads back as the value); type a new value and press Enter: the car is rebuilt and
+  re-solved. Enter on a field whose text was not changed edits nothing. The frame line names the axle's origin offset
+  (x and z) that the body frame adds. Ctrl+Z / Ctrl+Y undo and redo edits. An edit moves the left template, so both
+  corners of the axle follow (the car is symmetric). The tree works from the keyboard: Tab reaches it, the arrow
+  keys move between rows and open or close a group, Enter or Space selects.
 - **3D view**: drag a tyre with the left button to move that corner in bump: 0.2 mm of bump per pixel of mouse
   movement along the wheel's travel on screen, whatever the zoom; hold Shift for fine (0.05 mm/px) or Ctrl for coarse
   (1 mm/px). While a corner is away from its design pose, its design pose is drawn as thin lines. The readout next to the
@@ -71,7 +116,10 @@ rebinding); request bodies are limited to 16 MB (413), and a bad `Content-Length
   setup saved with a project (`<name>.dynsetup.yaml`) is used whenever the project opens, also when it simulates the
   generic car (a topology the simulator cannot drive, or the user's choice); Save as keeps such a setup on the
   generic car. Paths in saved files are relative within one project tree and absolute when they would climb to the
-  filesystem root or above the home folder. The
+  filesystem root or above the home folder; Save as rebases the project's `check_thresholds` and each corner's
+  relative `wheel.tyre_file`, so the copy reads the same files. Save, Save as and the report take a full path only (a
+  relative one would land wherever the engine runs); the browser's path field starts with one, in the car's folder
+  or, for a bundled example, the home folder. A dot in the name stays ("car_v1.5" gives `car_v1.5.yaml`). The
   title bar shows unsaved changes as "ULM019* - suspkin"; opening another car, or closing the window, asks first. The
   desktop app uses the native save, open and confirm dialogs (tauri-plugin-dialog); a browser gets a path field. File
   lists the recent files.
@@ -79,7 +127,9 @@ rebinding); request bodies are limited to 16 MB (413), and a bad `Content-Length
   with its unsaved edits, is A, and every difference is A − B, computed by the engine (`suspkin.app.compare`). B is
   drawn as a dashed ghost at its design pose in the 3D view and in the 2D front and side views, its bump curves are
   overlaid on the plots (legend A / B), and the bottom Compare tab lists the hardpoint differences (dx, dy, dz per
-  point, "Changed points only"), the results at design and over the travel (camber, toe, caster, KPI, scrub, trail,
+  point in the body frame, each axle's origin offset added as for the ghost, "Changed points only"; two files that
+  give the same point in different origins show no difference), the axle layout (wheelbase and each axle's origin
+  offset, A, B and A − B), the results at design and over the travel (camber, toe, caster, KPI, scrub, trail,
   roll centre, motion ratio, bump steer, camber gain, half-track change, anti %: both ends, the change across the
   travel and the largest A − B on it) and the checker findings side by side (fixed: in B only; new: in A only;
   unchanged). An edit of A re-runs the comparison.
@@ -89,7 +139,10 @@ rebinding); request bodies are limited to 16 MB (413), and a bad `Content-Length
   draws, the checker findings with their reasons and remedies, optionally the comparison and the simulation (setup,
   KPIs, channel plots of the selected or compared runs, run deltas), the assumed values, and the engine version with
   a SHA-256 of the inputs. The workbook has one sheet per section with real numbers and units; the PDF is set in
-  Source Sans 3 with vector charts and page numbers. Without reportlab the engine says which package to install.
+  Source Sans 3 with vector charts and page numbers. Without reportlab the engine says which package to install. The
+  checker uses the project's `check_thresholds`, edited or not. Only runs of this car are reported (a run of another
+  car is named as left out), each with the geometry it simulated; a rig run lists no lap KPIs. Existing report files
+  are replaced only after the app asks.
 - **Engine stopped**: if the engine stops answering, a dialog says so and the view keeps the last solved pose.
   Restart starts a new sidecar (desktop) or reconnects to a restarted `python -m suspkin serve` (browser) and
   reopens the car from its files.
@@ -110,13 +163,26 @@ rebinding); request bodies are limited to 16 MB (413), and a bad `Content-Length
 - **Checks**: Checks > Run checks runs `suspkin.diagnostics` with the Formula Student, club race or road limits. The
   list is the same as `python -m suspkin check` (an end-to-end test compares them). Selecting a finding shows why it
   matters and the remedies; "Show at …" (or a click in the bottom Checks tab) moves the car to the pose of the
-  finding and highlights the corner.
+  finding and highlights the corner. The project's `check_thresholds` apply before and after an edit. Finding and
+  area rows are reached with Tab, moved through with the arrow keys and picked with Enter or Space; so are the faces
+  of the view cube.
 - **Wheels and rims**: a parametric tyre (section width, aspect ratio, rim diameter) and rim (diameter, width, offset,
   spokes) from the corner's wheel spec: `wheel.tyre_file` (a `.tir` file's UNLOADED_RADIUS, WIDTH, RIM_RADIUS),
   `wheel.tyre` (`unloaded_radius_mm` or `outer_diameter_mm`, `section_width_mm`, `aspect_ratio`, `rim_diameter_mm`),
   `wheel.rim` (rims-library parameters or a preset, plus `spokes` and `offset`) or `wheel.rim_preset`; otherwise a
   default sized from the loaded radius, labelled in the legend. Each wheel sits at the engine's wheel centre with its
   axis on the engine's outboard spin axis, so camber and toe at every pose are the engine's (a test compares them).
+- **Import STEP** (ribbon, Kinematics, Model, or the start screen's Import from STEP; needs OpenCascade): a
+  full-window wizard. 1 choose the STEP file (native dialog; a path field in a browser): it is read in a worker
+  process and the engine proposes every hardpoint from the exact faces (ball joints, bearings, rod ends, bushes, the
+  rocker bore, hub bearing, rim and tyre), with a unit override when the file's unit is wrong. 2 confirm the proposed
+  forward and up (triad in the view; swap front and rear, flip up), the loaded radius of each axle and the topology
+  of each axle. 3 the checklist per corner: status, confidence, coordinates; a selected row highlights its face and
+  part and dims (or hides) the rest; Confirm (Enter), Confirm all high-confidence, alternatives, Pick a face (exact
+  snap preview), Enter coordinates (typed), your own name; arrow keys move through the rows. 4 the checks (errors
+  block saving), every CAD part with its body and the reason (per part, selected parts or a name pattern), Save
+  hardpoints and project: the hardpoint files, the project with the CAD block and a picks file (a revised STEP file
+  re-locates the picks) are written and the car opens with its parts on their bodies. `docs/step_import.md`.
 - **CAD parts**: a project's `cad: {step: car.step, frame?, origin_offset_mm?, deflection_mm?, assign?}` (or Model >
   CAD parts > a STEP path) is tessellated on the server (`suspkin.cad.pick` loader; about 1/4000 of the model size,
   cached by the file's SHA-256 in `~/.cache/suspkin/cad` or `SUSPKIN_CACHE`, user-only, written atomically and rebuilt
@@ -143,7 +209,9 @@ rebinding); request bodies are limited to 16 MB (413), and a bad `Content-Length
   current pose and, with "Over the sweep", over the bump travel, with the pose of the minimum. It uses
   `suspkin.clearance` (the project's clearance envelope or the defaults; CAD parts are meshes on their bodies). Red
   below the threshold, amber within twice it, with a dimension line and the value in 3D. A checker clearance finding
-  links to its pair, and "Show at" on such a finding opens this tab.
+  links to its pair, and "Show at" on such a finding opens this tab. The sweep minima belong to the geometry, rack and
+  travel they were measured at: an edit or a rack change drops them (the label then says "Current pose") until the
+  sweep is run again.
 - **Forces** (Analysis > Forces or the bottom tab): links coloured by axial force under braking, cornering, bump or
   combined (the `suspkin.forces` standard cases; the g values are editable), each corner at its current pose, with a
   purple-to-orange tension / compression ramp, a legend in N and a hover readout. Vehicle values come from the project
@@ -166,6 +234,16 @@ cd suspkin && python -m pytest tests/unit/test_server.py         # server API (p
 cd desktop/ui && npm run build && npx playwright test             # starts the server on 8777 itself
 cd desktop/ui && npm run screenshots                              # regenerates docs/screenshots on purpose
 ```
+
+New in 0.5.0: `tests/unit/test_recovery.py`, `test_logs_update.py`, `test_sim_undo.py`, `test_lab_alignment.py`,
+`test_manoeuvres.py`, `test_guided.py`, `test_published_tyre.py`, `test_real_courses.py`; `ui/tests/recovery.spec.ts`,
+`about.spec.ts`, `undo.spec.ts`, `manoeuvres.spec.ts`, `guided.spec.ts`, `realdata.spec.ts` (and a typed knobs test
+in `lab.spec.ts`). The UI suites run in CI on every push (`.github/workflows/suspkin-windows.yml`, job "UI tests").
+
+`tests/unit/test_step_import.py` covers the STEP import (recognition on synthetic assemblies in several CAD frames,
+units and namings, missing members, a revised file, part bodies, the routes end to end with the opened car's
+kinematics); `ui/tests/step-import.spec.ts` runs the whole wizard on a synthetic unnamed STEP (with a face pick, at
+1024 x 640 in both themes) and checks the opened car's kinematics against the known car and every part's body.
 
 `tests/unit/test_server_visuals.py` covers the server additions (wheel sizes, transforms per pose, the CAD mesh
 endpoint and proposals on a synthetic STEP generated in the test and on the bundled example, clearance against
@@ -201,6 +279,15 @@ end-to-end test, headless Chromium with software WebGL):
 | Same, coarse level of detail (10 mm vertex clustering, drawn while the view moves) | 222 k triangles, 1.7 s to make |
 | Same, one synchronous draw in software WebGL | full detail 1.85 s, coarse 0.26 s |
 
+## Download for Windows
+
+The workflow `.github/workflows/suspkin-windows.yml` builds the Windows installer on a GitHub Windows runner: on
+every push to `suspkin/dyn-integration` (build and smoke test only) and, for a tag `suspkin-desktop-v*`, as a
+GitHub Release with the `-setup.exe` (NSIS) and the `.msi`. Before it bundles, the
+workflow runs the engine's unit tests on Windows, freezes the sidecar and smoke-tests it (the server starts; a
+skidpad run with link loads completes from the frozen executable). The installer is not code-signed yet, so
+SmartScreen asks once: More info, then Run anyway. WebView2 is installed by the setup if it is missing.
+
 ## Build installers
 
 Tauri 2 needs Rust, the platform WebView (WebView2 / WebKit / webkit2gtk-4.1) and, for the sidecar, PyInstaller:
@@ -208,7 +295,7 @@ Tauri 2 needs Rust, the platform WebView (WebView2 / WebKit / webkit2gtk-4.1) an
 ```bash
 cd suspkin
 pip install -e . pyinstaller==6.22.3
-python desktop/sidecar/build_sidecar.py                  # -> desktop/src-tauri/binaries/suspkin-server-<triple>
+python desktop/sidecar/build_sidecar.py                  # -> desktop/src-tauri/engine/ (one folder; with OpenCascade if suspkin[cad] is installed)
 cd desktop/ui && npm ci && npm run build
 cd ../src-tauri && npx @tauri-apps/cli@2.12.4 build       # installers in src-tauri/target/release/bundle/
 ```
@@ -230,7 +317,8 @@ change files outside it).
   sidecar, opens and draws a car, shows the Engine stopped dialog when the sidecar is killed, restarts it, and leaves
   no engine process behind when the app is terminated. Windows and macOS installers come only from the workflow
   template, which has not been run.
-- Hardpoint picking from STEP (the ribbon entry is disabled; v2).
+- Import STEP recognises double wishbone corners only, on synthetic assemblies in the tests; other topologies and
+  anti-roll bars are picked by hand (`docs/step_import.md`, Limits).
 - Only the double-wishbone family (push / pullrod, rocker, damper, rack or toe link) is drawn with named links; other
   topologies open but show points and the upright only.
 - Calipers are not drawn (rims and tyres are, parametric).

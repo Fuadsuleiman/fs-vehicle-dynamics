@@ -184,7 +184,7 @@ def main(out_path: Path | None = None) -> str:
         w(f"- {a}")
     w(f"- hold: {st.hold}; spring rate from the Setup sheet; unit loads: " + "; ".join(LOAD_NAMES.values()))
     text = "\n".join(out) + "\n"
-    (out_path or OUT).write_text(text)
+    (out_path or OUT).write_text(text, encoding="utf-8")
     return text
 
 

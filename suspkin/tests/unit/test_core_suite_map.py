@@ -44,7 +44,7 @@ def test_every_core_case_is_mapped():
 @pytest.mark.parametrize("case_id", sorted(COVERED))
 def test_covered_case_has_a_test(case_id):
     fname, func = COVERED[case_id].split(" ")[0].split("::")
-    with open(os.path.join(HERE, fname)) as fh:
+    with open(os.path.join(HERE, fname), encoding="utf-8") as fh:
         assert f"def {func}(" in fh.read()
 
 

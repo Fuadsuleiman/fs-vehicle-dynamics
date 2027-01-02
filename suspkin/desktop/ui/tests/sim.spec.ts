@@ -3,6 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { report, watch } from './diag';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SHOTS = path.join(__dirname, '../test-results/shots');
@@ -10,7 +11,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
 
 async function openSim(page: Page, example = 'generic_fs_car') {
   await page.goto('/#token=e2e');
-  await page.waitForFunction(() => { const s = (window as any).__store.get(); return s.openDialog || s.model; }, null, { timeout: 120_000 });
+  await page.waitForFunction(() => { const s = (window as any).__store.get(); return !s.booting && (s.openDialog || s.start || s.model); }, null, { timeout: 120_000 });
   // an earlier test may have left unsaved changes on the shared engine: discard them when asked
   page.on('dialog', (d) => void d.accept());
   const want = example === 'ulm019' ? 'ULM019' : 'generic FS car';
@@ -31,6 +32,10 @@ async function runAndWait(page: Page) {
   await page.waitForFunction(() => !!(window as any).__sim.get().job, null, { timeout: 10_000 }).catch(() => null);
   await page.waitForFunction((n) => { const s = (window as any).__sim.get(); return !s.job && s.runs.length > n && s.replay; }, before, { timeout: 240_000 });
 }
+
+// a failure prints what the page and the engine were doing (tests/diag.ts)
+test.beforeEach(({ page }) => { watch(page); });
+test.afterEach(async ({ page }, info) => { await report(page, info); });
 
 test('setup editor shows sources, assumed values and the synthetic tyre', async ({ page }) => {
   await openSim(page);
@@ -178,4 +183,32 @@ test('ULM019 skidpad: the opened car is simulated, the car drives the circles in
   expect(Math.abs(chk.fl)).toBeGreaterThan(4);
   expect(Math.abs(chk.fl - -chk.toeFL)).toBeLessThan(0.1);
   expect(Math.abs(chk.fr - chk.toeFR)).toBeLessThan(0.1);
+});
+
+test('a refused run or sweep: the engine says why, Run anyway repeats the refused action', async ({ page }) => {
+  await openSim(page);
+  // the rear springs typed in N/m: refused before any process starts, with the value it probably meant
+  const spring = page.getByTestId('sim-field-springs.rear.rate_N_per_mm');
+  await spring.fill('45000');
+  await spring.press('Enter');
+  await page.waitForFunction(() => (window as any).__sim.get().setup.fields.find((f: any) => f.key === 'springs.rear.rate_N_per_mm').value === 45000);
+  try {
+    await page.getByTestId('sim-run').click();
+    await expect(page.getByTestId('sim-error')).toContainText('Run refused: the rear spring rate 45000 N/mm');
+    await expect(page.getByTestId('sim-error')).toContainText('did you mean 45 N/mm (the value looks like N/m)?');
+    await expect(page.getByTestId('sim-run-anyway')).toHaveText('Run anyway');
+    // a sweep is refused the same way, and Run anyway then repeats the sweep, not a single run
+    await page.getByTestId('sim-sweep-run').click();
+    await expect(page.getByTestId('sim-error')).toContainText('Run refused');
+    await expect(page.getByTestId('sim-run-anyway')).toHaveText('Run the sweep anyway');
+    await page.getByTestId('sim-run-anyway').click();
+    await page.waitForFunction(() => (window as any).__sim.get().job?.kind === 'sweep', null, { timeout: 30_000 });
+    await expect(page.getByTestId('sim-refused')).toBeHidden();
+    await page.getByTestId('sim-cancel').click();
+    await page.waitForFunction(() => !(window as any).__sim.get().job, null, { timeout: 240_000 });
+  } finally {
+    await spring.fill('45');
+    await spring.press('Enter');
+    await page.waitForFunction(() => (window as any).__sim.get().setup.fields.find((f: any) => f.key === 'springs.rear.rate_N_per_mm').value === 45);
+  }
 });

@@ -200,9 +200,18 @@ def test_checker_matches_the_cli(server):
     exp = [(f.id, f.severity, f.where["corner"], f.where["pose"]) for f in cli.sorted()]
     assert got == exp and rep["counts"] == cli.counts()
     c = cli.counts()
-    assert rep["passed"] == len(cli.evaluated) - c["critical"] - c["warning"] == 35      # 44 run, 4 errors, 5 warnings
+    # 48 run (steering.assumed and topology.skipped on each axle's left corner: clean here), 4 errors, 5 warnings
+    assert rep["passed"] == len(cli.evaluated) - c["critical"] - c["warning"] == 39
     damper = next(f for f in rep["findings"] if f["id"] == "damper.stroke" and f["where"]["corner"] == "FL")
-    assert damper["pose"]["bump"] == -25.0 and damper["area"] == "Damper and motion ratio"
+    # the travel follows the car (suspkin.travel): the finding is at the wheel travel where the damper tops out,
+    # short of the preset's 25 mm rebound
+    from suspkin.app.project import load_project
+    from suspkin.model.hardpoints import load_hardpoints
+    from suspkin.travel import vehicle_axle_travel
+    tr = vehicle_axle_travel(load_hardpoints(load_project(ULM_PROJECT).corners["front"]), {}, "front")
+    assert tr.rebound.source == "damper" and tr.rebound.value_mm < 25.0
+    assert damper["pose"]["bump"] == pytest.approx(-tr.rebound.value_mm, abs=1e-3)
+    assert damper["area"] == "Damper and motion ratio" and "rebound" in damper["title"]
     assert damper["why"] and damper["remedies"]
     assert call(base, "/api/check", {"preset": "nope"})[0] == 400
 
@@ -250,7 +259,7 @@ def test_session_without_a_car():
 def test_serve_prints_port_and_token():
     env = dict(os.environ, PYTHONPATH=os.path.join(ROOT, "src") + os.pathsep + os.environ.get("PYTHONPATH", ""))
     p = subprocess.Popen([sys.executable, "-m", "suspkin", "serve", "--port", "0", "--token", "t1"],
-                         stdout=subprocess.PIPE, text=True, env=env, cwd=ROOT)
+                         stdout=subprocess.PIPE, text=True, env=env, cwd=ROOT, encoding="utf-8")
     try:
         line = json.loads(p.stdout.readline())
         assert line["event"] == "listening" and line["token"] == "t1" and line["port"] > 0
@@ -290,7 +299,7 @@ def test_body_limits_and_content_length(server):
 
 
 def test_host_header_is_checked_and_the_page_has_no_token(tmp_path):
-    (tmp_path / "index.html").write_text("<!doctype html><html><head></head><body>app</body></html>")
+    (tmp_path / "index.html").write_text("<!doctype html><html><head></head><body>app</body></html>", encoding="utf-8")
     httpd, _, port = start_in_thread("secret-token-123", ui_dir=tmp_path)
     try:
         for path in (b"/", b"/api/health"):
@@ -309,7 +318,7 @@ def test_host_header_is_checked_and_the_page_has_no_token(tmp_path):
 def test_exit_with_stdin_stops_the_server_when_the_parent_goes():
     env = dict(os.environ, PYTHONPATH=os.path.join(ROOT, "src") + os.pathsep + os.environ.get("PYTHONPATH", ""))
     p = subprocess.Popen([sys.executable, "-m", "suspkin", "serve", "--port", "0", "--exit-with-stdin"],
-                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env, cwd=ROOT)
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env, cwd=ROOT, encoding="utf-8")
     try:
         assert json.loads(p.stdout.readline())["event"] == "listening"
         p.stdin.close()                               # the shell went away

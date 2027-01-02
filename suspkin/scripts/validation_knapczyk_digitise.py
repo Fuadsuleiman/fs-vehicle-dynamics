@@ -204,7 +204,7 @@ def digitise_fig7(path: str) -> list[dict]:
 def main(argv: list[str]) -> int:
     if len(argv) == 4 and argv[1] == "fig7":
         rows = digitise_fig7(argv[2])
-        with open(argv[3], "w", newline="") as fh:
+        with open(argv[3], "w", newline="", encoding="utf-8") as fh:
             fh.write("# Knapczyk & Maniowski (2006) Fig. 7 (p.1043), digitised by "
                      "scripts/validation_knapczyk_digitise.py fig7: mean regression line and +-2 sigma (CI) lines of "
                      "the measured knuckle displacement against f_x at both wheels (3 repetitions); values read from "
@@ -218,7 +218,7 @@ def main(argv: list[str]) -> int:
         print(__doc__)
         return 1
     rows = digitise(argv[1])
-    with open(argv[2], "w", newline="") as fh:
+    with open(argv[2], "w", newline="", encoding="utf-8") as fh:
         fh.write("# Knapczyk & Maniowski (2006) Mech. Mach. Theory 41:1031-1047, Fig. 3 (p.1036), digitised by "
                  "scripts/validation_knapczyk_digitise.py; measured mean of 3 repetitions and +-2 sigma (CI) bounds; "
                  "paper_model = the authors' own model curve (red); values read from a figure, not published "

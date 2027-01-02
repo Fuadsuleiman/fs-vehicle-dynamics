@@ -5,6 +5,7 @@
 // readouts. On release the exact solve at that pose replaces the interpolated values. Before a table is ready a
 // drag falls back to exact solves (one request in flight at a time).
 import { onSimEvent } from './sim/simapi';
+import { rememberProject } from './welcome';
 import { api, events, EngineDown, inTauri, onEngineDown, restartEngine, type ServerEvent } from './api';
 
 /** Drag gain in mm of bump per pixel along the screen direction of the wheel's travel: Shift fine, Ctrl coarse. */
@@ -13,7 +14,7 @@ export function dragGain(e: { shiftKey: boolean; ctrlKey: boolean; metaKey?: boo
   return e.shiftKey ? DRAG_GAIN.fine : e.ctrlKey || e.metaKey ? DRAG_GAIN.coarse : DRAG_GAIN.normal;
 }
 import type { Viewport } from './viewport/scene';
-import { AXLE_OF, CORNERS, SIDE_OF, store, type Corner, type Model, type Points, type Readouts, type Transforms, type Vec3, type Finding } from './store';
+import { AXLE_OF, CORNERS, SIDE_OF, editLabel, pushUndo, store, type Corner, type Edit, type Model, type Points, type Readouts, type Transforms, type Vec3, type Finding } from './store';
 
 type Limits = { lo: { value: number; status: string; message: string }; hi: { value: number; status: string; message: string } };
 export type Table = {
@@ -23,6 +24,10 @@ export type Table = {
 type RollPose = { roll: number; ok: boolean; status: string; corners: Record<string, { ok: boolean; status: string; points?: Points; readouts?: Readouts; transforms?: Transforms }>;
   axles: Record<'front' | 'rear', { krc_y_mm: number | null; krc_z_mm: number | null }>; transform: (number | null)[]; placards: string[] };
 type RollTable = { x: number[]; poses: RollPose[]; limits: Limits; compute_s: number; generation: number; rack: number };
+type Side = { value_mm: number; source: string; text: string };
+/** suspkin/travel.py AxleTravel.to_dict */
+export type CarTravel = { bump: Side; rebound: Side; design_bump: Side; design_rebound: Side; known: boolean; range: [number, number];
+  design_range: [number, number]; margin_mm: number; summary: string; notes: string[]; known_sides?: string[]; bump_stop_mm?: number | null };
 
 export const STEP_MM = 0.25;
 export const STEP_DEG = 0.1;
@@ -55,6 +60,9 @@ class Kin {
   drawListeners = new Set<(c: Corner) => void>();
   /** Called when a car is opened (not after an edit). */
   openListeners = new Set<(m: Model) => void>();
+  /** a pose shown from outside the sliders (the ground clearance's worst cases): left on any slider move */
+  posed = false;
+  poseLeftListeners = new Set<() => void>();
   /** Called after "Show at" moved the car to a finding's pose (the clearance tab shows a clearance finding). */
   findingListeners = new Set<(f: Finding) => void>();
 
@@ -91,9 +99,16 @@ class Kin {
     store.set({ engineDown: false });
     if (m?.path) {
       await this.open({ path: m.path }).catch((e) => store.set({ message: e.message }));
-      if (m.edited) store.set({ message: 'Engine restarted. The car was reopened from its files; unsaved point moves were lost.' });
+      // the engine copied the unsaved work aside before it went down: it is put back without asking, since nobody
+      // chose to lose it
+      const waiting = store.get().recovery;
+      if (waiting) {
+        store.set({ recovery: null });
+        try { await this.recover(waiting.id, 'Engine restarted. '); }
+        catch (e: any) { store.set({ message: `Engine restarted and the car reopened from its files. The unsaved changes could not be put back: ${e.message}` }); }
+      } else if (m.edited) store.set({ message: 'Engine restarted. The car was reopened from its files; unsaved point moves were lost.' });
       else store.set({ message: 'Engine restarted and the car reopened.' });
-    } else store.set({ openDialog: true, message: 'Engine restarted.' });
+    } else store.set({ start: true, message: 'Engine restarted.' });
   }
 
   attach(vp: Viewport) {
@@ -103,8 +118,34 @@ class Kin {
   }
 
   model(): Model { return store.get().model!; }
-  range(): number { const m = this.model() as any; const t = m.presets?.[store.get().preset]?.travel; return Math.max(30, (t?.bump_mm ?? 25) + 5); }
-  travel(): number { const m = this.model() as any; return m.presets?.[store.get().preset]?.travel?.bump_mm ?? 25; }
+  /** The wheel travel of an axle from the car (suspkin/travel.py: damper stroke, bump stop, linkage limit, or the
+   * project's design travel), for the checker preset; null when the engine could not measure it. */
+  carTravel(axle: 'front' | 'rear'): CarTravel | null {
+    const t = (this.model().axles[axle] as any).travel;
+    const v = t && !t.error ? t[store.get().preset] : null;
+    return v ?? null;
+  }
+  /** The slider span of a corner (mm): the car's real range, or the preset's design travel when nothing is known;
+   * ``margin`` beyond each end is drawn shaded (beyond the limit). */
+  span(c: Corner): { lo: number; hi: number; dlo: number; dhi: number; margin: number; known: boolean; t: CarTravel | null } {
+    const t = this.carTravel(AXLE_OF[c]);
+    if (t) return { lo: t.range[0], hi: t.range[1], dlo: t.design_range[0], dhi: t.design_range[1], margin: t.margin_mm, known: t.known, t };
+    const p = (this.model() as any).presets?.[store.get().preset]?.travel ?? {};
+    const b = p.bump_mm ?? 25, r = p.rebound_mm ?? 25;
+    return { lo: -r, hi: b, dlo: -r, dhi: b, margin: 5, known: false, t: null };
+  }
+  /** Half-width of the precomputed bump tables (mm): both axles' spans with their margins, in 5 mm steps. */
+  range(): number {
+    let R = 30;
+    for (const c of ['FL', 'RL'] as Corner[]) { const s = this.span(c); R = Math.max(R, Math.ceil((Math.max(-s.lo, s.hi) + s.margin) / 5) * 5); }
+    return R;
+  }
+  /** The design travel of a corner (lo, hi in mm): what the checks, the clearance sweep and the bump video use. */
+  designRange(c: Corner = store.get().active): [number, number] { const s = this.span(c); return [s.dlo, s.dhi]; }
+  /** The design bump travel of the active corner (mm). */
+  travel(): number { return this.designRange()[1]; }
+  /** A key of the design travel of a corner: a clearance sweep belongs to one travel. */
+  travelKey(c: Corner = store.get().active): string { const [a, b] = this.designRange(c); return `${a.toFixed(2)}:${b.toFixed(2)}`; }
   rollRange(): number { const m = this.model() as any; return Math.max(3, (m.presets?.[store.get().preset]?.travel?.roll_deg ?? 2) + 1); }
   rackRange(): number { return this.model().axles.front.max_rack_travel_mm ?? 30; }
   hasRack(c: Corner) { return this.model().axles[AXLE_OF[c]].has_rack; }
@@ -115,9 +156,26 @@ class Kin {
     store.set({ message: 'Opening…', error: null });
     const model = await api<Model>('/api/open', req);
     this.reset(model);
-    store.set({ message: `Opened ${model.name}`, openDialog: false, undo: [], redo: [] });
+    store.set({ message: `Opened ${model.name}`, openDialog: false, start: false, undo: [], redo: [], recovery: (model as any).recovery ?? null });
+    if (!req.example) rememberProject(req, model);
     await this.exactAll();
     this.precompute();
+  }
+
+  /** Put the unsaved work of a recovery copy back (its car is opened as part of it); the car is then unsaved. */
+  async recover(id: string, lead = '') {
+    store.set({ message: 'Recovering the unsaved changes…', error: null });
+    const out = await api<{ model: Model; restored: string[]; skipped: string[]; saved_at: string }>('/api/recovery/apply', { id });
+    this.reset(out.model);
+    const not = out.skipped.length ? ` Not put back: ${out.skipped.join('; ')}.` : '';
+    store.set({ openDialog: false, start: false, undo: [], redo: [], recovery: null,
+      message: `${lead}Recovered ${out.restored.join(', ')}. Save to keep ${out.restored.length > 1 ? 'them' : 'it'}.${not}` });
+    await this.exactAll();
+    this.precompute();
+    const { refreshDirty } = await import('./files');
+    await refreshDirty();
+    const { sim, simApi } = await import('./sim/simapi');
+    if (sim.get().setup) await simApi.loadSetup().catch(() => null);   // the Simulation shows the recovered setup
   }
 
   /** Re-read the open car from the engine (after a save the session works on the saved files). */
@@ -368,6 +426,7 @@ class Kin {
   // ------------------------------------------------------------------ bump
   /** Move one corner to bump b (mm). live: table interpolation (or throttled exact); otherwise exact. */
   setBump(c: Corner, b: number, live: boolean): number {
+    this.unpose();
     const s = store.get();
     if (s.roll !== 0) this.leaveRoll();
     const t = this.peek('bump', AXLE_OF[c], this.templateRack(c));
@@ -379,6 +438,12 @@ class Kin {
     } else {
       const R = this.range();
       if (Math.abs(b) > R) { b = Math.sign(b) * R; limit = `Stopped at bump ${b.toFixed(2)} mm: end of the swept range.`; }
+    }
+    if (!limit) {
+      // inside the solved range but beyond the car's travel (damper, bump stop): say which limit it is past
+      const sp = this.span(c);
+      if (sp.t && sp.t.known && b > sp.hi + 1e-9) limit = `Beyond the bump travel (${sp.hi.toFixed(1)} mm: ${sp.t.bump.text}).`;
+      else if (sp.t && sp.t.known && b < sp.lo - 1e-9) limit = `Beyond the rebound travel (${(-sp.lo).toFixed(1)} mm: ${sp.t.rebound.text}).`;
     }
     store.set((st) => ({ bump: { ...st.bump, [c]: b }, limit, active: c }));
     if (live && t) {
@@ -464,6 +529,7 @@ class Kin {
   }
 
   setRack(r: number, live: boolean): number {
+    this.unpose();
     const s = store.get();
     if (!this.hasRack('FL')) return 0;
     let limit: string | null = null;
@@ -556,6 +622,29 @@ class Kin {
     return pr;
   }
 
+  /** Draw a vehicle pose given by the engine (the shape of /api/vehicle: corners' points and transforms, the body ->
+   *  world transform): the ground clearance's worst cases. Any slider move leaves it. */
+  showPose(p: RollPose) {
+    store.set({ roll: 0 });
+    this.drawRoll(p, 'exact');
+    for (const c of CORNERS) this.vp?.setGhost(c, true);
+    this.posed = true;
+  }
+
+  /** Back from a shown pose to the design pose. */
+  leavePose() {
+    if (!this.posed) return;
+    this.posed = false;
+    this.leaveRoll();
+  }
+
+  private unpose() {
+    if (!this.posed) return;
+    this.posed = false;
+    this.vp?.setTransform(null);
+    this.poseLeftListeners.forEach((l) => l());
+  }
+
   private leaveRoll() {
     store.set({ roll: 0 });
     this.vp?.setTransform(null);
@@ -565,6 +654,7 @@ class Kin {
   }
 
   setRoll(phi: number, live: boolean): number {
+    this.unpose();
     const s = store.get();
     const R = this.rollRange();
     const t = this.rollTables.get(`${this.gen}:${r6(s.rack)}:${R}`);
@@ -669,12 +759,15 @@ class Kin {
     const motion = s.motion;
     const c = s.active;
     const R = motion === 'bump' ? this.range() : motion === 'roll' ? this.rollRange() : this.rackRange();
+    // bump plays over the car's real travel (the design travel's ends), not into the beyond-limit margin
+    const sp = this.span(c);
+    const lo = motion === 'bump' ? sp.lo : -R, hi = motion === 'bump' ? sp.hi : R;
     let x = motion === 'bump' ? s.bump[c] : motion === 'roll' ? s.roll : s.rack;
     let dir = 1;
     const step = motion === 'roll' ? 0.04 : 0.5;
     const tick = () => {
       x += dir * step;
-      if (x > R || x < -R) { dir = -dir; x = Math.max(-R, Math.min(R, x)); }
+      if (x > hi || x < lo) { dir = -dir; x = Math.max(lo, Math.min(hi, x)); }
       const got = motion === 'bump' ? this.setBump(c, x, true) : motion === 'roll' ? this.setRoll(x, true) : this.setRack(x, true);
       if (Math.abs(got - x) > 1e-6) { dir = -dir; x = got; }
       this.playTimer = requestAnimationFrame(tick);
@@ -708,11 +801,12 @@ class Kin {
       this.tables.clear(); this.pending.clear(); this.rollTables.clear(); this.rollPending.clear();
       this.gen = model.generation;
       store.set({ model, report: null, ...keep, tablesReady: {} });
-      if (record) store.set((st) => ({ undo: [...st.undo, { axle, key, before, after }], redo: [] }));
+      if (record) pushUndo({ axle, key, before, after, label: `move of ${key} (${axle})` });
       this.vp?.setModel(model);
       if (keep.roll !== 0) await this.exactRoll(); else await this.exactAll();
       store.set({ message: `Moved ${key} on the ${axle} axle and re-solved` });
       this.precompute();
+      void import('./align').then((m) => m.alignApi.load());   // the alignment readouts are of the new geometry
       return true;
     } catch (e: any) {
       if (!(e instanceof EngineDown)) store.set({ error: e.message, message: e.message });
@@ -720,21 +814,54 @@ class Kin {
     }
   }
 
-  async undo() {
-    const s = store.get(); const e = s.undo[s.undo.length - 1];
+  /** Undo and redo run one after another: a second Ctrl+Z while the first is still re-solving takes the next
+   * entry, never the same one again. */
+  private history: Promise<unknown> = Promise.resolve();
+
+  undo() { return (this.history = this.history.then(() => this.step('undo')).catch(() => null)); }
+
+  redo() { return (this.history = this.history.then(() => this.step('redo')).catch(() => null)); }
+
+  private async step(dir: 'undo' | 'redo') {
+    const s = store.get();
+    const from = dir === 'undo' ? s.undo : s.redo;
+    const e = from[from.length - 1];
     if (!e) return;
-    if (await this.edit(e.axle, e.key, e.before, false)) {
+    const target = dir === 'undo' ? e.before : e.after;
+    let moved: Edit = e;
+    let ok = false;
+    if (e.kind === 'alignment') ok = await (await import('./align')).alignApi.restore(target);
+    else if (e.kind === 'cardata') ok = await this.restoreCarData(target as Record<string, any>);
+    else if (e.kind === 'sim') {
+      // the engine goes back to the state it kept and answers with the id of the one it replaced: the way back
+      const back = await (await import('./sim/simapi')).simApi.restore(target as number | null);
+      ok = back !== false;
+      if (ok) moved = dir === 'undo' ? { ...e, after: back as number | null } : { ...e, before: back as number | null };
+      else {                                              // the engine no longer keeps that state: the step is dropped
+        const t = store.get();
+        store.set(dir === 'undo' ? { undo: t.undo.slice(0, -1) } : { redo: t.redo.slice(0, -1) });
+        return;
+      }
+    } else if (e.kind === 'lab') { (await import('./lab/lab')).lab.restore(e.side, target as Record<string, number>); ok = true; }
+    else ok = await this.edit(e.axle, e.key, target as Vec3 | null, false);
+    if (ok) {
       const t = store.get();
-      store.set({ undo: t.undo.slice(0, -1), redo: [...t.redo, e] });
+      if (dir === 'undo') store.set({ undo: t.undo.slice(0, -1), redo: [...t.redo, moved] });
+      else store.set({ redo: t.redo.slice(0, -1), undo: [...t.undo, moved] });
+      const what = editLabel(e);
+      store.set({ message: `${dir === 'undo' ? 'Undone' : 'Redone'}: ${what}` });
     }
   }
 
-  async redo() {
-    const s = store.get(); const e = s.redo[s.redo.length - 1];
-    if (!e) return;
-    if (await this.edit(e.axle, e.key, e.after, false)) {
-      const t = store.get();
-      store.set({ redo: t.redo.slice(0, -1), undo: [...t.undo, e] });
+  /** Car data values put back (undo and redo of the Car data form); true when the engine took them. */
+  private async restoreCarData(values: Record<string, any>): Promise<boolean> {
+    try {
+      const r = await api<any>('/api/car_data', { values });
+      await (await import('./align')).adoptModel(r.model);
+      return true;
+    } catch (e: any) {
+      if (!(e instanceof EngineDown)) store.set({ error: e.message, message: e.message });
+      return false;
     }
   }
 

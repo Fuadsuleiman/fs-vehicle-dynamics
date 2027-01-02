@@ -40,10 +40,10 @@ def test_front_and_rear_in_one_file_never_lose_or_swap_edits(tmp_path):
     fv, rv = (p0["LBJ"] + [2, 0, 0]).tolist(), (p0["UBJ"] + [0, 0, 3]).tolist()
     s.edit("front", "LBJ", fv)
     s.edit("rear", "UBJ", rv)
-    before = f.read_text()
+    before = f.read_text(encoding="utf-8")
     with pytest.raises(SaveError, match="same hardpoint file"):
         save_kinematics(s)                               # one file cannot hold two different edit sets
-    assert f.read_text() == before and s.edits["front"] and s.edits["rear"]
+    assert f.read_text(encoding="utf-8") == before and s.edits["front"] and s.edits["rear"]
     save_kinematics(s, tmp_path / "out" / "car.yaml")   # Save as: a file per axle, each with its own edits
     fr, rr = _pts(s, "front"), _pts(s, "rear")
     assert np.allclose(fr["LBJ"], fv) and np.allclose(fr["UBJ"], p0["UBJ"])
@@ -92,7 +92,7 @@ def _trailing_arm_project(d: Path) -> Path:
     shutil.copy(src, d / "f.yaml")
     shutil.copy(src, d / "r.yaml")
     (d / "car.yaml").write_text("schema: suspkin.project/1\nschema_version: 1\nname: mine\n"
-                                "corners: {front: f.yaml, rear: r.yaml}\n")
+                                "corners: {front: f.yaml, rear: r.yaml}\n", encoding="utf-8")
     return d / "car.yaml"
 
 
@@ -114,7 +114,7 @@ def test_a_saved_fallback_setup_round_trips_and_save_as_keeps_the_generic_car(tm
     assert d2["car"]["mode"] == "generic" and "car.dynsetup.yaml" in d2["car"]["message"]
     # Save as: the setup still names the generic car, so it builds, and its values are not given to this car
     out = app2.save(str(tmp_path / "copy" / "car2.yaml"))
-    doc = yaml.safe_load((tmp_path / "copy" / "car2.dynsetup.yaml").read_text())
+    doc = yaml.safe_load((tmp_path / "copy" / "car2.dynsetup.yaml").read_text(encoding="utf-8"))
     assert "project" in doc["car"] and Path(doc["car"]["project"]).name == "project.yaml"
     assert "generic_fs_car" in str(doc["car"]["project"])
     app3 = App("t")
@@ -131,13 +131,13 @@ def test_save_as_points_a_setup_of_the_car_itself_at_the_saved_copy(tmp_path):
     app.sim.describe()
     app.sim.change({"aero.ClA_m2": 2.2})
     app.save(str(tmp_path / "u.yaml"))
-    doc = yaml.safe_load((tmp_path / "u.dynsetup.yaml").read_text())
+    doc = yaml.safe_load((tmp_path / "u.dynsetup.yaml").read_text(encoding="utf-8"))
     assert doc["car"] == {"project": "u.yaml"}
     # the generic car picked by the user stays the generic car on Save as
     app.sim.use_car("generic")
     app.sim.change({"aero.ClA_m2": 2.4})
     app.save(str(tmp_path / "v.yaml"), overwrite=True)
-    doc = yaml.safe_load((tmp_path / "v.dynsetup.yaml").read_text())
+    doc = yaml.safe_load((tmp_path / "v.dynsetup.yaml").read_text(encoding="utf-8"))
     assert "generic_fs_car" in str(doc["car"].get("project", ""))
 
 
@@ -177,7 +177,8 @@ def test_metre_files_save_and_crlf_and_permissions_are_kept(tmp_path):
     save_kinematics(s)
     raw = f.read_bytes()
     assert raw.count(b"\r\n") == raw.count(b"\n")                  # every line still ends in CRLF
-    assert stat.S_IMODE(f.stat().st_mode) == 0o664
+    if os.name != "nt":                                          # Windows has no POSIX mode bits
+        assert stat.S_IMODE(f.stat().st_mode) == 0o664
     assert np.allclose(_pts(s, "front")["LBJ"], new, atol=1e-5)
     # a new file gets the umask's default, not 0600
     old = os.umask(0o002)
@@ -185,7 +186,8 @@ def test_metre_files_save_and_crlf_and_permissions_are_kept(tmp_path):
         q = saving.write_atomic(tmp_path / "new.yaml", "x: 1\n")
     finally:
         os.umask(old)
-    assert stat.S_IMODE(q.stat().st_mode) == 0o664
+    if os.name != "nt":
+        assert stat.S_IMODE(q.stat().st_mode) == 0o664
 
 
 # 6 ------------------------------------------------------------------------------------------------------------------
@@ -195,7 +197,7 @@ def test_a_json_project_is_written_back_as_json(tmp_path):
     shutil.copy(GEN / "rear.yaml", tmp_path / "rear.yaml")
     (tmp_path / "car.json").write_text(json.dumps({"schema": "suspkin.project/1", "schema_version": 1, "name": "j",
                                                    "corners": {"front": "front.yaml", "rear": "rear.yaml"},
-                                                   "vehicle": {}}))
+                                                   "vehicle": {}}), encoding="utf-8")
     s = Session()
     s.open(path=str(tmp_path / "car.json"))
 
@@ -205,7 +207,7 @@ def test_a_json_project_is_written_back_as_json(tmp_path):
         source = {"step": str(DATA / "examples" / "generic_fs_car_cad" / "car.step")}
     s.cad, s.cad_dirty = Cad(), True
     save_kinematics(s)
-    doc = json.loads((tmp_path / "car.json").read_text())
+    doc = json.loads((tmp_path / "car.json").read_text(encoding="utf-8"))
     assert doc["cad"]["assign"] == {"asm/arm[[]1[]]": "FL:lower_wishbone"}
     load_project(tmp_path / "car.json")
 
@@ -251,11 +253,14 @@ def test_the_sidecar_bundles_the_tyre_and_the_dynamics_examples():
     spec = importlib.util.spec_from_file_location("build_sidecar", ROOT / "desktop" / "sidecar" / "build_sidecar.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    files = {str(f.relative_to(DATA.resolve())): dest for f, dest in mod.bundled_data(DATA)}
+    files = {f.relative_to(DATA.resolve()).as_posix(): dest.replace("\\", "/") for f, dest in mod.bundled_data(DATA)}
     assert files["tyres/synthetic_generic_fs.tir"] == "data/tyres"
     assert "examples/generic_fs_car/dynamics/baseline.yaml" in files
     assert "examples/tracks/autocross_example.csv" in files
-    assert not [k for k in files if k.endswith(".tir") and not k.endswith("synthetic_generic_fs.tir")]
+    assert files["tyres/synthetic_generic_fs_mf61.tir"] == "data/tyres"
+    # the published tyre (CC BY 4.0) goes with the app; no other tyre file does
+    assert files["tyres/fs_tyre_harsh_shyrokau_2019.tir"] == "data/tyres" and "tyres/README.md" in files
+    assert sorted(k.split("/")[-1] for k in files if k.endswith(".tir")) == sorted(mod.PUBLIC_TYRES)
 
 
 # 11 -----------------------------------------------------------------------------------------------------------------
@@ -292,14 +297,14 @@ def test_paths_that_would_climb_out_of_the_project_tree_are_absolute(tmp_path):
     base = tmp_path / "proj" / "sub"
     assert saving._rel(tmp_path / "proj" / "tyres" / "t.tir", base) == "../tyres/t.tir"
     far = Path("/usr/share/x.tir")
-    assert saving._rel(far, base) == str(far)
+    assert saving._rel(far, base) == str(far.resolve())            # Windows adds the drive
     assert saving._rel(base / "a.yaml", base) == "a.yaml"
 
 
 def test_a_layout_the_saver_cannot_edit_line_by_line_is_reported(tmp_path):
-    text = (GEN / "front.yaml").read_text().replace("- id: FL\n  side: left", "- side: left\n  id: FL")
+    text = (GEN / "front.yaml").read_text(encoding="utf-8").replace("- id: FL\n  side: left", "- side: left\n  id: FL")
     f = tmp_path / "front.yaml"
-    f.write_text(text)
+    f.write_text(text, encoding="utf-8")
     shutil.copy(GEN / "rear.yaml", tmp_path / "rear.yaml")
     s = Session()
     s.open(front=str(f), rear=str(tmp_path / "rear.yaml"))
@@ -307,3 +312,40 @@ def test_a_layout_the_saver_cannot_edit_line_by_line_is_reported(tmp_path):
     s.edit("front", "LBJ", (p["LBJ"] + [1, 0, 0]).tolist())
     out = save_kinematics(s)
     assert out["notes"] and "comments" in out["notes"][0]
+
+
+# Windows ------------------------------------------------------------------------------------------------------------
+def test_rank_falls_back_to_the_qr_iteration_svd_when_the_default_driver_fails(monkeypatch):
+    """Windows OpenBLAS: gesdd reported "SVD did not converge" on a duplicated link; gesvd gives the same rank."""
+    from suspkin.solver import rank
+    J = np.array([[1.0, 2.0, 3.0], [1.0, 2.0, 3.0], [0.0, 1.0, 0.0]])
+    want = rank.numerical_rank(J)
+
+    def broken(*a, **k):
+        raise np.linalg.LinAlgError("SVD did not converge")
+    monkeypatch.setattr(np.linalg, "svd", broken)
+    assert rank.numerical_rank(J) == want == 2
+    monkeypatch.setattr(rank.sla, "svd", broken)                     # both SVD drivers fail: pivoted QR
+    assert rank.numerical_rank(J) == 2
+    with pytest.raises(np.linalg.LinAlgError):
+        rank.singular_values(np.array([[np.nan, 1.0]]))
+
+
+def test_the_desktop_copies_the_examples_once_and_never_overwrites_edits(tmp_path):
+    """Frozen app: the bundled data is unpacked to a temporary folder; it is copied to the user's documents once,
+    edits there survive, and files new in an update are added."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("sk_sidecar", ROOT / "desktop" / "sidecar" / "suspkin_server.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    bundled, user = tmp_path / "mei" / "data", tmp_path / "docs" / "suspkin" / "data"
+    (bundled / "examples" / "car").mkdir(parents=True)
+    (bundled / "examples" / "car" / "project.yaml").write_text("name: car\n", encoding="utf-8")
+    assert mod.install_user_data(bundled, user) == user
+    f = user / "examples" / "car" / "project.yaml"
+    assert f.read_text(encoding="utf-8") == "name: car\n"
+    f.write_text("name: my edit\n", encoding="utf-8")
+    (bundled / "tracks.csv").write_text("x\n", encoding="utf-8")            # new in an update
+    mod.install_user_data(bundled, user)
+    assert f.read_text(encoding="utf-8") == "name: my edit\n"
+    assert (user / "tracks.csv").exists()

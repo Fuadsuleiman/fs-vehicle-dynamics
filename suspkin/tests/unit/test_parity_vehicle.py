@@ -73,15 +73,15 @@ def test_axle_end_mirror_symmetry():
 def test_mixed_car_roll_split_and_gradient(front, rear, tmp_path):
     from suspkin.forces.cases import axle_from_file, vehicle_from
     from suspkin.model import load_hardpoints_dict
-    fd = yaml.safe_load(open(os.path.join(EX, front)))
+    fd = yaml.safe_load(open(os.path.join(EX, front), encoding="utf-8"))
     fd.setdefault("vehicle", {})["spring_rate_N_per_mm"] = 30.0
     F = axle_from_file(load_hardpoints_dict(fd))
-    rd = yaml.safe_load(open(os.path.join(EX, rear)))
+    rd = yaml.safe_load(open(os.path.join(EX, rear), encoding="utf-8"))
     rd["vehicle"] = {"spring_rate_N_per_mm": 35.0}
     if "twist_beam" in rear:
         rd["topology"]["beam"] = {"k_Nmm_per_rad": 2.0e7}
     p = tmp_path / "rear.yaml"
-    p.write_text(yaml.safe_dump(rd))
+    p.write_text(yaml.safe_dump(rd), encoding="utf-8")
     R = axle_from_axle_file(str(p))
     v = vehicle_from({"mass_kg": 1200.0, "cg_height_mm": 520.0, "front_weight_fraction": 0.6, "wheelbase_mm": 2600.0,
                       "unsprung_mass_front_kg": 40.0, "unsprung_mass_rear_kg": 45.0, "category": "road"},

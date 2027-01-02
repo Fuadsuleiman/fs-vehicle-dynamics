@@ -75,7 +75,7 @@ def load_compliance_study(path: str | Path) -> ComplianceStudy:
     """Read a ``suspkin.compliance/1`` file. Raises ComplianceError."""
     p = Path(path)
     try:
-        doc = yaml.safe_load(p.read_text())
+        doc = yaml.safe_load(p.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
         raise ComplianceError(f"{p}: cannot read ({exc})") from exc
     if not isinstance(doc, Mapping) or doc.get("schema") != SCHEMA:

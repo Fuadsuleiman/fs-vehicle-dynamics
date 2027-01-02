@@ -49,6 +49,11 @@ presets:
     roll_stiffness_front_pct: [45.0, 65.0]
     roll_gradient_deg_per_g: [0.2, 1.2]       # body to ground, with tyres
     roll_gradient_suspension_deg_per_g: [0.1, 1.0]
+    # critical: at 1.5 g (an FS skidpad) 2.5 deg/g of suspension roll is 3.75 deg, about 40 mm of wheel travel at a
+    # 600 mm half track: past the 25 mm checked bump travel, so the car sits on its bump stops in every corner.
+    # Below 0 the body leans into the turn (roll axis above the CG): a unit or point mistake on an FS car.
+    roll_gradient_critical_deg_per_g: [0.0, 3.0]
+    roll_gradient_suspension_critical_deg_per_g: [0.0, 2.5]
     compliance_steer_deg_per_kN: [-0.1, 0.1]
     compliance_camber_deg_per_kN: [-0.15, 0.15]
     ackermann_pct: [-30.0, 120.0]
@@ -77,6 +82,8 @@ presets:
     roll_stiffness_front_pct: [45.0, 70.0]
     roll_gradient_deg_per_g: [0.5, 2.5]
     roll_gradient_suspension_deg_per_g: [0.3, 2.0]
+    roll_gradient_critical_deg_per_g: [0.0, 5.0]
+    roll_gradient_suspension_critical_deg_per_g: [0.0, 4.0]
     compliance_steer_deg_per_kN: [-0.15, 0.15]
     compliance_camber_deg_per_kN: [-0.25, 0.25]
     ackermann_pct: [-50.0, 100.0]
@@ -105,6 +112,8 @@ presets:
     roll_stiffness_front_pct: [50.0, 75.0]
     roll_gradient_deg_per_g: [2.0, 7.0]
     roll_gradient_suspension_deg_per_g: [1.5, 6.0]
+    roll_gradient_critical_deg_per_g: [0.0, 12.0]
+    roll_gradient_suspension_critical_deg_per_g: [0.0, 10.0]
     compliance_steer_deg_per_kN: [-0.3, 0.3]
     compliance_camber_deg_per_kN: [-0.4, 0.4]
     ackermann_pct: [-20.0, 120.0]
